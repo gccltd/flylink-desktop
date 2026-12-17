@@ -51,7 +51,10 @@ export class SecureStore {
     fs.writeSync(fd, env); fs.fsyncSync(fd); fs.closeSync(fd);
     if (fs.existsSync(this.main)) fs.renameSync(this.main, this.backup);
     fs.renameSync(tmp, this.main);
-    const dfd = fs.openSync(this.dir, 'r'); fs.fsyncSync(dfd); fs.closeSync(dfd);
+    // Windows 不支持目录 fsync（EPERM）；文件本身已 fsync，rename 原子性由 NTFS 保证。
+    if (process.platform !== 'win32') {
+      const dfd = fs.openSync(this.dir, 'r'); fs.fsyncSync(dfd); fs.closeSync(dfd);
+    }
   }
   // 损坏恢复：主文件损坏/认证失败 → 回退备份代；两者皆坏 → fail-closed 抛错，绝不返回明文/空值冒充
   get() {
