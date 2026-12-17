@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  shared:
+    name: Shared KMP/CMP (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android platform 36
+        shell: bash
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: POC-SHARED-KMP-01 desktop + Android host tests
+        shell: bash
+        working-directory: poc/shared-kmp
+        run: ./gradlew :shared:desktopTest :shared:testAndroidHostTest --stacktrace
+      - name: POC-SHARED-CMP-01 desktop + Android host tests
+        shell: bash
+        working-directory: poc/shared-cmp
+        run: ./gradlew :shared:desktopTest :shared:testAndroidHostTest --stacktrace
+
+  engine-helper:
+    name: Engine helper Go (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: poc/engine-helper/go.mod
+      - name: go vet + test + build
+        shell: bash
+        working-directory: poc/engine-helper
+        run: |
+          go vet ./...
+          go test ./...
+          go build ./...
+
+  contracts:
+    name: Grant contracts (Node, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Contract POC harness
+        shell: bash
+        working-directory: contracts-poc
+        run: node run-poc.mjs

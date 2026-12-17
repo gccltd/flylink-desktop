@@ -1,0 +1,75 @@
+phase2-cross POC run 2026-12-17T12:17:58.239Z node=v24.22.1 platform=linux
+PASS  AUTH 注册证明九字段验签通过(win)
+PASS  AUTH 注册证明九字段验签通过(mac)
+PASS  AUTH 注册证明篡改 device_id 拒绝
+PASS  AUTH 域分隔符混用(申请域签注册)拒绝
+PASS  AUTH 服务端桩签发 Grant(win)  -- grant-1-5cafa606192b
+PASS  AUTH audience 串用拒绝 win→mac  -- invalid:audience
+PASS  AUTH 正常验签+消费通过(win)
+PASS  AUTH 重放同一 Grant 拒绝  -- challenge:consumed-or-none
+PASS  AUTH 幂等同键同语义返原 grant_id
+PASS  AUTH 幂等同键异语义拒绝  -- idempotency-conflict
+PASS  AUTH 同 Challenge 异幂等键不多发  -- challenge-already-consumed
+PASS  AUTH 服务端桩签发 Grant(mac)
+PASS  AUTH audience 串用拒绝 mac→win  -- invalid:audience
+PASS  AUTH 正常验签+消费通过(mac)
+PASS  AUTH 验证方并发消费 32 路只一成功  -- winners=1
+PASS  AUTH 服务端并发申请同 Challenge 只签一张  -- issued=1 rejected=31
+PASS  AUTH 多进程原子 claim 20 路只一成功(O_EXCL 原语)  -- winners=1 losers=19
+PASS  AUTH 过期 Grant 拒绝  -- expired
+PASS  AUTH 未生效 Grant 拒绝  -- invalid:ttl-over-cap
+PASS  AUTH TTL 超上限拒绝  -- invalid:ttl-over-cap
+PASS  AUTH 旧/异 Session 拒绝  -- challenge:mismatch
+PASS  AUTH Challenge 过期拒绝  -- challenge:expired
+PASS  AUTH 篡改签名覆盖字段(entitlement_version)拒绝  -- invalid:signature
+PASS  AUTH alg=none 拒绝  -- invalid:alg
+PASS  AUTH 旧单一 revocation_epoch 未知字段拒绝  -- invalid:unknown-field:revocation_epoch
+PASS  AUTH 缺 device_key_id 拒绝不降级弱绑定  -- invalid:missing-field:device_key_id
+PASS  AUTH 重复键严格解析拒绝  -- invalid:duplicate-key
+PASS  AUTH issuer 不符拒绝  -- invalid:issuer
+PASS  AUTH audience 大小写不符拒绝  -- invalid:audience
+PASS  AUTH 设备证明覆盖篡改 audience 拒绝  -- platform-audience-mismatch
+PASS  AUTH 设备证明覆盖篡改 device_id 拒绝  -- device-not-registered-or-unbound
+PASS  AUTH 设备证明覆盖篡改 device_key_id 拒绝  -- device-pair-mismatch
+PASS  AUTH 设备证明覆盖篡改 session_id 拒绝  -- device-proof-failed
+PASS  AUTH 设备证明覆盖篡改 challenge_id 拒绝  -- device-proof-failed
+PASS  AUTH 设备证明覆盖篡改 challenge_nonce 拒绝  -- device-proof-failed
+PASS  AUTH 设备证明覆盖篡改 config_hash 拒绝  -- device-proof-failed
+PASS  AUTH 设备证明覆盖篡改 client_nonce 拒绝  -- device-proof-failed
+PASS  AUTH device_id 冒充(无对应私钥)拒绝
+PASS  AUTH 申请含旧名 challenge 未知字段拒绝
+PASS  AUTH 申请自报 device_public_key 拒绝
+PASS  AUTH client_nonce 首用签发
+PASS  AUTH client_nonce 重放拒绝  -- client-nonce-replay
+PASS  AUTH 高 s 签名拒绝(防延展性)
+PASS  AUTH 三 scope epoch=5 正常消费(抬高已见最高)
+PASS  AUTH global scope epoch 回滚拒绝  -- revoked:global-epoch-rollback
+PASS  AUTH account scope epoch 回滚拒绝  -- revoked:account-epoch-rollback
+PASS  AUTH device scope epoch 回滚拒绝  -- revoked:device-epoch-rollback
+PASS  AUTH 伪造高 epoch 坏签名拒绝
+PASS  AUTH 伪造未污染已见最高(epoch=5 仍通过)
+PASS  AUTH 已解绑设备拒绝签发  -- device-not-registered-or-unbound
+PASS  AUTH 设备轮换注册新钥
+PASS  AUTH 轮换后旧钥证明拒绝(无宽限期)  -- device-pair-mismatch
+PASS  AUTH 重启后幂等返原 Grant 不双发
+PASS  AUTH 重启后 CONSUMED 不复活(异键拒绝)  -- challenge-already-consumed
+PASS  STORE 密文往返读回一致
+PASS  STORE 落盘密文不可读(无明文标记)
+PASS  STORE 密钥文件权限 0600
+PASS  STORE 崩溃半截 tmp 不影响主文件
+PASS  STORE 主文件损坏回退备份代恢复  -- source=backup n=42
+PASS  STORE 两代皆坏 fail-closed 抛错不返空
+PASS  STORE 轮换后密文换新 kid 且可读  -- k1->k2-4bfc83
+PASS  STORE 轮换后旧密文备份代因旧钥退役不可读
+PASS  STORE 错误密钥 GCM 认证失败不可读
+PASS  NET 代理端点路由进 TUN 时 protect 绑物理口防回环
+PASS  NET protect 在 connect 前被调用
+PASS  NET protect 失败 fail-closed 不裸连
+PASS  NET 代理端点落在 TUN 网段判定回环阻断
+PASS  NET DNS 绕隧道判定泄漏阻断
+PASS  NET DNS 进隧道放行
+PASS  NET 应用流量绕隧道判定泄漏阻断
+PASS  NET IPv6 无隧道 fail-closed
+PASS  NET 应用流量进隧道放行
+PASS  NET 无物理接口时 protect 失败阻断
+TOTAL pass=73 fail=0
