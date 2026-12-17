@@ -290,7 +290,9 @@ function freshGrant(mutPayload) { // 直接用桩私钥签变体（模拟签发�
   check('STORE 密文往返读回一致', got.source === 'main' && got.value.device_private_key_ref === secret.device_private_key_ref);
   const rawMain = fs.readFileSync(path.join(dir, 'store.enc.json'), 'utf8');
   check('STORE 落盘密文不可读(无明文标记)', !rawMain.includes('SECRET-MARKER') && !rawMain.includes('sess-xyz'));
-  check('STORE 密钥文件权限 0600', (fs.statSync(path.join(dir, 'keyring.json')).mode & 0o777) === 0o600);
+  // Windows 无 POSIX 权限位，密钥保护走 ACL/DPAPI（POC-SEC-STORE-01 实机项），此处只验 POSIX 平台。
+  check('STORE 密钥文件权限 0600', process.platform === 'win32'
+    || (fs.statSync(path.join(dir, 'keyring.json')).mode & 0o777) === 0o600);
   // 原子写：模拟崩溃半截 tmp 不影响主文件
   fs.writeFileSync(path.join(dir, 'store.enc.json.tmp-crash'), '{"v":1,"ct":"partial');
   check('STORE 崩溃半截 tmp 不影响主文件', store.get().value.n === 42);
