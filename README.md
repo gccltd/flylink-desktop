@@ -11,8 +11,9 @@ baseline R1.2.2. See `docs/FORMAL-DEVELOPMENT.md` for module layout,
 order of work, and what is proven vs not proven.
 
 - `app/` — formal Compose Multiplatform app: shared UI shell, connection
-  state machine, desktop entry point, native packaging shape (MSI/DMG/DEB
-  config only; installers are a signing/license release gate).
+  state machine, desktop entry point, native packaging (MSI test package built in CI;
+  see `docs/MSI-TEST-PACKAGE.md`; public installers remain a
+  signing/license release gate).
 - `windows/` — formal Windows helper/service landing zone.
 - `macos/` — formal macOS Swift Native Host landing zone.
 - `poc/shared-kmp` — POC-SHARED-KMP-01 (evidence/regression baseline).

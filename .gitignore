@@ -6,3 +6,6 @@ local.properties
 node_modules/
 tmp-store/
 evidence/
+
+# Staged by CI before :app:packageMsi; never commit the binary.
+app/resources/windows-x64/flylink-engine.exe
