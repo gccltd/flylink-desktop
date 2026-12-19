@@ -1,9 +1,11 @@
 # 路由 / DNS / Kill Switch 事务（nettx）
 
-状态：事务核心已落地（`windows/helper/internal/nettx`，纯逻辑 +
-单元测试）；**真实改路由的 Windows 后端尚未接线**，`engine.start`
-仍拒绝 `ENGINE_NOT_READY`，本模块目前不会改动任何机器的路由表。
-后端接线与 Yi PC 隔离实机验证是下一步，验证前不得宣称可连接。
+状态：事务核心 + Windows 路由/DNS 后端已落地
+（`windows/helper/internal/nettx`，IP Helper API）；Kill Switch 的
+WFP 后端未做，`EnableKillSwitch` 明确报错、Apply 回滚，不假装
+受保护。`engine.start` 仍拒绝 `ENGINE_NOT_READY`（Grant/引擎
+session 未接），后端目前只由隔离探针 `cmd/nettx-probe` 调用，
+验证前不得宣称可连接。
 
 ## 为什么先做事务核心
 
@@ -42,16 +44,30 @@
 未记录，恢复时会把 DNS 清空（回到 DHCP 自动），不断网但不精确
 恢复；后端接线时应评估先读原值再写入的顺序优化。
 
-## Backend 接口（下一步接线）
+## Backend 接口与 Windows 实现
 
 真实 OS 操作收敛在 `nettx.Backend` 接口后，每项必须可重试
 （重复添加相同路由、删除不存在路由、重复关 Kill Switch 均为成功），
-因为回滚与崩溃恢复会重放结果未知的步骤。Windows 实现计划：
+因为回滚与崩溃恢复会重放结果未知的步骤。Windows 实现
+（`backend_windows.go`）：
 
-- 路由：IP Helper API `CreateIpForwardEntry2` / `DeleteIpForwardEntry2`
-- DNS：`SetInterfaceDnsSettings`（或注册表 + 通知，二选一实测）
-- Kill Switch：WFP 动态会话过滤器（进程退出自动清除，与日志恢复互备）
+- 路由：IP Helper API `CreateIpForwardEntry2` /
+  `DeleteIpForwardEntry2` / `GetIpForwardEntry2`（已存在/不存在
+  分别按成功处理）；结构体布局与 netioapi.h 对齐并有尺寸单测。
+- DNS：`GetInterfaceDnsSettings` / `SetInterfaceDnsSettings`
+  （GUID 由接口索引转换；空列表恢复 DHCP；接口已消失时按已清除
+  处理，崩溃恢复不被残留日志卡死）。
+- Kill Switch：**未实现**。Windows 防火墙 block 规则优先于 allow，
+  表达不了「全拦只放端点」，必须走 WFP 动态会话过滤器（进程退出
+  自动清除，与日志恢复互备）；在此之前 `EnableKillSwitch` 返回
+  `ErrKillSwitchUnsupported` 触发回滚。
 
-接线后先在 Yi PC 隔离环境验证：建卡→事务应用→路由/DNS 前后
-快照→拆除→残留清零→崩溃恢复演练，全程不装 Service 到日常
-环境、不动生产。验证通过前 UI 状态只认 helper 回执，不模拟已连接。
+## 隔离探针（nettx-probe）
+
+`windows/helper/cmd/nettx-probe` 三种模式：`apply`（建卡→设
+10.255.0.2/30→事务应用→逐条路由与 DNS 读回验证→短时持有→
+拆除→残留零+日志清除）、`crash`（应用后挂起供强杀）、
+`recover`（无卡按日志恢复）。端点默认文档地址 203.0.113.1、
+Kill Switch 关；分段默认路由在持有期间会短暂捕获互联网流量进
+无 session 的适配器，只在隔离窗口运行，不装 Service、不动生产。
+验证通过前 UI 状态只认 helper 回执，不模拟已连接。
