@@ -433,7 +433,19 @@ private fun HomeScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("⏻", color = Color.White, fontSize = 58.sp)
+                        Canvas(Modifier.size(54.dp)) {
+                            drawArc(
+                                Color.White, startAngle = -55f, sweepAngle = 290f,
+                                useCenter = false, style = Stroke(width = 7f),
+                            )
+                            drawLine(
+                                Color.White,
+                                start = androidx.compose.ui.geometry.Offset(size.width / 2, 2f),
+                                end = androidx.compose.ui.geometry.Offset(size.width / 2, size.height * 0.45f),
+                                strokeWidth = 7f,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Text(buttonLabel, color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
