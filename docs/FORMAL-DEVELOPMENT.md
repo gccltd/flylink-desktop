@@ -27,7 +27,9 @@ Yi 于 2026-12-19 批准推进桌面正式开发，并放行处理本仓库克�
    Wintun 建卡探针与取证方案（`docs/WINTUN-PROBE.md`）。
 3. Windows MVP 后续：Service/权限隔离（Service 形态已落地，CI 在
    Windows runner 真跑 install/start/status/stop/uninstall；Yi PC
-   实机安装未做、不擅自装）→ 路由/DNS/Kill Switch 事务 →
+   实机安装未做、不擅自装）→ 路由/DNS/Kill Switch 事务（事务核心
+   nettx 已落地：计划校验/顺序/回滚/崩溃恢复日志，见
+   docs/NET-TX.md；真实 Windows 后端未接线、engine.start 仍拒绝）→
    DPAPI/CNG 正式 Store → 托盘/最小 UI
    → MSI（签名证书到位后，签名只留接口/配置形状）。
 4. macOS：Swift Native Host + PacketTunnel 实测、Keychain、菜单栏；
