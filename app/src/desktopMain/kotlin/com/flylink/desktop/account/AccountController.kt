@@ -1,0 +1,472 @@
+package com.flylink.desktop.account
+
+import com.flylink.desktop.AccountPhase
+import com.flylink.desktop.AccountUiState
+import com.flylink.shared.core.account.NodePrefs
+import com.flylink.shared.core.account.PortalConfig
+import com.flylink.shared.core.account.PortalDestination
+import com.flylink.shared.core.account.SecureSessionStore
+import com.flylink.shared.core.account.StoredSession
+import com.flylink.shared.core.account.SubscriptionSnapshot
+import com.flylink.shared.core.account.reconcileNodePrefs
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Owns the account session on a background thread.
+ *
+ * Security rules enforced here:
+ * - The password exists only for the login call; it is never stored,
+ *   logged, or put in UI state.
+ * - Only the refresh token is persisted, only via [SecureSessionStore]
+ *   (DPAPI on Windows), and only when "记住登录" is on.
+ * - Logout / account switch clears the stored session, node prefs and
+ *   every in-memory account cache (subscription, nodes, tokens) and
+ *   bumps a generation counter so in-flight syncs cannot resurrect
+ *   the previous account's data. Server-side revocation has no
+ *   verified native endpoint, so sign-out is local and says so.
+ * - A 401 triggers one refresh-and-retry; a failed refresh clears the
+ *   stored session and lands on an honest "登录已过期" state.
+ */
+class AccountController(
+    private val auth: AuthGateway,
+    private val api: PortalApi,
+    private val store: SecureSessionStore,
+    private val openUrl: (String) -> Unit,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val onState: (AccountUiState) -> Unit,
+) {
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "flylink-account-controller").apply { isDaemon = true }
+    }
+    private val generation = AtomicLong(0)
+
+    @Volatile
+    private var state = AccountUiState(
+        secureStoreLabel = store.protectionLabel,
+        persistentSessionAvailable = store.persistentAvailable,
+    )
+
+    // Memory-only session material. Never logged, never in UI state.
+    private var accessToken: String? = null
+    private var accessExpiresAtMs: Long = 0
+    private var refreshToken: String? = null
+    private var accountId: String? = null
+    private var email: String? = null
+    private var rememberMe: Boolean = true
+    private var pendingTotp: AuthOutcome.TotpRequired? = null
+    private var pendingRememberMe: Boolean = true
+
+    private fun emit(transform: (AccountUiState) -> AccountUiState) {
+        state = transform(state)
+        onState(state)
+    }
+
+    fun currentState(): AccountUiState = state
+
+    /** Launch: restore a remembered session, if one is stored. */
+    fun restore() {
+        val gen = generation.get()
+        executor.execute {
+            val stored = runCatching { store.loadSession() }.getOrNull()
+            if (stored == null) {
+                emit {
+                    it.copy(
+                        phase = AccountPhase.SIGNED_OUT,
+                        rememberedEmail = null,
+                    )
+                }
+                return@execute
+            }
+            if (stored.savedAtEpochMs > 0 &&
+                nowMs() - stored.savedAtEpochMs > PortalConfig.REFRESH_TOKEN_VALIDITY_MS
+            ) {
+                store.clearAll()
+                emit {
+                    it.copy(
+                        phase = AccountPhase.SIGNED_OUT,
+                        rememberedEmail = stored.email,
+                        notice = "登录已过期，请重新登录。",
+                    )
+                }
+                return@execute
+            }
+            emit {
+                it.copy(
+                    phase = AccountPhase.RESTORING,
+                    rememberedEmail = stored.email,
+                    error = null,
+                )
+            }
+            try {
+                val tokens = auth.refresh(stored.refreshToken)
+                acceptTokens(tokens, stored.email, stored.rememberMe)
+                val id = api.accountId(accessToken!!)
+                if (gen != generation.get()) return@execute
+                finishSignIn(id, stored.email, stored.rememberMe, gen)
+            } catch (e: AccountException) {
+                if (gen != generation.get()) return@execute
+                clearMemorySession()
+                if (e.kind == AccountErrorKind.NETWORK) {
+                    // Keep the stored session: a network blip must not
+                    // log the user out. They can retry restore.
+                    emit {
+                        it.copy(
+                            phase = AccountPhase.SIGNED_OUT,
+                            rememberedEmail = stored.email,
+                            error = "恢复登录失败：${e.message}可点“恢复登录”重试。",
+                        )
+                    }
+                } else {
+                    store.clearAll()
+                    emit {
+                        it.copy(
+                            phase = AccountPhase.SIGNED_OUT,
+                            rememberedEmail = stored.email,
+                            notice = "登录已过期，请重新登录。",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun login(rawEmail: String, password: String, remember: Boolean) {
+        val loginEmail = rawEmail.trim()
+        if (loginEmail.isBlank() || password.isEmpty()) {
+            emit { it.copy(error = "请输入邮箱和密码。", notice = null) }
+            return
+        }
+        val gen = generation.incrementAndGet()
+        // Switching accounts: drop every trace of the previous account
+        // before the new login starts.
+        clearMemorySession()
+        emit {
+            it.copy(
+                phase = AccountPhase.SIGNING_IN,
+                email = null,
+                subscription = null,
+                nodes = emptyList(),
+                nodePrefs = null,
+                lastSyncEpochMs = null,
+                error = null,
+                notice = null,
+            )
+        }
+        executor.execute {
+            try {
+                when (val outcome = auth.login(loginEmail, password)) {
+                    is AuthOutcome.TotpRequired -> {
+                        if (gen != generation.get()) return@execute
+                        pendingTotp = outcome
+                        pendingRememberMe = remember
+                        emit {
+                            it.copy(
+                                phase = AccountPhase.TOTP_REQUIRED,
+                                email = loginEmail,
+                            )
+                        }
+                    }
+                    is AuthOutcome.Authenticated -> {
+                        acceptTokens(outcome.tokens, loginEmail, remember)
+                        val id = api.accountId(accessToken!!)
+                        if (gen != generation.get()) return@execute
+                        finishSignIn(id, loginEmail, remember, gen)
+                    }
+                }
+            } catch (e: AccountException) {
+                if (gen != generation.get()) return@execute
+                clearMemorySession()
+                emit {
+                    it.copy(
+                        phase = AccountPhase.SIGNED_OUT,
+                        rememberedEmail = loginEmail,
+                        error = e.message,
+                    )
+                }
+            }
+        }
+    }
+
+    fun submitTotp(code: String) {
+        val pending = pendingTotp ?: return
+        val trimmed = code.trim()
+        if (trimmed.isBlank()) {
+            emit { it.copy(error = "请输入动态验证码。") }
+            return
+        }
+        val gen = generation.get()
+        emit { it.copy(phase = AccountPhase.SIGNING_IN, error = null) }
+        executor.execute {
+            try {
+                val tokens = auth.totp(pending.cognitoSession, pending.username, trimmed)
+                pendingTotp = null
+                acceptTokens(tokens, pending.username, pendingRememberMe)
+                val id = api.accountId(accessToken!!)
+                if (gen != generation.get()) return@execute
+                finishSignIn(id, pending.username, pendingRememberMe, gen)
+            } catch (e: AccountException) {
+                if (gen != generation.get()) return@execute
+                clearMemorySession()
+                emit {
+                    it.copy(
+                        phase = if (e.kind == AccountErrorKind.TOTP_FAILED) {
+                            AccountPhase.TOTP_REQUIRED
+                        } else {
+                            AccountPhase.SIGNED_OUT
+                        },
+                        error = e.message,
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelTotp() {
+        pendingTotp = null
+        generation.incrementAndGet()
+        clearMemorySession()
+        emit {
+            it.copy(
+                phase = AccountPhase.SIGNED_OUT,
+                email = null,
+                error = null,
+            )
+        }
+    }
+
+    /**
+     * Local sign-out: clears the stored session, node prefs and all
+     * in-memory caches. No verified server revocation endpoint exists
+     * for native clients, so the server account is untouched.
+     */
+    fun logout() {
+        generation.incrementAndGet()
+        val remembered = email ?: state.rememberedEmail
+        clearMemorySession()
+        pendingTotp = null
+        runCatching { store.clearAll() }
+        emit {
+            AccountUiState(
+                phase = AccountPhase.SIGNED_OUT,
+                rememberedEmail = remembered,
+                notice = "已退出登录，本机保存的登录状态和节点记录已清除。",
+                secureStoreLabel = store.protectionLabel,
+                persistentSessionAvailable = store.persistentAvailable,
+            )
+        }
+    }
+
+    /** Manual sync of subscription + nodes (also used after sign-in). */
+    fun sync() {
+        if (accountId == null) return
+        val gen = generation.get()
+        executor.execute { syncLocked(gen) }
+    }
+
+    fun selectNode(nodeId: String) {
+        val node = state.nodes.firstOrNull { it.id == nodeId } ?: return
+        if (!node.selectable) return
+        val prefs = (state.nodePrefs ?: return).withSelection(node)
+        runCatching { store.saveNodePrefs(prefs) }
+        emit { it.copy(nodePrefs = prefs, notice = null) }
+    }
+
+    fun toggleFavorite(nodeId: String) {
+        val prefs = (state.nodePrefs ?: return).withFavoriteToggled(nodeId)
+        runCatching { store.saveNodePrefs(prefs) }
+        emit { it.copy(nodePrefs = prefs) }
+    }
+
+    fun openPortal(destination: PortalDestination) {
+        runCatching { openUrl(destination.url) }
+            .onFailure {
+                emit { it.copy(error = "无法打开浏览器，请手动访问 ${destination.url}") }
+            }
+    }
+
+    // --- internals -----------------------------------------------------
+
+    private fun acceptTokens(tokens: AuthTokens, userEmail: String, remember: Boolean) {
+        accessToken = tokens.accessToken
+        accessExpiresAtMs = nowMs() + tokens.expiresInSeconds * 1000
+        tokens.refreshToken?.let { refreshToken = it }
+        email = userEmail
+        rememberMe = remember
+    }
+
+    private fun finishSignIn(id: String, userEmail: String, remember: Boolean, gen: Long) {
+        val previous = runCatching { store.loadSession() }.getOrNull()
+        if (previous != null && previous.accountId != id) {
+            // Account switch: the previous account's node prefs must
+            // never leak into this account.
+            runCatching { store.clearNodePrefs() }
+        }
+        accountId = id
+        persistSessionIfRemembered(id, userEmail, remember)
+        val prefs = runCatching { store.loadNodePrefs() }.getOrNull()
+            ?.takeIf { it.accountId == id }
+            ?: NodePrefs(accountId = id)
+        emit {
+            it.copy(
+                phase = AccountPhase.SIGNED_IN,
+                email = userEmail,
+                rememberedEmail = userEmail,
+                nodePrefs = prefs,
+                error = null,
+                notice = null,
+            )
+        }
+        syncLocked(gen)
+    }
+
+    private fun persistSessionIfRemembered(id: String, userEmail: String, remember: Boolean) {
+        val refresh = refreshToken ?: return
+        if (!remember) {
+            // "记住登录" off: nothing persisted, restart means sign-in.
+            runCatching { store.clearSession() }
+            return
+        }
+        runCatching {
+            store.saveSession(
+                StoredSession(
+                    email = userEmail,
+                    accountId = id,
+                    refreshToken = refresh,
+                    savedAtEpochMs = nowMs(),
+                    rememberMe = true,
+                ),
+            )
+        }
+    }
+
+    private fun syncLocked(gen: Long) {
+        val id = accountId ?: return
+        emit { it.copy(syncing = true, error = null) }
+        try {
+            val snapshot = withFreshAccess { token ->
+                api.subscription(token, nowMs())
+            }
+            if (gen != generation.get()) return
+            val nodes = if (snapshot.state ==
+                com.flylink.shared.core.account.PlanState.NONE
+            ) {
+                emptyList()
+            } else {
+                withFreshAccess { token ->
+                    api.nodes(token, nowMs(), snapshot.planId)
+                }
+            }
+            if (gen != generation.get()) return
+            val basePrefs = state.nodePrefs?.takeIf { it.accountId == id }
+                ?: NodePrefs(accountId = id)
+            val reconciled = reconcileNodePrefs(basePrefs, nodes)
+            runCatching { store.saveNodePrefs(reconciled.prefs) }
+            emit {
+                it.copy(
+                    subscription = snapshot,
+                    nodes = nodes,
+                    nodePrefs = reconciled.prefs,
+                    syncing = false,
+                    lastSyncEpochMs = nowMs(),
+                    error = null,
+                    notice = when {
+                        reconciled.selectionVanished ->
+                            "上次选择的节点「${reconciled.vanishedNodeName ?: "未知"}」" +
+                                "已失效，已为你切换到可用节点。"
+                        snapshot.state ==
+                            com.flylink.shared.core.account.PlanState.NONE ->
+                            "当前账号暂无套餐，可到 Portal 购买后手动同步。"
+                        nodes.isEmpty() ->
+                            "服务器暂未下发节点，可稍后手动同步或到 Portal 查看。"
+                        else -> null
+                    },
+                )
+            }
+        } catch (e: AccountException) {
+            if (gen != generation.get()) return
+            if (e.kind == AccountErrorKind.SESSION_EXPIRED) {
+                expireSession()
+            } else {
+                emit {
+                    it.copy(
+                        syncing = false,
+                        error = "同步失败：${e.message}",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Run an API call, refreshing the access token once on 401. */
+    private fun <T> withFreshAccess(call: (String) -> T): T {
+        ensureAccessToken()
+        val token = accessToken ?: throw AccountException.sessionExpired()
+        return try {
+            call(token)
+        } catch (e: AccountException) {
+            if (e.kind != AccountErrorKind.SESSION_EXPIRED) throw e
+            refreshAccessToken(force = true)
+            val renewed = accessToken ?: throw AccountException.sessionExpired()
+            if (renewed == token) throw e
+            call(renewed)
+        }
+    }
+
+    private fun ensureAccessToken() {
+        if (accessToken != null && nowMs() < accessExpiresAtMs - 30_000) return
+        refreshAccessToken(force = false)
+    }
+
+    private fun refreshAccessToken(force: Boolean) {
+        if (!force && accessToken != null && nowMs() < accessExpiresAtMs - 30_000) return
+        val refresh = refreshToken ?: throw AccountException.sessionExpired()
+        val tokens = auth.refresh(refresh)
+        val userEmail = email ?: ""
+        acceptTokens(tokens, userEmail, rememberMe)
+        // Rotation: persist the newest refresh token when remembered.
+        accountId?.let { persistSessionIfRemembered(it, userEmail, rememberMe) }
+    }
+
+    private fun expireSession() {
+        generation.incrementAndGet()
+        val remembered = email ?: state.rememberedEmail
+        clearMemorySession()
+        pendingTotp = null
+        runCatching { store.clearAll() }
+        emit {
+            AccountUiState(
+                phase = AccountPhase.SIGNED_OUT,
+                rememberedEmail = remembered,
+                notice = "登录已过期，请重新登录。",
+                secureStoreLabel = store.protectionLabel,
+                persistentSessionAvailable = store.persistentAvailable,
+            )
+        }
+    }
+
+    private fun clearMemorySession() {
+        accessToken = null
+        accessExpiresAtMs = 0
+        refreshToken = null
+        accountId = null
+        email = null
+    }
+
+    companion object {
+        /** Production wiring: real Cognito + formal API + DPAPI store. */
+        fun create(
+            openUrl: (String) -> Unit,
+            onState: (AccountUiState) -> Unit,
+        ): AccountController = AccountController(
+            auth = HttpsCognitoAuthGateway(),
+            api = HttpPortalApi(),
+            store = DpapiSecureSessionStore.create(),
+            openUrl = openUrl,
+            onState = onState,
+        )
+
+        /** Subscription placeholder type re-export for UI convenience. */
+        val emptySubscription: SubscriptionSnapshot = SubscriptionSnapshot.NONE
+    }
+}
