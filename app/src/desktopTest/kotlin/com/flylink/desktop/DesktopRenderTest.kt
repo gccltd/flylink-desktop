@@ -43,30 +43,52 @@ class DesktopRenderTest {
             "no-plan" to { FlyLinkApp(initialScreen = Screen.NoPlan, shieldArt = shield) },
         )
         for ((name, content) in cases) {
-            val scene = ImageComposeScene(width = 1120, height = 744, density = Density(1f)) { content() }
-            try {
-                val image = scene.render()
-                val data = image.encodeToData(EncodedImageFormat.PNG)
-                assertTrue(data != null && data.size > 1000, "$name PNG encode failed or too small")
-                shotsDir?.let { File(it, "$name.png").writeBytes(data.bytes) }
+            renderAndAssertNonBlank(name, 1120, 744, shotsDir, content)
+        }
 
-                val bitmap = org.jetbrains.skia.Bitmap()
-                bitmap.allocPixels(image.imageInfo)
-                assertTrue(image.readPixels(bitmap, 0, 0), "$name readPixels failed")
-                val colors = HashSet<Int>()
-                var y = 0
-                while (y < 744) {
-                    var x = 0
-                    while (x < 1120) {
-                        colors.add(bitmap.getColor(x, y))
-                        x += 8
-                    }
-                    y += 8
+        // Smaller window (user resized / small display): key screens
+        // must still draw instead of collapsing or crashing.
+        val smallCases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
+            "small-home" to { FlyLinkApp(initialScreen = Screen.Home, atlasArt = atlas) },
+            "small-login" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail) },
+            "small-register" to { FlyLinkApp(initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
+            "small-settings" to { FlyLinkApp(initialScreen = Screen.Settings) },
+        )
+        for ((name, content) in smallCases) {
+            renderAndAssertNonBlank(name, 960, 640, shotsDir, content)
+        }
+    }
+
+    private fun renderAndAssertNonBlank(
+        name: String,
+        width: Int,
+        height: Int,
+        shotsDir: File?,
+        content: @androidx.compose.runtime.Composable () -> Unit,
+    ) {
+        val scene = ImageComposeScene(width = width, height = height, density = Density(1f)) { content() }
+        try {
+            val image = scene.render()
+            val data = image.encodeToData(EncodedImageFormat.PNG)
+            assertTrue(data != null && data.size > 1000, "$name PNG encode failed or too small")
+            shotsDir?.let { File(it, "$name.png").writeBytes(data.bytes) }
+
+            val bitmap = org.jetbrains.skia.Bitmap()
+            bitmap.allocPixels(image.imageInfo)
+            assertTrue(image.readPixels(bitmap, 0, 0), "$name readPixels failed")
+            val colors = HashSet<Int>()
+            var y = 0
+            while (y < height) {
+                var x = 0
+                while (x < width) {
+                    colors.add(bitmap.getColor(x, y))
+                    x += 8
                 }
-                assertTrue(colors.size > 8, "$name render looks blank: only ${colors.size} sampled colours")
-            } finally {
-                scene.close()
+                y += 8
             }
+            assertTrue(colors.size > 8, "$name render looks blank: only ${colors.size} sampled colours")
+        } finally {
+            scene.close()
         }
     }
 }
