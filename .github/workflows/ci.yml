@@ -191,6 +191,14 @@ jobs:
           } finally {
             ./flylink-engine.exe service uninstall
           }
+      # nettx-probe builds everywhere; it is only ever RUN in an
+      # isolated real-machine window, never on CI (it rewires routes).
+      - name: nettx-probe build (never run on CI)
+        shell: bash
+        working-directory: windows/helper
+        run: |
+          go build ./cmd/nettx-probe
+          GOOS=windows GOARCH=amd64 go build -o /tmp/nettx-probe.exe ./cmd/nettx-probe
       - name: Wintun probe vet + build (never run on CI)
         shell: bash
         working-directory: windows/wintun-probe
