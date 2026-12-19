@@ -6,21 +6,28 @@ separate privileged engine helper.
 
 ## Status
 
-Architecture frozen (R1.2.2). This repository currently hosts the
-isolated technical POCs and their CI:
+Formal development started 2026-12-19 (approved by Yi). Architecture
+baseline R1.2.2. See `docs/FORMAL-DEVELOPMENT.md` for module layout,
+order of work, and what is proven vs not proven.
 
-- `poc/shared-kmp` — POC-SHARED-KMP-01: `jvmSharedMain` intermediate
-  source set inherited by Android + desktop JVM targets.
-- `poc/shared-cmp` — POC-SHARED-CMP-01: Compose Multiplatform 1.11.1
-  on Kotlin 2.3.10, desktop + Android host tests.
-- `poc/engine-helper` — pure-Go desktop engine helper/supervisor
-  (IPC contract, lifecycle, Windows security checks).
+- `app/` — formal Compose Multiplatform app: shared UI shell, connection
+  state machine, desktop entry point, native packaging shape (MSI/DMG/DEB
+  config only; installers are a signing/license release gate).
+- `windows/` — formal Windows helper/service landing zone.
+- `macos/` — formal macOS Swift Native Host landing zone.
+- `poc/shared-kmp` — POC-SHARED-KMP-01 (evidence/regression baseline).
+- `poc/shared-cmp` — POC-SHARED-CMP-01 (evidence/regression baseline).
+- `poc/engine-helper` — pure-Go engine helper POC (real-machine verified
+  parts listed in docs; adoption into `windows/` requires formal review).
 - `contracts-poc` — Connection Grant / secure-store / net-protect
   contract test harness (Node).
 
-CI runs on Linux, Windows and macOS runners. Note: Wintun adapter
-creation, WFP rules and macOS NetworkExtension/PacketTunnel cannot be
-exercised on hosted CI runners and require real-device verification.
+CI runs the formal app plus POC baselines on Linux, Windows and macOS
+runners. Note: Wintun adapter creation, WFP rules and macOS
+NetworkExtension/PacketTunnel cannot be exercised on hosted CI runners
+and require real-device verification. CI green is not real-device proof.
+The UI keeps an honest disconnected state until the engine IPC is wired;
+it never simulates a live connection.
 
 ## License
 
