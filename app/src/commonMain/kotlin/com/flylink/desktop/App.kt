@@ -49,6 +49,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flylink.shared.core.ConnectionState
@@ -704,6 +705,7 @@ private fun SideNav(
                         else -> "未登录"
                     },
                     fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     if (account.signedIn) "个人账户" else "点击登录 · 个人账户",
