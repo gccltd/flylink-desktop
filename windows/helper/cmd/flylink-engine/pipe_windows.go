@@ -57,6 +57,7 @@ const (
 	processQueryLimitedInfo  = 0x1000
 	tokenQuery               = 0x0008
 	tokenUser                = 1
+	tokenGroups              = 2
 	tokenIntegrityLevel      = 25
 	securityDescriptorRev1   = 1
 	invalidHandle            = ^uintptr(0)
@@ -87,6 +88,9 @@ func serveOne(cfg config, epoch uint64) error {
 	}
 	defer procCloseHandle.Call(handle)
 	fmt.Printf("pipe ready name=%s sddl=%s epoch=%d\n", cfg.pipeName, cfg.sddl, epoch)
+	if cfg.allowNetworkLogon {
+		fmt.Printf("dev mode: DACL NETWORK deny dropped (FLYLINK_PIPE_ALLOW_NETWORK_LOGON=1); not production posture\n")
+	}
 
 	r, _, callErr := procConnectNamedPipe.Call(handle, 0)
 	if r == 0 {
@@ -231,6 +235,7 @@ func collectIdentity(pipe uintptr) ipc.Identity {
 	if _, rid, ok := tokenSID(token, tokenIntegrityLevel); ok {
 		ident.Integrity = integrityName(rid)
 	}
+	ident.NetworkLogon = tokenHasGroup(token, "S-1-5-2") // NT AUTHORITY\\NETWORK
 	return ident
 }
 
@@ -296,4 +301,41 @@ func integrityName(rid uint32) string {
 	default:
 		return "Low"
 	}
+}
+
+// tokenHasGroup reports whether the token's group list contains wantSID.
+// TOKEN_GROUPS layout: GroupCount uint32 (+4 padding on 64-bit), then
+// SID_AND_ATTRIBUTES entries { Sid ptr, Attributes uint32 (+padding) }.
+func tokenHasGroup(token uintptr, wantSID string) bool {
+	var needed uint32
+	procGetTokenInformation.Call(token, tokenGroups, 0, 0, uintptr(unsafe.Pointer(&needed)))
+	if needed == 0 {
+		return false
+	}
+	buf := make([]byte, needed)
+	if r, _, _ := procGetTokenInformation.Call(token, tokenGroups,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(needed),
+		uintptr(unsafe.Pointer(&needed))); r == 0 {
+		return false
+	}
+	if len(buf) < 8 {
+		return false
+	}
+	count := int(uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24)
+	base := uintptr(unsafe.Pointer(&buf[0]))
+	entrySize := unsafe.Sizeof(uintptr(0)) + 8 // ptr + attributes + padding
+	for i := 0; i < count; i++ {
+		off := 8 + i*int(entrySize)
+		if off+8 > len(buf) {
+			break
+		}
+		sidPtr := *(*uintptr)(unsafe.Pointer(&buf[off]))
+		if sidPtr < base || sidPtr >= base+uintptr(len(buf)) {
+			continue
+		}
+		if sid, _, ok := parseSID(buf[sidPtr-base:]); ok && sid == wantSID {
+			return true
+		}
+	}
+	return false
 }

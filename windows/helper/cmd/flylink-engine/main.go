@@ -13,6 +13,9 @@
 //	FLYLINK_PIPE_NAME                  pipe name (default flylink-engine-v1)
 //	FLYLINK_PIPE_USER_SID              DACL target user (default: current user)
 //	FLYLINK_REQUIRE_CLIENT_IDENTITY=1  enforce full Authorize() matrix
+//	FLYLINK_PIPE_ALLOW_NETWORK_LOGON=1 dev/CI only: drop the DACL NETWORK
+//	                                   deny (SSH/CI client tokens carry the
+//	                                   NETWORK group); never in production
 //	FLYLINK_INSTALL_DIR                expected client image directory
 //	FLYLINK_EXPECTED_SIGNER            expected client signer
 //	FLYLINK_EXPECTED_SESSION           expected client session id
@@ -35,6 +38,7 @@ type config struct {
 	userSID         string
 	sddl            string
 	requireIdentity bool
+	allowNetworkLogon bool
 	installDir      string
 	expectedSigner  string
 	expectedSession int
@@ -60,8 +64,9 @@ func loadConfig() (config, error) {
 	if !ipc.ValidSID(c.userSID) {
 		return c, fmt.Errorf("invalid pipe user SID %q", c.userSID)
 	}
-	c.sddl = ipc.PipeSDDL(c.userSID)
-	if err := ipc.ValidateSDDL(c.sddl, c.userSID); err != nil {
+	c.allowNetworkLogon = os.Getenv("FLYLINK_PIPE_ALLOW_NETWORK_LOGON") == "1"
+	c.sddl = ipc.PipeSDDLWithOptions(c.userSID, !c.allowNetworkLogon)
+	if err := ipc.ValidateSDDLWithOptions(c.sddl, c.userSID, !c.allowNetworkLogon); err != nil {
 		return c, err
 	}
 	c.requireIdentity = os.Getenv("FLYLINK_REQUIRE_CLIENT_IDENTITY") == "1"

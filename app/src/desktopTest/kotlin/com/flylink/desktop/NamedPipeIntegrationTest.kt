@@ -34,7 +34,15 @@ class NamedPipeIntegrationTest {
             ?: "flylink-engine-e2e-${ProcessHandle.current().pid()}"
         val process = ProcessBuilder(exeFile.absolutePath)
             .redirectErrorStream(true)
-            .apply { environment()["FLYLINK_PIPE_NAME"] = pipeName }
+            .apply {
+                environment()["FLYLINK_PIPE_NAME"] = pipeName
+                // Dev/CI only: SSH/CI client tokens carry the NETWORK
+                // group, which the production DACL denies. Forwarded
+                // only when the test host explicitly sets it.
+                System.getProperty("flylink.pipe.allowNetworkLogon")?.let {
+                    environment()["FLYLINK_PIPE_ALLOW_NETWORK_LOGON"] = it
+                }
+            }
             .start()
         try {
             // Helper prints a ready line once the pipe instance exists.

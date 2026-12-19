@@ -79,4 +79,7 @@ tasks.withType<Test>().configureEach {
     // executable path is provided; otherwise the test skips itself.
     System.getenv("FLYLINK_HELPER_EXE")?.let { systemProperty("flylink.helper.exe", it) }
     System.getenv("FLYLINK_PIPE_NAME")?.let { systemProperty("flylink.pipe.name", it) }
+    System.getenv("FLYLINK_PIPE_ALLOW_NETWORK_LOGON")?.let {
+        systemProperty("flylink.pipe.allowNetworkLogon", it)
+    }
 }

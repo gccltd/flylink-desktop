@@ -58,10 +58,28 @@ func (i Identity) Authorize(installDir, wantSigner, wantSID string, wantSession 
 // Everyone / Authenticated Users / Users-wide grants are rejected by
 // ValidateSDDL (04 §2.2: ACL is only the first gate).
 func PipeSDDL(userSID string) string {
-	return fmt.Sprintf("D:P(D;;GA;;;NU)(D;;GA;;;AN)(A;;GA;;;SY)(A;;GRGW;;;%s)", userSID)
+	return PipeSDDLWithOptions(userSID, true)
+}
+
+// PipeSDDLWithOptions: denyNetwork=false exists only for dev/CI hosts
+// whose client token carries the NETWORK group (SSH sessions and some
+// CI runners use network logon; a real interactive UI token carries
+// INTERACTIVE instead and is unaffected by the NU deny). The transport
+// logs loudly when the deny is dropped; a production service install
+// must never drop it.
+func PipeSDDLWithOptions(userSID string, denyNetwork bool) string {
+	deny := "(D;;GA;;;AN)"
+	if denyNetwork {
+		deny = "(D;;GA;;;NU)" + deny
+	}
+	return fmt.Sprintf("D:P%s(A;;GA;;;SY)(A;;GRGW;;;%s)", deny, userSID)
 }
 
 func ValidateSDDL(sddl, userSID string) error {
+	return ValidateSDDLWithOptions(sddl, userSID, true)
+}
+
+func ValidateSDDLWithOptions(sddl, userSID string, denyNetwork bool) error {
 	if !ValidSID(userSID) {
 		return fmt.Errorf("invalid user SID %q", userSID)
 	}
@@ -70,7 +88,11 @@ func ValidateSDDL(sddl, userSID string) error {
 			return fmt.Errorf("over-broad grant %s", bad)
 		}
 	}
-	for _, want := range []string{"(D;;GA;;;NU)", "(D;;GA;;;AN)", "(A;;GA;;;SY)", ";;;" + userSID + ")"} {
+	wants := []string{"(D;;GA;;;AN)", "(A;;GA;;;SY)", ";;;" + userSID + ")"}
+	if denyNetwork {
+		wants = append(wants, "(D;;GA;;;NU)")
+	}
+	for _, want := range wants {
 		if !strings.Contains(sddl, want) {
 			return fmt.Errorf("missing %s", want)
 		}

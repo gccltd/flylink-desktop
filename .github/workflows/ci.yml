@@ -116,6 +116,9 @@ jobs:
         shell: bash
         env:
           FLYLINK_PIPE_NAME: flylink-engine-ci-${{ github.run_id }}
+          # CI runner client token may carry the NETWORK group (network
+          # logon), which the production DACL denies; dev/CI allowance.
+          FLYLINK_PIPE_ALLOW_NETWORK_LOGON: '1'
         run: |
           (cd windows/helper && go build -o "$GITHUB_WORKSPACE/flylink-engine.exe" ./cmd/flylink-engine)
           FLYLINK_HELPER_EXE="$GITHUB_WORKSPACE/flylink-engine.exe" \

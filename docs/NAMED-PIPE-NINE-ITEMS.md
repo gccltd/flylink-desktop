@@ -13,7 +13,7 @@ Compose Multiplatform 1.11.1 / JDK 17 / Go helper（go.mod 1.23）。
 |---|---|---|---|---|
 | 1 | 连接（hello/会话/白名单往返/失败不假连） | EngineIpcClient.connect + helper dispatch；UI 状态只认回执 | commonTest；Win CI 真管道集成测；Yi PC 实机（本轮记录见 PR） | — |
 | 2 | 双向身份 | 客户端验 hello 回执 service=flylink-engine+协议版本，冒充管道拒；helper 收集客户端 PID/SID/会话/完整性/映像/创建时间，SID 绑定恒强制，完整矩阵 Authorize() 纯逻辑+单测 | commonTest 冒充拒；Go 单测矩阵；真管道日志含双侧 PID/SID | 映像签名/Authenticode 收集未做（签名是发布门）；完整矩阵强制需 FLYLINK_REQUIRE_CLIENT_IDENTITY=1 + 签名构建，dev 模式只强制 SID 绑定并逐连接打日志 |
-| 3 | ACL/SID | PipeSDDL：拒 NU/AN、放行 SY+目标用户 SID、PIPE_REJECT_REMOTE_CLIENTS；ValidateSDDL 拒 Everyone/AuthUsers/Users | Go 单测；真管道以该 SDDL 建管（日志回读 sddl） | 其他用户/低完整性/未授权组实机全拒未逐项演练（需第二账号/低完整性进程样本） |
+| 3 | ACL/SID | PipeSDDL：拒 NU/AN、放行 SY+目标用户 SID、PIPE_REJECT_REMOTE_CLIENTS；ValidateSDDL 拒 Everyone/AuthUsers/Users | Go 单测；真管道以该 SDDL 建管（日志回读 sddl）；2026-12-19 Yi PC 实证：SSH 会话令牌含 NETWORK 组（whoami /groups），被 NU 拒 ACE 挡住自家客户端——真实交互 UI 令牌为 INTERACTIVE 不受影响；dev/CI 用 FLYLINK_PIPE_ALLOW_NETWORK_LOGON=1 显式放宽并打日志，生产 Service 不得设置 | 其他用户/低完整性/未授权组实机全拒未逐项演练（需第二账号/低完整性进程样本） |
 | 4 | 请求 ID | 客户端 e<epoch>-<seq> 唯一、响应 id/type/session 三重对应校验；helper (epoch,id) 去重返回首结果 | commonTest 唯一/错配拒；Go 单测去重 | 并发乱序：客户端单飞设计（同一连接一个在途请求），并发多连接未演练 |
 | 5 | 超时 | 分类型有界超时；超时关通道+会话失效，迟到帧随通道丢弃 | commonTest 超时失效；传输层 Future 硬界 | 实机慢 helper 迟到帧演练未做 |
 | 6 | 断连重连 | 断开 bump epoch、服务端新会话；旧会话帧重连后 IPC_UNAUTHORIZED | commonTest + Go 单测 + 真管道重连会话轮换 | JVM 崩溃/Service 重启后重鉴权实机演练未做（Service 本体未建） |
