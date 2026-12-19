@@ -11,7 +11,7 @@ import java.util.concurrent.Executors
 /** Immutable UI snapshot fed to [FlyLinkApp]. */
 data class UiSnapshot(
     val state: ConnectionState = ConnectionState.Disconnected,
-    val note: String = "开发版：账号、订阅与节点接入完成后开放连接。",
+    val note: String = "开发版：登录后可查看订阅与节点；引擎授权接入完成后开放连接。",
     val buttonLabel: String = "连接",
     val buttonEnabled: Boolean = true,
 )
@@ -77,7 +77,7 @@ class EngineController(
                         state = ConnectionState.Disconnected
                         emit(
                             note = "引擎服务已响应（进程 ${hello.servicePid ?: "?"}），当前未连接。" +
-                                "账号、订阅与授权接入完成后开放连接。",
+                                "引擎授权接入完成后开放连接。",
                         )
                     }
                 }
@@ -108,7 +108,7 @@ class EngineController(
                         "引擎服务未确认断开（$reported）",
                     )
                 }
-                emit(note = "开发版：账号、订阅与节点接入完成后开放连接。")
+                emit(note = "开发版：登录后可查看订阅与节点；引擎授权接入完成后开放连接。")
             } catch (e: Exception) {
                 state = state.transition(
                     ConnectionEvent.ENGINE_FAILED,
