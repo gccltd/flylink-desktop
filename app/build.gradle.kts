@@ -36,6 +36,7 @@ kotlin {
         // CMP 1.11: compose.* dependency accessors are deprecated-as-error;
         // coordinates are written directly (material3 has its own version).
         commonMain.dependencies {
+            implementation(project(":shared-core"))
             implementation("org.jetbrains.compose.runtime:runtime:1.11.1")
             implementation("org.jetbrains.compose.foundation:foundation:1.11.1")
             implementation("org.jetbrains.compose.material3:material3:1.11.0-alpha07")
@@ -74,4 +75,8 @@ compose.desktop {
 tasks.withType<Test>().configureEach {
     systemProperty("java.awt.headless", "true")
     systemProperty("skiko.renderApi", "SOFTWARE")
+    // Real Named Pipe E2E (Windows CI / Yi PC): only runs when the helper
+    // executable path is provided; otherwise the test skips itself.
+    System.getenv("FLYLINK_HELPER_EXE")?.let { systemProperty("flylink.helper.exe", it) }
+    System.getenv("FLYLINK_PIPE_NAME")?.let { systemProperty("flylink.pipe.name", it) }
 }

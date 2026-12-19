@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "flylink-desktop"
 include(":app")
+include(":shared-core")

@@ -1,0 +1,304 @@
+//go:build windows
+
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"syscall"
+	"unsafe"
+
+	"flylink/windows-helper/internal/ipc"
+)
+
+// Real Named Pipe transport (nine-item #1/#2/#3 transport half):
+//   - pipe created with an explicit DACL (SYSTEM + target user SID only,
+//     NETWORK/ANONYMOUS denied), PIPE_REJECT_REMOTE_CLIENTS;
+//   - client PID via GetNamedPipeClientProcessId, SID/integrity via the
+//     process token, session via ProcessIdToSessionId, image path and
+//     creation time collected for the Authorize() matrix;
+//   - SID binding (client SID == DACL user SID) always enforced; the
+//     full image/signer matrix is enforced when
+//     FLYLINK_REQUIRE_CLIENT_IDENTITY=1 (service posture, needs signed
+//     builds). Dev-mode allowance is logged on every connection.
+//
+// Signer/hash collection (Authenticode) is not implemented yet: signing
+// is a release gate, and Authorize() fails closed without it.
+
+var (
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+	advapi32 = syscall.NewLazyDLL("advapi32.dll")
+
+	procCreateNamedPipeW    = kernel32.NewProc("CreateNamedPipeW")
+	procConnectNamedPipe    = kernel32.NewProc("ConnectNamedPipe")
+	procDisconnectNamedPipe = kernel32.NewProc("DisconnectNamedPipe")
+	procGetClientProcessID  = kernel32.NewProc("GetNamedPipeClientProcessId")
+	procOpenProcess         = kernel32.NewProc("OpenProcess")
+	procProcessIDToSession  = kernel32.NewProc("ProcessIdToSessionId")
+	procGetProcessTimes     = kernel32.NewProc("GetProcessTimes")
+	procQueryImageNameW     = kernel32.NewProc("QueryFullProcessImageNameW")
+	procCloseHandle         = kernel32.NewProc("CloseHandle")
+	procLocalFree           = kernel32.NewProc("LocalFree")
+
+	procConvertSDDL          = advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+	procOpenProcessToken     = advapi32.NewProc("OpenProcessToken")
+	procGetTokenInformation  = advapi32.NewProc("GetTokenInformation")
+	procConvertSidToStringW  = advapi32.NewProc("ConvertSidToStringSidW")
+	procGetSidSubAuthCount   = advapi32.NewProc("GetSidSubAuthorityCount")
+	procGetSidSubAuthority   = advapi32.NewProc("GetSidSubAuthority")
+)
+
+const (
+	pipeAccessDuplex         = 0x00000003
+	pipeTypeByte             = 0x00000000
+	pipeReadModeByte         = 0x00000000
+	pipeWait                 = 0x00000000
+	pipeRejectRemoteClients  = 0x00000008
+	errorPipeConnected       = 535
+	processQueryLimitedInfo  = 0x1000
+	tokenQuery               = 0x0008
+	tokenUser                = 1
+	tokenIntegrityLevel      = 25
+	securityDescriptorRev1   = 1
+	invalidHandle            = ^uintptr(0)
+)
+
+type securityAttributes struct {
+	length             uint32
+	securityDescriptor uintptr
+	inheritHandle      int32
+}
+
+func serve(cfg config) error {
+	var epoch uint64
+	for {
+		epoch++
+		if err := serveOne(cfg, epoch); err != nil {
+			// A failed connection (identity rejected, client vanished)
+			// must not kill the helper; log and accept the next one.
+			fmt.Printf("connection epoch=%d ended: %v\n", epoch, err)
+		}
+	}
+}
+
+func serveOne(cfg config, epoch uint64) error {
+	handle, err := createPipe(cfg)
+	if err != nil {
+		return err
+	}
+	defer procCloseHandle.Call(handle)
+	fmt.Printf("pipe ready name=%s sddl=%s epoch=%d\n", cfg.pipeName, cfg.sddl, epoch)
+
+	r, _, callErr := procConnectNamedPipe.Call(handle, 0)
+	if r == 0 {
+		if errno, ok := callErr.(syscall.Errno); !ok || uintptr(errno) != errorPipeConnected {
+			return fmt.Errorf("ConnectNamedPipe: %w", callErr)
+		}
+	}
+	defer procDisconnectNamedPipe.Call(handle)
+
+	ident := collectIdentity(handle)
+	fmt.Printf("client connected epoch=%d pid=%d sid=%s session=%d integrity=%s image=%s\n",
+		epoch, ident.PID, ident.SID, ident.SessionID, ident.Integrity, ident.ImagePath)
+	if ident.SID == "" || ident.SID != cfg.userSID {
+		return fmt.Errorf("client SID %q does not match pipe user SID (rejected)", ident.SID)
+	}
+	if cfg.requireIdentity {
+		if code := ident.Authorize(cfg.installDir, cfg.expectedSigner, cfg.userSID, cfg.expectedSession); code != "" {
+			return fmt.Errorf("client identity rejected: %s", code)
+		}
+	} else {
+		fmt.Printf("dev mode: full identity matrix not enforced (FLYLINK_REQUIRE_CLIENT_IDENTITY unset); SID binding enforced\n")
+	}
+
+	server := ipc.NewServer(epoch, ident, os.Getpid())
+	defer server.Disconnect()
+	file := os.NewFile(handle, cfg.pipeName)
+	// os.NewFile takes ownership semantics for Close; we close the raw
+	// handle ourselves above, so only use file for Read/Write here.
+	reader := bufio.NewReaderSize(file, 4096)
+	for {
+		line, err := readFrame(reader)
+		if err != nil {
+			return fmt.Errorf("read: %w", err)
+		}
+		resp, disconnect := server.Handle(line)
+		out, _ := json.Marshal(resp)
+		if _, err := file.Write(append(out, '\n')); err != nil {
+			return fmt.Errorf("write: %w", err)
+		}
+		if disconnect {
+			return fmt.Errorf("protocol disconnect after %s", resp.Type)
+		}
+	}
+}
+
+func createPipe(cfg config) (uintptr, error) {
+	name, err := syscall.UTF16PtrFromString(`\\.\pipe\` + cfg.pipeName)
+	if err != nil {
+		return 0, err
+	}
+	sddl, err := syscall.UTF16PtrFromString(cfg.sddl)
+	if err != nil {
+		return 0, err
+	}
+	var sd uintptr
+	r, _, callErr := procConvertSDDL.Call(
+		uintptr(unsafe.Pointer(sddl)), securityDescriptorRev1,
+		uintptr(unsafe.Pointer(&sd)), 0,
+	)
+	if r == 0 {
+		return 0, fmt.Errorf("ConvertStringSecurityDescriptor: %w", callErr)
+	}
+	defer procLocalFree.Call(sd)
+	sa := securityAttributes{
+		length:             uint32(unsafe.Sizeof(securityAttributes{})),
+		securityDescriptor: sd,
+	}
+	handle, _, callErr := procCreateNamedPipeW.Call(
+		uintptr(unsafe.Pointer(name)),
+		pipeAccessDuplex,
+		pipeTypeByte|pipeReadModeByte|pipeWait|pipeRejectRemoteClients,
+		4, // max instances; we serve one connection at a time
+		ipc.MaxMessageBytes, ipc.MaxMessageBytes,
+		0,
+		uintptr(unsafe.Pointer(&sa)),
+	)
+	if handle == invalidHandle {
+		return 0, fmt.Errorf("CreateNamedPipe: %w", callErr)
+	}
+	return handle, nil
+}
+
+// readFrame reads one newline-delimited frame with the contract size cap.
+// An over-cap line is truncated to cap+1 bytes so Server.Handle produces
+// the IPC_MESSAGE_TOO_LARGE receipt and disconnects.
+func readFrame(reader *bufio.Reader) ([]byte, error) {
+	var buf []byte
+	for {
+		b, err := reader.ReadByte()
+		if err != nil {
+			return nil, err
+		}
+		if b == '\n' {
+			return buf, nil
+		}
+		if len(buf) <= ipc.MaxMessageBytes {
+			buf = append(buf, b)
+		}
+	}
+}
+
+func collectIdentity(pipe uintptr) ipc.Identity {
+	var ident ipc.Identity
+	var pid uint32
+	if r, _, _ := procGetClientProcessID.Call(pipe, uintptr(unsafe.Pointer(&pid))); r == 0 || pid == 0 {
+		return ident
+	}
+	ident.PID = int(pid)
+	var session uint32
+	if r, _, _ := procProcessIDToSession.Call(uintptr(pid), uintptr(unsafe.Pointer(&session))); r != 0 {
+		ident.SessionID = int(session)
+	}
+	proc, _, _ := procOpenProcess.Call(processQueryLimitedInfo, 0, uintptr(pid))
+	if proc == 0 {
+		return ident
+	}
+	defer procCloseHandle.Call(proc)
+
+	// Creation time (FILETIME -> unix nano) binds PID against reuse.
+	var creation, exit, kernel, user syscall.Filetime
+	if r, _, _ := procGetProcessTimes.Call(proc,
+		uintptr(unsafe.Pointer(&creation)), uintptr(unsafe.Pointer(&exit)),
+		uintptr(unsafe.Pointer(&kernel)), uintptr(unsafe.Pointer(&user))); r != 0 {
+		ident.ProcCreateUnixNano = creation.Nanoseconds()
+	}
+	// Image path.
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	if r, _, _ := procQueryImageNameW.Call(proc, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size))); r != 0 {
+		ident.ImagePath = syscall.UTF16ToString(buf[:size])
+	}
+	// Token: user SID + integrity level.
+	var token uintptr
+	if r, _, _ := procOpenProcessToken.Call(proc, tokenQuery, uintptr(unsafe.Pointer(&token))); r == 0 {
+		return ident
+	}
+	defer procCloseHandle.Call(token)
+	if sid := tokenSID(token, tokenUser); sid != 0 {
+		ident.SID = sidString(sid)
+	}
+	if sid := tokenSID(token, tokenIntegrityLevel); sid != 0 {
+		ident.Integrity = integrityName(sidRID(sid))
+	}
+	return ident
+}
+
+// tokenSID returns the SID pointer inside a TOKEN_USER /
+// TOKEN_MANDATORY_LABEL buffer. The buffer is intentionally leaked for
+// the connection's lifetime (small, bounded by connection count churn is
+// a known dev-stage trade-off; service stage will pool it).
+func tokenSID(token uintptr, class uint32) uintptr {
+	var needed uint32
+	procGetTokenInformation.Call(token, uintptr(class), 0, 0, uintptr(unsafe.Pointer(&needed)))
+	if needed == 0 {
+		return 0
+	}
+	buf := make([]byte, needed)
+	if r, _, _ := procGetTokenInformation.Call(token, uintptr(class),
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(needed),
+		uintptr(unsafe.Pointer(&needed))); r == 0 {
+		return 0
+	}
+	// First field of both structs is SID_AND_ATTRIBUTES { Sid, Attributes }.
+	return *(*uintptr)(unsafe.Pointer(&buf[0]))
+}
+
+func sidString(sid uintptr) string {
+	var str uintptr
+	if r, _, _ := procConvertSidToStringW.Call(sid, uintptr(unsafe.Pointer(&str))); r == 0 {
+		return ""
+	}
+	defer procLocalFree.Call(str)
+	var chars []uint16
+	for p := str; ; p += 2 {
+		c := *(*uint16)(unsafe.Pointer(p))
+		if c == 0 {
+			break
+		}
+		chars = append(chars, c)
+	}
+	return syscall.UTF16ToString(chars)
+}
+
+func sidRID(sid uintptr) uint32 {
+	countPtr, _, _ := procGetSidSubAuthCount.Call(sid)
+	if countPtr == 0 {
+		return 0
+	}
+	count := *(*byte)(unsafe.Pointer(countPtr))
+	if count == 0 {
+		return 0
+	}
+	ridPtr, _, _ := procGetSidSubAuthority.Call(sid, uintptr(count-1))
+	if ridPtr == 0 {
+		return 0
+	}
+	return *(*uint32)(unsafe.Pointer(ridPtr))
+}
+
+func integrityName(rid uint32) string {
+	switch {
+	case rid >= 0x4000:
+		return "System"
+	case rid >= 0x3000:
+		return "High"
+	case rid >= 0x2000:
+		return "Medium"
+	default:
+		return "Low"
+	}
+}

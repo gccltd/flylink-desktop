@@ -101,6 +101,50 @@ jobs:
           echo "sdkmanager=$SDKM"
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-36" "build-tools;36.0.0"
-      - name: Formal app desktop + Android host tests
+      - name: Formal app + shared-core desktop + Android host tests
         shell: bash
-        run: ./gradlew :app:desktopTest :app:testAndroidHostTest --stacktrace
+        run: ./gradlew :shared-core:desktopTest :shared-core:testAndroidHostTest :app:desktopTest :app:testAndroidHostTest --stacktrace
+      # Real JVM -> Named Pipe -> real helper E2E. Windows only; on other
+      # runners the integration test skips itself (a skip is not evidence).
+      - name: Build formal Windows helper for pipe E2E
+        if: runner.os == 'Windows'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/helper/go.mod
+      - name: Named Pipe E2E (Compose JVM host to real helper)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          FLYLINK_PIPE_NAME: flylink-engine-ci-${{ github.run_id }}
+        run: |
+          (cd windows/helper && go build -o "$GITHUB_WORKSPACE/flylink-engine.exe" ./cmd/flylink-engine)
+          FLYLINK_HELPER_EXE="$GITHUB_WORKSPACE/flylink-engine.exe" \
+            ./gradlew :app:desktopTest --tests "com.flylink.desktop.NamedPipeIntegrationTest" --stacktrace
+
+  windows-helper:
+    name: Windows helper + wintun probe Go (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/helper/go.mod
+      - name: Helper vet + test + build
+        shell: bash
+        working-directory: windows/helper
+        run: |
+          go vet ./...
+          go test ./...
+          go build ./...
+      - name: Wintun probe vet + build (never run on CI)
+        shell: bash
+        working-directory: windows/wintun-probe
+        run: |
+          go vet ./...
+          go build ./...
+          GOOS=windows GOARCH=amd64 go build -o /tmp/wintun-probe.exe .
