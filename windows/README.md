@@ -36,4 +36,6 @@
 ## 下一步
 
 路由/DNS 后端隔离实机验证 → WFP Kill Switch → DPAPI/CNG 正式
-Store → 托盘/最小 UI → MSI（自签名测试包；公开发布仍需 CA 证书）。
+Store → 托盘/最小 UI。MSI 自签名测试包已落 CI
+（`docs/MSI-TEST-PACKAGE.md`；只在 runner 安装验证，不注册
+Service；公开发布仍需 CA 证书）。
