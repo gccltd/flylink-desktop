@@ -4,7 +4,6 @@ package nettx
 
 import (
 	"context"
-	"errors"
 	"net/netip"
 	"testing"
 	"unsafe"
@@ -41,14 +40,25 @@ func TestSockaddrEncoding(t *testing.T) {
 	}
 }
 
+// An unusable kill switch (no TUN interface to permit) must fail
+// closed before any WFP call, so this test never touches the
+// machine's filtering state; actually enabling the switch is
+// real-machine probe evidence only, never a unit test.
 func TestKillSwitchFailsClosed(t *testing.T) {
 	b := WindowsBackend{}
 	err := b.EnableKillSwitch(context.Background(), KillSwitch{
 		Enabled: true, AllowEndpoint: netip.MustParseAddr("203.0.113.1")})
-	if !errors.Is(err, ErrKillSwitchUnsupported) {
-		t.Fatalf("EnableKillSwitch = %v, want ErrKillSwitchUnsupported", err)
+	if err == nil {
+		t.Fatal("EnableKillSwitch without TUN index succeeded, want fail-closed error")
+	}
+	if KillSwitchActive() {
+		t.Fatal("kill switch active after failed enable")
 	}
 	if err := b.DisableKillSwitch(context.Background()); err != nil {
 		t.Fatalf("DisableKillSwitch = %v, want nil (retry-safe)", err)
+	}
+	// Disabling again (Recover replay) is also a no-op success.
+	if err := b.DisableKillSwitch(context.Background()); err != nil {
+		t.Fatalf("second DisableKillSwitch = %v, want nil", err)
 	}
 }
