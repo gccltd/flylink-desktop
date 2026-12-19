@@ -4,3 +4,5 @@ build/
 .idea/
 local.properties
 node_modules/
+tmp-store/
+evidence/
