@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -183,7 +184,9 @@ func TestJournalAndRecover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Unix permission bits do not exist on Windows; the journal file
+	// there relies on the service data directory ACL instead.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("journal mode = %o, want 600", info.Mode().Perm())
 	}
 	// Simulate a crash: a fresh process recovers from the journal alone.
