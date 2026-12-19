@@ -1,14 +1,14 @@
-package com.flylink.desktop
+package com.flylink.shared.core
 
 /**
- * Connection lifecycle for the desktop client.
+ * Connection lifecycle shared by every FlyLink client surface.
  *
- * This is the formal state machine the UI renders and the engine helper
- * drives over IPC. Transitions are explicit and guarded: an illegal
- * transition returns the current state unchanged instead of throwing, so a
- * stale IPC event can never wedge the UI. The engine itself (Wintun /
- * PacketTunnel) is not wired yet; until it is, the UI must present
- * [Disconnected] honestly and never simulate a live connection.
+ * Extracted from the desktop app shell into Shared Core (first extraction
+ * batch, 2026-12-19) without behaviour change. Transitions are explicit and
+ * guarded: an illegal transition returns the current state unchanged instead
+ * of throwing, so a stale IPC event can never wedge the UI. [Connected] may
+ * only be entered on an engine receipt (ENGINE_CONNECTED); no surface may
+ * simulate a live connection.
  */
 sealed interface ConnectionState {
     data object Disconnected : ConnectionState
