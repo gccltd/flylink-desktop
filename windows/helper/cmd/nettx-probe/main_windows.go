@@ -1,11 +1,19 @@
 //go:build windows
 
 // nettx-probe: isolated real-machine evidence for the nettx Windows
-// backend (routes + DNS). It creates one Wintun adapter, assigns a
-// TEST-NET-style tunnel address, applies a full nettx transaction
-// (endpoint bypass /32 via the original gateway, split-default tunnel
-// routes, DNS on the TUN interface, kill switch OFF), verifies every
-// route and the DNS readback, then reverts and closes the adapter.
+// backend (routes + DNS, optionally the WFP kill switch). It creates
+// one Wintun adapter, assigns a TEST-NET-style tunnel address,
+// applies a full nettx transaction (endpoint bypass /32 via the
+// original gateway, split-default tunnel routes, DNS on the TUN
+// interface, kill switch OFF unless FLYLINK_NETTX_KILL_SWITCH=1),
+// verifies every route and the DNS readback, then reverts and closes
+// the adapter. With the kill switch on it also verifies the dynamic
+// WFP session is held while applied and that no provider/sublayer
+// residue remains after revert/recover; note the switch blocks
+// outbound traffic except endpoint/TUN/loopback/DHCP/LAN while held,
+// which can cut remote-control channels (e.g. overlay networks in
+// 100.64/10 are not LAN) — run it only where losing the session for
+// the hold window is acceptable and a local revert path exists.
 //
 // Modes (FLYLINK_NETTX_MODE):
 //
@@ -22,6 +30,7 @@
 // Env: FLYLINK_NETTX_ORIG_GATEWAY / FLYLINK_NETTX_ORIG_IFINDEX (the
 // physical default route, discovered by the harness script),
 // FLYLINK_NETTX_ENDPOINT, FLYLINK_NETTX_JOURNAL, FLYLINK_NETTX_HOLD_MS,
+// FLYLINK_NETTX_KILL_SWITCH (1 enables the WFP kill switch),
 // FLYLINK_PROBE_ADAPTER.
 package main
 
@@ -72,6 +81,7 @@ func main() {
 		if err := nettx.Recover(ctx, backend, journal); err != nil {
 			fail("recover: %v", err)
 		}
+		verifyKillSwitchResidueZero()
 		fmt.Println("RECOVER-OK journal cleared, residue reverted")
 		return
 	}
@@ -97,6 +107,7 @@ func main() {
 			fail("invalid FLYLINK_NETTX_HOLD_MS")
 		}
 	}
+	killSwitch := os.Getenv("FLYLINK_NETTX_KILL_SWITCH") == "1"
 	adapterName := envOr("FLYLINK_PROBE_ADAPTER", "FlyLinkTxProbe")
 
 	handle, luid, closeAdapter := createAdapter(adapterName)
@@ -112,7 +123,7 @@ func main() {
 
 	plan := nettx.BuildPlan(endpoint, origGateway, origIfIndex,
 		netip.MustParseAddr(tunGateway), netip.Addr{}, tunIfIndex,
-		[]netip.Addr{netip.MustParseAddr("1.1.1.1")}, false)
+		[]netip.Addr{netip.MustParseAddr("1.1.1.1")}, killSwitch)
 	tx, err := nettx.New(backend, journal, plan)
 	if err != nil {
 		fail("plan: %v", err)
@@ -121,6 +132,16 @@ func main() {
 		fail("apply: %v", err)
 	}
 	verify(backend, plan, true)
+	if killSwitch {
+		if !nettx.KillSwitchActive() {
+			fail("kill switch session not held after apply")
+		}
+		residue, err := nettx.KillSwitchResidue()
+		if err != nil || !residue {
+			fail("kill switch residue check while applied: residue=%v err=%v", residue, err)
+		}
+		fmt.Println("kill switch active, provider/sublayer present in BFE")
+	}
 	fmt.Println("APPLIED routes+dns verified")
 
 	if mode == "crash" {
@@ -134,10 +155,29 @@ func main() {
 		fail("revert: %v", err)
 	}
 	verify(backend, plan, false)
+	if killSwitch {
+		if nettx.KillSwitchActive() {
+			fail("kill switch session still held after revert")
+		}
+		verifyKillSwitchResidueZero()
+	}
 	if _, err := os.Stat(journalPath); !os.IsNotExist(err) {
 		fail("journal still present after revert: %v", err)
 	}
 	fmt.Println("REVERTED residue zero, journal cleared")
+}
+
+// verifyKillSwitchResidueZero fails unless BFE holds no kill switch
+// provider/sublayer. An indeterminate check is a failure, not a pass.
+func verifyKillSwitchResidueZero() {
+	residue, err := nettx.KillSwitchResidue()
+	if err != nil {
+		fail("kill switch residue check: %v", err)
+	}
+	if residue {
+		fail("kill switch provider/sublayer residue remains in BFE")
+	}
+	fmt.Println("kill switch residue zero (provider/sublayer absent)")
 }
 
 // verify checks every plan route's presence/absence and the TUN DNS.

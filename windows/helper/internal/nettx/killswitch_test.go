@@ -1,0 +1,188 @@
+package nettx
+
+import (
+	"net/netip"
+	"strings"
+	"testing"
+)
+
+func ksTestSwitch() KillSwitch {
+	return KillSwitch{Enabled: true,
+		AllowEndpoint: netip.MustParseAddr("203.0.113.10"),
+		AllowLAN:      true, TunIfIndex: 42}
+}
+
+func ruleByName(t *testing.T, rules []KillSwitchRule, name string) KillSwitchRule {
+	t.Helper()
+	for _, r := range rules {
+		if r.Name == name {
+			return r
+		}
+	}
+	t.Fatalf("rule %q not in plan %v", name, rules)
+	return KillSwitchRule{}
+}
+
+func TestBuildKillSwitchRulesShape(t *testing.T) {
+	rules, err := BuildKillSwitchRules(ksTestSwitch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// endpoint1 + tun2 + loopback2 + dhcp2 + ndp2 + dns8 + lan9 + block2
+	if len(rules) != 28 {
+		t.Fatalf("rules = %d, want 28: %v", len(rules), rules)
+	}
+	ep := ruleByName(t, rules, "permit-endpoint")
+	if !ep.Permit || ep.IPv6 || ep.Weight != ksWeightEndpoint ||
+		len(ep.Conditions) != 1 ||
+		ep.Conditions[0].Prefix.String() != "203.0.113.10/32" {
+		t.Fatalf("endpoint rule = %+v", ep)
+	}
+	for _, name := range []string{"block-all-v4", "block-all-v6"} {
+		r := ruleByName(t, rules, name)
+		if r.Permit || r.Weight != 0 || len(r.Conditions) != 0 {
+			t.Fatalf("%s = %+v, want unconditional lowest-weight block", name, r)
+		}
+	}
+	// DNS block sits below TUN/loopback/endpoint permits and above
+	// the LAN permit, so LAN DNS is plugged but tunnel DNS is not.
+	dns := ruleByName(t, rules, "block-dns-udp53-v4")
+	if dns.Permit || dns.Weight != ksWeightDNSBlock {
+		t.Fatalf("dns rule = %+v", dns)
+	}
+	if !(ksWeightEndpoint > ksWeightTun && ksWeightTun > ksWeightLoopback &&
+		ksWeightLoopback > ksWeightDNSBlock && ksWeightDNSBlock > ksWeightLAN &&
+		ksWeightLAN > ksWeightBlockAll) {
+		t.Fatal("weight ordering invariant broken")
+	}
+	// No public permit broader than the endpoint host route: every
+	// remote-prefix permit is loopback, LAN, NDP or the endpoint /32.
+	for _, r := range rules {
+		if !r.Permit {
+			continue
+		}
+		for _, c := range r.Conditions {
+			if c.Kind != CondRemotePrefix {
+				continue
+			}
+			p := c.Prefix
+			if p.Addr().IsPrivate() || p.Addr().IsLoopback() ||
+				p.Addr().IsLinkLocalUnicast() || p.Addr().IsMulticast() ||
+				p.String() == "203.0.113.10/32" || p.String() == "255.255.255.255/32" {
+				continue
+			}
+			t.Errorf("rule %s permits unexpected public prefix %s", r.Name, p)
+		}
+	}
+	// 100.64/10 (CGNAT/overlay) is not LAN.
+	for _, r := range rules {
+		if strings.Contains(r.Name, "100.64") {
+			t.Errorf("CGNAT must not be permitted as LAN: %s", r.Name)
+		}
+	}
+}
+
+func TestBuildKillSwitchRulesNoLANAndIPv6Endpoint(t *testing.T) {
+	ks := KillSwitch{Enabled: true,
+		AllowEndpoint: netip.MustParseAddr("2001:db8::10"),
+		AllowLAN:      false, TunIfIndex: 42}
+	rules, err := BuildKillSwitchRules(ks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) != 19 {
+		t.Fatalf("rules = %d, want 19 without LAN", len(rules))
+	}
+	ep := ruleByName(t, rules, "permit-endpoint")
+	if !ep.IPv6 || ep.Conditions[0].Prefix.String() != "2001:db8::10/128" {
+		t.Fatalf("v6 endpoint rule = %+v", ep)
+	}
+	for _, r := range rules {
+		if strings.HasPrefix(r.Name, "permit-lan-") {
+			t.Errorf("LAN rule present with AllowLAN=false: %s", r.Name)
+		}
+	}
+	// Block-all still covers both families (no v4 leak around a v6
+	// endpoint, and vice versa).
+	ruleByName(t, rules, "block-all-v4")
+	ruleByName(t, rules, "block-all-v6")
+}
+
+func TestBuildKillSwitchRulesRejectsUnsafe(t *testing.T) {
+	cases := map[string]func(*KillSwitch){
+		"disabled":       func(ks *KillSwitch) { ks.Enabled = false },
+		"no tun index":   func(ks *KillSwitch) { ks.TunIfIndex = 0 },
+		"negative tun":   func(ks *KillSwitch) { ks.TunIfIndex = -1 },
+		"loopback ep":    func(ks *KillSwitch) { ks.AllowEndpoint = netip.MustParseAddr("127.0.0.1") },
+		"multicast ep":   func(ks *KillSwitch) { ks.AllowEndpoint = netip.MustParseAddr("224.0.0.1") },
+		"unspecified ep": func(ks *KillSwitch) { ks.AllowEndpoint = netip.MustParseAddr("0.0.0.0") },
+		"invalid ep":     func(ks *KillSwitch) { ks.AllowEndpoint = netip.Addr{} },
+	}
+	for name, mutate := range cases {
+		ks := ksTestSwitch()
+		mutate(&ks)
+		if _, err := BuildKillSwitchRules(ks); err == nil {
+			t.Errorf("%s: BuildKillSwitchRules succeeded, want error", name)
+		}
+	}
+}
+
+func TestValidateKillSwitchRulesRejectsBrokenPlans(t *testing.T) {
+	ks := ksTestSwitch()
+	good, err := BuildKillSwitchRules(ks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := func() []KillSwitchRule {
+		out := make([]KillSwitchRule, len(good))
+		copy(out, good)
+		return out
+	}
+	cases := map[string]func([]KillSwitchRule) []KillSwitchRule{
+		"empty": func(r []KillSwitchRule) []KillSwitchRule { return nil },
+		"missing block-all v6": func(r []KillSwitchRule) []KillSwitchRule {
+			return r[:len(r)-1]
+		},
+		"duplicate name": func(r []KillSwitchRule) []KillSwitchRule {
+			r[1].Name = r[0].Name
+			return r
+		},
+		"weight out of range": func(r []KillSwitchRule) []KillSwitchRule {
+			r[0].Weight = 16
+			return r
+		},
+		"endpoint permit demoted": func(r []KillSwitchRule) []KillSwitchRule {
+			r[0].Weight = ksWeightLAN
+			return r
+		},
+		"family mismatch": func(r []KillSwitchRule) []KillSwitchRule {
+			r[0].IPv6 = true
+			return r
+		},
+	}
+	for name, mutate := range cases {
+		if err := ValidateKillSwitchRules(mutate(clone()), ks); err == nil {
+			t.Errorf("%s: ValidateKillSwitchRules succeeded, want error", name)
+		}
+	}
+}
+
+func TestBuildPlanCarriesTunIndexIntoKillSwitch(t *testing.T) {
+	p := testPlan()
+	if p.KillSwitch.TunIfIndex != 42 {
+		t.Fatalf("TunIfIndex = %d, want 42", p.KillSwitch.TunIfIndex)
+	}
+	if _, err := BuildKillSwitchRules(p.KillSwitch); err != nil {
+		t.Fatalf("standard plan kill switch should build: %v", err)
+	}
+	// A journal from a build without TunIfIndex still validates for
+	// Recover (the switch was never enabled by that build), but
+	// enabling it fails closed at rule construction.
+	p.KillSwitch.TunIfIndex = 0
+	if err := p.Validate(); err != nil {
+		t.Fatalf("legacy plan should still validate for recover: %v", err)
+	}
+	if _, err := BuildKillSwitchRules(p.KillSwitch); err == nil {
+		t.Fatal("enabling without TUN index must fail closed")
+	}
+}

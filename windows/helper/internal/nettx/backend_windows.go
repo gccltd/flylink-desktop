@@ -14,18 +14,12 @@ import (
 )
 
 // WindowsBackend is the real Backend: routes via the IP Helper API
-// (CreateIpForwardEntry2 / DeleteIpForwardEntry2) and DNS via
-// GetInterfaceDnsSettings / SetInterfaceDnsSettings.
-//
-// The kill switch is NOT implemented here yet: it needs WFP dynamic
-// session filters (Windows Firewall block rules cannot express
-// "block all except endpoint", because block wins over allow).
-// EnableKillSwitch therefore fails closed with ErrKillSwitchUnsupported
-// and Apply rolls back, rather than pretending traffic is protected.
-// Plans with KillSwitch.Enabled=false (the isolated probe) never call it.
+// (CreateIpForwardEntry2 / DeleteIpForwardEntry2), DNS via
+// GetInterfaceDnsSettings / SetInterfaceDnsSettings, and the kill
+// switch via WFP dynamic-session filters (wfp_windows.go; Windows
+// Firewall block rules cannot express "block all except endpoint",
+// because block wins over allow there).
 type WindowsBackend struct{}
-
-var ErrKillSwitchUnsupported = errors.New("nettx: kill switch backend (WFP) not implemented yet")
 
 var (
 	iphlpapi = syscall.NewLazyDLL("iphlpapi.dll")
@@ -177,16 +171,26 @@ type guid struct {
 	Data4 [8]byte
 }
 
-func interfaceGUID(ifIndex int) (guid, error) {
+// interfaceLUID converts an interface index to the LUID WFP
+// FWPM_CONDITION_IP_LOCAL_INTERFACE matches on.
+func interfaceLUID(ifIndex int) (uint64, error) {
 	var luid uint64
 	code, _, _ := procConvertIndexToLuid.Call(
 		uintptr(uint32(ifIndex)),
 		uintptr(unsafe.Pointer(&luid)))
 	if code != errorSuccess {
-		return guid{}, winErr("ConvertInterfaceIndexToLuid", code)
+		return 0, winErr("ConvertInterfaceIndexToLuid", code)
+	}
+	return luid, nil
+}
+
+func interfaceGUID(ifIndex int) (guid, error) {
+	luid, err := interfaceLUID(ifIndex)
+	if err != nil {
+		return guid{}, err
 	}
 	var g guid
-	code, _, _ = procConvertLuidToGuid.Call(
+	code, _, _ := procConvertLuidToGuid.Call(
 		uintptr(unsafe.Pointer(&luid)),
 		uintptr(unsafe.Pointer(&g)))
 	if code != errorSuccess {
@@ -281,13 +285,3 @@ func (b WindowsBackend) SetDNS(_ context.Context, ifIndex int, servers []netip.A
 	}
 	return previous, nil
 }
-
-// EnableKillSwitch fails closed until the WFP backend lands; see the
-// type comment. Apply rolls back on this error.
-func (WindowsBackend) EnableKillSwitch(_ context.Context, _ KillSwitch) error {
-	return ErrKillSwitchUnsupported
-}
-
-// DisableKillSwitch is a no-op success: nothing was ever enabled by
-// this backend, and revert/recovery must stay retry-safe.
-func (WindowsBackend) DisableKillSwitch(_ context.Context) error { return nil }
