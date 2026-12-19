@@ -45,9 +45,6 @@ var (
 	procConvertSDDL          = advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
 	procOpenProcessToken     = advapi32.NewProc("OpenProcessToken")
 	procGetTokenInformation  = advapi32.NewProc("GetTokenInformation")
-	procConvertSidToStringW  = advapi32.NewProc("ConvertSidToStringSidW")
-	procGetSidSubAuthCount   = advapi32.NewProc("GetSidSubAuthorityCount")
-	procGetSidSubAuthority   = advapi32.NewProc("GetSidSubAuthority")
 )
 
 const (
@@ -228,66 +225,64 @@ func collectIdentity(pipe uintptr) ipc.Identity {
 		return ident
 	}
 	defer procCloseHandle.Call(token)
-	if sid := tokenSID(token, tokenUser); sid != 0 {
-		ident.SID = sidString(sid)
+	if sid, _, ok := tokenSID(token, tokenUser); ok {
+		ident.SID = sid
 	}
-	if sid := tokenSID(token, tokenIntegrityLevel); sid != 0 {
-		ident.Integrity = integrityName(sidRID(sid))
+	if _, rid, ok := tokenSID(token, tokenIntegrityLevel); ok {
+		ident.Integrity = integrityName(rid)
 	}
 	return ident
 }
 
-// tokenSID returns the SID pointer inside a TOKEN_USER /
-// TOKEN_MANDATORY_LABEL buffer. The buffer is intentionally leaked for
-// the connection's lifetime (small, bounded by connection count churn is
-// a known dev-stage trade-off; service stage will pool it).
-func tokenSID(token uintptr, class uint32) uintptr {
+// tokenSID reads a TOKEN_USER / TOKEN_MANDATORY_LABEL buffer and parses
+// the embedded SID in pure Go (no ConvertSidToStringSid round-trip):
+// SID = Revision(1) SubAuthorityCount(1) IdentifierAuthority(6, BE)
+// SubAuthority[count] (uint32 LE each). Returns canonical S-... string
+// and the last sub-authority (RID / integrity level).
+func tokenSID(token uintptr, class uint32) (string, uint32, bool) {
 	var needed uint32
 	procGetTokenInformation.Call(token, uintptr(class), 0, 0, uintptr(unsafe.Pointer(&needed)))
 	if needed == 0 {
-		return 0
+		return "", 0, false
 	}
 	buf := make([]byte, needed)
 	if r, _, _ := procGetTokenInformation.Call(token, uintptr(class),
 		uintptr(unsafe.Pointer(&buf[0])), uintptr(needed),
 		uintptr(unsafe.Pointer(&needed))); r == 0 {
-		return 0
+		return "", 0, false
 	}
-	// First field of both structs is SID_AND_ATTRIBUTES { Sid, Attributes }.
-	return *(*uintptr)(unsafe.Pointer(&buf[0]))
+	// First field of both structs is SID_AND_ATTRIBUTES { Sid, Attributes };
+	// the SID itself lives inside this same buffer.
+	sidPtr := *(*uintptr)(unsafe.Pointer(&buf[0]))
+	base := uintptr(unsafe.Pointer(&buf[0]))
+	if sidPtr < base || sidPtr >= base+uintptr(len(buf)) {
+		return "", 0, false
+	}
+	return parseSID(buf[sidPtr-base:])
 }
 
-func sidString(sid uintptr) string {
-	var str uintptr
-	if r, _, _ := procConvertSidToStringW.Call(sid, uintptr(unsafe.Pointer(&str))); r == 0 {
-		return ""
+func parseSID(b []byte) (string, uint32, bool) {
+	if len(b) < 8 {
+		return "", 0, false
 	}
-	defer procLocalFree.Call(str)
-	var chars []uint16
-	for p := str; ; p += 2 {
-		c := *(*uint16)(unsafe.Pointer(p))
-		if c == 0 {
-			break
-		}
-		chars = append(chars, c)
+	revision := b[0]
+	count := int(b[1])
+	if len(b) < 8+4*count {
+		return "", 0, false
 	}
-	return syscall.UTF16ToString(chars)
-}
-
-func sidRID(sid uintptr) uint32 {
-	countPtr, _, _ := procGetSidSubAuthCount.Call(sid)
-	if countPtr == 0 {
-		return 0
+	var authority uint64
+	for i := 0; i < 6; i++ {
+		authority = authority<<8 | uint64(b[2+i])
 	}
-	count := *(*byte)(unsafe.Pointer(countPtr))
-	if count == 0 {
-		return 0
+	out := fmt.Sprintf("S-%d-%d", revision, authority)
+	var rid uint32
+	for i := 0; i < count; i++ {
+		off := 8 + 4*i
+		v := uint32(b[off]) | uint32(b[off+1])<<8 | uint32(b[off+2])<<16 | uint32(b[off+3])<<24
+		out += fmt.Sprintf("-%d", v)
+		rid = v
 	}
-	ridPtr, _, _ := procGetSidSubAuthority.Call(sid, uintptr(count-1))
-	if ridPtr == 0 {
-		return 0
-	}
-	return *(*uint32)(unsafe.Pointer(ridPtr))
+	return out, rid, true
 }
 
 func integrityName(rid uint32) string {
