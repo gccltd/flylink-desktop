@@ -27,7 +27,9 @@ class NamedPipeTransport(pipeName: String = defaultPipeName()) : EngineTransport
 
     private val pipePath: String
     private var pipe: RandomAccessFile? = null
-    private val reader = Executors.newSingleThreadExecutor { r ->
+    private var reader = newReader()
+
+    private fun newReader() = Executors.newSingleThreadExecutor { r ->
         Thread(r, "flylink-pipe-reader").apply { isDaemon = true }
     }
 
@@ -46,6 +48,7 @@ class NamedPipeTransport(pipeName: String = defaultPipeName()) : EngineTransport
             close()
             throw IpcException("IPC_UNAUTHORIZED", "pipe write failed: ${e.message}")
         }
+        if (reader.isShutdown) reader = newReader()
         val future = reader.submit<String> { readFrame(raf) }
         return try {
             future.get(timeoutMs, TimeUnit.MILLISECONDS)
@@ -69,17 +72,30 @@ class NamedPipeTransport(pipeName: String = defaultPipeName()) : EngineTransport
 
     private fun open(): RandomAccessFile {
         pipe?.let { return it }
-        val raf = try {
-            RandomAccessFile(pipePath, "rw")
-        } catch (e: FileNotFoundException) {
-            // Pipe does not exist: helper service is not running. Honest
-            // failure, never a simulated connection.
-            throw IpcException("ENGINE_NOT_RUNNING", "引擎服务未运行")
-        } catch (e: IOException) {
-            throw IpcException("IPC_UNAUTHORIZED", "cannot open pipe: ${e.message}")
+        // Bounded retry: after a disconnect the helper needs a moment to
+        // create the next pipe instance, and during a service restart the
+        // pipe briefly does not exist. Retrying for up to ~2s turns that
+        // race into a clean reconnect; a helper that is truly not running
+        // still fails honestly with ENGINE_NOT_RUNNING, never simulated.
+        var lastError: Exception? = null
+        repeat(OPEN_ATTEMPTS) { attempt ->
+            try {
+                val raf = RandomAccessFile(pipePath, "rw")
+                pipe = raf
+                return raf
+            } catch (e: FileNotFoundException) {
+                lastError = e
+            } catch (e: IOException) {
+                // ERROR_PIPE_BUSY surfaces as IOException: all instances
+                // are taken, retry until one frees up or we give up.
+                lastError = e
+            }
+            if (attempt < OPEN_ATTEMPTS - 1) Thread.sleep(OPEN_RETRY_MS)
         }
-        pipe = raf
-        return raf
+        if (lastError is FileNotFoundException) {
+            throw IpcException("ENGINE_NOT_RUNNING", "引擎服务未运行")
+        }
+        throw IpcException("IPC_UNAUTHORIZED", "cannot open pipe: ${lastError?.message}")
     }
 
     private fun readFrame(raf: RandomAccessFile): String {
@@ -102,6 +118,9 @@ class NamedPipeTransport(pipeName: String = defaultPipeName()) : EngineTransport
     companion object {
         fun isWindows(): Boolean =
             System.getProperty("os.name")?.lowercase()?.contains("win") == true
+
+        private const val OPEN_ATTEMPTS = 40
+        private const val OPEN_RETRY_MS = 50L
 
         /** Env override exists for tests/CI (unique pipe per run). */
         fun defaultPipeName(): String =
