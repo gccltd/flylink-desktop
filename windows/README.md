@@ -12,7 +12,15 @@
   白名单、去重/重放、配置分块上传 SHA 校验）。引擎未接：
   engine.start 无 Grant 拒 GRANT_INVALID、有 Grant 拒
   ENGINE_NOT_READY，状态恒诚实 DISCONNECTED，永不模拟已连接。
-  当前是用户态进程形态，不是 Windows Service；Service 安装/卸载、
+  两种形态：控制台进程（开发/E2E）与 Windows Service
+  `FlyLinkEngine`（LocalSystem、开机自启、崩溃自动重启）。
+  固定动词 `flylink-engine service install|uninstall|start|stop|status`
+  （需提权 shell，程序不自提权；配置仍只走环境变量，安装时把校验过的
+  配置以白名单写入服务注册表 Environment，含管道用户 SID——SYSTEM
+  形态下默认用户会变 SYSTEM，必须显式持久化；dev 放宽
+  FLYLINK_PIPE_ALLOW_NETWORK_LOGON 永不持久化）。SCM 启动时自动识别
+  服务形态；停止信号可中断管道 accept/会话等待。管道 DACL 不因
+  SYSTEM 形态放宽，仍只放行 SYSTEM + 目标用户 SID。
   受限令牌/AppContainer、WFP、DPAPI/CNG 正式 Store 未做。
 - `wintun-probe/` — Wintun 建卡/销毁隔离探针（不启 session、不设 IP、
   不动路由/DNS）。取证方案见 `docs/WINTUN-PROBE.md`。
@@ -24,6 +32,7 @@
 
 ## 下一步
 
-Wintun 建卡实机证据 → Service/权限隔离 → 路由/DNS/Kill Switch 事务
+Service/权限隔离（本轮：Service 形态 + CI 真 SCM 生命周期）→
+路由/DNS/Kill Switch 事务
 → DPAPI/CNG 正式 Store → 托盘/最小 UI → MSI（签名证书到位后；
 签名只留配置形状，不实际签名分发）。

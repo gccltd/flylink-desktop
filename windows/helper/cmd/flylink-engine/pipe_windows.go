@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -40,27 +41,28 @@ var (
 	procGetProcessTimes     = kernel32.NewProc("GetProcessTimes")
 	procQueryImageNameW     = kernel32.NewProc("QueryFullProcessImageNameW")
 	procCloseHandle         = kernel32.NewProc("CloseHandle")
+	procCreateFileW         = kernel32.NewProc("CreateFileW")
 	procLocalFree           = kernel32.NewProc("LocalFree")
 
-	procConvertSDDL          = advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
-	procOpenProcessToken     = advapi32.NewProc("OpenProcessToken")
-	procGetTokenInformation  = advapi32.NewProc("GetTokenInformation")
+	procConvertSDDL         = advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+	procOpenProcessToken    = advapi32.NewProc("OpenProcessToken")
+	procGetTokenInformation = advapi32.NewProc("GetTokenInformation")
 )
 
 const (
-	pipeAccessDuplex         = 0x00000003
-	pipeTypeByte             = 0x00000000
-	pipeReadModeByte         = 0x00000000
-	pipeWait                 = 0x00000000
-	pipeRejectRemoteClients  = 0x00000008
-	errorPipeConnected       = 535
-	processQueryLimitedInfo  = 0x1000
-	tokenQuery               = 0x0008
-	tokenUser                = 1
-	tokenGroups              = 2
-	tokenIntegrityLevel      = 25
-	securityDescriptorRev1   = 1
-	invalidHandle            = ^uintptr(0)
+	pipeAccessDuplex        = 0x00000003
+	pipeTypeByte            = 0x00000000
+	pipeReadModeByte        = 0x00000000
+	pipeWait                = 0x00000000
+	pipeRejectRemoteClients = 0x00000008
+	errorPipeConnected      = 535
+	processQueryLimitedInfo = 0x1000
+	tokenQuery              = 0x0008
+	tokenUser               = 1
+	tokenGroups             = 2
+	tokenIntegrityLevel     = 25
+	securityDescriptorRev1  = 1
+	invalidHandle           = ^uintptr(0)
 )
 
 type securityAttributes struct {
@@ -69,11 +71,41 @@ type securityAttributes struct {
 	inheritHandle      int32
 }
 
-func serve(cfg config) error {
+// pipeServer owns the current connection handle so a service stop can
+// interrupt a blocked accept/read instead of hanging SCM shutdown.
+type pipeServer struct {
+	cfg  config
+	stop <-chan struct{}
+
+	mu        sync.Mutex
+	handle    uintptr
+	closeOnce *sync.Once
+}
+
+func serve(cfg config) error { return serveWithStop(cfg, nil) }
+
+// serveWithStop serves until stop closes (nil stop = console mode,
+// serve forever). Stopping interrupts the in-flight accept/session:
+// a dummy self-connect unblocks ConnectNamedPipe, then the connection
+// handle is disconnected/closed exactly once.
+func serveWithStop(cfg config, stop <-chan struct{}) error {
+	ps := &pipeServer{cfg: cfg, stop: stop}
+	if stop != nil {
+		go func() {
+			<-stop
+			ps.interrupt()
+		}()
+	}
 	var epoch uint64
 	for {
+		if ps.stopped() {
+			return nil
+		}
 		epoch++
-		if err := serveOne(cfg, epoch); err != nil {
+		if err := ps.serveOne(epoch); err != nil {
+			if ps.stopped() {
+				return nil
+			}
 			// A failed connection (identity rejected, client vanished)
 			// must not kill the helper; log and accept the next one.
 			fmt.Printf("connection epoch=%d ended: %v\n", epoch, err)
@@ -81,12 +113,59 @@ func serve(cfg config) error {
 	}
 }
 
-func serveOne(cfg config, epoch uint64) error {
+func (ps *pipeServer) stopped() bool {
+	if ps.stop == nil {
+		return false
+	}
+	select {
+	case <-ps.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+func (ps *pipeServer) interrupt() {
+	// Unblock a pending ConnectNamedPipe first (dummy client; rejected
+	// by the stopped check / SID binding), then tear the handle down.
+	if name, err := syscall.UTF16PtrFromString(`\\.\pipe\` + ps.cfg.pipeName); err == nil {
+		const genericReadWrite = 0xC0000000
+		const openExisting = 3
+		h, _, _ := procCreateFileW.Call(uintptr(unsafe.Pointer(name)),
+			genericReadWrite, 0, 0, openExisting, 0, 0)
+		if h != invalidHandle && h != 0 {
+			procCloseHandle.Call(h)
+		}
+	}
+	ps.mu.Lock()
+	handle, once := ps.handle, ps.closeOnce
+	ps.mu.Unlock()
+	if handle != 0 && once != nil {
+		once.Do(func() {
+			procDisconnectNamedPipe.Call(handle)
+			procCloseHandle.Call(handle)
+		})
+	}
+}
+
+func (ps *pipeServer) serveOne(epoch uint64) error {
+	cfg := ps.cfg
 	handle, err := createPipe(cfg)
 	if err != nil {
 		return err
 	}
-	defer procCloseHandle.Call(handle)
+	once := &sync.Once{}
+	ps.mu.Lock()
+	ps.handle, ps.closeOnce = handle, once
+	ps.mu.Unlock()
+	defer func() {
+		once.Do(func() { procCloseHandle.Call(handle) })
+		ps.mu.Lock()
+		if ps.handle == handle {
+			ps.handle, ps.closeOnce = 0, nil
+		}
+		ps.mu.Unlock()
+	}()
 	fmt.Printf("pipe ready name=%s sddl=%s epoch=%d\n", cfg.pipeName, cfg.sddl, epoch)
 	if cfg.allowNetworkLogon {
 		fmt.Printf("dev mode: DACL NETWORK deny dropped (FLYLINK_PIPE_ALLOW_NETWORK_LOGON=1); not production posture\n")
@@ -99,6 +178,9 @@ func serveOne(cfg config, epoch uint64) error {
 		}
 	}
 	defer procDisconnectNamedPipe.Call(handle)
+	if ps.stopped() {
+		return fmt.Errorf("stopping")
+	}
 
 	ident := collectIdentity(handle)
 	fmt.Printf("client connected epoch=%d pid=%d sid=%s session=%d integrity=%s image=%s\n",
