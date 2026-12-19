@@ -47,6 +47,9 @@ kotlin {
                 // Skiko native runtime for the host OS (windows/macos/linux
                 // artifacts resolve on those hosts).
                 implementation(compose.desktop.currentOs)
+                // JNA: Windows DPAPI (crypt32 CryptProtectData) for the
+                // Phase 6 secure session store. No plaintext fallback.
+                implementation("net.java.dev.jna:jna:5.14.0")
             }
         }
         commonTest.dependencies {
