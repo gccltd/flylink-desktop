@@ -103,7 +103,18 @@ jobs:
           "$SDKM" "platforms;android-36" "build-tools;36.0.0"
       - name: Formal app + shared-core desktop + Android host tests
         shell: bash
+        env:
+          # DesktopRenderTest writes PNG evidence here for concept
+          # comparison; uploaded as an artifact on Linux below.
+          FLYLINK_UI_SHOTS: ${{ github.workspace }}/ui-shots
         run: ./gradlew :shared-core:desktopTest :shared-core:testAndroidHostTest :app:desktopTest :app:testAndroidHostTest --stacktrace
+      - name: Upload UI render shots (Linux)
+        if: runner.os == 'Linux' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flylink-ui-shots
+          path: ui-shots
+          if-no-files-found: ignore
       # Real JVM -> Named Pipe -> real helper E2E. Windows only; on other
       # runners the integration test skips itself (a skip is not evidence).
       - name: Build formal Windows helper for pipe E2E
