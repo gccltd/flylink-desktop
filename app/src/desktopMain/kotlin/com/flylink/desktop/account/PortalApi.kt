@@ -1,0 +1,200 @@
+package com.flylink.desktop.account
+
+import com.flylink.shared.core.account.NodeItem
+import com.flylink.shared.core.account.PortalConfig
+import com.flylink.shared.core.account.SubscriptionSnapshot
+import com.flylink.shared.core.account.parseMeAccountId
+import com.flylink.shared.core.account.parseSubscription
+import com.flylink.shared.core.account.parseSubscriptionDelivery
+import com.flylink.shared.core.account.parseSubscriptionNodes
+import com.flylink.shared.core.ipc.Json
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import java.util.UUID
+
+/**
+ * Formal read/write surface client. All calls carry the Cognito access
+ * token as Bearer and nothing else (no cookies, no ingress key — the
+ * same boundary as Portal's BFF calls and Android's formal transport).
+ * A 401 surfaces as SESSION_EXPIRED so the controller can refresh once.
+ */
+interface PortalApi {
+    /** GET /api/read/v1/me -> bound account id (active accounts only). */
+    fun accountId(accessToken: String): String
+
+    /** Entitlements + usage rollup, joined like Portal's account page. */
+    fun subscription(accessToken: String, nowEpochMs: Long): SubscriptionSnapshot
+
+    /**
+     * Real node list from the account subscription artifact.
+     * [fallbackPlanId] is the entitlement plan, used for the generate
+     * mint only when the requests list carries no plan hint.
+     * Returns empty when the server has no delivery for this account.
+     */
+    fun nodes(
+        accessToken: String,
+        nowEpochMs: Long,
+        fallbackPlanId: String?,
+    ): List<NodeItem>
+}
+
+class HttpPortalApi(
+    private val http: HttpClient = HttpsCognitoAuthGateway.defaultHttpClient(),
+    private val apiOrigin: String = PortalConfig.API_ORIGIN,
+) : PortalApi {
+
+    override fun accountId(accessToken: String): String {
+        val body = get("/api/read/v1/me", accessToken)
+        return parseMeAccountId(body) ?: throw AccountException.sessionExpired()
+    }
+
+    override fun subscription(accessToken: String, nowEpochMs: Long): SubscriptionSnapshot {
+        val entitlements = get("/api/read/v1/me/entitlements", accessToken)
+        // Usage is a rollup; if it fails the plan still renders with
+        // honest "暂无数据" usage instead of failing the whole sync.
+        val usage = runCatching { get("/api/read/v1/me/usage", accessToken) }
+            .getOrElse { e ->
+                if (e is AccountException &&
+                    e.kind == AccountErrorKind.SESSION_EXPIRED
+                ) {
+                    throw e
+                }
+                null
+            }
+        return parseSubscription(entitlements, usage, nowEpochMs)
+    }
+
+    override fun nodes(
+        accessToken: String,
+        nowEpochMs: Long,
+        fallbackPlanId: String?,
+    ): List<NodeItem> {
+        val requests = get("/api/read/v1/me/subscription/requests", accessToken)
+        val delivery = parseSubscriptionDelivery(requests, nowEpochMs)
+        var url = delivery.subscriptionUrl
+        if (url == null) {
+            val planId = delivery.generatePlanId ?: fallbackPlanId
+                ?: return emptyList()
+            url = generateSubscriptionUrl(accessToken, planId) ?: return emptyList()
+        }
+        val artifact = downloadArtifact(url)
+        return parseSubscriptionNodes(artifact)
+    }
+
+    /**
+     * POST /api/write/v1/me/subscription/generate — the same mint
+     * Android performs when no stored URL exists yet. The server stores
+     * the delivery, so repeat syncs read it back from requests instead
+     * of minting again. Idempotency-Key guards a retried mint.
+     */
+    private fun generateSubscriptionUrl(accessToken: String, planId: String): String? {
+        val body = post(
+            "/api/write/v1/me/subscription/generate",
+            accessToken,
+            Json.encode(mapOf("planId" to planId, "clientTarget" to "clash")),
+            idempotencyKey = "desktop-${UUID.randomUUID()}",
+        )
+        val root = runCatching { Json.parse(body) }.getOrNull() as? Map<*, *>
+            ?: return null
+        val request = root["request"] as? Map<*, *> ?: return null
+        return (request["subscriptionUrl"] as? String)?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Download the artifact from an allowlisted subscription origin
+     * only, without any Authorization header (the URL is the
+     * capability; it is never logged or persisted by this client).
+     */
+    private fun downloadArtifact(url: String): String {
+        val uri = runCatching { URI.create(url) }.getOrNull()
+            ?: throw AccountException.protocol()
+        val origin = "${uri.scheme}://${uri.host}" +
+            if (uri.port > 0) ":${uri.port}" else ""
+        if (uri.scheme != "https" || uri.userInfo != null ||
+            origin !in PortalConfig.SUBSCRIPTION_ORIGINS
+        ) {
+            throw AccountException(
+                AccountErrorKind.PROTOCOL,
+                "订阅地址不在允许范围内，已拒绝下载。",
+            )
+        }
+        val request = HttpRequest.newBuilder()
+            .uri(uri)
+            .timeout(Duration.ofSeconds(30))
+            .header("Accept", "text/yaml, text/plain")
+            .header("Cache-Control", "no-store")
+            .GET()
+            .build()
+        val response = send(request, MAX_ARTIFACT_BYTES)
+        if (response.statusCode() == 401 || response.statusCode() == 403) {
+            throw AccountException(
+                AccountErrorKind.UNAVAILABLE,
+                "订阅链接已失效，请手动同步重试或到 Portal 处理。",
+            )
+        }
+        if (response.statusCode() !in 200..299) throw AccountException.unavailable()
+        return response.body()
+    }
+
+    private fun get(path: String, accessToken: String): String {
+        val request = HttpRequest.newBuilder()
+            .uri(URI.create(apiOrigin + path))
+            .timeout(Duration.ofSeconds(20))
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-store")
+            .header("Authorization", "Bearer $accessToken")
+            .GET()
+            .build()
+        return checked(send(request, MAX_API_BYTES))
+    }
+
+    private fun post(
+        path: String,
+        accessToken: String,
+        jsonBody: String,
+        idempotencyKey: String,
+    ): String {
+        val request = HttpRequest.newBuilder()
+            .uri(URI.create(apiOrigin + path))
+            .timeout(Duration.ofSeconds(20))
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-store")
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer $accessToken")
+            .header("Idempotency-Key", idempotencyKey)
+            .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+            .build()
+        return checked(send(request, MAX_API_BYTES))
+    }
+
+    private fun checked(response: HttpResponse<String>): String = when {
+        response.statusCode() == 401 -> throw AccountException.sessionExpired()
+        response.statusCode() == 429 -> throw AccountException(
+            AccountErrorKind.RATE_LIMITED, "操作太频繁，请稍后再试。",
+        )
+        response.statusCode() in 200..299 -> response.body()
+        response.statusCode() >= 500 -> throw AccountException.unavailable()
+        else -> throw AccountException.protocol()
+    }
+
+    private fun send(
+        request: HttpRequest,
+        maxBytes: Int,
+    ): HttpResponse<String> {
+        val response = try {
+            http.send(request, HttpResponse.BodyHandlers.ofString())
+        } catch (_: Exception) {
+            throw AccountException.network()
+        }
+        if (response.body().length > maxBytes) throw AccountException.protocol()
+        return response
+    }
+
+    private companion object {
+        const val MAX_API_BYTES = 262_144
+        const val MAX_ARTIFACT_BYTES = 2_097_152
+    }
+}

@@ -1,0 +1,392 @@
+package com.flylink.shared.core.account
+
+import com.flylink.shared.core.ipc.Json
+
+/**
+ * Phase 6 account / subscription / node contract (Shared Core).
+ *
+ * Wire facts audited 2026-12-19 against the production clients (read-only):
+ * - Identity is the production Cognito pool in ap-northeast-1. Web Portal
+ *   (`portal-cognito-auth.ts`) and Android (`CognitoAuth.kt`) agree: a
+ *   bootstrap-client USER_PASSWORD_AUTH first login (tokens discarded)
+ *   followed by SRP on the main client; SOFTWARE_TOKEN_MFA may challenge.
+ * - Business reads are Bearer access-token calls on the formal read
+ *   surface: GET /api/read/v1/me, /me/entitlements, /me/usage,
+ *   /me/subscription/requests. Subscription delivery mints via
+ *   POST /api/write/v1/me/subscription/generate {planId, clientTarget}
+ *   only when no stored subscriptionUrl exists (Android FormalBackend).
+ * - Android's native API origin is https://portal.gccwebos.com and the
+ *   subscription artifact origins are sub.flinkvpn.com / sub.gccwebos.com.
+ * - There is no verified native server-side logout/revocation endpoint
+ *   (Android PortalRepository states this explicitly); sign-out is a
+ *   local clear and must be presented as such.
+ *
+ * Client ids below are public Cognito app-client identifiers (they ship
+ * in the web bundle and the Android APK); they are not secrets.
+ */
+object PortalConfig {
+    const val COGNITO_REGION = "ap-northeast-1"
+    const val COGNITO_USER_POOL_ID = "ap-northeast-1_k52Oj4Qhc"
+    const val COGNITO_MAIN_CLIENT_ID = "bdajqt4ifjkb5cfmlsn9emtv4"
+    const val COGNITO_BOOTSTRAP_CLIENT_ID = "2tpmd7u9phuh5bgddibtumeaps"
+    const val COGNITO_ENDPOINT = "https://cognito-idp.ap-northeast-1.amazonaws.com/"
+    val COGNITO_POOL_NAME: String get() = COGNITO_USER_POOL_ID.substringAfter('_')
+
+    /** Native-client API origin (Android productionRepository). */
+    const val API_ORIGIN = "https://portal.gccwebos.com"
+
+    /** Only these origins may serve a subscription artifact download. */
+    val SUBSCRIPTION_ORIGINS = setOf(
+        "https://sub.flinkvpn.com",
+        "https://sub.gccwebos.com",
+    )
+
+    /** Desktop Portal entry for commercial / account flows. */
+    const val PORTAL_WEB_ORIGIN = "https://web.flinkvpn.com"
+
+    /** Refresh-token validity on the production clients is 30 days. */
+    const val REFRESH_TOKEN_VALIDITY_MS = 30L * 24 * 60 * 60 * 1000
+}
+
+/** Commercial / account destinations that stay in Portal (Phase 6 P0). */
+enum class PortalDestination(val label: String, val url: String) {
+    PURCHASE_OR_RENEW("购买 / 续费", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=marketplace"),
+    RECHARGE("充值", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=wallet"),
+    ORDERS("订单", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=orders"),
+    GIFT_CARD("礼品卡", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=redeem"),
+    REFERRAL("邀请好友", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=referrals"),
+    REGISTER("注册账号", "${PortalConfig.PORTAL_WEB_ORIGIN}/web/register/"),
+    LOGIN_HELP("登录 / 忘记密码", "${PortalConfig.PORTAL_WEB_ORIGIN}/"),
+}
+
+/**
+ * A persisted session. Deliberately has no password field: the password
+ * is used for the SRP exchange in memory and never stored. Only the
+ * Cognito refresh token is persisted, and only inside the platform
+ * secure store (DPAPI on Windows).
+ */
+class StoredSession(
+    val email: String,
+    val accountId: String,
+    val refreshToken: String,
+    val savedAtEpochMs: Long,
+    val rememberMe: Boolean,
+) {
+    override fun toString(): String =
+        "StoredSession(email=${maskEmail(email)}, refreshToken=[REDACTED])"
+
+    fun encode(): String = Json.encode(
+        mapOf(
+            "v" to 1L,
+            "email" to email,
+            "accountId" to accountId,
+            "refreshToken" to refreshToken,
+            "savedAtEpochMs" to savedAtEpochMs,
+            "rememberMe" to rememberMe,
+        ),
+    )
+
+    companion object {
+        fun decode(text: String): StoredSession? {
+            val root = runCatching { Json.parse(text) }.getOrNull() as? Map<*, *> ?: return null
+            val email = root["email"] as? String ?: return null
+            val accountId = root["accountId"] as? String ?: return null
+            val refresh = root["refreshToken"] as? String ?: return null
+            if (email.isBlank() || accountId.isBlank() || refresh.isBlank()) return null
+            return StoredSession(
+                email = email,
+                accountId = accountId,
+                refreshToken = refresh,
+                savedAtEpochMs = (root["savedAtEpochMs"] as? Number)?.toLong() ?: 0L,
+                rememberMe = root["rememberMe"] as? Boolean ?: true,
+            )
+        }
+    }
+}
+
+/**
+ * Platform secure storage for the session + node preferences.
+ * Implementations must fail closed: when no platform protection is
+ * available they report [persistentAvailable] = false and keep data in
+ * memory only — never write tokens to a plaintext file.
+ */
+interface SecureSessionStore {
+    /** True when data survives process restart under platform protection. */
+    val persistentAvailable: Boolean
+
+    /** Plain-language description for the UI, e.g. "Windows DPAPI". */
+    val protectionLabel: String
+
+    fun loadSession(): StoredSession?
+    fun saveSession(session: StoredSession)
+    fun clearSession()
+    fun loadNodePrefs(): NodePrefs?
+    fun saveNodePrefs(prefs: NodePrefs)
+    fun clearNodePrefs()
+
+    /** Logout / account switch: everything account-scoped goes. */
+    fun clearAll() {
+        clearSession()
+        clearNodePrefs()
+    }
+}
+
+/** In-memory store: honest fallback where DPAPI/Keychain is unavailable. */
+class MemorySecureSessionStore(
+    override val protectionLabel: String = "仅本次运行（安全存储接入中）",
+) : SecureSessionStore {
+    override val persistentAvailable: Boolean = false
+    private var session: StoredSession? = null
+    private var prefs: NodePrefs? = null
+    override fun loadSession(): StoredSession? = session
+    override fun saveSession(session: StoredSession) { this.session = session }
+    override fun clearSession() { session = null }
+    override fun loadNodePrefs(): NodePrefs? = prefs
+    override fun saveNodePrefs(prefs: NodePrefs) { this.prefs = prefs }
+    override fun clearNodePrefs() { prefs = null }
+}
+
+enum class PlanState {
+    /** Server returned no entitlement at all. */
+    NONE,
+    ACTIVE,
+    /** validUntil is in the past. */
+    EXPIRED,
+    /** Measured usage reached the traffic limit. */
+    EXHAUSTED,
+    /** Entitlement exists but the server status is not active. */
+    DISABLED,
+    NOT_YET_ACTIVE,
+    UNKNOWN,
+}
+
+/**
+ * Real subscription snapshot, shaped like Portal's account page:
+ * entitlements joined with the /me/usage rollup by entitlementId.
+ * Nullable usage means "not measured yet" — never render it as zero.
+ * A traffic limit of 0 means unlimited on the server (Portal comment),
+ * surfaced as [unlimited] instead of a fake quota.
+ */
+data class SubscriptionSnapshot(
+    val planId: String?,
+    val planLabel: String?,
+    val state: PlanState,
+    val totalBytes: Long?,
+    val unlimited: Boolean,
+    val usedBytes: Long?,
+    val remainingBytes: Long?,
+    val validFromEpochMs: Long?,
+    val validUntilEpochMs: Long?,
+    val usageUpdatedAtEpochMs: Long?,
+    val maxDevices: Int?,
+) {
+    val usable: Boolean get() = state == PlanState.ACTIVE
+
+    fun stateLabel(): String = when (state) {
+        PlanState.NONE -> "暂无套餐"
+        PlanState.ACTIVE -> "生效中"
+        PlanState.EXPIRED -> "已到期"
+        PlanState.EXHAUSTED -> "流量已用完"
+        PlanState.DISABLED -> "已停用"
+        PlanState.NOT_YET_ACTIVE -> "尚未生效"
+        PlanState.UNKNOWN -> "状态未知"
+    }
+
+    companion object {
+        val NONE = SubscriptionSnapshot(
+            planId = null, planLabel = null, state = PlanState.NONE,
+            totalBytes = null, unlimited = false, usedBytes = null,
+            remainingBytes = null, validFromEpochMs = null,
+            validUntilEpochMs = null, usageUpdatedAtEpochMs = null,
+            maxDevices = null,
+        )
+    }
+}
+
+/** Portal plan labels (user-portal-parsers planLabel); unknown ids pass through. */
+fun planLabel(planId: String): String = when (planId) {
+    "yearly" -> "年度套餐"
+    "monthly_basic" -> "基础月付"
+    "monthly_plus" -> "标准月付"
+    "trial" -> "7 天订阅"
+    "monthly" -> "月付套餐"
+    else -> planId
+}
+
+/**
+ * One real node from the account subscription artifact. Server/port and
+ * credentials are deliberately not part of the display model; [id] is a
+ * stable non-credential fingerprint (name/protocol/endpoint) so the
+ * remembered selection survives list reordering.
+ */
+data class NodeItem(
+    val id: String,
+    val name: String,
+    val protocol: String,
+    val supported: Boolean,
+    val info: Boolean,
+) {
+    val selectable: Boolean get() = supported && !info
+}
+
+/** Account-scoped node preferences: selection memory, favourites, recents. */
+data class NodePrefs(
+    val accountId: String,
+    val selectedNodeId: String? = null,
+    val selectedNodeName: String? = null,
+    val favoriteIds: List<String> = emptyList(),
+    val recentIds: List<String> = emptyList(),
+) {
+    fun withSelection(node: NodeItem): NodePrefs = copy(
+        selectedNodeId = node.id,
+        selectedNodeName = node.name,
+        recentIds = (listOf(node.id) + recentIds.filter { it != node.id }).take(MAX_RECENTS),
+    )
+
+    fun withFavoriteToggled(nodeId: String): NodePrefs = copy(
+        favoriteIds = if (nodeId in favoriteIds) {
+            favoriteIds.filter { it != nodeId }
+        } else {
+            (favoriteIds + nodeId).take(MAX_FAVORITES)
+        },
+    )
+
+    fun encode(): String = Json.encode(
+        mapOf(
+            "v" to 1L,
+            "accountId" to accountId,
+            "selectedNodeId" to selectedNodeId,
+            "selectedNodeName" to selectedNodeName,
+            "favoriteIds" to favoriteIds,
+            "recentIds" to recentIds,
+        ),
+    )
+
+    companion object {
+        const val MAX_RECENTS = 8
+        const val MAX_FAVORITES = 64
+
+        fun decode(text: String): NodePrefs? {
+            val root = runCatching { Json.parse(text) }.getOrNull() as? Map<*, *> ?: return null
+            val accountId = root["accountId"] as? String ?: return null
+            if (accountId.isBlank()) return null
+            fun strings(key: String): List<String> =
+                (root[key] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            return NodePrefs(
+                accountId = accountId,
+                selectedNodeId = root["selectedNodeId"] as? String,
+                selectedNodeName = root["selectedNodeName"] as? String,
+                favoriteIds = strings("favoriteIds").take(MAX_FAVORITES),
+                recentIds = strings("recentIds").take(MAX_RECENTS),
+            )
+        }
+    }
+}
+
+data class NodeReconcileResult(
+    val prefs: NodePrefs,
+    /** The previously remembered node is gone / no longer selectable. */
+    val selectionVanished: Boolean,
+    val vanishedNodeName: String?,
+)
+
+/**
+ * Reconcile remembered selection against a freshly synced list.
+ * A vanished selection is reported (never silently kept pointing at a
+ * dead node) and replaced by the preferred selectable node, vless first
+ * (the established FlyLink default). Favourites/recents are pruned to
+ * nodes that still exist.
+ */
+fun reconcileNodePrefs(prefs: NodePrefs, nodes: List<NodeItem>): NodeReconcileResult {
+    val selectable = nodes.filter { it.selectable }
+    val byId = selectable.associateBy { it.id }
+    val kept = prefs.copy(
+        favoriteIds = prefs.favoriteIds.filter { it in byId },
+        recentIds = prefs.recentIds.filter { it in byId },
+    )
+    val remembered = prefs.selectedNodeId?.let { byId[it] }
+    if (remembered != null) {
+        return NodeReconcileResult(
+            kept.copy(selectedNodeName = remembered.name),
+            selectionVanished = false,
+            vanishedNodeName = null,
+        )
+    }
+    val vanished = prefs.selectedNodeId != null
+    val fallback = selectable
+        .sortedWith(
+            compareBy<NodeItem> { if (it.protocol.equals("vless", ignoreCase = true)) 0 else 1 }
+                .thenBy { it.name },
+        )
+        .firstOrNull()
+    return NodeReconcileResult(
+        prefs = kept.copy(
+            selectedNodeId = fallback?.id,
+            selectedNodeName = fallback?.name,
+        ),
+        selectionVanished = vanished,
+        vanishedNodeName = if (vanished) prefs.selectedNodeName else null,
+    )
+}
+
+/** Search over the real list; info notices stay visible but unselectable. */
+fun filterNodes(nodes: List<NodeItem>, query: String): List<NodeItem> {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return nodes
+    return nodes.filter {
+        it.name.lowercase().contains(q) || it.protocol.lowercase().contains(q)
+    }
+}
+
+fun maskEmail(email: String): String {
+    val at = email.indexOf('@')
+    if (at <= 0) return "***"
+    return "${email.first()}***${email.substring(at)}"
+}
+
+private val BEARER_PATTERN = Regex("(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+")
+private val KV_SECRET_PATTERN =
+    Regex("(?i)(password|refreshToken|accessToken|token|secret|subscriptionUrl)\"?\\s*[:=]\\s*\"?[^\",\\s}]+")
+
+/**
+ * Last line of defence for logs/diagnostics: strip bearer tokens,
+ * credential key-values and any exact secret the caller knows about.
+ * Account code must still never log request/response bodies.
+ */
+fun redactForLog(text: String, knownSecrets: List<String> = emptyList()): String {
+    var out = text
+    for (secret in knownSecrets) {
+        if (secret.length >= 4) out = out.replace(secret, "[REDACTED]")
+    }
+    out = BEARER_PATTERN.replace(out, "Bearer [REDACTED]")
+    out = KV_SECRET_PATTERN.replace(out) { m ->
+        val key = m.value.substringBefore(':').substringBefore('=')
+        "$key=[REDACTED]"
+    }
+    return out
+}
+
+/** Human traffic size, binary units like Portal (1024-based). */
+fun formatBytes(bytes: Long?): String {
+    if (bytes == null) return "暂无数据"
+    if (bytes < 1024) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = "B"
+    for (u in units) {
+        value /= 1024.0
+        unit = u
+        if (value < 1024.0) break
+    }
+    val rounded = (value * 100).toLong() / 100.0
+    val text = if (rounded == rounded.toLong().toDouble()) {
+        rounded.toLong().toString()
+    } else {
+        // Trim to at most 2 decimals without platform formatters.
+        val scaled = (rounded * 100).toLong()
+        val whole = scaled / 100
+        val frac = (scaled % 100).toString().padStart(2, '0').trimEnd('0')
+        if (frac.isEmpty()) whole.toString() else "$whole.$frac"
+    }
+    return "$text $unit"
+}

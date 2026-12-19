@@ -14,6 +14,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
+import com.flylink.desktop.account.AccountController
 import com.flylink.shared.core.label
 import java.awt.Desktop
 import java.net.URI
@@ -22,17 +23,24 @@ import org.jetbrains.skia.Image
 /**
  * Desktop entry point (Windows/macOS/Linux JVM host).
  *
- * Window follows concept V1.0: 1120x744, left nav, tray shortcut.
- * On Windows the connect button drives the real Named Pipe IPC client
- * (hello + status receipts decide the displayed state). On other hosts
- * the engine bridge is not wired yet, so the button stays disabled
- * with an honest note instead of pretending to connect.
+ * Integration of PR #6 (concept V1.0 window: 1120x744, left nav,
+ * tray shortcut, persisted settings) with PR #7 (real account):
+ * the account controller restores a remembered Cognito session
+ * (DPAPI-backed on Windows, memory-only elsewhere) and the
+ * subscription/node surface shows real server data. On Windows the
+ * connect button drives the real Named Pipe IPC client (hello +
+ * status receipts decide the displayed state); selecting a node
+ * does not start the engine — grant/config staging (BE-GRANT-01)
+ * is still blocked, so the UI never simulates a connection. On
+ * other hosts the engine bridge is not wired yet, so the button
+ * stays disabled with an honest note.
  *
- * Window lifecycle: the window, engine controller, UI snapshot and
- * settings all live at application scope. Hiding to the tray only
- * flips window visibility — composition is never disposed — so
- * restoring can never lose the connection state, the current page,
- * or form drafts. Closing follows the persisted minimize-to-tray
+ * Window lifecycle: the window, engine controller, account
+ * controller, UI snapshots and settings all live at application
+ * scope. Hiding to the tray only flips window visibility —
+ * composition is never disposed — so restoring can never lose the
+ * connection state, the signed-in session, the current page, or
+ * form drafts. Closing follows the persisted minimize-to-tray
  * setting; with it off (or no tray icon), closing exits.
  */
 private fun loadArt(path: String): ImageBitmap? = try {
@@ -43,11 +51,21 @@ private fun loadArt(path: String): ImageBitmap? = try {
     null
 }
 
+/** Throws when no browser can be opened, so callers that surface
+ * errors (Portal deep links) can show the URL to visit manually. */
+private fun openExternalOrThrow(url: String) {
+    if (Desktop.isDesktopSupported() &&
+        Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)
+    ) {
+        Desktop.getDesktop().browse(URI(url))
+    } else {
+        throw IllegalStateException("browse unsupported")
+    }
+}
+
 private fun openExternal(url: String) {
     try {
-        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-            Desktop.getDesktop().browse(URI(url))
-        }
+        openExternalOrThrow(url)
     } catch (e: Exception) {
         // No browser available: stay in the client instead of crashing.
     }
@@ -66,10 +84,14 @@ fun main() = application {
     var snapshot by remember {
         mutableStateOf(
             if (NamedPipeTransport.isWindows()) {
-                UiSnapshot()
+                UiSnapshot(
+                    note = "开发版：登录后可查看订阅与节点；" +
+                        "引擎授权接入完成后开放连接。",
+                )
             } else {
                 UiSnapshot(
-                    note = "开发版：当前系统引擎接入中，账号、订阅与节点接入完成后开放连接。",
+                    note = "开发版：当前系统引擎接入中；" +
+                        "登录后可查看订阅与节点。",
                     buttonEnabled = false,
                 )
             },
@@ -77,10 +99,21 @@ fun main() = application {
     }
     val controller = remember { EngineController(onSnapshot = { snapshot = it }) }
 
+    // Account state also lives at application scope: tray hide/restore
+    // must not drop the session or re-run restore.
+    var accountState by remember { mutableStateOf(AccountUiState()) }
+    val accountController = remember {
+        AccountController.create(
+            openUrl = ::openExternalOrThrow,
+            onState = { accountState = it },
+        )
+    }
+    LaunchedEffect(Unit) { accountController.restore() }
+
     // Auto-connect setting, honoured once at launch: contact the
     // engine and show its real receipt. This build still cannot
-    // start the engine without account/grant wiring, so it never
-    // fakes CONNECTED; it only surfaces the true state immediately.
+    // start the engine without grant wiring (BE-GRANT-01), so it
+    // never fakes CONNECTED; it only surfaces the true state.
     val autoConnectAtLaunch = remember { settings.autoConnect }
     LaunchedEffect(Unit) {
         if (autoConnectAtLaunch && NamedPipeTransport.isWindows()) {
@@ -141,6 +174,16 @@ fun main() = application {
             atlasArt = atlasArt,
             shieldArt = shieldArt,
             mailArt = mailArt,
+            account = accountState,
+            onLogin = accountController::login,
+            onSubmitTotp = accountController::submitTotp,
+            onCancelTotp = accountController::cancelTotp,
+            onLogout = accountController::logout,
+            onRestore = accountController::restore,
+            onSync = accountController::sync,
+            onSelectNode = accountController::selectNode,
+            onToggleFavorite = accountController::toggleFavorite,
+            onOpenPortal = accountController::openPortal,
         )
     }
 }

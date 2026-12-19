@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flylink.shared.core.ConnectionState
+import com.flylink.shared.core.account.PlanState
+import com.flylink.shared.core.account.PortalDestination
+import com.flylink.shared.core.account.filterNodes
+import com.flylink.shared.core.account.formatBytes
+import com.flylink.shared.core.account.formatDateUtc
 import com.flylink.shared.core.label
 
 /**
@@ -58,15 +64,24 @@ import com.flylink.shared.core.label
  * (FlinkVPN-Windows-Concept: 15 screens, brand blue #155CFF, white,
  * light-blue gradient, left nav 220dp, window 1120x744, auth form 400dp).
  *
- * Honest-state rules carry over from the shell this replaces:
- * - Connected is shown only when the helper receipt said CONNECTED.
- * - Account/subscription/node data is not wired yet, so those screens
- *   show honest empty/not-signed-in states instead of the concept
- *   images' sample data. No fake nodes, traffic, or plan figures.
- * - Login/register/verify/reset are local UI only until account wiring
- *   lands; submitting explains that and offers the real user-center
- *   (Portal) entry instead of pretending to succeed. No screen claims
- *   a code/link was sent or a password was reset without a real result.
+ * Integration of PR #6 (this concept UI) with PR #7 (real account):
+ * the concept shell below is wired to the real account surface —
+ * production Cognito login (SRP + optional TOTP, password never
+ * stored), DPAPI-backed remembered session on Windows, real
+ * subscription/nodes from the server, Portal deep links for
+ * commercial flows.
+ *
+ * Honest-state rules carry over from both lines:
+ * - Connected is shown only when the helper receipt said CONNECTED;
+ *   selecting a node fakes nothing, and engine start stays refused
+ *   until BE-GRANT-01 lands.
+ * - Signed-out / no-plan / no-node screens show honest empty states
+ *   instead of the concept images' sample data. No fake nodes,
+ *   traffic, or plan figures; subscription/node data is always real
+ *   server data or an honest empty state.
+ * - Register/verify/reset complete in the user center (Portal);
+ *   those screens say so and never claim a code/link was sent or a
+ *   password was reset without a real result.
  * - Auth screens are never a dead end: 返回 goes back to the main
  *   screen the user came from, and form drafts survive navigation.
  * - Settings shown as switches are real: they persist on the host and
@@ -141,14 +156,15 @@ class AuthDraft {
     var password by mutableStateOf("")
     var confirmPassword by mutableStateOf("")
     var verifyCode by mutableStateOf("")
-    var rememberMe by mutableStateOf(false)
+    var rememberMe by mutableStateOf(true)
+    var totpCode by mutableStateOf("")
     var agreeTerms by mutableStateOf(false)
 }
 
 @Composable
 fun FlyLinkApp(
     state: ConnectionState = ConnectionState.Disconnected,
-    note: String = "开发版：账号、订阅与节点接入完成后开放连接。",
+    note: String = "开发版：登录后可查看订阅与节点；引擎授权接入完成后开放连接。",
     buttonLabel: String = "连接",
     buttonEnabled: Boolean = false,
     onButtonClick: () -> Unit = {},
@@ -159,6 +175,17 @@ fun FlyLinkApp(
     atlasArt: ImageBitmap? = null,
     shieldArt: ImageBitmap? = null,
     mailArt: ImageBitmap? = null,
+    account: AccountUiState = AccountUiState(),
+    onLogin: (email: String, password: String, remember: Boolean) -> Unit =
+        { _, _, _ -> },
+    onSubmitTotp: (String) -> Unit = {},
+    onCancelTotp: () -> Unit = {},
+    onLogout: () -> Unit = {},
+    onRestore: () -> Unit = {},
+    onSync: () -> Unit = {},
+    onSelectNode: (String) -> Unit = {},
+    onToggleFavorite: (String) -> Unit = {},
+    onOpenPortal: (PortalDestination) -> Unit = {},
 ) {
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -176,31 +203,55 @@ fun FlyLinkApp(
         var nodeQuery by remember { mutableStateOf("") }
         var nodeTab by remember { mutableStateOf(0) }
         val navigate: (Screen) -> Unit = { nav = nav.navigate(it) }
+        // Real login success leaves the auth screens for the page the
+        // user came from; the draft (email) survives either way.
+        LaunchedEffect(account.signedIn) {
+            if (account.signedIn && nav.current.isAuth) nav = nav.back()
+        }
+        // Prefill the remembered account without wiping typed input.
+        LaunchedEffect(account.rememberedEmail) {
+            val remembered = account.rememberedEmail
+            if (remembered != null && draft.email.isEmpty()) {
+                draft.email = remembered
+            }
+        }
         Box(Modifier.fillMaxSize().background(Color.White)) {
             when {
                 nav.current.isAuth -> AuthLayout(
                     screen = nav.current,
                     draft = draft,
+                    account = account,
                     shieldArt = shieldArt,
                     mailArt = mailArt,
                     onNavigate = navigate,
                     onBack = { nav = nav.back() },
                     onOpenExternal = onOpenExternal,
+                    onLogin = onLogin,
+                    onSubmitTotp = onSubmitTotp,
+                    onCancelTotp = onCancelTotp,
+                    onRestore = onRestore,
+                    onOpenPortal = onOpenPortal,
                 )
                 else -> Row(Modifier.fillMaxSize()) {
-                    SideNav(nav.current, navigate, onOpenExternal)
+                    SideNav(nav.current, account, navigate, onOpenExternal)
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
                                 state, note, buttonLabel, buttonEnabled,
-                                onButtonClick, atlasArt, navigate,
+                                onButtonClick, atlasArt, account, onSync, navigate,
                             )
                             Screen.Nodes -> NodesScreen(
                                 query = nodeQuery, onQueryChange = { nodeQuery = it },
                                 tab = nodeTab, onTabChange = { nodeTab = it },
-                                onNavigate = navigate,
+                                account = account, onNavigate = navigate,
+                                onSync = onSync, onSelectNode = onSelectNode,
+                                onToggleFavorite = onToggleFavorite,
                             )
-                            Screen.Account -> AccountScreen(navigate, onOpenExternal)
+                            Screen.Account -> AccountScreen(
+                                account = account, onNavigate = navigate,
+                                onOpenExternal = onOpenExternal, onSync = onSync,
+                                onLogout = onLogout, onOpenPortal = onOpenPortal,
+                            )
                             Screen.Settings -> SettingsScreen(settings, onSettingsChange)
                             Screen.NoPlan -> NoPlanScreen(shieldArt, navigate, onOpenExternal)
                             else -> {}
@@ -256,10 +307,10 @@ private fun HintText(text: String) {
 }
 
 @Composable
-private fun PortalButton(text: String, onOpenExternal: (String) -> Unit) {
+private fun PortalButton(text: String, onClick: () -> Unit) {
     Spacer(Modifier.height(12.dp))
     OutlinedButton(
-        onClick = { onOpenExternal(FlinkLinks.Portal) },
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth().height(48.dp),
         shape = RoundedCornerShape(11.dp),
     ) { Text(text, fontSize = 15.sp) }
@@ -307,11 +358,17 @@ private fun ArtOrFallback(art: ImageBitmap?, modifier: Modifier) {
 private fun AuthLayout(
     screen: Screen,
     draft: AuthDraft,
+    account: AccountUiState,
     shieldArt: ImageBitmap?,
     mailArt: ImageBitmap?,
     onNavigate: (Screen) -> Unit,
     onBack: () -> Unit,
     onOpenExternal: (String) -> Unit,
+    onLogin: (String, String, Boolean) -> Unit,
+    onSubmitTotp: (String) -> Unit,
+    onCancelTotp: () -> Unit,
+    onRestore: () -> Unit,
+    onOpenPortal: (PortalDestination) -> Unit,
 ) {
     Row(Modifier.fillMaxSize()) {
         Box(
@@ -323,7 +380,7 @@ private fun AuthLayout(
                 Spacer(Modifier.height(44.dp))
                 Text("安全连接，隐私优先。", fontSize = 34.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "登录后即可查看套餐、选择节点。",
+                    "登录后即可查看真实套餐、同步并选择节点。",
                     color = FlinkColors.Muted, modifier = Modifier.padding(top = 10.dp),
                 )
                 Spacer(Modifier.weight(1f))
@@ -342,10 +399,13 @@ private fun AuthLayout(
                     Text("‹ 返回上一页", fontSize = 15.sp)
                 }
                 when (screen) {
-                    Screen.Login -> LoginForm(draft, onNavigate, onOpenExternal)
-                    Screen.Register -> RegisterForm(draft, onNavigate, onOpenExternal)
-                    Screen.VerifyEmail -> VerifyForm(draft, onNavigate, onOpenExternal)
-                    else -> ResetForm(draft, onNavigate, onOpenExternal)
+                    Screen.Login -> LoginForm(
+                        draft, account, onNavigate, onLogin, onSubmitTotp,
+                        onCancelTotp, onRestore, onOpenPortal,
+                    )
+                    Screen.Register -> RegisterForm(draft, onNavigate, onOpenExternal, onOpenPortal)
+                    Screen.VerifyEmail -> VerifyForm(draft, onNavigate, onOpenPortal)
+                    else -> ResetForm(draft, onNavigate, onOpenPortal)
                 }
                 Spacer(Modifier.height(26.dp))
                 Row(
@@ -377,10 +437,53 @@ private fun FieldLabel(text: String) {
 }
 
 @Composable
-private fun LoginForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit) {
+private fun LoginForm(
+    draft: AuthDraft,
+    account: AccountUiState,
+    onNavigate: (Screen) -> Unit,
+    onLogin: (String, String, Boolean) -> Unit,
+    onSubmitTotp: (String) -> Unit,
+    onCancelTotp: () -> Unit,
+    onRestore: () -> Unit,
+    onOpenPortal: (PortalDestination) -> Unit,
+) {
     var hint by remember { mutableStateOf("") }
     Text("欢迎回来", fontSize = 32.sp, fontWeight = FontWeight.Bold)
     Text("使用邮箱和密码登录 FlinkVPN", color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
+    account.error?.let {
+        Text(it, color = FlinkColors.Danger, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
+    }
+    account.notice?.let {
+        Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
+    }
+    if (account.phase == AccountPhase.TOTP_REQUIRED) {
+        // Real second factor: the code goes to Cognito, never stored.
+        Text(
+            "该账号已开启动态验证码，请输入验证器中的 6 位验证码。",
+            color = FlinkColors.Muted, modifier = Modifier.padding(bottom = 18.dp),
+        )
+        FieldLabel("动态验证码")
+        OutlinedTextField(
+            draft.totpCode,
+            { if (it.length <= 6 && it.all(Char::isDigit)) draft.totpCode = it },
+            placeholder = { Text("6 位验证码") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(20.dp))
+        PrimaryButton("验证并登录", enabled = draft.totpCode.length == 6) {
+            val submitted = draft.totpCode
+            draft.totpCode = ""
+            onSubmitTotp(submitted)
+        }
+        TextButton(onClick = onCancelTotp) { Text("取消，返回登录") }
+        return
+    }
+    if (account.phase == AccountPhase.RESTORING) {
+        Text(
+            "正在恢复登录状态…",
+            color = FlinkColors.Muted, modifier = Modifier.padding(bottom = 14.dp),
+        )
+    }
     FieldLabel("电子邮箱")
     OutlinedTextField(draft.email, { draft.email = it }, placeholder = { Text("请输入邮箱地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(18.dp))
@@ -390,19 +493,44 @@ private fun LoginForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExte
         visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
     )
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(draft.rememberMe, { draft.rememberMe = it }); Text("记住我", fontSize = 14.sp)
+        Checkbox(draft.rememberMe, { draft.rememberMe = it }); Text("记住登录", fontSize = 14.sp)
         Spacer(Modifier.weight(1f))
         TextButton(onClick = { onNavigate(Screen.ResetPassword) }) { Text("忘记密码？") }
     }
-    PrimaryButton("登录  →") {
+    Text(
+        if (account.persistentSessionAvailable) {
+            "登录状态由${account.secureStoreLabel}保护，不保存密码。"
+        } else {
+            "当前系统安全存储接入中，重启后需重新登录；不保存密码。"
+        },
+        color = FlinkColors.Muted, fontSize = 12.sp,
+        modifier = Modifier.padding(bottom = 14.dp),
+    )
+    val signingIn = account.phase == AccountPhase.SIGNING_IN
+    PrimaryButton(
+        if (signingIn) "登录中…" else "登录  →",
+        enabled = !signingIn && account.phase != AccountPhase.RESTORING,
+    ) {
         hint = when {
             !emailLooksValid(draft.email) -> "请先填写正确的邮箱地址。"
             draft.password.isEmpty() -> "请先填写密码。"
-            else -> "客户端账号接入中，还不能在这里登录。请先在用户中心登录，客户端登录随账号接入开放。"
+            else -> ""
+        }
+        if (hint.isEmpty()) {
+            // Password leaves the draft at submit; only the SRP
+            // exchange sees it, and it is never persisted.
+            val submitted = draft.password
+            draft.password = ""
+            onLogin(draft.email.trim(), submitted, draft.rememberMe)
         }
     }
     HintText(hint)
-    PortalButton("在用户中心登录  ↗", onOpenExternal)
+    if (account.rememberedEmail != null &&
+        account.phase == AccountPhase.SIGNED_OUT
+    ) {
+        TextButton(onClick = onRestore) { Text("恢复登录") }
+    }
+    PortalButton("在用户中心登录  ↗") { onOpenPortal(PortalDestination.LOGIN_HELP) }
     Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
         Text("还没有账户？", color = FlinkColors.Muted)
         Text("  立即注册", color = FlinkColors.Brand, fontWeight = FontWeight.SemiBold,
@@ -411,7 +539,10 @@ private fun LoginForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExte
 }
 
 @Composable
-private fun RegisterForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit) {
+private fun RegisterForm(
+    draft: AuthDraft, onNavigate: (Screen) -> Unit,
+    onOpenExternal: (String) -> Unit, onOpenPortal: (PortalDestination) -> Unit,
+) {
     var hint by remember { mutableStateOf("") }
     Text("创建账户", fontSize = 32.sp, fontWeight = FontWeight.Bold)
     Text("填写信息 → 验证邮箱 → 注册完成", color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
@@ -443,11 +574,11 @@ private fun RegisterForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenE
             !emailLooksValid(draft.email) -> "请先填写正确的邮箱地址。"
             draft.password.isEmpty() -> "请先设置密码。"
             draft.password != draft.confirmPassword -> "两次输入的密码不一致，请检查。"
-            else -> "客户端账号接入中，还不能在这里注册，也不会发送验证码。请先在用户中心注册，客户端注册随账号接入开放。"
+            else -> "注册在用户中心完成，客户端不会发送验证码。注册后回到这里用同一邮箱登录。"
         }
     }
     HintText(hint)
-    PortalButton("在用户中心注册  ↗", onOpenExternal)
+    PortalButton("在用户中心注册  ↗") { onOpenPortal(PortalDestination.REGISTER) }
     Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
         Text("已有账户？", color = FlinkColors.Muted)
         Text("  直接登录", color = FlinkColors.Brand, fontWeight = FontWeight.SemiBold,
@@ -456,12 +587,15 @@ private fun RegisterForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenE
 }
 
 @Composable
-private fun VerifyForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit) {
+private fun VerifyForm(
+    draft: AuthDraft, onNavigate: (Screen) -> Unit,
+    onOpenPortal: (PortalDestination) -> Unit,
+) {
     var hint by remember { mutableStateOf("") }
     Text("验证邮箱", fontSize = 32.sp, fontWeight = FontWeight.Bold)
     // Honest: no code has been sent by this build, so do not claim one was.
     Text(
-        "客户端注册接入后，验证码会发送到你的邮箱并在这里验证。当前版本尚未发送验证码。",
+        "邮箱验证在用户中心注册时完成，客户端不发送也不校验验证码。",
         color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
     )
     FieldLabel("验证码")
@@ -474,14 +608,14 @@ private fun VerifyForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExt
         hint = if (draft.verifyCode.length != 6) {
             "请输入 6 位验证码。"
         } else {
-            "客户端账号接入中，验证码还不能在这里校验，也没有完成验证。请先在用户中心注册和验证邮箱。"
+            "验证码不能在这里校验，也没有完成验证。请在用户中心注册和验证邮箱后登录。"
         }
     }
     HintText(hint)
-    PortalButton("在用户中心注册  ↗", onOpenExternal)
+    PortalButton("在用户中心注册  ↗") { onOpenPortal(PortalDestination.REGISTER) }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
         TextButton(onClick = {
-            hint = "客户端账号接入中，当前版本不会发送验证码。请先在用户中心注册。"
+            hint = "客户端不会发送验证码。请在用户中心注册。"
         }) { Text("重新发送验证码") }
         Spacer(Modifier.weight(1f))
         TextButton(onClick = { onNavigate(Screen.Register) }) { Text("返回修改邮箱") }
@@ -489,7 +623,10 @@ private fun VerifyForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExt
 }
 
 @Composable
-private fun ResetForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit) {
+private fun ResetForm(
+    draft: AuthDraft, onNavigate: (Screen) -> Unit,
+    onOpenPortal: (PortalDestination) -> Unit,
+) {
     var hint by remember { mutableStateOf("") }
     Text("重置密码", fontSize = 32.sp, fontWeight = FontWeight.Bold)
     Text("输入注册邮箱，我们发送重置链接", color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
@@ -497,16 +634,16 @@ private fun ResetForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExte
     OutlinedTextField(draft.email, { draft.email = it }, placeholder = { Text("请输入邮箱地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(20.dp))
     PrimaryButton("发送重置链接") {
-        // Only a real backend result may claim success; this build has
-        // no account wiring, so say so and stay on this page.
+        // Only a real backend result may claim success; reset runs
+        // in the user center, so say so and stay on this page.
         hint = if (!emailLooksValid(draft.email)) {
             "请先填写正确的邮箱地址。"
         } else {
-            "客户端账号接入中，当前版本不会发送重置链接，密码也没有被重置。请在用户中心重置密码。"
+            "客户端不会发送重置链接，密码也没有被重置。请在用户中心重置密码后登录。"
         }
     }
     HintText(hint)
-    PortalButton("在用户中心重置密码  ↗", onOpenExternal)
+    PortalButton("在用户中心重置密码  ↗") { onOpenPortal(PortalDestination.LOGIN_HELP) }
     TextButton(onClick = { onNavigate(Screen.Login) }) {
         Text("返回登录")
     }
@@ -515,7 +652,10 @@ private fun ResetForm(draft: AuthDraft, onNavigate: (Screen) -> Unit, onOpenExte
 // ---------- main shell ----------
 
 @Composable
-private fun SideNav(current: Screen, onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit) {
+private fun SideNav(
+    current: Screen, account: AccountUiState,
+    onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit,
+) {
     Column(
         Modifier.width(220.dp).fillMaxHeight().background(Color.White)
             .border(1.dp, FlinkColors.Border).padding(20.dp),
@@ -537,17 +677,38 @@ private fun SideNav(current: Screen, onNavigate: (Screen) -> Unit, onOpenExterna
         Spacer(Modifier.height(16.dp))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                .clickable { onNavigate(Screen.Login) }.padding(vertical = 4.dp),
+                .clickable {
+                    onNavigate(if (account.signedIn) Screen.Account else Screen.Login)
+                }.padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier.size(38.dp).clip(CircleShape).background(FlinkColors.AuxBg),
                 contentAlignment = Alignment.Center,
-            ) { Text("F", color = FlinkColors.Brand, fontWeight = FontWeight.Bold) }
+            ) {
+                Text(
+                    if (account.signedIn) {
+                        (account.email?.firstOrNull()?.uppercase() ?: "F")
+                    } else {
+                        "F"
+                    },
+                    color = FlinkColors.Brand, fontWeight = FontWeight.Bold,
+                )
+            }
             Spacer(Modifier.width(10.dp))
             Column {
-                Text("未登录", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text("点击登录 · 个人账户", color = FlinkColors.Muted, fontSize = 12.sp)
+                Text(
+                    when {
+                        account.signedIn -> account.email ?: "已登录"
+                        account.phase == AccountPhase.RESTORING -> "正在恢复登录…"
+                        else -> "未登录"
+                    },
+                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                )
+                Text(
+                    if (account.signedIn) "个人账户" else "点击登录 · 个人账户",
+                    color = FlinkColors.Muted, fontSize = 12.sp,
+                )
             }
         }
     }
@@ -572,7 +733,8 @@ private fun NavItem(icon: String, label: String, selected: Boolean, onClick: () 
 private fun HomeScreen(
     state: ConnectionState, note: String, buttonLabel: String,
     buttonEnabled: Boolean, onButtonClick: () -> Unit,
-    atlasArt: ImageBitmap?, onNavigate: (Screen) -> Unit,
+    atlasArt: ImageBitmap?, account: AccountUiState,
+    onSync: () -> Unit, onNavigate: (Screen) -> Unit,
 ) {
     var syncHint by remember { mutableStateOf("") }
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.White, Color(0xFFEFF5FF))))) {
@@ -587,12 +749,19 @@ private fun HomeScreen(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("连接首页", fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                // Honest sync: account/subscription wiring is not in yet,
-                // so explain instead of silently switching pages.
-                Text("⟳  同步订阅", color = FlinkColors.Muted,
-                    modifier = Modifier.clickable {
-                        syncHint = "账号与订阅接入中，同步订阅随账号接入开放；当前没有可同步的订阅。"
-                    }.padding(vertical = 6.dp))
+                // Real sync when signed in; honest explanation otherwise.
+                Text(
+                    if (account.syncing) "⟳  同步中…" else "⟳  同步订阅",
+                    color = FlinkColors.Muted,
+                    modifier = Modifier.clickable(enabled = !account.syncing) {
+                        if (account.signedIn) {
+                            syncHint = ""
+                            onSync()
+                        } else {
+                            syncHint = "请先登录，登录后可同步真实订阅与节点。"
+                        }
+                    }.padding(vertical = 6.dp),
+                )
             }
             if (syncHint.isNotEmpty()) {
                 Text(
@@ -657,8 +826,22 @@ private fun HomeScreen(
             Card(Modifier.width(520.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("未选择节点", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                        Text("登录并同步订阅后选择节点", color = FlinkColors.Muted, fontSize = 12.sp)
+                        val selectedNode = account.nodes.firstOrNull {
+                            it.id == account.nodePrefs?.selectedNodeId
+                        }
+                        Text(
+                            selectedNode?.name ?: "未选择节点",
+                            fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                        )
+                        Text(
+                            when {
+                                selectedNode != null ->
+                                    "${selectedNode.protocol} · 已选择（连接仍由引擎确认）"
+                                account.signedIn -> "在节点页选择节点"
+                                else -> "登录并同步订阅后选择节点"
+                            },
+                            color = FlinkColors.Muted, fontSize = 12.sp,
+                        )
                     }
                     Text("切换节点  ›", color = FlinkColors.Brand,
                         modifier = Modifier.clickable { onNavigate(Screen.Nodes) }.padding(vertical = 6.dp))
@@ -668,8 +851,25 @@ private fun HomeScreen(
             Card(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
+                        val subscription = account.subscription
                         Text("套餐", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                        Text("登录后显示剩余流量与到期时间", color = FlinkColors.Muted, fontSize = 12.sp)
+                        Text(
+                            when {
+                                !account.signedIn ->
+                                    "登录后显示剩余流量与到期时间"
+                                subscription == null -> "正在同步订阅信息…"
+                                subscription.state == PlanState.NONE ->
+                                    "暂无套餐，在用户中心开通后同步"
+                                subscription.unlimited ->
+                                    "${subscription.planLabel ?: "套餐"} · " +
+                                        "${subscription.stateLabel()} · 不限量"
+                                else ->
+                                    "${subscription.planLabel ?: "套餐"} · " +
+                                        "${subscription.stateLabel()} · 剩余 " +
+                                        formatBytes(subscription.remainingBytes)
+                            },
+                            color = FlinkColors.Muted, fontSize = 12.sp,
+                        )
                     }
                     OutlinedButton(onClick = { onNavigate(Screen.Account) }) { Text("管理套餐  ›") }
                 }
@@ -693,19 +893,41 @@ private fun PageTitle(title: String) {
 private fun NodesScreen(
     query: String, onQueryChange: (String) -> Unit,
     tab: Int, onTabChange: (Int) -> Unit,
+    account: AccountUiState,
     onNavigate: (Screen) -> Unit,
+    onSync: () -> Unit,
+    onSelectNode: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit,
 ) {
     var syncHint by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(32.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             PageTitle("节点选择")
+            if (account.signedIn) {
+                Spacer(Modifier.width(12.dp))
+                Text("共 ${account.nodes.size} 个", color = FlinkColors.Muted, fontSize = 13.sp)
+            }
             Spacer(Modifier.weight(1f))
-            Text("⟳  同步订阅", color = FlinkColors.Muted,
-                modifier = Modifier.clickable {
-                    syncHint = "账号与订阅接入中，同步订阅随账号接入开放；当前没有可同步的订阅。"
-                }.padding(vertical = 6.dp))
+            Text(
+                if (account.syncing) "⟳  同步中…" else "⟳  同步订阅",
+                color = FlinkColors.Muted,
+                modifier = Modifier.clickable(enabled = !account.syncing) {
+                    if (account.signedIn) {
+                        syncHint = ""
+                        onSync()
+                    } else {
+                        syncHint = "请先登录，登录后可同步真实订阅与节点。"
+                    }
+                }.padding(vertical = 6.dp),
+            )
         }
         HintText(syncHint)
+        account.error?.let {
+            Text(it, color = FlinkColors.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+        }
+        account.notice?.let {
+            Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+        }
         Spacer(Modifier.height(20.dp))
         OutlinedTextField(query, onQueryChange, placeholder = { Text("搜索节点或地区") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(16.dp))
@@ -721,39 +943,189 @@ private fun NodesScreen(
             Text("默认排序", color = FlinkColors.Muted, fontSize = 14.sp)
         }
         Spacer(Modifier.height(20.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Text("暂无节点", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Text(
-                "登录并同步订阅后，这里显示你的节点、协议与可用状态。选择节点后用「使用此节点」确认。",
-                color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
-            )
-            OutlinedButton(onClick = { onNavigate(Screen.Login) }) { Text("去登录") }
+        if (!account.signedIn) {
+            Card(Modifier.fillMaxWidth()) {
+                Text(
+                    if (account.phase == AccountPhase.RESTORING) {
+                        "正在恢复登录状态…"
+                    } else {
+                        "暂无节点"
+                    },
+                    fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                )
+                Text(
+                    "登录并同步订阅后，这里显示你的真实节点、协议与可用状态。选择节点后用「选择」确认。",
+                    color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                )
+                OutlinedButton(onClick = { onNavigate(Screen.Login) }) { Text("去登录") }
+            }
+            return@Column
+        }
+        if (account.nodes.isEmpty()) {
+            Card(Modifier.fillMaxWidth()) {
+                Text("暂无节点", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Text(
+                    if (account.syncing) {
+                        "正在同步节点…"
+                    } else {
+                        "确认已有生效套餐后点「同步订阅」；仍为空请到用户中心查看订阅状态。"
+                    },
+                    color = FlinkColors.Muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                )
+                OutlinedButton(onClick = onSync, enabled = !account.syncing) {
+                    Text(if (account.syncing) "同步中…" else "同步节点")
+                }
+            }
+            return@Column
+        }
+        val prefs = account.nodePrefs
+        val tabNodes = when (tab) {
+            1 -> account.nodes.filter { prefs != null && it.id in prefs.favoriteIds }
+            2 -> prefs?.recentIds
+                ?.mapNotNull { id -> account.nodes.firstOrNull { it.id == id } }
+                ?: emptyList()
+            else -> account.nodes
+        }
+        val visible = filterNodes(tabNodes, query)
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (visible.isEmpty()) {
+                Card(Modifier.fillMaxWidth()) {
+                    Text(
+                        when {
+                            query.isNotBlank() -> "没有匹配「$query」的节点。"
+                            tab == 1 -> "暂无收藏节点。点节点旁的 ☆ 收藏。"
+                            tab == 2 -> "暂无最近使用节点。选择节点后会记在这里。"
+                            else -> "暂无节点。"
+                        },
+                        color = FlinkColors.Muted, fontSize = 13.sp,
+                    )
+                }
+            }
+            visible.forEach { node ->
+                val selected = prefs?.selectedNodeId == node.id
+                val favorite = prefs != null && node.id in prefs.favoriteIds
+                Card(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                (if (selected) "● " else "") + node.name,
+                                fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                            )
+                            Text(
+                                when {
+                                    node.info -> "服务通知，不可选择"
+                                    !node.supported -> "${node.protocol} · 当前版本不支持"
+                                    selected -> "${node.protocol} · 已选择"
+                                    else -> node.protocol
+                                },
+                                color = FlinkColors.Muted, fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                        TextButton(
+                            onClick = { onToggleFavorite(node.id) },
+                            enabled = node.selectable,
+                        ) { Text(if (favorite) "★" else "☆", fontSize = 17.sp) }
+                        OutlinedButton(
+                            onClick = { onSelectNode(node.id) },
+                            enabled = node.selectable && !selected,
+                        ) { Text(if (selected) "已选择" else "选择") }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun AccountScreen(onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit) {
+private fun AccountScreen(
+    account: AccountUiState,
+    onNavigate: (Screen) -> Unit,
+    onOpenExternal: (String) -> Unit,
+    onSync: () -> Unit,
+    onLogout: () -> Unit,
+    onOpenPortal: (PortalDestination) -> Unit,
+) {
     Column(Modifier.fillMaxSize().padding(32.dp).verticalScroll(rememberScrollState())) {
         PageTitle("账户中心")
+        account.error?.let {
+            Text(it, color = FlinkColors.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+        account.notice?.let {
+            Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+        }
         Spacer(Modifier.height(20.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Text("未登录", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            Text(
-                "登录后显示账户信息、当前套餐、剩余流量与到期日期。套餐购买、Coins 充值、订单与账户安全在用户中心完成。",
-                color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
-            )
-            Box(Modifier.width(260.dp)) { PrimaryButton("登录") { onNavigate(Screen.Login) } }
+        if (account.signedIn) {
+            Card(Modifier.fillMaxWidth()) {
+                Text(account.email ?: "已登录", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                Text(
+                    if (account.persistentSessionAvailable) {
+                        "登录状态由${account.secureStoreLabel}保护，不保存密码。"
+                    } else {
+                        "当前为仅本次运行登录，重启后需重新登录。"
+                    },
+                    color = FlinkColors.Muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                account.lastSyncEpochMs?.let {
+                    Text(
+                        "上次同步：${formatDateUtc(it)}",
+                        color = FlinkColors.Muted, fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = onSync, enabled = !account.syncing) {
+                        Text(if (account.syncing) "同步中…" else "手动同步")
+                    }
+                    OutlinedButton(onClick = onLogout) { Text("退出登录") }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Card(Modifier.fillMaxWidth()) {
+                SubscriptionSection(account.subscription)
+            }
+            Spacer(Modifier.height(14.dp))
+            Card(Modifier.fillMaxWidth()) {
+                PortalSection(onOpenPortal)
+            }
+        } else {
+            Card(Modifier.fillMaxWidth()) {
+                Text(
+                    if (account.phase == AccountPhase.RESTORING) {
+                        "正在恢复登录状态…"
+                    } else {
+                        "未登录"
+                    },
+                    fontWeight = FontWeight.SemiBold, fontSize = 18.sp,
+                )
+                Text(
+                    "登录后显示账户信息、当前套餐、剩余流量与到期日期。套餐购买、Coins 充值、订单与账户安全在用户中心完成。",
+                    color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                )
+                Box(Modifier.width(260.dp)) { PrimaryButton("登录") { onNavigate(Screen.Login) } }
+            }
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             // Bound entries: these open the real user center, where
             // wallet/orders/security actually live today.
-            listOf("Coins 钱包 ↗", "我的订单 ↗", "账户安全 ↗").forEach { label ->
-                Card(Modifier.weight(1f).clickable { onOpenExternal(FlinkLinks.Portal) }) {
-                    Text(label, fontWeight = FontWeight.SemiBold)
-                    Text("在用户中心打开", color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                }
+            Card(Modifier.weight(1f).clickable { onOpenPortal(PortalDestination.RECHARGE) }) {
+                Text("Coins 钱包 ↗", fontWeight = FontWeight.SemiBold)
+                Text("在用户中心打开", color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            Card(Modifier.weight(1f).clickable { onOpenPortal(PortalDestination.ORDERS) }) {
+                Text("我的订单 ↗", fontWeight = FontWeight.SemiBold)
+                Text("在用户中心打开", color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            Card(Modifier.weight(1f).clickable { onOpenExternal(FlinkLinks.Portal) }) {
+                Text("账户安全 ↗", fontWeight = FontWeight.SemiBold)
+                Text("在用户中心打开", color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }

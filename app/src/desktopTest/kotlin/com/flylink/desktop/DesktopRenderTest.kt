@@ -3,6 +3,10 @@ package com.flylink.desktop
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import com.flylink.shared.core.ConnectionState
+import com.flylink.shared.core.account.NodeItem
+import com.flylink.shared.core.account.NodePrefs
+import com.flylink.shared.core.account.PlanState
+import com.flylink.shared.core.account.SubscriptionSnapshot
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -25,20 +29,63 @@ class DesktopRenderTest {
             org.jetbrains.skia.Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap()
         }
         val atlas = art("/art/atlas.jpg"); val shield = art("/art/shield.jpg"); val mail = art("/art/mail.jpg")
+        // Integration fixtures (test-only, labelled as fixtures in the
+        // rendered text itself): prove the concept shell draws the
+        // real account states — signed out, TOTP, signed in with
+        // subscription/nodes — not just the empty shell. Production
+        // data is always server data or an honest empty state.
+        val signedOut = AccountUiState(
+            phase = AccountPhase.SIGNED_OUT,
+            rememberedEmail = "fixture@example.com",
+            secureStoreLabel = "Windows DPAPI（当前用户）",
+            persistentSessionAvailable = true,
+        )
+        val totp = signedOut.copy(phase = AccountPhase.TOTP_REQUIRED)
+        val signedIn = AccountUiState(
+            phase = AccountPhase.SIGNED_IN,
+            email = "fixture@example.com",
+            subscription = SubscriptionSnapshot(
+                planId = "fixture", planLabel = "渲染夹具套餐",
+                state = PlanState.ACTIVE,
+                totalBytes = 100_000_000_000, unlimited = false,
+                usedBytes = 25_000_000_000, remainingBytes = 75_000_000_000,
+                validFromEpochMs = 1_767_225_600_000,
+                validUntilEpochMs = 1_769_817_600_000,
+                usageUpdatedAtEpochMs = 1_767_225_600_000,
+                maxDevices = 5,
+            ),
+            nodes = listOf(
+                NodeItem("fixture-1", "渲染夹具节点 A", "vless", supported = true, info = false),
+                NodeItem("fixture-2", "渲染夹具节点 B", "trojan", supported = true, info = false),
+                NodeItem("fixture-3", "渲染夹具通知", "info", supported = false, info = true),
+            ),
+            nodePrefs = NodePrefs(
+                accountId = "fixture", selectedNodeId = "fixture-1",
+                selectedNodeName = "渲染夹具节点 A",
+                favoriteIds = listOf("fixture-2"),
+                recentIds = listOf("fixture-1"),
+            ),
+            secureStoreLabel = "Windows DPAPI（当前用户）",
+            persistentSessionAvailable = true,
+        )
         val cases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
-            "login" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail) },
+            "login" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
+            "login-totp" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = totp) },
             "register" to { FlyLinkApp(initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
             "verify" to { FlyLinkApp(initialScreen = Screen.VerifyEmail) },
             "reset" to { FlyLinkApp(initialScreen = Screen.ResetPassword) },
-            "home" to { FlyLinkApp(initialScreen = Screen.Home, atlasArt = atlas) },
+            "home" to { FlyLinkApp(initialScreen = Screen.Home, atlasArt = atlas, account = signedOut) },
+            "home-signed-in" to { FlyLinkApp(initialScreen = Screen.Home, atlasArt = atlas, account = signedIn) },
             "home-connected" to {
                 FlyLinkApp(state = ConnectionState.Connected, buttonLabel = "断开", initialScreen = Screen.Home, atlasArt = atlas)
             },
             "home-failed" to {
                 FlyLinkApp(state = ConnectionState.Failed("engine"), initialScreen = Screen.Home, atlasArt = atlas)
             },
-            "nodes" to { FlyLinkApp(initialScreen = Screen.Nodes) },
-            "account" to { FlyLinkApp(initialScreen = Screen.Account) },
+            "nodes" to { FlyLinkApp(initialScreen = Screen.Nodes, account = signedOut) },
+            "nodes-signed-in" to { FlyLinkApp(initialScreen = Screen.Nodes, account = signedIn) },
+            "account" to { FlyLinkApp(initialScreen = Screen.Account, account = signedOut) },
+            "account-signed-in" to { FlyLinkApp(initialScreen = Screen.Account, account = signedIn) },
             "settings" to { FlyLinkApp(initialScreen = Screen.Settings) },
             "no-plan" to { FlyLinkApp(initialScreen = Screen.NoPlan, shieldArt = shield) },
         )
@@ -50,7 +97,7 @@ class DesktopRenderTest {
         // must still draw instead of collapsing or crashing.
         val smallCases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
             "small-home" to { FlyLinkApp(initialScreen = Screen.Home, atlasArt = atlas) },
-            "small-login" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail) },
+            "small-login" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
             "small-register" to { FlyLinkApp(initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
             "small-settings" to { FlyLinkApp(initialScreen = Screen.Settings) },
         )

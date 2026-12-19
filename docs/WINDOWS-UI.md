@@ -1,5 +1,9 @@
 # Windows 桌面 UI（概念 V1.0 落地，Draft）
 
+> 整合说明：本分支已与另一条线整合为 Draft，见
+> `docs/WINDOWS-UI-ACCOUNT-INTEGRATION.md`；下文为原分支记录，
+> 与整合后行为冲突处以整合说明为准。
+
 Yi 2026-12-19 确认 FlinkVPN-Windows-Concept 概念稿（15 张页面图），
 本分支按概念图开发 Windows 桌面客户端 UI，保留已有底层架构与业务
 逻辑（Named Pipe IPC、连接状态机、Service、nettx 均不动），单独
