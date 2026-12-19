@@ -311,7 +311,7 @@ private fun VerifyForm(onNavigate: (Screen) -> Unit) {
     OutlinedTextField(code, { if (it.length <= 6) code = it }, placeholder = { Text("6 位验证码") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(20.dp))
     PrimaryButton("完成验证") { onNavigate(Screen.NoPlan) }
-    TextButton(onClick = { onNavigate(Screen.Register) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+    TextButton(onClick = { onNavigate(Screen.Register) }) {
         Text("返回修改邮箱")
     }
 }
@@ -325,7 +325,7 @@ private fun ResetForm(onNavigate: (Screen) -> Unit) {
     OutlinedTextField(email, { email = it }, placeholder = { Text("请输入邮箱地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(20.dp))
     PrimaryButton("发送重置链接") { onNavigate(Screen.Login) }
-    TextButton(onClick = { onNavigate(Screen.Login) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+    TextButton(onClick = { onNavigate(Screen.Login) }) {
         Text("返回登录")
     }
 }
