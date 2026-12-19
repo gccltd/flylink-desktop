@@ -10,3 +10,13 @@ import "errors"
 func serve(cfg config) error {
 	return errors.New("flylink-engine requires Windows (Named Pipe transport)")
 }
+
+func isWindowsService() bool { return false }
+
+func runAsService(cfg config) error {
+	return errors.New("flylink-engine service mode requires Windows")
+}
+
+func runServiceVerb(verb string, cfg config) error {
+	return errors.New("flylink-engine service verbs require Windows")
+}

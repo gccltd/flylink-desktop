@@ -1,0 +1,67 @@
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Service identity (single instance per machine).
+const (
+	serviceName        = "FlyLinkEngine"
+	serviceDisplayName = "FlyLink Engine"
+	serviceDescription = "FlyLink privileged engine helper (Named Pipe IPC, Wintun). " +
+		"Installed by the FlyLink desktop app; do not start manually."
+)
+
+// serviceVerbs are the only argv this binary accepts. They are fixed
+// control verbs, never configuration: config/grant material stays
+// environment-only so it cannot leak through process lists.
+var serviceVerbs = map[string]bool{
+	"install":   true,
+	"uninstall": true,
+	"start":     true,
+	"stop":      true,
+	"status":    true,
+}
+
+// parseArgs returns "" for the normal serve path (console or SCM-launched
+// service, auto-detected), or a validated service verb.
+func parseArgs(args []string) (string, error) {
+	if len(args) == 0 {
+		return "", nil
+	}
+	if len(args) == 2 && args[0] == "service" && serviceVerbs[args[1]] {
+		return args[1], nil
+	}
+	return "", fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status] " +
+		"(no other args; config is environment-only)")
+}
+
+// persistedEnvKeys is the whitelist copied from the installer's
+// environment into the service registry Environment value, so the
+// LocalSystem service process sees the same configuration the installer
+// validated. FLYLINK_PIPE_ALLOW_NETWORK_LOGON is deliberately absent:
+// it is a dev/CI allowance and must never become production posture.
+var persistedEnvKeys = []string{
+	"FLYLINK_PIPE_NAME",
+	"FLYLINK_REQUIRE_CLIENT_IDENTITY",
+	"FLYLINK_INSTALL_DIR",
+	"FLYLINK_EXPECTED_SIGNER",
+	"FLYLINK_EXPECTED_SESSION",
+}
+
+// buildServiceEnvironment renders KEY=VALUE entries for the service
+// registry Environment multi-string. The pipe user SID is always
+// persisted explicitly: under LocalSystem, "current user" would resolve
+// to SYSTEM and the DACL would lock the real user out.
+func buildServiceEnvironment(cfg config, getenv func(string) string) []string {
+	entries := []string{"FLYLINK_PIPE_USER_SID=" + cfg.userSID}
+	for _, key := range persistedEnvKeys {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			entries = append(entries, key+"="+v)
+		}
+	}
+	sort.Strings(entries[1:])
+	return entries
+}

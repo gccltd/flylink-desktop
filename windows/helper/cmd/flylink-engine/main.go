@@ -4,8 +4,11 @@
 // hello/session/status/config-upload dispatch, honest DISCONNECTED state.
 // The engine itself (Wintun session, routes/DNS, grant verification
 // against BE-GRANT-01) is not wired yet; engine.start is refused, never
-// simulated. Service installation, restricted-token engine process and
-// code signing are later stages / release gates — see windows/README.md.
+// simulated. It runs as a console process for development or as the
+// FlyLinkEngine Windows Service (LocalSystem) via the fixed
+// `service install|uninstall|start|stop|status` verbs / SCM launch;
+// restricted-token engine process and code signing are later stages /
+// release gates — see windows/README.md.
 //
 // Configuration is environment-only (never argv: config/grant must not
 // leak through process lists):
@@ -34,14 +37,14 @@ import (
 var pipeNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 type config struct {
-	pipeName        string
-	userSID         string
-	sddl            string
-	requireIdentity bool
+	pipeName          string
+	userSID           string
+	sddl              string
+	requireIdentity   bool
 	allowNetworkLogon bool
-	installDir      string
-	expectedSigner  string
-	expectedSession int
+	installDir        string
+	expectedSigner    string
+	expectedSession   int
 }
 
 func loadConfig() (config, error) {
@@ -83,8 +86,9 @@ func loadConfig() (config, error) {
 }
 
 func main() {
-	if len(os.Args) > 1 {
-		fmt.Fprintln(os.Stderr, "no CLI args accepted (config/grant never via argv)")
+	verb, err := parseArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	cfg, err := loadConfig()
@@ -92,8 +96,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, "config:", err)
 		os.Exit(2)
 	}
-	if err := serve(cfg); err != nil {
-		fmt.Fprintln(os.Stderr, "serve:", err)
+	switch {
+	case verb != "":
+		err = runServiceVerb(verb, cfg)
+	case isWindowsService():
+		err = runAsService(cfg)
+	default:
+		err = serve(cfg)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }

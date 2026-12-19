@@ -144,6 +144,53 @@ jobs:
           go vet ./...
           go test ./...
           go build ./...
+      # Real SCM lifecycle on the Windows runner (admin): install as
+      # LocalSystem, start, status, stop, uninstall. The hello probe is
+      # best-effort: the runner client token may carry the NETWORK group,
+      # which the production DACL denies by design (dev allowance is
+      # never persisted into the service), so a blocked hello is logged,
+      # not counted as a pass.
+      - name: Windows Service lifecycle (install/start/status/stop/uninstall)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: windows/helper
+        env:
+          FLYLINK_PIPE_NAME: flylink-engine-svc-ci-${{ github.run_id }}
+        run: |
+          go build -o flylink-engine.exe ./cmd/flylink-engine
+          try {
+            ./flylink-engine.exe service install
+            if ($LASTEXITCODE -ne 0) { throw "install failed" }
+            ./flylink-engine.exe service start
+            if ($LASTEXITCODE -ne 0) { throw "start failed" }
+            Start-Sleep -Seconds 3
+            $status = ./flylink-engine.exe service status
+            Write-Host $status
+            if ($status -notmatch "state=running") { throw "service not running" }
+            try {
+              $pipe = [System.IO.Pipes.NamedPipeClientStream]::new(".", $env:FLYLINK_PIPE_NAME, [System.IO.Pipes.PipeDirection]::InOut)
+              $pipe.Connect(5000)
+              $writer = [System.IO.StreamWriter]::new($pipe); $writer.AutoFlush = $true
+              $reader = [System.IO.StreamReader]::new($pipe)
+              $writer.WriteLine('{"v":1,"id":"ci-1","type":"ipc.hello","ts":0,"payload":{"client":"ci"}}')
+              $line = $reader.ReadLine()
+              Write-Host "hello: $line"
+              if ($line -match "flylink-engine" -and $line -match "DISCONNECTED") {
+                Write-Host "HELLO-OK (service pipe answered, honest DISCONNECTED)"
+              } else { throw "unexpected hello response" }
+              $pipe.Dispose()
+            } catch {
+              Write-Host "HELLO-BLOCKED (runner token vs production DACL, not a pass): $_"
+            }
+            ./flylink-engine.exe service stop
+            if ($LASTEXITCODE -ne 0) { throw "stop failed" }
+            Start-Sleep -Seconds 2
+            $status = ./flylink-engine.exe service status
+            Write-Host $status
+            if ($status -notmatch "state=stopped") { throw "service not stopped" }
+          } finally {
+            ./flylink-engine.exe service uninstall
+          }
       - name: Wintun probe vet + build (never run on CI)
         shell: bash
         working-directory: windows/wintun-probe

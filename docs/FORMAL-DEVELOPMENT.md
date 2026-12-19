@@ -25,8 +25,10 @@ Yi 于 2026-12-19 批准推进桌面正式开发，并放行处理本仓库克�
 2. 本轮：Compose UI 真实调用 Named Pipe（九项落代码/测试，台账
    `docs/NAMED-PIPE-NINE-ITEMS.md`）+ Shared Core 第一批抽取 +
    Wintun 建卡探针与取证方案（`docs/WINTUN-PROBE.md`）。
-3. Windows MVP 后续：Wintun 建卡实机证据 → Service/权限隔离 →
-   路由/DNS/Kill Switch 事务 → DPAPI/CNG 正式 Store → 托盘/最小 UI
+3. Windows MVP 后续：Service/权限隔离（Service 形态已落地，CI 在
+   Windows runner 真跑 install/start/status/stop/uninstall；Yi PC
+   实机安装未做、不擅自装）→ 路由/DNS/Kill Switch 事务 →
+   DPAPI/CNG 正式 Store → 托盘/最小 UI
    → MSI（签名证书到位后，签名只留接口/配置形状）。
 4. macOS：Swift Native Host + PacketTunnel 实测、Keychain、菜单栏；
    entitlement 未获批前不承诺分发。
@@ -38,7 +40,7 @@ Yi 于 2026-12-19 批准推进桌面正式开发，并放行处理本仓库克�
 已证（2026-12-18 Yi PC 实机）：phase2-win 真编真测、desktop-helper、
 DPAPI、CNG ECDSA P-256、Job Object、Named Pipe + JVM 客户端。
 本轮新增证据以 PR 的 CI 与实机记录为准（真管道集成测、Yi PC 记录）。
-未证：Wintun 建卡（探针已备，实机结果见 PR 记录）、Service 形态、
-受限令牌/AppContainer、WFP、睡眠唤醒、卸载残留、安装包构建/签名、
+未证：Service 在 Yi PC 实机安装运行、受限令牌/AppContainer、WFP、
+睡眠唤醒、卸载残留、安装包构建/签名、
 商业分发。CI 绿不等于实机网络已证；UI 状态只认 helper 回执，
 禁止模拟已连接。
