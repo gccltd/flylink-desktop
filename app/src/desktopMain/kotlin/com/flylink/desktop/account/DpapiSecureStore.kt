@@ -140,22 +140,41 @@ class DpapiSecureSessionStore(
         fun isWindows(): Boolean =
             System.getProperty("os.name")?.lowercase()?.contains("windows") == true
 
-        fun defaultDir(): File {
+        fun defaultDir(): File = dirForNamespace("production")
+
+        /**
+         * Production keeps the historical %APPDATA%\FlyLink dir;
+         * each isolated backend gets its own sibling dir so sessions
+         * and node prefs never cross between backends.
+         */
+        fun dirForNamespace(namespace: String): File {
             val appData = System.getenv("APPDATA")
-            return if (!appData.isNullOrBlank()) {
-                File(appData, "FlyLink")
+            val base = if (!appData.isNullOrBlank()) {
+                File(appData)
             } else {
-                File(System.getProperty("user.home"), ".flylink")
+                File(System.getProperty("user.home"))
             }
+            val leaf = if (namespace == "production") {
+                if (!appData.isNullOrBlank()) "FlyLink" else ".flylink"
+            } else {
+                if (!appData.isNullOrBlank()) {
+                    "FlyLink-$namespace"
+                } else {
+                    ".flylink-$namespace"
+                }
+            }
+            return File(base, leaf)
         }
 
         /**
          * DPAPI store on Windows; in-memory (honest, non-persistent)
          * elsewhere until macOS Keychain lands. Never plaintext.
          */
-        fun create(): SecureSessionStore =
+        fun create(
+            namespace: String = "production",
+        ): SecureSessionStore =
             if (isWindows()) {
-                DpapiSecureSessionStore()
+                DpapiSecureSessionStore(dir = dirForNamespace(namespace))
             } else {
                 com.flylink.shared.core.account.MemorySecureSessionStore(
                     "仅本次运行（当前系统安全存储接入中）",

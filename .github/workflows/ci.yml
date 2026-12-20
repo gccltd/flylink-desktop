@@ -396,7 +396,10 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-install.log"
-          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_PATH, "/quiet", "/norestart", "/L*v", $log) -Wait -PassThru
+          # Isolated grant-keys wiring: installer property must land
+          # in the FlyLinkEngine service Environment (helper verb
+          # validates loopback/own-domain before writing).
+          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_GRANT_KEYS_URL=http://127.0.0.1:8787/api/desktop/grant-keys") -Wait -PassThru
           Write-Host "msiexec install exit: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) {
             $svcLog = Join-Path $env:ProgramData "FlyLinkEngine\service.log"
@@ -415,6 +418,13 @@ jobs:
           Write-Host "service: $($svc.Name) status=$($svc.Status) startType=$($svc.StartType)"
           if ($svc.Status -ne "Running") { throw "FlyLinkEngine not running after install" }
           Write-Host "SERVICE-AUTO-REGISTER-OK: FlyLinkEngine registered + running by MSI"
+          $svcEnv = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\FlyLinkEngine").Environment
+          Write-Host "service Environment: $($svcEnv -join '; ')"
+          if ($svcEnv -notcontains "FLYLINK_GRANT_KEYS_URL=http://127.0.0.1:8787/api/desktop/grant-keys") {
+            throw "FLYLINK_GRANT_KEYS_URL not written to service Environment by MSI"
+          }
+          Write-Host "GRANT-KEYS-MSI-OK: isolated grant-keys URL in service Environment"
+          Add-Content $env:GITHUB_STEP_SUMMARY "MSI grant-keys: FLYLINK_GRANT_KEYS_URL property written to service Environment"
           # Engine payload + pins + licenses.
           $mihomo = Get-ChildItem $installDir -Recurse -Filter mihomo.exe | Select-Object -First 1
           $wintun = Get-ChildItem $installDir -Recurse -Filter wintun.dll | Select-Object -First 1
@@ -492,6 +502,14 @@ jobs:
           if (-not $svc) { throw "FlyLinkEngine missing after upgrade" }
           if ($svc.Status -ne "Running") { throw "FlyLinkEngine not running after upgrade: $($svc.Status)" }
           Write-Host "UPGRADE-OK: 0.1.0 -> 0.1.1 in place, service re-registered + running"
+          # Upgrade without the property clears the isolated
+          # override: production grant-keys origin again.
+          $svcEnv = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\FlyLinkEngine" -ErrorAction SilentlyContinue).Environment
+          Write-Host "service Environment after upgrade: $($svcEnv -join '; ')"
+          if ($svcEnv -match "FLYLINK_GRANT_KEYS_URL=") {
+            throw "isolated grant-keys override survived upgrade without property"
+          }
+          Write-Host "GRANT-KEYS-MSI-CLEAR-OK: upgrade without property cleared override"
       - name: Upgraded app startup acceptance (modules + launch + exit)
         shell: pwsh
         run: |
@@ -510,6 +528,28 @@ jobs:
           $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
           if ($svc) { throw "FlyLinkEngine service still registered after uninstall" }
           Write-Host "UNINSTALL-OK: FlyLink.exe removed, FlyLinkEngine service removed, no residue"
+      - name: Install with invalid grant-keys URL must fail (validation retained)
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:GITHUB_WORKSPACE "msi-invalid-grant-keys.log"
+          try {
+            $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_GRANT_KEYS_URL=https://evil.example/api/desktop/grant-keys") -Wait -PassThru
+            Write-Host "msiexec invalid grant-keys install exit: $($p.ExitCode)"
+            if ($p.ExitCode -in 0, 3010) {
+              throw "MSI accepted a non-FlyLink grant-keys origin"
+            }
+            Start-Sleep -Seconds 2
+            $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+            if ($svc) { throw "FlyLinkEngine left registered after rejected install" }
+            Write-Host "GRANT-KEYS-MSI-REJECT-OK: evil origin rejected, install rolled back"
+            Add-Content $env:GITHUB_STEP_SUMMARY "MSI grant-keys: non-FlyLink origin rejected at install"
+          } finally {
+            # Cleanup if the install unexpectedly landed.
+            $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+            if ($svc) {
+              Start-Process msiexec.exe -ArgumentList @("/x", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart") -Wait | Out-Null
+            }
+          }
       - name: Upload MSI install/upgrade/uninstall logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -519,5 +559,6 @@ jobs:
             msi-install.log
             msi-upgrade.log
             msi-uninstall.log
+            msi-invalid-grant-keys.log
           if-no-files-found: ignore
           retention-days: 7

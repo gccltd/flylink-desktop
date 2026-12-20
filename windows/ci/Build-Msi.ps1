@@ -12,6 +12,19 @@
 # Kill Switch is NOT enabled by installation: the helper gate stays
 # off unless FLYLINK_ALLOW_KILL_SWITCH=1 is set after isolated
 # real-machine verification.
+#
+# Isolated-backend grant-keys wiring (Yi approved 2026-12-20): the
+# installer may pass the public MSI property
+#   msiexec /i FlyLink.msi FLYLINK_GRANT_KEYS_URL=<url>
+# where <url> is the isolated backend's grant-keys URL (http loopback
+# or https FlyLink-owned domain, path /api/desktop/grant-keys). A
+# deferred, elevated custom action then runs the helper's
+# apply-grant-keys-url verb, which re-validates the URL and writes it
+# into the FlyLinkEngine service Environment registry value before
+# StartServices; an invalid URL fails the install. Without the
+# property nothing is written and the helper uses the production
+# grant-keys origin. Upgrading without the property clears a
+# previously written override (old service is removed first).
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$AppImageDir,
@@ -108,6 +121,9 @@ $wxs = @"
         DowngradeErrorMessage="A newer version of FlyLink is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPCOMMENTS">Development build. Self-signed test package; SmartScreen will warn. Not a public release.</Property>
+    <!-- Public, command-line settable; Secure so it survives into the
+         elevated deferred phase. Empty = production grant-keys. -->
+    <Property Id="FLYLINK_GRANT_KEYS_URL" Secure="yes" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="FlyLink" />
@@ -143,8 +159,19 @@ $($componentRefs.ToString())
     <CustomAction Id="CaptureInstallUser" FileKey="$engineFileId"
         ExeCommand="service capture-user" Execute="deferred"
         Impersonate="yes" Return="check" />
+    <!-- Immediate action stashes the command line in
+         CustomActionData (the only property a deferred action may
+         read); the deferred elevated action runs the helper verb
+         that validates the URL and writes the service Environment. -->
+    <CustomAction Id="SetApplyGrantKeysData" Property="ApplyGrantKeysUrl"
+        Value="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;" />
+    <CustomAction Id="ApplyGrantKeysUrl" FileKey="$engineFileId"
+        ExeCommand="[CustomActionData]" Execute="deferred"
+        Impersonate="no" Return="check" />
     <InstallExecuteSequence>
       <Custom Action="CaptureInstallUser" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="SetApplyGrantKeysData" After="InstallInitialize">FLYLINK_GRANT_KEYS_URL AND NOT REMOVE</Custom>
+      <Custom Action="ApplyGrantKeysUrl" After="InstallServices">FLYLINK_GRANT_KEYS_URL AND NOT REMOVE</Custom>
     </InstallExecuteSequence>
     <UIRef Id="WixUI_Minimal" />
   </Product>

@@ -49,14 +49,22 @@ object PortalConfig {
 }
 
 /** Commercial / account destinations that stay in Portal (Phase 6 P0). */
-enum class PortalDestination(val label: String, val url: String) {
-    PURCHASE_OR_RENEW("购买 / 续费", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=marketplace"),
-    RECHARGE("充值", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=wallet"),
-    ORDERS("订单", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=orders"),
-    GIFT_CARD("礼品卡", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=redeem"),
-    REFERRAL("邀请好友", "${PortalConfig.PORTAL_WEB_ORIGIN}/#portal=referrals"),
-    REGISTER("注册账号", "${PortalConfig.PORTAL_WEB_ORIGIN}/web/register/"),
-    LOGIN_HELP("登录 / 忘记密码", "${PortalConfig.PORTAL_WEB_ORIGIN}/"),
+enum class PortalDestination(val label: String, val path: String) {
+    PURCHASE_OR_RENEW("购买 / 续费", "/#portal=marketplace"),
+    RECHARGE("充值", "/#portal=wallet"),
+    ORDERS("订单", "/#portal=orders"),
+    GIFT_CARD("礼品卡", "/#portal=redeem"),
+    REFERRAL("邀请好友", "/#portal=referrals"),
+    REGISTER("注册账号", "/web/register/"),
+    LOGIN_HELP("登录 / 忘记密码", "/"),
+    ;
+
+    /** Production URL (historical default). */
+    val url: String get() = PortalConfig.PORTAL_WEB_ORIGIN + path
+
+    /** URL on the configured backend's Portal origin. */
+    fun urlFor(portalWebOrigin: String): String =
+        portalWebOrigin.trimEnd('/') + path
 }
 
 /**
@@ -250,7 +258,24 @@ fun planLabel(planId: String): String = when (planId) {
  * One real node from the account subscription artifact. Server/port and
  * credentials are deliberately not part of the display model; [id] is a
  * stable non-credential fingerprint (name/protocol/endpoint) so the
- * remembered selection survives list reordering.
+ * remembered selection survives list reordering. [id] is LOCAL ONLY:
+ * it must never be sent to the backend (the lucky window report found
+ * the client sending this FNV fingerprint as node_id, which the
+ * backend could never match).
+ *
+ * [grantNodeId] is the wire node_id for POST /api/desktop/grants,
+ * aligned with backend #1157: the server resolves a node by
+ * `server.id == node_id || server.name == node_id` and first applies
+ * its isId shape check `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`. The
+ * subscription artifact carries no server id today, so the client
+ * sends the artifact name verbatim when it satisfies isId (it then
+ * matches server.name), or an explicit stable id field when the
+ * artifact provides one. When neither holds (e.g. a Chinese/space
+ * display name, or a subscriptionDisplayName alias that differs from
+ * server.name) [grantNodeId] is null and connecting must fail closed
+ * with a plain explanation instead of a guaranteed NODE_NOT_ENTITLED.
+ * Closing that remainder needs the artifact to carry the stable
+ * server id (backend side); the client already prefers it when present.
  */
 data class NodeItem(
     val id: String,
@@ -258,9 +283,22 @@ data class NodeItem(
     val protocol: String,
     val supported: Boolean,
     val info: Boolean,
+    val grantNodeId: String? = null,
 ) {
     val selectable: Boolean get() = supported && !info
 }
+
+/** Backend #1157 isId shape for node_id (desktop-grant-routes). */
+val GRANT_NODE_ID_SHAPE = Regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+/**
+ * Resolve the wire node_id for one artifact node: explicit stable id
+ * first, then the verbatim name, each only when it passes the
+ * backend isId shape. Null = not grant-addressable today.
+ */
+fun grantNodeIdFor(explicitId: String?, name: String): String? =
+    explicitId?.trim()?.takeIf { GRANT_NODE_ID_SHAPE.matches(it) }
+        ?: name.takeIf { GRANT_NODE_ID_SHAPE.matches(it) }
 
 /** Account-scoped node preferences: selection memory, favourites, recents. */
 data class NodePrefs(

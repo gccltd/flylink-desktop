@@ -2,6 +2,7 @@ package com.flylink.desktop.account
 
 import com.flylink.desktop.AccountPhase
 import com.flylink.desktop.AccountUiState
+import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.NodePrefs
 import com.flylink.shared.core.account.PortalConfig
 import com.flylink.shared.core.account.PortalDestination
@@ -35,6 +36,10 @@ class AccountController(
     private val openUrl: (String) -> Unit,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val onState: (AccountUiState) -> Unit,
+    private val config: DesktopBackendConfig =
+        DesktopBackendConfig.production(),
+    /** Non-null: isolation misconfigured; login/restore are blocked. */
+    private val configError: String? = null,
 ) {
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "flylink-account-controller").apply { isDaemon = true }
@@ -43,8 +48,15 @@ class AccountController(
 
     @Volatile
     private var state = AccountUiState(
+        phase = if (configError != null) {
+            AccountPhase.SIGNED_OUT
+        } else {
+            AccountPhase.RESTORING
+        },
+        error = configError,
         secureStoreLabel = store.protectionLabel,
         persistentSessionAvailable = store.persistentAvailable,
+        backendBanner = configError ?: config.bannerLabel,
     )
 
     // Memory-only session material. Never logged, never in UI state.
@@ -81,6 +93,10 @@ class AccountController(
 
     /** Launch: restore a remembered session, if one is stored. */
     fun restore() {
+        if (configError != null) {
+            emit { it.copy(phase = AccountPhase.SIGNED_OUT, error = configError) }
+            return
+        }
         val gen = generation.get()
         executor.execute {
             if (runCatching { store.isLoggedOut() }.getOrDefault(false)) {
@@ -170,6 +186,10 @@ class AccountController(
     }
 
     fun login(rawEmail: String, password: String, remember: Boolean) {
+        if (configError != null) {
+            emit { it.copy(error = configError, notice = null) }
+            return
+        }
         val loginEmail = rawEmail.trim()
         if (loginEmail.isBlank() || password.isEmpty()) {
             emit { it.copy(error = "请输入邮箱和密码。", notice = null) }
@@ -303,6 +323,7 @@ class AccountController(
                 secureStoreLabel = store.protectionLabel,
                 persistentSessionAvailable = store.persistentAvailable,
                 logoutCleanupPending = !cleared,
+                backendBanner = configError ?: config.bannerLabel,
             )
         }
     }
@@ -353,9 +374,22 @@ class AccountController(
     }
 
     fun openPortal(destination: PortalDestination) {
-        runCatching { openUrl(destination.url) }
+        // Isolated mode without an isolated Portal origin: block
+        // instead of leaking a commercial/account flow to production.
+        val origin = config.portalWebOrigin
+        if (origin == null) {
+            emit {
+                it.copy(
+                    error = "隔离模式未配置隔离 Portal，已阻止打开生产 Portal。" +
+                        "请设置 FLYLINK_ISOLATED_PORTAL_WEB_ORIGIN 后重启。",
+                )
+            }
+            return
+        }
+        val url = destination.urlFor(origin)
+        runCatching { openUrl(url) }
             .onFailure {
-                emit { it.copy(error = "无法打开浏览器，请手动访问 ${destination.url}") }
+                emit { it.copy(error = "无法打开浏览器，请手动访问 $url") }
             }
     }
 
@@ -618,6 +652,7 @@ class AccountController(
                 secureStoreLabel = store.protectionLabel,
                 persistentSessionAvailable = store.persistentAvailable,
                 logoutCleanupPending = !cleared,
+                backendBanner = configError ?: config.bannerLabel,
             )
         }
     }
@@ -631,16 +666,26 @@ class AccountController(
     }
 
     companion object {
-        /** Production wiring: real Cognito + formal API + DPAPI store. */
+        /**
+         * Wiring for the resolved backend config (production by
+         * default; isolated only when explicitly opted in). Session
+         * storage is namespaced per backend. With [configError] the
+         * controller still renders, but login/restore stay blocked
+         * and nothing falls back to production.
+         */
         fun create(
             openUrl: (String) -> Unit,
             onState: (AccountUiState) -> Unit,
+            config: DesktopBackendConfig = DesktopBackendConfig.production(),
+            configError: String? = null,
         ): AccountController = AccountController(
-            auth = HttpsCognitoAuthGateway(),
-            api = HttpPortalApi(),
-            store = DpapiSecureSessionStore.create(),
+            auth = HttpsCognitoAuthGateway(config = config),
+            api = HttpPortalApi(config = config),
+            store = DpapiSecureSessionStore.create(config.storageNamespace),
             openUrl = openUrl,
             onState = onState,
+            config = config,
+            configError = configError,
         )
 
         /** Subscription placeholder type re-export for UI convenience. */

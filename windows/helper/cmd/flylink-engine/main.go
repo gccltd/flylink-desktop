@@ -31,7 +31,11 @@
 //	FLYLINK_EXPECTED_SESSION           expected client session id
 //	FLYLINK_GRANT_KEYS_URL             grant-keys origin override
 //	                                   (installer-only; https FlyLink
-//	                                   domain or http loopback tests)
+//	                                   domain or http loopback tests;
+//	                                   MSI property of the same name
+//	                                   writes it into the service
+//	                                   Environment via the deferred
+//	                                   apply-grant-keys-url action)
 //	FLYLINK_GRANT_ISSUER               isolated-test bootstrap only
 //	FLYLINK_GRANT_KEYS_FILE            isolated-test bootstrap only
 //	FLYLINK_DEVICE_ID / _DEVICE_KEY_ID isolated-test bootstrap only
@@ -159,10 +163,24 @@ func main() {
 			panic(r)
 		}
 	}()
-	verb, err := parseArgs(os.Args[1:])
+	action, err := parseArgs(os.Args[1:])
+	verb := action.verb
 	if err == nil && verb == "capture-user" {
 		if err := captureInstallUser(); err != nil {
 			serviceLog("capture-user error: %v", err)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if err == nil && verb == "apply-grant-keys-url" {
+		// MSI deferred custom action (elevated, not impersonated):
+		// validate + persist the installer's grant-keys override
+		// into the service Environment before StartServices. An
+		// invalid origin fails the install (Return="check") rather
+		// than leaving a service pointed at an untrusted origin.
+		if err := applyGrantKeysURL(action.arg); err != nil {
+			serviceLog("apply-grant-keys-url error: %v", err)
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

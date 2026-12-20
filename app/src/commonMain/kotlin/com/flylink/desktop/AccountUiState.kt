@@ -39,6 +39,12 @@ data class AccountUiState(
      * keep a retry-logout entry; restore stays blocked by tombstone.
      */
     val logoutCleanupPending: Boolean = false,
+    /**
+     * Non-null only in isolated-backend mode (or when isolation is
+     * misconfigured and login/connect are blocked): shown as a
+     * persistent banner so isolation is never silent.
+     */
+    val backendBanner: String? = null,
 ) {
     val signedIn: Boolean get() = phase == AccountPhase.SIGNED_IN
     val busy: Boolean

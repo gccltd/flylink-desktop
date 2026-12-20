@@ -44,6 +44,13 @@ enum class GrantDenyReason(val plainMessage: String) {
     SESSION_EXPIRED("登录状态已失效，请重新登录后再连接。"),
     NOT_SIGNED_IN("请先登录，再点连接。"),
     NO_NODE_SELECTED("请先选择一个节点，再点连接。"),
+    NODE_ID_UNAVAILABLE(
+        "这个节点的名称暂时无法用于连接授权（后端按节点标识匹配，" +
+            "该节点还没有可用的标识），请换一个节点或稍后同步重试。",
+    ),
+    NODE_NOT_ENTITLED(
+        "这个节点不在当前套餐可用范围内，请换一个节点或手动同步后重试。",
+    ),
     OFFLINE("连不上授权服务，暂时不能新建连接（已连接的不会被断开）。"),
     UNKNOWN("授权服务拒绝了这次连接，请稍后再试。"),
 }

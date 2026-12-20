@@ -1,6 +1,6 @@
 package com.flylink.desktop.account
 
-import com.flylink.shared.core.account.PortalConfig
+import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.ipc.Json
 import java.math.BigInteger
 import java.net.URI
@@ -178,6 +178,8 @@ internal object CognitoSrp {
 class HttpsCognitoAuthGateway(
     private val now: () -> Instant = Instant::now,
     private val http: HttpClient = defaultHttpClient(),
+    private val config: DesktopBackendConfig =
+        DesktopBackendConfig.production(),
 ) : AuthGateway {
 
     override fun login(email: String, password: String): AuthOutcome {
@@ -187,7 +189,7 @@ class HttpsCognitoAuthGateway(
             "InitiateAuth",
             mapOf(
                 "AuthFlow" to "USER_SRP_AUTH",
-                "ClientId" to PortalConfig.COGNITO_MAIN_CLIENT_ID,
+                "ClientId" to config.cognitoMainClientId,
                 "AuthParameters" to mapOf(
                     "USERNAME" to email,
                     "SRP_A" to key.largeA.toString(16),
@@ -206,7 +208,7 @@ class HttpsCognitoAuthGateway(
         val timestamp = CognitoSrp.timestamp(now())
         val signature = try {
             CognitoSrp.signature(
-                PortalConfig.COGNITO_POOL_NAME, userId, password, key,
+                config.cognitoPoolName, userId, password, key,
                 params["SRP_B"] as? String ?: throw AccountException.protocol(),
                 params["SALT"] as? String ?: throw AccountException.protocol(),
                 secretBlock, timestamp,
@@ -220,7 +222,7 @@ class HttpsCognitoAuthGateway(
             "RespondToAuthChallenge",
             mapOf(
                 "ChallengeName" to "PASSWORD_VERIFIER",
-                "ClientId" to PortalConfig.COGNITO_MAIN_CLIENT_ID,
+                "ClientId" to config.cognitoMainClientId,
                 "ChallengeResponses" to mapOf(
                     "USERNAME" to userId,
                     "PASSWORD_CLAIM_SECRET_BLOCK" to secretBlock,
@@ -237,7 +239,7 @@ class HttpsCognitoAuthGateway(
             "RespondToAuthChallenge",
             mapOf(
                 "ChallengeName" to "SOFTWARE_TOKEN_MFA",
-                "ClientId" to PortalConfig.COGNITO_MAIN_CLIENT_ID,
+                "ClientId" to config.cognitoMainClientId,
                 "Session" to cognitoSession,
                 "ChallengeResponses" to mapOf(
                     "USERNAME" to username,
@@ -258,7 +260,7 @@ class HttpsCognitoAuthGateway(
             "InitiateAuth",
             mapOf(
                 "AuthFlow" to "REFRESH_TOKEN_AUTH",
-                "ClientId" to PortalConfig.COGNITO_MAIN_CLIENT_ID,
+                "ClientId" to config.cognitoMainClientId,
                 "AuthParameters" to mapOf("REFRESH_TOKEN" to refreshToken),
             ),
             sessionContext = true,
@@ -278,12 +280,15 @@ class HttpsCognitoAuthGateway(
      * the main client where it can be answered).
      */
     private fun bootstrapFirstLogin(email: String, password: String) {
+        // Isolated pools have no hash-import bootstrap client unless
+        // one was explicitly configured; skip instead of mixing pools.
+        val bootstrapClientId = config.cognitoBootstrapClientId ?: return
         try {
             call(
                 "InitiateAuth",
                 mapOf(
                     "AuthFlow" to "USER_PASSWORD_AUTH",
-                    "ClientId" to PortalConfig.COGNITO_BOOTSTRAP_CLIENT_ID,
+                    "ClientId" to bootstrapClientId,
                     "AuthParameters" to mapOf(
                         "USERNAME" to email,
                         "PASSWORD" to password,
@@ -346,7 +351,7 @@ class HttpsCognitoAuthGateway(
         sessionContext: Boolean = false,
     ): Map<*, *> {
         val request = HttpRequest.newBuilder()
-            .uri(URI.create(PortalConfig.COGNITO_ENDPOINT))
+            .uri(URI.create(config.cognitoEndpoint))
             .timeout(Duration.ofSeconds(20))
             .header("Content-Type", "application/x-amz-json-1.1")
             .header("X-Amz-Target", "AWSCognitoIdentityProviderService.$action")

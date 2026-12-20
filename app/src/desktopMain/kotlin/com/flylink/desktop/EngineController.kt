@@ -160,8 +160,19 @@ class EngineController(
                     ?: throw ConnectFailure.denied(GrantDenyReason.NOT_SIGNED_IN)
                 val token = intent.accessToken?.takeIf { it.isNotBlank() }
                     ?: throw ConnectFailure.denied(GrantDenyReason.NOT_SIGNED_IN)
+                // intent.nodeId is the wire node_id (artifact stable id
+                // or verbatim name, NodeItem.grantNodeId) — never the
+                // local selection fingerprint. A selected node without
+                // a grant-addressable id fails closed here, before any
+                // registration/provisioning/Grant request is made.
                 val nodeId = intent.nodeId?.takeIf { it.isNotBlank() }
-                    ?: throw ConnectFailure.denied(GrantDenyReason.NO_NODE_SELECTED)
+                    ?: throw ConnectFailure.denied(
+                        if (intent.nodeName.isNullOrBlank()) {
+                            GrantDenyReason.NO_NODE_SELECTED
+                        } else {
+                            GrantDenyReason.NODE_ID_UNAVAILABLE
+                        },
+                    )
 
                 emit(note = "正在向授权服务申请连接授权…", enabled = false)
                 val applied = applyForGrant(c, deps, token, intent, nodeId)

@@ -1,7 +1,7 @@
 package com.flylink.desktop.account
 
 import com.flylink.shared.core.account.NodeItem
-import com.flylink.shared.core.account.PortalConfig
+import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.SubscriptionSnapshot
 import com.flylink.shared.core.account.parseMeAccountId
 import com.flylink.shared.core.account.parseSubscription
@@ -43,8 +43,10 @@ interface PortalApi {
 
 class HttpPortalApi(
     private val http: HttpClient = HttpsCognitoAuthGateway.defaultHttpClient(),
-    private val apiOrigin: String = PortalConfig.API_ORIGIN,
+    private val config: DesktopBackendConfig =
+        DesktopBackendConfig.production(),
 ) : PortalApi {
+    private val apiOrigin: String get() = config.apiOrigin
 
     override fun accountId(accessToken: String): String {
         val body = get("/api/read/v1/me", accessToken)
@@ -111,11 +113,15 @@ class HttpPortalApi(
     private fun downloadArtifact(url: String): String {
         val uri = runCatching { URI.create(url) }.getOrNull()
             ?: throw AccountException.protocol()
-        val origin = "${uri.scheme}://${uri.host}" +
+        val host = uri.host?.lowercase()
+            ?: throw AccountException.protocol()
+        val hostPart = if (':' in host) "[$host]" else host
+        val origin = "${uri.scheme?.lowercase()}://$hostPart" +
             if (uri.port > 0) ":${uri.port}" else ""
-        if (uri.scheme != "https" || uri.userInfo != null ||
-            origin !in PortalConfig.SUBSCRIPTION_ORIGINS
-        ) {
+        // Allowlist comes from the backend config: production keeps
+        // the two sub.* origins; isolated mode allows ONLY the
+        // isolated origins (http loopback included), never production.
+        if (uri.userInfo != null || origin !in config.subscriptionOrigins) {
             throw AccountException(
                 AccountErrorKind.PROTOCOL,
                 "订阅地址不在允许范围内，已拒绝下载。",

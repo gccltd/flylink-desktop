@@ -1,0 +1,226 @@
+package com.flylink.shared.core.account
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class BackendConfigTest {
+
+    private fun ok(env: Map<String, String>): DesktopBackendConfig =
+        when (val r = parseBackendConfig(env)) {
+            is BackendConfigResult.Ok -> r.config
+            is BackendConfigResult.Invalid ->
+                error("expected Ok, got Invalid: ${r.message}")
+        }
+
+    private fun invalid(env: Map<String, String>): String =
+        when (val r = parseBackendConfig(env)) {
+            is BackendConfigResult.Ok ->
+                error("expected Invalid, got Ok: ${r.config.logLabel}")
+            is BackendConfigResult.Invalid -> r.message
+        }
+
+    @Test
+    fun noEnvironmentIsProductionUnchanged() {
+        val config = ok(emptyMap())
+        assertFalse(config.isolated)
+        assertEquals("https://portal.gccwebos.com", config.apiOrigin)
+        assertEquals(
+            setOf("https://sub.flinkvpn.com", "https://sub.gccwebos.com"),
+            config.subscriptionOrigins,
+        )
+        assertEquals(PortalConfig.COGNITO_ENDPOINT, config.cognitoEndpoint)
+        assertEquals(PortalConfig.COGNITO_USER_POOL_ID, config.cognitoPoolId)
+        assertEquals(
+            PortalConfig.COGNITO_BOOTSTRAP_CLIENT_ID,
+            config.cognitoBootstrapClientId,
+        )
+        assertEquals("https://web.flinkvpn.com", config.portalWebOrigin)
+        assertNull(config.bannerLabel)
+        assertEquals("production", config.storageNamespace)
+    }
+
+    @Test
+    fun loopbackIsolationPointsEverySurfaceAtIsolatedBackend() {
+        val config = ok(
+            mapOf(
+                "FLYLINK_ISOLATED_BACKEND" to "1",
+                "FLYLINK_ISOLATED_API_ORIGIN" to "http://127.0.0.1:8787",
+            ),
+        )
+        assertTrue(config.isolated)
+        assertEquals("http://127.0.0.1:8787", config.apiOrigin)
+        // Allowlist is isolated-only: production sub.* excluded.
+        assertEquals(
+            setOf("http://127.0.0.1:8787"),
+            config.subscriptionOrigins,
+        )
+        assertEquals(
+            "http://127.0.0.1:8787/api/desktop/grant-keys",
+            config.grantKeysUrl,
+        )
+        // No isolated Portal configured: blocked, not production.
+        assertNull(config.portalWebOrigin)
+        assertTrue(config.bannerLabel!!.contains("隔离模式"))
+        assertTrue(config.bannerLabel!!.contains("127.0.0.1:8787"))
+        assertTrue(config.storageNamespace.startsWith("isolated-"))
+        // Cognito untouched unless explicitly overridden as a group.
+        assertEquals(PortalConfig.COGNITO_USER_POOL_ID, config.cognitoPoolId)
+    }
+
+    @Test
+    fun ownSubdomainAndSeparateSubscriptionOrigin() {
+        val config = ok(
+            mapOf(
+                "FLYLINK_ISOLATED_BACKEND" to "1",
+                "FLYLINK_ISOLATED_API_ORIGIN" to "https://iso.gccwebos.com/",
+                "FLYLINK_ISOLATED_SUBSCRIPTION_ORIGIN" to
+                    "https://iso-sub.flinkvpn.com",
+                "FLYLINK_ISOLATED_PORTAL_WEB_ORIGIN" to
+                    "https://iso-web.gccwebos.com",
+            ),
+        )
+        assertEquals("https://iso.gccwebos.com", config.apiOrigin)
+        assertEquals(
+            setOf(
+                "https://iso.gccwebos.com",
+                "https://iso-sub.flinkvpn.com",
+            ),
+            config.subscriptionOrigins,
+        )
+        assertEquals(
+            "https://iso-web.gccwebos.com/#portal=wallet",
+            PortalDestination.RECHARGE.urlFor(config.portalWebOrigin!!),
+        )
+    }
+
+    @Test
+    fun isolatedCognitoGroupOverridesIdentityPool() {
+        val config = ok(
+            mapOf(
+                "FLYLINK_ISOLATED_BACKEND" to "1",
+                "FLYLINK_ISOLATED_API_ORIGIN" to "http://localhost:8787",
+                "FLYLINK_ISOLATED_COGNITO_ENDPOINT" to
+                    "https://cognito-idp.ap-northeast-1.amazonaws.com",
+                "FLYLINK_ISOLATED_COGNITO_POOL_ID" to
+                    "ap-northeast-1_IsoPool123",
+                "FLYLINK_ISOLATED_COGNITO_MAIN_CLIENT_ID" to
+                    "isoMainClient123456",
+            ),
+        )
+        assertEquals(
+            "https://cognito-idp.ap-northeast-1.amazonaws.com/",
+            config.cognitoEndpoint,
+        )
+        assertEquals("IsoPool123", config.cognitoPoolName)
+        assertEquals("isoMainClient123456", config.cognitoMainClientId)
+        // No bootstrap client in an isolated pool unless given.
+        assertNull(config.cognitoBootstrapClientId)
+    }
+
+    @Test
+    fun partialOrUnswitchedIsolationFailsClosed() {
+        // Origin without the master switch: never silently production.
+        assertTrue(
+            invalid(
+                mapOf(
+                    "FLYLINK_ISOLATED_API_ORIGIN" to "http://127.0.0.1:8787",
+                ),
+            ).contains("不会回退到生产"),
+        )
+        // Master switch without an origin.
+        invalid(mapOf("FLYLINK_ISOLATED_BACKEND" to "1"))
+        // Unrecognised master value.
+        invalid(
+            mapOf(
+                "FLYLINK_ISOLATED_BACKEND" to "yes",
+                "FLYLINK_ISOLATED_API_ORIGIN" to "http://127.0.0.1:8787",
+            ),
+        )
+        // Partial Cognito group would mix identity pools.
+        invalid(
+            mapOf(
+                "FLYLINK_ISOLATED_BACKEND" to "1",
+                "FLYLINK_ISOLATED_API_ORIGIN" to "http://127.0.0.1:8787",
+                "FLYLINK_ISOLATED_COGNITO_POOL_ID" to
+                    "ap-northeast-1_IsoPool123",
+            ),
+        )
+    }
+
+    @Test
+    fun nonIsolatedOriginsAreRejected() {
+        for (origin in listOf(
+            "https://evil.example.com",
+            "http://portal.gccwebos.com", // http only on loopback
+            "https://portal.gccwebos.com.evil.example.com",
+            "http://192.168.1.10:8787", // LAN is not loopback
+            "https://iso.gccwebos.com/some/path",
+            "https://user@iso.gccwebos.com",
+            "127.0.0.1:8787",
+        )) {
+            invalid(
+                mapOf(
+                    "FLYLINK_ISOLATED_BACKEND" to "1",
+                    "FLYLINK_ISOLATED_API_ORIGIN" to origin,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun grantNodeIdAlignsWithBackendMatching() {
+        // ASCII name: sent verbatim, backend matches server.name.
+        assertEquals("iso-jp-01", grantNodeIdFor(null, "iso-jp-01"))
+        assertEquals("JP.Tokyo:01", grantNodeIdFor(null, "JP.Tokyo:01"))
+        // Explicit stable id wins over the display name.
+        assertEquals(
+            "srv-123",
+            grantNodeIdFor("srv-123", "日本东京 01"),
+        )
+        // Chinese/space names fail backend isId: not grant-addressable,
+        // never the local fingerprint, never a mangled name.
+        assertNull(grantNodeIdFor(null, "日本东京 01"))
+        assertNull(grantNodeIdFor(null, "🇯🇵 Tokyo"))
+        assertNull(grantNodeIdFor("bad id!", "日本东京 01"))
+        assertNull(grantNodeIdFor(null, "a".repeat(129)))
+    }
+
+    @Test
+    fun clashArtifactGrantNodeIds() {
+        val yaml = """
+            proxies:
+              - name: iso-jp-01
+                type: vless
+                server: 127.0.0.1
+                port: 8443
+              - name: "日本东京 01"
+                type: vless
+                server: jp1.example.com
+                port: 443
+                x-flylink-node-id: srv-jp-1
+                reality-opts:
+                  public-key: abc
+                  short-id: def
+              - name: "新加坡 01"
+                type: hysteria2
+                server: sg1.example.com
+                port: 8443
+                ws-opts:
+                  id: nested-must-not-win
+              - {name: iso-sg-01, type: ss, server: 127.0.0.1, port: 8388, id: srv-sg-1}
+        """.trimIndent()
+        val nodes = parseClashNodes(yaml)
+        assertEquals(4, nodes.size)
+        assertEquals("iso-jp-01", nodes[0].grantNodeId)
+        assertEquals("srv-jp-1", nodes[1].grantNodeId)
+        // Nested id ignored; Chinese name not grant-addressable.
+        assertNull(nodes[2].grantNodeId)
+        assertEquals("srv-sg-1", nodes[3].grantNodeId)
+        // Local fingerprint ids stay distinct from wire node_ids.
+        assertTrue(nodes.all { it.id.startsWith("node-") })
+        assertTrue(nodes.none { it.grantNodeId == it.id })
+    }
+}

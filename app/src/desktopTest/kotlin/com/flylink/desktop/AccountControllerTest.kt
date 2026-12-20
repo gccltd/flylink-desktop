@@ -8,7 +8,10 @@ import com.flylink.desktop.account.AuthOutcome
 import com.flylink.desktop.account.AuthTokens
 import com.flylink.desktop.account.DpapiSecureSessionStore
 import com.flylink.desktop.account.PortalApi
+import com.flylink.shared.core.account.BackendConfigResult
 import com.flylink.shared.core.account.MemorySecureSessionStore
+import com.flylink.shared.core.account.PortalDestination
+import com.flylink.shared.core.account.parseBackendConfig
 import com.flylink.shared.core.account.NodeItem
 import com.flylink.shared.core.account.NodePrefs
 import com.flylink.shared.core.account.PlanState
@@ -482,6 +485,55 @@ class DpapiSecureStoreTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun isolatedModeBannerAndPortalBlock() {
+        val config = (parseBackendConfig(
+            mapOf(
+                "FLYLINK_ISOLATED_BACKEND" to "1",
+                "FLYLINK_ISOLATED_API_ORIGIN" to "http://127.0.0.1:8787",
+            ),
+        ) as BackendConfigResult.Ok).config
+        var opened: String? = null
+        val controller = AccountController(
+            auth = FakeAuth(),
+            api = FakeApi(),
+            store = MemorySecureSessionStore(),
+            openUrl = { opened = it },
+            onState = {},
+            config = config,
+        )
+        assertTrue(
+            controller.currentState().backendBanner!!.contains("隔离模式"),
+        )
+        // No isolated Portal origin: blocked, never production.
+        controller.openPortal(PortalDestination.RECHARGE)
+        assertNull(opened)
+        assertTrue(
+            controller.currentState().error!!.contains("已阻止打开生产 Portal"),
+        )
+    }
+
+    @Test
+    fun misconfiguredIsolationBlocksLogin() {
+        val auth = FakeAuth()
+        val controller = AccountController(
+            auth = auth,
+            api = FakeApi(),
+            store = MemorySecureSessionStore(),
+            openUrl = {},
+            onState = {},
+            configError = "隔离配置无效，已阻止登录与连接，不会回退到生产后端。",
+        )
+        controller.login("yi@example.com", "pw", remember = true)
+        controller.restore()
+        val state = controller.currentState()
+        assertEquals(AccountPhase.SIGNED_OUT, state.phase)
+        assertTrue(state.error!!.contains("不会回退到生产"))
+        assertTrue(state.backendBanner!!.contains("不会回退到生产"))
+        // The auth gateway was never touched.
+        assertNull(auth.loginPassword)
     }
 
     @Test

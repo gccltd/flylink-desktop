@@ -20,3 +20,7 @@ func runAsService(cfg config) error {
 func runServiceVerb(verb string, cfg config) error {
 	return errors.New("flylink-engine service verbs require Windows")
 }
+
+func applyGrantKeysURL(string) error {
+	return errors.New("flylink-engine service verbs require Windows")
+}

@@ -19,8 +19,12 @@ import com.flylink.desktop.grant.CngDeviceKeyStore
 import com.flylink.desktop.grant.ConnectIntent
 import com.flylink.desktop.grant.FileDeviceIdStore
 import com.flylink.desktop.grant.HttpGrantBackend
+import com.flylink.shared.core.account.BackendConfigResult
+import com.flylink.shared.core.account.DesktopBackendConfig
+import com.flylink.shared.core.account.parseBackendConfig
 import com.flylink.shared.core.label
 import java.awt.Desktop
+import java.io.File
 import java.net.URI
 import org.jetbrains.skia.Image
 
@@ -77,6 +81,20 @@ private fun openExternal(url: String) {
 }
 
 fun main() {
+    // Backend selection: production unless isolation was explicitly
+    // opted into via FLYLINK_ISOLATED_* (see BackendConfig). A
+    // misconfigured isolation blocks login/connect — it never falls
+    // back to production silently.
+    val (backendConfig, backendConfigError) =
+        when (val result = parseBackendConfig(System.getenv())) {
+            is BackendConfigResult.Ok -> result.config to null
+            is BackendConfigResult.Invalid ->
+                DesktopBackendConfig.production() to result.message
+        }
+    System.err.println(
+        "FlyLink ${backendConfig.logLabel}" +
+            (backendConfigError?.let { " CONFIG-ERROR: $it" } ?: ""),
+    )
     application {
     val trayState = rememberTrayState()
     var windowVisible by remember { mutableStateOf(true) }
@@ -89,9 +107,12 @@ fun main() {
     // never recreates the controller or resets the snapshot.
     var snapshot by remember {
         mutableStateOf(
-            if (NamedPipeTransport.isWindows()) {
+            if (backendConfigError != null) {
+                UiSnapshot(note = backendConfigError, buttonEnabled = false)
+            } else if (NamedPipeTransport.isWindows()) {
                 UiSnapshot(
-                    note = "登录并选择节点后点连接；" +
+                    note = (backendConfig.bannerLabel?.let { "$it。" } ?: "") +
+                        "登录并选择节点后点连接；" +
                         "只有引擎服务回执确认后才会显示已连接。",
                 )
             } else {
@@ -106,11 +127,20 @@ fun main() {
 
     // Account state also lives at application scope: tray hide/restore
     // must not drop the session or re-run restore.
-    var accountState by remember { mutableStateOf(AccountUiState()) }
+    var accountState by remember {
+        mutableStateOf(
+            AccountUiState(
+                backendBanner = backendConfigError
+                    ?: backendConfig.bannerLabel,
+            ),
+        )
+    }
     val accountController = remember {
         AccountController.create(
             openUrl = ::openExternalOrThrow,
             onState = { accountState = it },
+            config = backendConfig,
+            configError = backendConfigError,
         )
     }
     LaunchedEffect(Unit) { accountController.restore() }
@@ -125,11 +155,26 @@ fun main() {
     LaunchedEffect(accountState) { accountRef.value = accountState }
     val controller = remember {
         EngineController(
-            connectDeps = if (NamedPipeTransport.isWindows()) {
+            connectDeps = if (NamedPipeTransport.isWindows() &&
+                backendConfigError == null
+            ) {
                 GrantConnectDependencies(
-                    backend = HttpGrantBackend(),
+                    backend = HttpGrantBackend(config = backendConfig),
                     deviceKey = CngDeviceKeyStore(),
-                    deviceIdStore = FileDeviceIdStore(),
+                    // device_id cache namespaced per backend: an
+                    // isolated registration must not be presented to
+                    // production and vice versa.
+                    deviceIdStore = FileDeviceIdStore(
+                        File(
+                            System.getProperty("user.home"),
+                            if (backendConfig.isolated) {
+                                ".flylink/device-" +
+                                    "${backendConfig.storageNamespace}.properties"
+                            } else {
+                                ".flylink/device.properties"
+                            },
+                        ),
+                    ),
                     intentProvider = {
                         val account = accountRef.value
                         val selectedId = account.nodePrefs?.selectedNodeId
@@ -140,7 +185,10 @@ fun main() {
                             } else {
                                 null
                             },
-                            nodeId = selected?.id,
+                            // Wire node_id (stable id / verbatim
+                            // name), never the local fingerprint id
+                            // used for selection memory.
+                            nodeId = selected?.grantNodeId,
                             nodeName = selected?.name,
                         )
                     },
@@ -170,7 +218,7 @@ fun main() {
     if (trayIcon != null) Tray(
         state = trayState,
         icon = BitmapPainter(trayIcon),
-        tooltip = "FlinkVPN · ${snapshot.state.label()}",
+        tooltip = "FlinkVPN${if (backendConfig.isolated) "（隔离模式）" else ""} · ${snapshot.state.label()}",
         onAction = { windowVisible = true },
         menu = {
             // Shortcut panel: real status from the engine receipt and
@@ -200,7 +248,7 @@ fun main() {
                 CloseAction.Exit -> exitApplication()
             }
         },
-        title = "FlinkVPN",
+        title = if (backendConfig.isolated) "FlinkVPN（隔离模式）" else "FlinkVPN",
         state = rememberWindowState(width = 1120.dp, height = 744.dp),
         visible = windowVisible,
     ) {

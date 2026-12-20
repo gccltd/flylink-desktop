@@ -86,6 +86,12 @@ helper，装上即 `GRANT_NOT_CONFIGURED`；且客户端先要 Challenge
   provision。`FLYLINK_GRANT_KEYS_URL` 仅安装者可设，校验为
   https FlyLink 域名或 http loopback（隔离后端），路径固定
   `/api/desktop/grant-keys`。
+  MSI 接线（2026-12-20）：安装属性 `FLYLINK_GRANT_KEYS_URL=<url>`
+  经 deferred elevated custom action 跑 helper
+  `service apply-grant-keys-url`，校验后写入 FlyLinkEngine 服务
+  Environment（StartServices 前）；不合规安装失败回滚，不给属性
+  不写（生产 origin），升级不带属性清除覆盖。详见
+  `docs/ISOLATED-BACKEND.md`。
 - grant-keys 为公开接口（只发布公钥半边+黑名单 id）：客户端
   不把 access token 交给 helper；私钥永不出现在响应/日志。
 

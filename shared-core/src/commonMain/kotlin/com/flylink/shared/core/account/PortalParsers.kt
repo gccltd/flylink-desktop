@@ -194,6 +194,21 @@ private fun unquoteYamlScalar(raw: String): String {
     return v
 }
 
+/**
+ * Artifact fields the display model may read. The id-shaped keys are
+ * the stable server id when a future artifact carries one (preferred
+ * as the Grant node_id, see NodeItem.grantNodeId); credentials and
+ * every other key stay unread.
+ */
+private val NODE_ARTIFACT_FIELDS = setOf(
+    "name", "type", "server", "port",
+    "id", "node-id", "node_id", "x-flylink-node-id",
+)
+
+private fun explicitNodeId(fields: Map<String, String>): String? =
+    listOf("x-flylink-node-id", "node-id", "node_id", "id")
+        .firstNotNullOfOrNull { fields[it]?.takeIf { v -> v.isNotBlank() } }
+
 private fun flowMapFields(text: String): Map<String, String> {
     // {name: X, type: vless, server: h, port: 443, ...} — split on
     // commas that are not inside quotes; nested flow maps are skipped
@@ -208,7 +223,7 @@ private fun flowMapFields(text: String): Map<String, String> {
         val colon = part.indexOf(':')
         if (colon > 0) {
             val key = part.substring(0, colon).trim().trim('"', '\'')
-            if (key in setOf("name", "type", "server", "port")) {
+            if (key in NODE_ARTIFACT_FIELDS) {
                 out[key] = unquoteYamlScalar(part.substring(colon + 1))
             }
         }
@@ -231,8 +246,8 @@ private fun flowMapFields(text: String): Map<String, String> {
 
 /**
  * Extract display nodes from a Clash YAML subscription artifact
- * (`proxies:` list, block or flow style). Only name/type/server/port
- * are read; credentials in the artifact never enter the display model
+ * (`proxies:` list, block or flow style). Only name/type/server/port (plus an explicit stable
+ * node id when present) are read; credentials in the artifact never enter the display model
  * or the fingerprint beyond endpoint identity. Returns empty when the
  * artifact has no recognisable proxies — callers surface that honestly
  * instead of showing example nodes.
@@ -243,6 +258,7 @@ fun parseClashNodes(yaml: String): List<NodeItem> {
     val nodes = ArrayList<NodeItem>()
     var inProxies = false
     var current: MutableMap<String, String>? = null
+    var childIndent: Int? = null
 
     fun flush() {
         val fields = current ?: return
@@ -258,6 +274,9 @@ fun parseClashNodes(yaml: String): List<NodeItem> {
             protocol = protocol,
             supported = protocol in SUPPORTED_NODE_PROTOCOLS,
             info = isInfoNodeName(name),
+            // Wire node_id from the FULL name (display truncates at
+            // 128) or the explicit stable id; never the fingerprint.
+            grantNodeId = grantNodeIdFor(explicitNodeId(fields), name),
         )
     }
 
@@ -285,13 +304,14 @@ fun parseClashNodes(yaml: String): List<NodeItem> {
             flush()
             if (nodes.size >= 512) break
             current = HashMap()
+            childIndent = null
             val rest = trimmed.removePrefix("-").trim()
             when {
                 rest.startsWith("{") && rest.endsWith("}") ->
                     current!!.putAll(flowMapFields(rest.substring(1, rest.length - 1)))
                 rest.contains(':') -> {
                     val key = rest.substringBefore(':').trim()
-                    if (key in setOf("name", "type", "server", "port")) {
+                    if (key in NODE_ARTIFACT_FIELDS) {
                         current!![key] = unquoteYamlScalar(rest.substringAfter(':'))
                     }
                 }
@@ -299,13 +319,16 @@ fun parseClashNodes(yaml: String): List<NodeItem> {
             continue
         }
         val fields = current ?: continue
-        // Only direct child keys of the proxy item (one indent level
-        // deeper than the dash); nested option maps are ignored because
-        // their keys are not display fields.
+        // Only direct child keys of the proxy item: the first key
+        // line after the dash fixes the child indent, and deeper
+        // nested option maps (reality-opts, ws-opts, ...) are ignored
+        // so a nested "id" can never pose as the stable node id.
+        if (childIndent == null) childIndent = indent
+        if (indent != childIndent) continue
         val colon = trimmed.indexOf(':')
         if (colon > 0) {
             val key = trimmed.substring(0, colon).trim()
-            if (key in setOf("name", "type", "server", "port") && key !in fields) {
+            if (key in NODE_ARTIFACT_FIELDS && key !in fields) {
                 fields[key] = unquoteYamlScalar(trimmed.substring(colon + 1))
             }
         }
@@ -340,6 +363,7 @@ fun parseUriListNodes(text: String): List<NodeItem> {
             protocol = protocol,
             supported = protocol in SUPPORTED_NODE_PROTOCOLS,
             info = isInfoNodeName(name),
+            grantNodeId = grantNodeIdFor(null, name),
         )
         if (nodes.size >= 512) break
     }

@@ -1,6 +1,6 @@
 package com.flylink.desktop.grant
 
-import com.flylink.shared.core.account.PortalConfig
+import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.ipc.Json
 import java.io.File
 import java.net.URI
@@ -117,8 +117,10 @@ class HttpGrantBackend(
     private val http: HttpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(10))
         .build(),
-    private val apiOrigin: String = PortalConfig.API_ORIGIN,
+    private val config: DesktopBackendConfig =
+        DesktopBackendConfig.production(),
 ) : GrantBackend {
+    private val apiOrigin: String get() = config.apiOrigin
 
     override fun registerDevice(
         accessToken: String,
@@ -289,6 +291,7 @@ internal fun mapGrantError(status: Int, body: String): ConnectFailure {
         ) -> GrantDenyReason.DEVICE_NOT_REGISTERED
         code in setOf("ACCOUNT_DISABLED", "ACCOUNT_SUSPENDED") ->
             GrantDenyReason.ACCOUNT_DISABLED
+        code == "NODE_NOT_ENTITLED" -> GrantDenyReason.NODE_NOT_ENTITLED
         status >= 500 -> GrantDenyReason.OFFLINE
         else -> GrantDenyReason.UNKNOWN
     }

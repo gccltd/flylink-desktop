@@ -52,6 +52,10 @@
 
 - 读响应兼容 snake_case/camelCase；错误体 `{error:{code}}` 或
   `{code}`，已知码映射大白话，未知码保留原码不猜。
+- node_id 口径（2026-12-20 与后端 #1157 对齐）：发送订阅产物
+  显式稳定 id 或过 isId 的 name 原文（`NodeItem.grantNodeId`），
+  本地 FNV 选择指纹永不发送；无可用标识的节点连接前 fail-closed。
+  隔离 origin 开关见 `docs/ISOLATED-BACKEND.md`。
 - 请求 `config_hash` 为连接意图哈希（node+mode）；Grant 内
   `config_hash` 为投影确切字节 SHA-256，helper 自算核对。
 

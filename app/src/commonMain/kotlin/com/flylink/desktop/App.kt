@@ -107,7 +107,10 @@ object FlinkColors {
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
 object FlinkLinks {
-    const val Portal = "https://portal.flinkvpn.com"
+    // No Portal link here: account/commercial destinations go
+    // through PortalDestination + the backend config so isolated
+    // mode can redirect or block them. Help/terms/privacy are
+    // public information pages.
     const val Help = "https://flinkvpn.com"
     const val Terms = "https://flinkvpn.com/terms"
     const val Privacy = "https://flinkvpn.com/privacy"
@@ -217,7 +220,23 @@ fun FlyLinkApp(
                 draft.email = remembered
             }
         }
-        Box(Modifier.fillMaxSize().background(Color.White)) {
+        Column(Modifier.fillMaxSize().background(Color.White)) {
+            // Isolation is never silent: a persistent banner names
+            // the isolated backend (or the blocking config error).
+            account.backendBanner?.let { banner ->
+                Box(
+                    Modifier.fillMaxWidth().background(Color(0xFFFFF3CD))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        banner,
+                        color = Color(0xFF664D03),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 nav.current.isAuth -> AuthLayout(
                     screen = nav.current,
@@ -255,11 +274,12 @@ fun FlyLinkApp(
                                 onLogout = onLogout, onOpenPortal = onOpenPortal,
                             )
                             Screen.Settings -> SettingsScreen(settings, onSettingsChange)
-                            Screen.NoPlan -> NoPlanScreen(shieldArt, navigate, onOpenExternal)
+                            Screen.NoPlan -> NoPlanScreen(shieldArt, navigate, onOpenPortal)
                             else -> {}
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -1144,7 +1164,7 @@ private fun AccountScreen(
                 Text("我的订单 ↗", fontWeight = FontWeight.SemiBold)
                 Text("在用户中心打开", color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
-            Card(Modifier.weight(1f).clickable { onOpenExternal(FlinkLinks.Portal) }) {
+            Card(Modifier.weight(1f).clickable { onOpenPortal(PortalDestination.LOGIN_HELP) }) {
                 Text("账户安全 ↗", fontWeight = FontWeight.SemiBold)
                 Text("在用户中心打开", color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
@@ -1225,7 +1245,7 @@ private fun DisabledSettingRow(label: String, description: String) {
 private fun NoPlanScreen(
     shieldArt: ImageBitmap?,
     onNavigate: (Screen) -> Unit,
-    onOpenExternal: (String) -> Unit,
+    onOpenPortal: (PortalDestination) -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
@@ -1238,7 +1258,9 @@ private fun NoPlanScreen(
         Text("开通套餐后即可同步节点并连接。购买在用户中心完成。",
             color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 22.dp))
         Box(Modifier.width(280.dp)) {
-            PrimaryButton("去用户中心开通套餐  ↗") { onOpenExternal(FlinkLinks.Portal) }
+            PrimaryButton("去用户中心开通套餐  ↗") {
+                onOpenPortal(PortalDestination.PURCHASE_OR_RENEW)
+            }
         }
         TextButton(onClick = { onNavigate(Screen.Home) }) { Text("先看看客户端") }
     }
