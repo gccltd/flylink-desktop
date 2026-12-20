@@ -84,7 +84,7 @@ runner 临时文件、签完即删。secret 不在位时步骤明确打印
 合并 PR #9 MSI 打包（head `03b9db8`），单独 Draft PR，不合并、
 不部署、不发布。MSI 内 app 即 #10 整合版，不再是旧骨架 UI；
 CI 装后核安装目录 jar 内的整合版标记
-（`AccountController`/`DpapiSecureStore`/`PortalApi` 类 +
+（`AccountController`/`DpapiSecureSessionStore`/`HttpPortalApi` 类 +
 `art/shield.jpg` 等概念图资源），缺一即失败。artifact 名
 `flylink-msi-test-integrated-ui-0.1.0`，保留 7 天，测试包。
 

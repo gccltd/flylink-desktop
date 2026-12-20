@@ -366,8 +366,8 @@ jobs:
           $installDir = Join-Path $env:ProgramFiles "FlyLink"
           $markers = @(
             "com/flylink/desktop/account/AccountController.class",
-            "com/flylink/desktop/account/DpapiSecureStore.class",
-            "com/flylink/desktop/account/PortalApi.class",
+            "com/flylink/desktop/account/DpapiSecureSessionStore.class",
+            "com/flylink/desktop/account/HttpPortalApi.class",
             "art/shield.jpg", "art/mail.jpg", "art/atlas.jpg"
           )
           $found = @{}
