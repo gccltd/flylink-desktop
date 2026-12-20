@@ -34,6 +34,11 @@ data class AccountUiState(
     /** e.g. "Windows DPAPI（当前用户）" or the honest memory-only label. */
     val secureStoreLabel: String = "",
     val persistentSessionAvailable: Boolean = false,
+    /**
+     * Explicit logout could not delete the local session. The UI must
+     * keep a retry-logout entry; restore stays blocked by tombstone.
+     */
+    val logoutCleanupPending: Boolean = false,
 ) {
     val signedIn: Boolean get() = phase == AccountPhase.SIGNED_IN
     val busy: Boolean

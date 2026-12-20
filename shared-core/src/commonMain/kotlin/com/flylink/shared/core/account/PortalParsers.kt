@@ -36,10 +36,13 @@ fun parseSubscription(
     usageBody: String?,
     nowEpochMs: Long,
 ): SubscriptionSnapshot {
-    val rows = (parseRoot(entitlementsBody)?.get("entitlements") as? List<*>)
-        ?.mapNotNull { it as? Map<*, *> }
-        ?: return SubscriptionSnapshot.NONE
-    if (rows.isEmpty()) return SubscriptionSnapshot.NONE
+    // Malformed body / missing field is UNKNOWN, never confirmed NONE:
+    // telling a paying user "暂无套餐" invites a duplicate purchase.
+    val rawRows = parseRoot(entitlementsBody)?.get("entitlements") as? List<*>
+        ?: return SubscriptionSnapshot.UNKNOWN
+    if (rawRows.isEmpty()) return SubscriptionSnapshot.NONE
+    val rows = rawRows.mapNotNull { it as? Map<*, *> }
+    if (rows.isEmpty()) return SubscriptionSnapshot.UNKNOWN
 
     val usageByEntitlement = HashMap<String, Map<*, *>>()
     val usageRows = usageBody?.let { parseRoot(it)?.get("usage") as? List<*> }
@@ -59,7 +62,8 @@ fun parseSubscription(
                 nowEpochMs < validUntil(row)
         }
         .maxByOrNull { validUntil(it) }
-    val row = current ?: rows.maxByOrNull { validUntil(it) } ?: return SubscriptionSnapshot.NONE
+    val row = current ?: rows.maxByOrNull { validUntil(it) }
+        ?: return SubscriptionSnapshot.UNKNOWN
 
     val planId = row.str("plan")
     val fromMs = row.str("validFrom")?.let { parseIso8601ToEpochMs(it) }
@@ -73,17 +77,25 @@ fun parseSubscription(
         else -> (limit - used).coerceAtLeast(0)
     }
     val state = when {
+        // Missing identity fields: cannot confirm any plan state.
+        planId == null || row.str("status") == null -> PlanState.UNKNOWN
+        // Explicit but unparseable validity dates:待确认, never ACTIVE.
+        (row.str("validUntil") != null && untilMs == null) ||
+            (row.str("validFrom") != null && fromMs == null) ->
+            PlanState.UNKNOWN
         untilMs != null && nowEpochMs >= untilMs -> PlanState.EXPIRED
         fromMs != null && nowEpochMs < fromMs -> PlanState.NOT_YET_ACTIVE
         row.str("status") != "active" -> PlanState.DISABLED
         !unlimited && limit != null && limit > 0 && used != null && used >= limit ->
             PlanState.EXHAUSTED
-        planId == null -> PlanState.UNKNOWN
         else -> PlanState.ACTIVE
     }
     return SubscriptionSnapshot(
         planId = planId,
-        planLabel = planId?.let { planLabel(it) },
+        // Server-provided display name wins; otherwise Portal's label
+        // mapping (unknown internal ids never render raw).
+        planLabel = row.str("planLabel")?.takeIf { it != planId }
+            ?: planId?.let { planLabel(it) },
         state = state,
         totalBytes = if (unlimited) null else limit,
         unlimited = unlimited,

@@ -58,6 +58,7 @@ import com.flylink.shared.core.account.PortalDestination
 import com.flylink.shared.core.account.filterNodes
 import com.flylink.shared.core.account.formatBytes
 import com.flylink.shared.core.account.formatDateUtc
+import com.flylink.shared.core.connectionFailureHint
 import com.flylink.shared.core.label
 
 /**
@@ -772,6 +773,18 @@ private fun HomeScreen(
                     textAlign = TextAlign.End,
                 )
             }
+            account.error?.let {
+                Text(
+                    it, color = FlinkColors.Danger, fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            }
+            account.notice?.let {
+                Text(
+                    it, color = FlinkColors.Muted, fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            }
             Spacer(Modifier.height(26.dp))
             Text(state.label(), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = stateColor(state))
             Text(
@@ -779,7 +792,7 @@ private fun HomeScreen(
                     ConnectionState.Connected -> "连接已由引擎确认"
                     ConnectionState.Connecting -> "正在连接，请稍候"
                     ConnectionState.Disconnecting -> "正在断开，恢复网络"
-                    is ConnectionState.Failed -> "连接失败，可重试或切换节点"
+                    is ConnectionState.Failed -> connectionFailureHint(state.reason)
                     ConnectionState.Disconnected -> "点击电源按钮开始连接"
                 },
                 color = FlinkColors.Muted, modifier = Modifier.padding(top = 6.dp),
@@ -1111,6 +1124,12 @@ private fun AccountScreen(
                     color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
                 )
                 Box(Modifier.width(260.dp)) { PrimaryButton("登录") { onNavigate(Screen.Login) } }
+                if (account.logoutCleanupPending) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = onLogout) {
+                        Text("重试退出（清除本机登录状态）")
+                    }
+                }
             }
         }
         Spacer(Modifier.height(14.dp))

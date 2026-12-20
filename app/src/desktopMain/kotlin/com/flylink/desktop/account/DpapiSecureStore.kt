@@ -33,16 +33,38 @@ class DpapiSecureSessionStore(
 
     private val sessionFile get() = File(dir, "session.dpapi")
     private val prefsFile get() = File(dir, "node-prefs.dpapi")
+    private val markerFile get() = File(dir, "logged-out.marker")
 
     override fun loadSession(): StoredSession? =
         readDecrypted(sessionFile)?.let { StoredSession.decode(it) }
 
     override fun saveSession(session: StoredSession) {
         writeEncrypted(sessionFile, session.encode())
+        // A fresh remembered login supersedes any logout tombstone.
+        // If the marker cannot be removed this throws and the caller
+        // warns instead of promising a remembered login.
+        deleteVerified(markerFile)
+    }
+
+    override fun hasStoredSession(): Boolean = sessionFile.isFile
+
+    override fun hasStoredNodePrefs(): Boolean = prefsFile.isFile
+
+    override fun markLoggedOut() {
+        dir.mkdirs()
+        // Timestamp only — no account data. Written before clearing
+        // so a locked session file cannot resurrect the old account.
+        markerFile.writeText(System.currentTimeMillis().toString())
+    }
+
+    override fun isLoggedOut(): Boolean = markerFile.isFile
+
+    override fun clearLoggedOutMarker() {
+        deleteVerified(markerFile)
     }
 
     override fun clearSession() {
-        deleteQuietly(sessionFile)
+        deleteVerified(sessionFile)
     }
 
     override fun loadNodePrefs(): NodePrefs? =
@@ -53,13 +75,16 @@ class DpapiSecureSessionStore(
     }
 
     override fun clearNodePrefs() {
-        deleteQuietly(prefsFile)
+        deleteVerified(prefsFile)
     }
 
     private fun readDecrypted(file: File): String? {
         if (!file.isFile) return null
+        // IO read failure (locked / sharing violation) propagates:
+        // unreadable is not the same as absent.
+        val blob = file.readBytes()
         return try {
-            val plain = unprotect(file.readBytes())
+            val plain = unprotect(blob)
             try {
                 String(plain, Charsets.UTF_8)
             } finally {
@@ -100,6 +125,15 @@ class DpapiSecureSessionStore(
     private fun deleteQuietly(file: File) {
         runCatching { Files.deleteIfExists(file.toPath()) }
         runCatching { Files.deleteIfExists(File(dir, file.name + ".tmp").toPath()) }
+    }
+
+    /** Logout clear: a file that survives deletion is an error, not silence. */
+    private fun deleteVerified(file: File) {
+        Files.deleteIfExists(file.toPath())
+        runCatching { Files.deleteIfExists(File(dir, file.name + ".tmp").toPath()) }
+        if (file.exists()) {
+            throw IllegalStateException("secure store file could not be deleted")
+        }
     }
 
     companion object {

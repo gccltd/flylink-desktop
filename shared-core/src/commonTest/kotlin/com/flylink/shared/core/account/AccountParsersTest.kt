@@ -103,6 +103,54 @@ class AccountParsersTest {
     }
 
     @Test
+    fun brokenJsonIsNotConfirmedNoPlan() {
+        assertEquals(
+            PlanState.UNKNOWN,
+            parseSubscription("not json", null, now).state,
+        )
+        assertEquals(
+            PlanState.UNKNOWN,
+            parseSubscription("""{"nope":true}""", null, now).state,
+        )
+        assertEquals(
+            PlanState.UNKNOWN,
+            parseSubscription("""{"entitlements":"oops"}""", null, now).state,
+        )
+    }
+
+    @Test
+    fun missingFieldIsNotConfirmedNoPlan() {
+        // Row exists but plan/status missing: unknown, never "no plan".
+        assertEquals(
+            PlanState.UNKNOWN,
+            parseSubscription(
+                """{"entitlements":[{"id":"e"}]}""", null, now,
+            ).state,
+        )
+        assertEquals(
+            PlanState.UNKNOWN,
+            parseSubscription(
+                """{"entitlements":[{"id":"e","status":"active"}]}""",
+                null, now,
+            ).state,
+        )
+        // Confirmed empty list is still NONE (control).
+        assertEquals(
+            PlanState.NONE,
+            parseSubscription("""{"entitlements":[]}""", null, now).state,
+        )
+    }
+
+    @Test
+    fun unknownPlanIdIsNotShownRaw() {
+        assertEquals("订阅套餐", planLabel("internal_sku_42"))
+        assertEquals("基础月付", planLabel("monthly_basic"))
+        assertEquals("标准月付", planLabel("monthly_plus"))
+        assertEquals("年度套餐", planLabel("yearly"))
+        assertEquals("7 天订阅", planLabel("trial"))
+    }
+
+    @Test
     fun deliveryPicksNewestEligibleUrlOnly() {
         val body = """
             {"items":[
