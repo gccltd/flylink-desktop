@@ -128,6 +128,17 @@ New-Item -ItemType Directory -Force $settingsDir | Out-Null
 Set-Content -LiteralPath (Join-Path $settingsDir 'settings.properties') `
     -Value @('autoConnect=false', 'minimizeToTray=false') -Encoding ASCII
 Write-Host "[$Label] seeded settings at $settingsDir (USERPROFILE=$env:USERPROFILE)"
+# Also seed plausible alternate homes: if the packaged launcher sets
+# user.home elsewhere, the close action would fall back to the
+# hide-to-tray default and the process would linger in the tray.
+foreach ($alt in @(
+        (Join-Path $env:APPDATA 'FlyLink'),
+        (Join-Path $env:LOCALAPPDATA 'FlyLink'),
+        (Join-Path $AppRoot '.flylink'))) {
+    New-Item -ItemType Directory -Force $alt | Out-Null
+    Set-Content -LiteralPath (Join-Path $alt 'settings.properties') `
+        -Value @('autoConnect=false', 'minimizeToTray=false') -Encoding ASCII
+}
 
 # CI runners have no real GPU/display pipeline for Skiko's default
 # render API; force software rendering for the acceptance launch
@@ -254,6 +265,10 @@ try {
         Write-Host "[$Label] cleanup: killing leftover FlyLink.exe pid $($proc.Id)"
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         $proc.WaitForExit(10000) | Out-Null
+    }
+    $seeded = Join-Path $settingsDir 'settings.properties'
+    if (Test-Path $seeded) {
+        Write-Host "[$Label] settings after run: $((Get-Content $seeded -Raw) -replace "`r?`n", '; ')"
     }
     foreach ($log in @($stdoutLog, $stderrLog)) {
         if ((Test-Path $log) -and (Get-Item $log).Length -gt 0) {
