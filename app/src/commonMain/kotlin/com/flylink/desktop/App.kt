@@ -773,6 +773,18 @@ private fun HomeScreen(
                     textAlign = TextAlign.End,
                 )
             }
+            account.error?.let {
+                Text(
+                    it, color = FlinkColors.Danger, fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            }
+            account.notice?.let {
+                Text(
+                    it, color = FlinkColors.Muted, fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            }
             Spacer(Modifier.height(26.dp))
             Text(state.label(), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = stateColor(state))
             Text(
@@ -1112,6 +1124,12 @@ private fun AccountScreen(
                     color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
                 )
                 Box(Modifier.width(260.dp)) { PrimaryButton("登录") { onNavigate(Screen.Login) } }
+                if (account.logoutCleanupPending) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = onLogout) {
+                        Text("重试退出（清除本机登录状态）")
+                    }
+                }
             }
         }
         Spacer(Modifier.height(14.dp))

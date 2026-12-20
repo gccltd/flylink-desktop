@@ -124,6 +124,24 @@ interface SecureSessionStore {
     fun saveNodePrefs(prefs: NodePrefs)
     fun clearNodePrefs()
 
+    /**
+     * Presence, distinct from readability: a stored session that
+     * cannot be read (locked / IO error) is still present and must
+     * never be reported as cleared.
+     */
+    fun hasStoredSession(): Boolean = loadSession() != null
+    fun hasStoredNodePrefs(): Boolean = loadNodePrefs() != null
+
+    /**
+     * Explicit-logout tombstone. Written before clearing so that even
+     * when deletion fails (file locked), the next launch refuses to
+     * restore the old account. Cleared only by a fresh successful
+     * session save.
+     */
+    fun markLoggedOut() {}
+    fun isLoggedOut(): Boolean = false
+    fun clearLoggedOutMarker() {}
+
     /** Logout / account switch: everything account-scoped goes. */
     fun clearAll() {
         clearSession()
@@ -138,12 +156,21 @@ class MemorySecureSessionStore(
     override val persistentAvailable: Boolean = false
     private var session: StoredSession? = null
     private var prefs: NodePrefs? = null
+    private var loggedOut: Boolean = false
     override fun loadSession(): StoredSession? = session
-    override fun saveSession(session: StoredSession) { this.session = session }
+    override fun saveSession(session: StoredSession) {
+        this.session = session
+        loggedOut = false
+    }
     override fun clearSession() { session = null }
     override fun loadNodePrefs(): NodePrefs? = prefs
     override fun saveNodePrefs(prefs: NodePrefs) { this.prefs = prefs }
     override fun clearNodePrefs() { prefs = null }
+    override fun hasStoredSession(): Boolean = session != null
+    override fun hasStoredNodePrefs(): Boolean = prefs != null
+    override fun markLoggedOut() { loggedOut = true }
+    override fun isLoggedOut(): Boolean = loggedOut
+    override fun clearLoggedOutMarker() { loggedOut = false }
 }
 
 enum class PlanState {

@@ -65,6 +65,11 @@ fun connectionFailureHint(reason: String): String = when {
         "连接授权未通过，请重新登录或稍后再试"
     reason.contains("身份校验") || reason.contains("版本不兼容") ->
         "引擎服务校验未通过，请更新客户端后再试"
+    // Engine IPC timeout, not node timeout ("节点连接超时" below).
+    reason.contains("引擎") &&
+        (reason.contains("超时") || reason.contains("无响应") ||
+            reason.contains("timeout", ignoreCase = true)) ->
+        "引擎服务无响应，请检查本机引擎服务后再试"
     else -> "连接失败，可重试或切换节点"
 }
 

@@ -79,6 +79,10 @@ fun parseSubscription(
     val state = when {
         // Missing identity fields: cannot confirm any plan state.
         planId == null || row.str("status") == null -> PlanState.UNKNOWN
+        // Explicit but unparseable validity dates:待确认, never ACTIVE.
+        (row.str("validUntil") != null && untilMs == null) ||
+            (row.str("validFrom") != null && fromMs == null) ->
+            PlanState.UNKNOWN
         untilMs != null && nowEpochMs >= untilMs -> PlanState.EXPIRED
         fromMs != null && nowEpochMs < fromMs -> PlanState.NOT_YET_ACTIVE
         row.str("status") != "active" -> PlanState.DISABLED

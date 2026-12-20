@@ -68,6 +68,23 @@ class AccountController(
     fun restore() {
         val gen = generation.get()
         executor.execute {
+            if (runCatching { store.isLoggedOut() }.getOrDefault(false)) {
+                // Explicit logout tombstone: never restore the old
+                // account, even if its session file survived deletion.
+                val cleared = clearStoreVerified()
+                emit {
+                    it.copy(
+                        phase = AccountPhase.SIGNED_OUT,
+                        rememberedEmail = null,
+                        logoutCleanupPending = !cleared,
+                        error = if (cleared) null else
+                            "本机保存的登录状态未能清除，" +
+                                "请重试退出或手动删除本机数据。",
+                        notice = if (cleared) null else it.notice,
+                    )
+                }
+                return@execute
+            }
             val stored = runCatching { store.loadSession() }.getOrNull()
             if (stored == null) {
                 emit {
@@ -81,12 +98,15 @@ class AccountController(
             if (stored.savedAtEpochMs > 0 &&
                 nowMs() - stored.savedAtEpochMs > PortalConfig.REFRESH_TOKEN_VALIDITY_MS
             ) {
-                store.clearAll()
+                val cleared = clearStoreVerified()
                 emit {
                     it.copy(
                         phase = AccountPhase.SIGNED_OUT,
                         rememberedEmail = stored.email,
                         notice = "登录已过期，请重新登录。",
+                        logoutCleanupPending = !cleared,
+                        error = if (cleared) null else
+                            "本机保存的登录状态未能清除，请重试退出。",
                     )
                 }
                 return@execute
@@ -118,12 +138,15 @@ class AccountController(
                         )
                     }
                 } else {
-                    store.clearAll()
+                    val cleared = clearStoreVerified()
                     emit {
                         it.copy(
                             phase = AccountPhase.SIGNED_OUT,
                             rememberedEmail = stored.email,
                             notice = "登录已过期，请重新登录。",
+                            logoutCleanupPending = !cleared,
+                            error = if (cleared) null else
+                                "本机保存的登录状态未能清除，请重试退出。",
                         )
                     }
                 }
@@ -258,11 +281,13 @@ class AccountController(
                 error = if (cleared) {
                     null
                 } else {
-                    "已退出登录，但本机保存的登录状态未能清除，" +
-                        "下次启动可能恢复旧账号。请重试退出或手动删除本机数据。"
+                    "已退出登录，但本机保存的登录状态未能清除。" +
+                        "已阻止下次启动自动恢复旧账号，" +
+                        "请重试退出或手动删除本机数据。"
                 },
                 secureStoreLabel = store.protectionLabel,
                 persistentSessionAvailable = store.persistentAvailable,
+                logoutCleanupPending = !cleared,
             )
         }
     }
@@ -273,16 +298,23 @@ class AccountController(
      * claim the session is gone while it can still be restored.
      */
     private fun clearStoreVerified(): Boolean {
+        // Tombstone first: if deletion then fails, restore is still
+        // blocked. Verification is by presence, not readability — a
+        // locked/unreadable file is present, never "cleared".
+        runCatching { store.markLoggedOut() }
         repeat(2) {
             runCatching { store.clearAll() }
-            val sessionGone = runCatching { store.loadSession() }
-                .getOrElse { return@repeat } == null
-            val prefsGone = runCatching { store.loadNodePrefs() }
-                .getOrElse { return@repeat } == null
+            val sessionGone = runCatching { store.hasStoredSession() }
+                .getOrDefault(true).not()
+            val prefsGone = runCatching { store.hasStoredNodePrefs() }
+                .getOrDefault(true).not()
             if (sessionGone && prefsGone) return true
         }
         return false
     }
+
+    private fun combineNotice(warning: String?, other: String?): String? =
+        listOfNotNull(warning, other).joinToString(" ").ifBlank { null }
 
     /** Manual sync of subscription + nodes (also used after sign-in). */
     fun sync() {
@@ -363,6 +395,9 @@ class AccountController(
     ): Boolean {
         if (!remember) {
             // "记住登录" off: nothing persisted, restart means sign-in.
+            // Tombstone first so a failed clear cannot resurrect the
+            // previously remembered account.
+            runCatching { store.markLoggedOut() }
             runCatching { store.clearSession() }
             return true
         }
@@ -397,7 +432,16 @@ class AccountController(
             if (e.kind == AccountErrorKind.SESSION_EXPIRED) {
                 expireSession()
             } else {
-                emit { it.copy(syncing = false, error = "同步失败：${e.message}") }
+                emit {
+                    it.copy(
+                        syncing = false,
+                        error = "同步失败：${e.message}",
+                        // Sync failure outranks any stale plan notice
+                        // (e.g. previous "暂无套餐" purchase prompt);
+                        // the persistence warning stays visible.
+                        notice = priorNotice,
+                    )
+                }
             }
             return
         }
@@ -419,7 +463,7 @@ class AccountController(
                     syncing = false,
                     lastSyncEpochMs = nowMs(),
                     error = null,
-                    notice = when (planState) {
+                    notice = combineNotice(priorNotice, when (planState) {
                         com.flylink.shared.core.account.PlanState.NONE ->
                             "当前账号暂无套餐，可到 Portal 购买后手动同步。"
                         com.flylink.shared.core.account.PlanState.UNKNOWN ->
@@ -428,7 +472,7 @@ class AccountController(
                         else ->
                             "套餐${snapshot.stateLabel()}，节点已不可用。" +
                                 "可到 Portal 处理后手动同步。"
-                    },
+                    }),
                 )
             }
             return
@@ -442,14 +486,43 @@ class AccountController(
             if (e.kind == AccountErrorKind.SESSION_EXPIRED) {
                 expireSession()
             } else {
-                emit {
-                    it.copy(
-                        subscription = snapshot,
-                        syncing = false,
-                        lastSyncEpochMs = nowMs(),
-                        error = "节点同步失败：${e.message}",
-                        notice = priorNotice,
-                    )
+                // Plan changed (A -> B) but B's nodes failed to sync:
+                // A's nodes/selection are unconfirmed for B and must
+                // not stay selectable. Same-plan failure keeps them.
+                val previousPlanId = state.subscription?.planId
+                val planChanged = previousPlanId != null &&
+                    previousPlanId != snapshot.planId
+                if (planChanged) {
+                    val basePrefs = state.nodePrefs
+                        ?.takeIf { it.accountId == id }
+                        ?: NodePrefs(accountId = id)
+                    val reconciled = reconcileNodePrefs(basePrefs, emptyList())
+                    runCatching { store.saveNodePrefs(reconciled.prefs) }
+                    emit {
+                        it.copy(
+                            subscription = snapshot,
+                            nodes = emptyList(),
+                            nodePrefs = reconciled.prefs,
+                            syncing = false,
+                            lastSyncEpochMs = nowMs(),
+                            error = "节点同步失败：${e.message}",
+                            notice = combineNotice(
+                                priorNotice,
+                                "套餐已变更，旧节点已停用，" +
+                                    "同步成功后重新选择节点。",
+                            ),
+                        )
+                    }
+                } else {
+                    emit {
+                        it.copy(
+                            subscription = snapshot,
+                            syncing = false,
+                            lastSyncEpochMs = nowMs(),
+                            error = "节点同步失败：${e.message}",
+                            notice = priorNotice,
+                        )
+                    }
                 }
             }
             return
@@ -468,7 +541,7 @@ class AccountController(
                 syncing = false,
                 lastSyncEpochMs = nowMs(),
                 error = null,
-                notice = when {
+                notice = combineNotice(priorNotice, when {
                     reconciled.selectionVanished && hasSelectable ->
                         "上次选择的节点「${reconciled.vanishedNodeName ?: "未知"}」" +
                             "已失效，已为你切换到可用节点。"
@@ -478,8 +551,8 @@ class AccountController(
                     nodes.isEmpty() ->
                         "服务器暂未下发节点，当前没有可用节点，" +
                             "可稍后手动同步或到 Portal 查看。"
-                    else -> priorNotice
-                },
+                    else -> null
+                }),
             )
         }
     }
@@ -529,6 +602,7 @@ class AccountController(
                     "本机保存的登录状态未能清除，请重试或手动删除本机数据。",
                 secureStoreLabel = store.protectionLabel,
                 persistentSessionAvailable = store.persistentAvailable,
+                logoutCleanupPending = !cleared,
             )
         }
     }
