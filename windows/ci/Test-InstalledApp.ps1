@@ -128,10 +128,48 @@ New-Item -ItemType Directory -Force $settingsDir | Out-Null
 Set-Content -LiteralPath (Join-Path $settingsDir 'settings.properties') `
     -Value @('autoConnect=false', 'minimizeToTray=false') -Encoding ASCII
 
-$proc = Start-Process -FilePath $appExe -PassThru
+# CI runners have no real GPU/display pipeline for Skiko's default
+# render API; force software rendering for the acceptance launch
+# (product default unchanged). JAVA_TOOL_OPTIONS is honoured by the
+# jpackage launcher JVM.
+$env:JAVA_TOOL_OPTIONS = '-Dskiko.renderApi=SOFTWARE'
+$stdoutLog = Join-Path ([IO.Path]::GetTempPath()) "flylink-$Label-stdout.log"
+$stderrLog = Join-Path ([IO.Path]::GetTempPath()) "flylink-$Label-stderr.log"
+$proc = Start-Process -FilePath $appExe -PassThru `
+    -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+# Enumerate top-level windows owned by the process: MainWindowTitle
+# alone can stay empty in a CI session even when a window exists.
+Add-Type -Namespace FlyLinkCi -Name Win32 -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int count);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+'@
+function Get-ProcessWindows([int]$ProcessId) {
+    $found = [System.Collections.Generic.List[object]]::new()
+    $cb = [FlyLinkCi.Win32+EnumWindowsProc] {
+        param($hWnd, $lParam)
+        $owner = 0
+        [void][FlyLinkCi.Win32]::GetWindowThreadProcessId($hWnd, [ref]$owner)
+        if ($owner -eq $ProcessId) {
+            $sb = [System.Text.StringBuilder]::new(256)
+            [void][FlyLinkCi.Win32]::GetWindowText($hWnd, $sb, 256)
+            $found.Add([pscustomobject]@{
+                Handle = $hWnd; Title = $sb.ToString()
+                Visible = [FlyLinkCi.Win32]::IsWindowVisible($hWnd)
+            })
+        }
+        return $true
+    }
+    [void][FlyLinkCi.Win32]::EnumWindows($cb, [IntPtr]::Zero)
+    return $found
+}
 try {
     $deadline = (Get-Date).AddSeconds(90)
     $title = ''
+    $lastDiag = Get-Date
     while ((Get-Date) -lt $deadline) {
         if ($proc.HasExited) {
             throw "[$Label] FlyLink.exe exited early (code $($proc.ExitCode)) before main window appeared - startup failure"
@@ -139,6 +177,17 @@ try {
         $proc.Refresh()
         $title = $proc.MainWindowTitle
         if ($title -eq 'FlinkVPN' -and $proc.MainWindowHandle -ne 0) { break }
+        $wins = @(Get-ProcessWindows $proc.Id)
+        $main = $wins | Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
+            Select-Object -First 1
+        if ($main) { $title = $main.Title; break }
+        if (((Get-Date) - $lastDiag).TotalSeconds -ge 15) {
+            $lastDiag = Get-Date
+            $desc = ($wins | ForEach-Object {
+                "hwnd=$($_.Handle) visible=$($_.Visible) title='$($_.Title)'"
+            }) -join '; '
+            Write-Host "[$Label] waiting for window: pid=$($proc.Id) cpu=$($proc.CPU) windows=[$desc]"
+        }
         Start-Sleep -Milliseconds 500
     }
     if ($title -ne 'FlinkVPN') {
@@ -158,8 +207,20 @@ try {
     }
     Write-Host "[$Label] RESPONSIVE-OK: window responsive after 5s"
 
-    if (-not $proc.CloseMainWindow()) {
-        throw "[$Label] CloseMainWindow returned false"
+    $closed = $proc.CloseMainWindow()
+    if (-not $closed) {
+        # MainWindowHandle can be 0 in a CI session even when the
+        # window exists; send WM_CLOSE to the enumerated window.
+        $main = @(Get-ProcessWindows $proc.Id) |
+            Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
+            Select-Object -First 1
+        if ($main) {
+            $closed = [FlyLinkCi.Win32]::PostMessage(
+                $main.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        }
+    }
+    if (-not $closed) {
+        throw "[$Label] could not send window close"
     }
     if (-not $proc.WaitForExit(30000)) {
         throw "[$Label] FlyLink.exe did not exit within 30s of window close"
@@ -172,6 +233,13 @@ try {
     if (-not $proc.HasExited) {
         Write-Host "[$Label] cleanup: killing leftover FlyLink.exe pid $($proc.Id)"
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        $proc.WaitForExit(10000) | Out-Null
+    }
+    foreach ($log in @($stdoutLog, $stderrLog)) {
+        if ((Test-Path $log) -and (Get-Item $log).Length -gt 0) {
+            Write-Host "[$Label] --- $log ---"
+            Get-Content $log -Tail 40 | ForEach-Object { Write-Host "[$Label] $_" }
+        }
     }
 }
 Write-Host "[$Label] INSTALLED-APP-OK: modules + probe + launch + responsive + normal exit"
