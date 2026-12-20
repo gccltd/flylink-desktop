@@ -5,9 +5,10 @@
 // It deliberately does not mutate the operating system itself. A Backend
 // performs the real OS operations (on Windows: IP Helper API for routes
 // and DNS, WFP for the kill switch); that backend is wired and verified
-// separately in an isolated real-machine run. Until then engine.start
-// keeps refusing with ENGINE_NOT_READY and nothing here can change a
-// user's routing table by accident.
+// separately in an isolated real-machine run. The engine session
+// (internal/engine) drives Apply/Revert only after a verified Grant;
+// the kill switch additionally stays gated off until its isolated
+// real-machine verification passes.
 //
 // Safety invariants enforced here, before any backend call:
 //
@@ -46,12 +47,24 @@ func (r Route) String() string {
 }
 
 // KillSwitch describes the fail-closed firewall state applied last.
+// The rule plan derived from it (BuildKillSwitchRules) permits only
+// the endpoint host route, the TUN interface, loopback, DHCP/NDP
+// infrastructure and optionally the LAN, blocks DNS outside the
+// tunnel, and blocks everything else in both families.
 type KillSwitch struct {
 	Enabled bool `json:"enabled"`
 	// AllowEndpoint must equal Plan.Endpoint when Enabled.
 	AllowEndpoint netip.Addr `json:"allowEndpoint"`
-	// AllowLAN keeps RFC1918 / link-local traffic outside the block.
+	// AllowLAN keeps RFC1918 / link-local / ULA / LAN discovery
+	// traffic outside the block (DNS to the LAN is still blocked).
 	AllowLAN bool `json:"allowLan"`
+	// TunIfIndex is the TUN interface index whose traffic is
+	// permitted. Required (> 0) to enable: without it the switch
+	// would block the tunnel's own data plane, so
+	// BuildKillSwitchRules refuses and Apply rolls back. It is not
+	// required by Plan.Validate so a journal written by an older
+	// build (which never enabled the switch) can still be recovered.
+	TunIfIndex int `json:"tunIfIndex,omitempty"`
 }
 
 // Plan is a complete, self-describing network transaction. It is JSON
@@ -134,6 +147,9 @@ func (p Plan) Validate() error {
 	if p.KillSwitch.Enabled && p.KillSwitch.AllowEndpoint != p.Endpoint {
 		return errors.New("nettx: kill switch must allow the tunnel endpoint")
 	}
+	if p.KillSwitch.TunIfIndex < 0 {
+		return errors.New("nettx: kill switch TUN interface index is negative")
+	}
 	return nil
 }
 
@@ -192,7 +208,8 @@ func BuildPlan(endpoint, origGateway netip.Addr, origIfIndex int,
 		TunnelRoutes: routes,
 		DNSIfIndex:   tunIfIndex,
 		DNSServers:   dnsServers,
-		KillSwitch:   KillSwitch{Enabled: killSwitch, AllowEndpoint: endpoint, AllowLAN: true},
+		KillSwitch: KillSwitch{Enabled: killSwitch, AllowEndpoint: endpoint,
+			AllowLAN: true, TunIfIndex: tunIfIndex},
 	}
 }
 
@@ -341,6 +358,32 @@ func (t *Tx) rollback(ctx context.Context, cause error) error {
 		return errors.Join(cause, err)
 	}
 	return cause
+}
+
+// State returns the journaled transaction state (plan, applied steps,
+// previous DNS). The engine session uses it to re-journal after moving
+// the bypass route on a network change, so Recover still describes the
+// real routing table.
+func (t *Tx) State() State {
+	st := t.state
+	st.Applied = append([]string(nil), t.state.Applied...)
+	st.PreviousDNS = append([]netip.Addr(nil), t.state.PreviousDNS...)
+	return st
+}
+
+// ReplacePlan swaps the transaction plan after the caller has already
+// mutated the OS to match it (network-change bypass move: new route
+// added, old deleted). Applied steps and previous DNS carry over, and
+// the journal is rewritten so Recover/Revert delete exactly what is
+// installed now — without this, teardown would delete the old bypass
+// and strand the new one.
+func (t *Tx) ReplacePlan(plan Plan) error {
+	if err := plan.Validate(); err != nil {
+		return err
+	}
+	t.plan = plan
+	t.state.Plan = plan
+	return t.save()
 }
 
 // Revert tears the transaction down in reverse apply order. It is safe

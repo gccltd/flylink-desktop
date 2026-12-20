@@ -9,9 +9,12 @@
   （CreateNamedPipeW + SDDL DACL 只放行 SYSTEM 与目标用户 SID、
   PIPE_REJECT_REMOTE_CLIENTS）、客户端身份收集（PID/SID/会话/完整性/
   映像/创建时间，SID 绑定恒强制）、IPC-01 分发（hello 服务端会话、
-  白名单、去重/重放、配置分块上传 SHA 校验）。引擎未接：
-  engine.start 无 Grant 拒 GRANT_INVALID、有 Grant 拒
-  ENGINE_NOT_READY，状态恒诚实 DISCONNECTED，永不模拟已连接。
+  白名单、去重/重放、配置分块上传 SHA 校验）。真实会话已接
+  （M3+M4 骨架，见 `docs/HELPER-SESSION.md`）：Grant 九步验签
+  （ES256）、Mihomo 子进程（stdin 配置、健康检查、崩溃拉起）、
+  TUN、路由/DNS/Kill Switch 事务（Kill Switch 最后开最先关、
+  默认门关未真机启用）；无 Grant 拒 GRANT_INVALID、未配置拒
+  GRANT_NOT_CONFIGURED、验签不过拒对应类别，永不模拟已连接。
   两种形态：控制台进程（开发/E2E）与 Windows Service
   `FlyLinkEngine`（LocalSystem、开机自启、崩溃自动重启）。
   固定动词 `flylink-engine service install|uninstall|start|stop|status`
@@ -21,10 +24,12 @@
   FLYLINK_PIPE_ALLOW_NETWORK_LOGON 永不持久化）。SCM 启动时自动识别
   服务形态；停止信号可中断管道 accept/会话等待。管道 DACL 不因
   SYSTEM 形态放宽，仍只放行 SYSTEM + 目标用户 SID。
-  受限令牌/AppContainer、WFP Kill Switch、DPAPI/CNG 正式 Store 未做。
-  nettx 路由/DNS Windows 后端已接（IP Helper），隔离探针
-  `helper/cmd/nettx-probe`（apply/crash/recover）；Kill Switch
-  后端未做时 EnableKillSwitch 报错回滚，见 `docs/NET-TX.md`。
+  受限令牌/AppContainer、DPAPI/CNG 正式 Store 未做。
+  nettx 路由/DNS Windows 后端已接（IP Helper），WFP Kill Switch
+  后端已接（动态 session、只放端点/TUN/回环/DHCP/NDP/可选 LAN、
+  堵隧道外 DNS、其余双栈 block；未实机启用验证），隔离探针
+  `helper/cmd/nettx-probe`（apply/crash/recover，Kill Switch 需
+  `FLYLINK_NETTX_KILL_SWITCH=1` 才启用），见 `docs/NET-TX.md`。
 - `wintun-probe/` — Wintun 建卡/销毁隔离探针（不启 session、不设 IP、
   不动路由/DNS）。取证方案见 `docs/WINTUN-PROBE.md`。
 - Compose UI 已真实调用 Named Pipe（app desktopMain
@@ -35,5 +40,5 @@
 
 ## 下一步
 
-路由/DNS 后端隔离实机验证 → WFP Kill Switch → DPAPI/CNG 正式
+路由/DNS + WFP Kill Switch 隔离实机验证 → DPAPI/CNG 正式
 Store → 托盘/最小 UI → MSI（自签名测试包；公开发布仍需 CA 证书）。
