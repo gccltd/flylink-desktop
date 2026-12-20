@@ -45,11 +45,20 @@ class NamedPipeIntegrationTest {
             }
             .start()
         try {
-            // Helper prints a ready line once the pipe instance exists.
-            val ready = process.inputStream.bufferedReader().readLine()
+            // Helper logs engine configuration + startup recovery first,
+            // then prints a ready line once the pipe instance exists.
+            val reader = process.inputStream.bufferedReader()
+            var ready: String? = null
+            repeat(20) {
+                val line = reader.readLine() ?: return@repeat
+                if (line.contains("pipe ready")) {
+                    ready = line
+                    return@repeat
+                }
+            }
             assertTrue(
-                ready != null && ready.contains("pipe ready"),
-                "helper did not report pipe ready: $ready",
+                ready != null,
+                "helper did not report pipe ready",
             )
 
             val client = EngineIpcClient(
