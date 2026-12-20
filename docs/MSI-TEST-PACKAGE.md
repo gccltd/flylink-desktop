@@ -129,3 +129,31 @@ Kill Switch（PR #8）本轮**不纳入**：#8 WFP 后端尚未真机验证，
 `FlyLink.exe`/`flylink-engine.exe` 本体未签名（只有 MSI 自签名）；
 本包未包含 #12 账户稳定性修复、#13 连接逻辑、#8 Kill Switch；
 lucky 真机安装仍须 Yi 另行点头，本轮不在 lucky 安装。
+
+## 统一整合版（2026-12-20，Draft）
+
+#15（BE-GRANT 整合）+ #11（MSI 整合 UI）合成统一版，四件落地：
+
+1. **统一构建**：单一分支含账户修复、连接串联、引擎会话、
+   Kill Switch 门（默认关）与 MSI 启动验收。
+2. **Mihomo/Wintun 随包钉哈希**：`release/mihomo-pin.json`
+   （v1.19.35 amd64-v1）与 `release/wintun-pin.json`（0.14.1）
+   为评审清单，CI 按清单下载并双验 zip/内层哈希，改名进
+   `Engine/`；helper 编译进同一钉值且 fail-closed（无钉/不符
+   拒绝执行，状态如实报）。`licenses/` 随包 GPL-3.0 全文、
+   Wintun 许可证、THIRD_PARTY_NOTICES 与 SPDX SBOM。内部测试包；
+   对外分发前仍须对应源码镜像（GPL 6(d)）等发布门。
+3. **MSI 自动注册 Service**：改自有 WiX MSI
+   （`windows/ci/Build-Msi.ps1` 收割 app image），
+   `ServiceInstall` 注册 FlyLinkEngine（LocalSystem、开机自启、
+   崩溃重启），`ServiceControl` 安装启动、卸载停+移除；
+   MajorUpgrade 原地升级（upgradeUuid 不变）。CI 验证安装后
+   服务已注册且运行、升级后仍运行、卸载后无残留。
+   Kill Switch 安装不启用，门保持关。
+4. **程序本体签名**：CI 用既有自签名证书签 `FlyLink.exe` 与
+   `flylink-engine.exe`（app image 阶段）及 MSI 本体，核指纹；
+   Mihomo 不重签名（保官方哈希）。自签名仍触发 SmartScreen
+   警告，正式发布需 CA/Azure 签名。
+
+未证：lucky/Yi PC 实机安装与真流量、对应源码镜像、正式签名。
+全部 Draft，不合并、不部署、不发布、不安装到真机。

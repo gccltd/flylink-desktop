@@ -22,7 +22,7 @@ import (
 // MihomoProcess supervises one Mihomo subprocess.
 //
 //   - Binary: explicit path from helper configuration only (never PATH
-//     search, never committed to the repo). Optional SHA-256 pin is
+//     search, never committed to the repo). Required SHA-256 pin is
 //     verified before every start; record source/version/hash when
 //     provisioning the isolated test binary (docs/HELPER-SESSION.md).
 //   - Config: delivered over stdin (`-f -`), never written to disk and
@@ -36,7 +36,7 @@ import (
 //   - Logs: stdout/stderr lines are redacted before reaching Log.
 type MihomoProcess struct {
 	Path         string       // absolute path to mihomo binary
-	PinnedSHA256 string       // optional lowercase hex pin
+	PinnedSHA256 string       // required lowercase hex pin (fail-closed)
 	StateDir     string       // parent for the per-session home dir
 	Log          func(string) // must be safe for concurrent use
 	// ExtraEnv is for tests (fake engine); production leaves it nil.
@@ -61,8 +61,10 @@ func (p *MihomoProcess) logf(format string, args ...any) {
 	}
 }
 
-// VerifyBinary checks existence and the optional hash pin without
-// starting anything.
+// VerifyBinary checks existence and the required hash pin without
+// starting anything. No pin configured is a refusal, never a pass:
+// the unified MSI compiles the pin in (pins.go), so an empty pin
+// means a misconfigured build/install and must not execute.
 func (p *MihomoProcess) VerifyBinary() error {
 	if p.Path == "" {
 		return failf(CatBinaryMissing, "mihomo path not configured (FLYLINK_MIHOMO_PATH)")
@@ -72,15 +74,16 @@ func (p *MihomoProcess) VerifyBinary() error {
 		return failf(CatBinaryMissing, "%s: %v", p.Path, err)
 	}
 	defer f.Close()
-	if p.PinnedSHA256 != "" {
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			return failf(CatBinaryHash, "hash %s: %v", p.Path, err)
-		}
-		got := hex.EncodeToString(h.Sum(nil))
-		if !strings.EqualFold(got, p.PinnedSHA256) {
-			return failf(CatBinaryHash, "%s sha256=%s pinned=%s", p.Path, got, p.PinnedSHA256)
-		}
+	if p.PinnedSHA256 == "" {
+		return failf(CatBinaryHash, "no SHA-256 pin configured for %s (fail-closed)", p.Path)
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return failf(CatBinaryHash, "hash %s: %v", p.Path, err)
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(got, p.PinnedSHA256) {
+		return failf(CatBinaryHash, "%s sha256=%s pinned=%s", p.Path, got, p.PinnedSHA256)
 	}
 	return nil
 }

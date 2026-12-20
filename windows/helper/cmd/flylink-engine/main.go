@@ -97,6 +97,14 @@ func loadConfig() (config, error) {
 			return c, fmt.Errorf("current user: %w", err)
 		}
 		c.userSID = u.Uid // on Windows this is the user SID
+		// LocalSystem service (MSI-registered, no per-user env):
+		// current user is SYSTEM (S-1-5-18); bind the pipe DACL to
+		// the interactive console user instead, when one exists.
+		if c.userSID == "S-1-5-18" {
+			if sid := consoleUserSID(); sid != "" {
+				c.userSID = sid
+			}
+		}
 	}
 	if !ipc.ValidSID(c.userSID) {
 		return c, fmt.Errorf("invalid pipe user SID %q", c.userSID)
@@ -113,8 +121,14 @@ func loadConfig() (config, error) {
 	c.grantKeysURL = os.Getenv("FLYLINK_GRANT_KEYS_URL")
 	c.mihomoPath = os.Getenv("FLYLINK_MIHOMO_PATH")
 	c.mihomoSHA256 = os.Getenv("FLYLINK_MIHOMO_SHA256")
+	if c.mihomoSHA256 == "" {
+		c.mihomoSHA256 = defaultMihomoSHA256
+	}
 	c.wintunDLL = os.Getenv("FLYLINK_WINTUN_DLL")
 	c.wintunSHA256 = os.Getenv("FLYLINK_WINTUN_SHA256")
+	if c.wintunSHA256 == "" {
+		c.wintunSHA256 = defaultWintunSHA256
+	}
 	c.stateDir = os.Getenv("FLYLINK_STATE_DIR")
 	if c.stateDir == "" {
 		if pd := os.Getenv("ProgramData"); pd != "" {

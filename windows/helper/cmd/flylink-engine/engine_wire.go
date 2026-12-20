@@ -143,7 +143,7 @@ func (cp controlledPaths) binariesReport(cfg config) map[string]any {
 			return true, "", false
 		}
 		sum := hex.EncodeToString(h.Sum(nil))
-		return true, sum, pin == "" || strings.EqualFold(sum, pin)
+		return true, sum, pin != "" && strings.EqualFold(sum, pin)
 	}
 	mPresent, mHash, mPinOK := report(cp.mihomo, cfg.mihomoSHA256)
 	wPresent, wHash, wPinOK := report(cp.wintunDLL, cfg.wintunSHA256)

@@ -1,0 +1,42 @@
+FlyLink Desktop — third-party notices (internal test package)
+==============================================================
+
+This package bundles the following third-party components, unmodified.
+FlyLink's own code is a separate work; the components below keep their
+own licenses. Nothing here grants rights in FlyLink itself, and no
+term of FlyLink restricts the rights granted by the licenses below
+for those components.
+
+1. Mihomo v1.19.35 (mihomo.exe)
+   Copyright (C) MetaCubeX and contributors.
+   License: GNU General Public License v3.0 — full text in
+   GPL-3.0.txt in this directory.
+   Source: https://github.com/MetaCubeX/mihomo (tag v1.19.35,
+   commit af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0).
+   The bundled binary is the official unmodified
+   mihomo-windows-amd64-v1.exe, renamed to mihomo.exe only
+   (SHA-256 91252a65f22b21fe9185872f38b58e793c994bd2a3749df2327612c827eef292).
+   It runs as a separate subprocess; configuration is passed over
+   stdin as standard YAML and control uses its standard
+   external-controller API.
+   Corresponding source: before any external distribution, FlyLink
+   must offer the corresponding source (tag source + vendor.tar.gz +
+   build parameters) from the same download location as the
+   installer, per GPL-3.0 section 6(d). This internal test package
+   is not for external distribution.
+   Mihomo includes Go dependencies under their own licenses
+   (including MPL-2.0 and LGPL-3.0 components); see sbom.spdx.json
+   in this directory. No warranty, as stated in GPL-3.0 sections
+   15-16.
+   "Mihomo" and "MetaCubeX" are names of the upstream project;
+   FlyLink is not affiliated with or endorsed by MetaCubeX.
+
+2. Wintun 0.14.1 (wintun.dll, amd64)
+   Copyright (C) WireGuard LLC.
+   License: Wintun Prebuilt Binaries License — full text in
+   Wintun-LICENSE.txt in this directory.
+   Source: https://www.wintun.net/ (wintun-0.14.1.zip).
+   The bundled DLL is unmodified
+   (SHA-256 e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce)
+   and is used only through its API. WireGuard and Wintun are
+   trademarks of their owner; no endorsement is implied.

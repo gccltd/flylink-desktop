@@ -93,12 +93,14 @@ compose.desktop {
                 providers.gradleProperty("flylink.packageVersion").orElse("0.1.0").get()
             description = "FlyLink desktop client (development build)"
             vendor = "FlinkVPN"
-            // Bundled extra files land in the app image resources dir
-            // (compose.application.resources.dir). CI stages the Go
-            // helper at resources/windows-x64/flylink-engine.exe before
-            // packaging; the binary is never committed. This MSI only
-            // carries the helper file: it does NOT register the
-            // FlyLinkEngine service, autostart, or tray (docs only).
+            // Bundled extra files land in the app image resources dir.
+            // CI stages Engine/ (flylink-engine.exe + pinned
+            // mihomo.exe + wintun.dll) and licenses/ under
+            // resources/windows-x64/ before createDistributable;
+            // binaries are never committed. The unified WiX MSI
+            // (windows/ci/Build-Msi.ps1) harvests the app image and
+            // auto-registers FlyLinkEngine; jpackage only builds the
+            // app image now.
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             windows {
                 // Per-machine install under Program Files: the app

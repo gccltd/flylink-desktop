@@ -59,12 +59,18 @@ func (l *logSink) joined() string {
 
 func fakeMihomo(t *testing.T, stateDir string, logs *logSink) *MihomoProcess {
 	t.Helper()
+	data, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatalf("read fake engine binary: %v", err)
+	}
+	sum := sha256.Sum256(data)
 	return &MihomoProcess{
-		Path:     os.Args[0],
-		Args:     []string{"-test.run=TestHelperProcess", "--"},
-		ExtraEnv: []string{"FLYLINK_FAKE_MIHOMO=1"},
-		StateDir: stateDir,
-		Log:      logs.add,
+		Path:         os.Args[0],
+		PinnedSHA256: hex.EncodeToString(sum[:]),
+		Args:         []string{"-test.run=TestHelperProcess", "--"},
+		ExtraEnv:     []string{"FLYLINK_FAKE_MIHOMO=1"},
+		StateDir:     stateDir,
+		Log:          logs.add,
 	}
 }
 
@@ -120,6 +126,10 @@ func TestMihomoBinaryMissingAndHashPin(t *testing.T) {
 	p3 := &MihomoProcess{Path: os.Args[0], PinnedSHA256: hex.EncodeToString(sum[:])}
 	if err := p3.VerifyBinary(); err != nil {
 		t.Fatalf("correct pin rejected: %v", err)
+	}
+	p4 := &MihomoProcess{Path: os.Args[0]}
+	if err := p4.VerifyBinary(); CategoryOf(err) != CatBinaryHash {
+		t.Fatalf("empty pin must refuse fail-closed, category = %v", err)
 	}
 }
 
