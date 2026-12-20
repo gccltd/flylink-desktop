@@ -222,3 +222,274 @@ jobs:
           go vet ./...
           go build ./...
           GOOS=windows GOARCH=amd64 go build -o /tmp/wintun-probe.exe .
+
+  # MSI test package (Yi approved 2026-12-19): really build the MSI on
+  # the Windows runner, optionally self-sign it, upload it as a
+  # short-lived TEST artifact, and prove install -> in-place upgrade ->
+  # uninstall on the runner only. Never installed on Yi's PC or lucky,
+  # never a public release (license/SBOM + CA cert remain release
+  # gates). See docs/MSI-TEST-PACKAGE.md.
+  windows-msi:
+    name: Windows MSI test package (build/sign/install/upgrade/uninstall)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/helper/go.mod
+      - name: Install Android platform 36 (runner-preinstalled SDK)
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_HOME=$SDK"
+          SDKM=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager* 2>/dev/null | head -1)
+          echo "sdkmanager=$SDKM"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0"
+      - name: Stage flylink-engine.exe into app resources (bundled, not committed)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force app/resources/windows-x64 | Out-Null
+          Push-Location windows/helper
+          go build -o ../../app/resources/windows-x64/flylink-engine.exe ./cmd/flylink-engine
+          if ($LASTEXITCODE -ne 0) { throw "helper build failed" }
+          Pop-Location
+          $exe = Get-Item app/resources/windows-x64/flylink-engine.exe
+          Write-Host "helper staged: $($exe.Length) bytes"
+      - name: Ensure WiX Toolset v3 on PATH (jpackage MSI needs candle/light)
+        shell: pwsh
+        run: |
+          if (Get-Command candle.exe -ErrorAction SilentlyContinue) {
+            Write-Host "WiX already on PATH: $((Get-Command candle.exe).Source)"
+          } else {
+            $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($wix) {
+              $dir = Split-Path $wix.FullName
+              Write-Host "WiX found at $dir"
+              Add-Content $env:GITHUB_PATH $dir
+              $env:PATH = "$dir;$env:PATH"
+            } else {
+              Write-Host "WiX not found; installing via Chocolatey"
+              choco install wixtoolset --no-progress -y
+              if ($LASTEXITCODE -ne 0) { throw "choco wixtoolset failed" }
+              $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+              if (-not $wix) { throw "candle.exe still not found after install" }
+              $dir = Split-Path $wix.FullName
+              Add-Content $env:GITHUB_PATH $dir
+              $env:PATH = "$dir;$env:PATH"
+            }
+          }
+          candle.exe -? | Select-Object -First 2
+      - name: Build MSI 0.1.0 (:app:packageMsi)
+        shell: bash
+        run: ./gradlew :app:packageMsi --stacktrace
+      - name: Locate MSI
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem app/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
+          if (-not $msi) { throw "no MSI produced" }
+          Write-Host "MSI: $($msi.FullName) $($msi.Length) bytes"
+          Add-Content $env:GITHUB_ENV "FLYLINK_MSI_PATH=$($msi.FullName)"
+          Add-Content $env:GITHUB_ENV "FLYLINK_MSI_NAME=$($msi.Name)"
+      # Signing interface only: runs solely when Yi has approved
+      # creating the two CI secrets (values live in 1Password; never in
+      # the repo/logs). Without secrets this prints SIGNING-SKIPPED and
+      # the MSI stays an unsigned test package. Fingerprint check is
+      # against the known self-signed cert (public value, see docs).
+      - name: Sign MSI if CI signing secrets are present (else skip loudly)
+        shell: pwsh
+        env:
+          FLYLINK_SIGNING_PFX_BASE64: ${{ secrets.FLYLINK_SIGNING_PFX_BASE64 }}
+          FLYLINK_SIGNING_PFX_PASSWORD: ${{ secrets.FLYLINK_SIGNING_PFX_PASSWORD }}
+        run: |
+          if (-not $env:FLYLINK_SIGNING_PFX_BASE64 -or -not $env:FLYLINK_SIGNING_PFX_PASSWORD) {
+            Write-Host "SIGNING-SKIPPED: CI signing secrets not present (awaiting Yi decision); MSI is UNSIGNED test package"
+            Add-Content $env:GITHUB_STEP_SUMMARY "Signing: SKIPPED (no CI secrets; unsigned test MSI)"
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "flylink-signing.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:FLYLINK_SIGNING_PFX_BASE64))
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { throw "signtool.exe not found" }
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:FLYLINK_SIGNING_PFX_PASSWORD `
+              /tr http://timestamp.digicert.com /td SHA256 $env:FLYLINK_MSI_PATH
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed" }
+            $sig = Get-AuthenticodeSignature $env:FLYLINK_MSI_PATH
+            $thumb = $sig.SignerCertificate.Thumbprint
+            Write-Host "signer thumbprint: $thumb"
+            if ($thumb -ne "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB") {
+              throw "signer thumbprint mismatch (expected self-signed FlyLink cert)"
+            }
+            Write-Host "SIGNING-OK: MSI signed, thumbprint verified"
+            Add-Content $env:GITHUB_STEP_SUMMARY "Signing: OK (self-signed, thumbprint $thumb)"
+          } finally {
+            if (Test-Path $pfx) { Remove-Item $pfx -Force }
+          }
+      - name: MSI size + SHA-256 (final, after any signing)
+        shell: pwsh
+        run: |
+          $msi = Get-Item $env:FLYLINK_MSI_PATH
+          $hash = (Get-FileHash $msi.FullName -Algorithm SHA256).Hash
+          Write-Host "MSI-FINAL name=$($msi.Name) size=$($msi.Length) sha256=$hash"
+          Add-Content $env:GITHUB_STEP_SUMMARY "MSI: $($msi.Name) | size $($msi.Length) bytes | SHA-256 $hash"
+      - name: Upload MSI test artifact (7 days, test only, not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: flylink-msi-test-integrated-ui-0.1.0
+          path: app/build/compose/binaries/main/msi/FlyLink-0.1.0.msi
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install MSI on runner + verify payload (no Service registration)
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:GITHUB_WORKSPACE "msi-install.log"
+          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_PATH, "/quiet", "/norestart", "/L*v", $log) -Wait -PassThru
+          Write-Host "msiexec install exit: $($p.ExitCode)"
+          if ($p.ExitCode -notin 0, 3010) { throw "MSI install failed" }
+          $appExe = Join-Path $env:ProgramFiles "FlyLink\FlyLink.exe"
+          if (-not (Test-Path $appExe)) { throw "installed FlyLink.exe not found at $appExe" }
+          Write-Host "installed app: $appExe $((Get-Item $appExe).Length) bytes"
+          $helper = Get-ChildItem (Join-Path $env:ProgramFiles "FlyLink") -Recurse -Filter flylink-engine.exe | Select-Object -First 1
+          if (-not $helper) { throw "bundled flylink-engine.exe not found in install dir" }
+          Write-Host "bundled helper: $($helper.FullName) $($helper.Length) bytes"
+          $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+          if ($svc) { throw "MSI unexpectedly registered FlyLinkEngine service" }
+          Write-Host "service check OK: FlyLinkEngine NOT registered by MSI (by design)"
+          $lnk = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlyLink\FlyLink.lnk"
+          Write-Host "start menu shortcut exists: $(Test-Path $lnk) ($lnk)"
+          # Integrated-UI evidence (PR #10 in the MSI, not the old
+          # skeleton): the installed jars must carry the account /
+          # subscription / node classes and concept art resources.
+          # Absence of any marker fails the job.
+          $installDir = Join-Path $env:ProgramFiles "FlyLink"
+          $markers = @(
+            "com/flylink/desktop/account/AccountController.class",
+            "com/flylink/desktop/account/DpapiSecureSessionStore.class",
+            "com/flylink/desktop/account/HttpPortalApi.class",
+            "art/shield.jpg", "art/mail.jpg", "art/atlas.jpg"
+          )
+          $found = @{}
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          Get-ChildItem $installDir -Recurse -Filter *.jar | ForEach-Object {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($_.FullName)
+            try {
+              foreach ($entry in $zip.Entries) {
+                if ($markers -contains $entry.FullName) { $found[$entry.FullName] = $_.Name }
+              }
+            } finally { $zip.Dispose() }
+          }
+          foreach ($m in $markers) {
+            if (-not $found.ContainsKey($m)) { throw "integrated-UI marker missing in installed MSI: $m" }
+            Write-Host "integrated-UI marker OK: $m (in $($found[$m]))"
+          }
+          Write-Host "INTEGRATED-UI-OK: installed MSI carries PR #10 account/subscription/node UI"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Integrated UI (#10) in MSI: markers verified in installed jars"
+      # Installed-app startup acceptance (PR #11 P0 regression guard):
+      # runtime module audit (java.net.http + jdeps subset check),
+      # account/Portal class probe under the packaged module set, and
+      # a real FlyLink.exe launch -> main window -> responsive ->
+      # normal exit on the runner. Install-green alone shipped a
+      # runtime that could not start; this step closes that hole.
+      - name: Installed app startup acceptance (modules + launch + exit)
+        shell: pwsh
+        run: |
+          & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "install-0.1.0"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.0): modules/probe/launch/responsive/exit OK"
+      # Service registration flow, CI-verifiable with the BUNDLED
+      # helper from the install dir (install/start/status/stop/
+      # uninstall on the runner only). GAP, stated plainly: the MSI
+      # itself still does NOT auto-register FlyLinkEngine on install
+      # (jpackage/WiX custom action not yet built); this step proves
+      # the bundled binary + verbs work from the installed location,
+      # not that end users get a registered service automatically.
+      - name: Bundled helper Service lifecycle from install dir (runner only)
+        shell: pwsh
+        env:
+          FLYLINK_PIPE_NAME: flylink-engine-msi-ci-${{ github.run_id }}
+        run: |
+          $helper = Get-ChildItem (Join-Path $env:ProgramFiles "FlyLink") -Recurse -Filter flylink-engine.exe | Select-Object -First 1
+          if (-not $helper) { throw "bundled flylink-engine.exe not found" }
+          try {
+            & $helper.FullName service install
+            if ($LASTEXITCODE -ne 0) { throw "bundled service install failed" }
+            & $helper.FullName service start
+            if ($LASTEXITCODE -ne 0) { throw "bundled service start failed" }
+            Start-Sleep -Seconds 3
+            $status = & $helper.FullName service status
+            Write-Host $status
+            if ($status -notmatch "state=running") { throw "bundled service not running" }
+            $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+            if (-not $svc) { throw "FlyLinkEngine not in SCM after install" }
+            Write-Host "SERVICE-REGISTER-OK: FlyLinkEngine registered+running from bundled helper"
+            & $helper.FullName service stop
+            if ($LASTEXITCODE -ne 0) { throw "bundled service stop failed" }
+            Start-Sleep -Seconds 2
+            $status = & $helper.FullName service status
+            Write-Host $status
+            if ($status -notmatch "state=stopped") { throw "bundled service not stopped" }
+          } finally {
+            & $helper.FullName service uninstall
+          }
+          Start-Sleep -Seconds 2
+          $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+          if ($svc) { throw "FlyLinkEngine still registered after uninstall" }
+          Write-Host "SERVICE-UNREGISTER-OK: FlyLinkEngine removed, no residue"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Service lifecycle from bundled helper: install/start/stop/uninstall OK (MSI auto-register still a gap)"
+      - name: Build MSI 0.1.1 and prove in-place upgrade
+        shell: bash
+        run: ./gradlew :app:packageMsi -Pflylink.packageVersion=0.1.1 --stacktrace
+      - name: Install 0.1.1 over 0.1.0 + verify DisplayVersion
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem app/build/compose/binaries/main/msi/FlyLink-0.1.1.msi | Select-Object -First 1
+          if (-not $msi) { throw "0.1.1 MSI not produced" }
+          Add-Content $env:GITHUB_ENV "FLYLINK_MSI_UPGRADE_PATH=$($msi.FullName)"
+          $log = Join-Path $env:GITHUB_WORKSPACE "msi-upgrade.log"
+          $p = Start-Process msiexec.exe -ArgumentList @("/i", $msi.FullName, "/quiet", "/norestart", "/L*v", $log) -Wait -PassThru
+          Write-Host "msiexec upgrade exit: $($p.ExitCode)"
+          if ($p.ExitCode -notin 0, 3010) { throw "MSI upgrade failed" }
+          $appExe = Join-Path $env:ProgramFiles "FlyLink\FlyLink.exe"
+          if (-not (Test-Path $appExe)) { throw "FlyLink.exe missing after upgrade" }
+          $entry = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
+            ForEach-Object { Get-ItemProperty $_.PSPath } |
+            Where-Object { $_.DisplayName -eq "FlyLink" } | Select-Object -First 1
+          if (-not $entry) { throw "uninstall registry entry for FlyLink not found" }
+          Write-Host "registry DisplayName=$($entry.DisplayName) DisplayVersion=$($entry.DisplayVersion)"
+          if ($entry.DisplayVersion -ne "0.1.1") { throw "upgrade did not land: DisplayVersion=$($entry.DisplayVersion)" }
+          Write-Host "UPGRADE-OK: 0.1.0 -> 0.1.1 in place (same upgradeUuid)"
+      - name: Upgraded app startup acceptance (modules + launch + exit)
+        shell: pwsh
+        run: |
+          & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "upgrade-0.1.1"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.1 after upgrade): modules/probe/launch/responsive/exit OK"
+      - name: Uninstall + verify removal
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:GITHUB_WORKSPACE "msi-uninstall.log"
+          $p = Start-Process msiexec.exe -ArgumentList @("/x", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log) -Wait -PassThru
+          Write-Host "msiexec uninstall exit: $($p.ExitCode)"
+          if ($p.ExitCode -notin 0, 3010) { throw "MSI uninstall failed" }
+          $appExe = Join-Path $env:ProgramFiles "FlyLink\FlyLink.exe"
+          if (Test-Path $appExe) { throw "FlyLink.exe still present after uninstall" }
+          Write-Host "UNINSTALL-OK: FlyLink.exe removed"
+          $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+          if ($svc) { throw "FlyLinkEngine service present after uninstall" }
+          Write-Host "service check OK: no FlyLinkEngine service left behind"
+      - name: Upload MSI install/upgrade/uninstall logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flylink-msi-test-logs
+          path: |
+            msi-install.log
+            msi-upgrade.log
+            msi-uninstall.log
+          if-no-files-found: ignore
+          retention-days: 7

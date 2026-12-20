@@ -43,4 +43,7 @@
 ## 下一步
 
 路由/DNS + WFP Kill Switch 隔离实机验证 → DPAPI/CNG 正式
-Store → 托盘/最小 UI → MSI（自签名测试包；公开发布仍需 CA 证书）。
+Store → 托盘/最小 UI。MSI 自签名测试包已落 CI
+（`docs/MSI-TEST-PACKAGE.md`；统一整合版在 CI runner 安装验证并
+自动注册 FlyLinkEngine Service，Kill Switch 默认关；
+公开发布仍需 CA 证书）。

@@ -58,17 +58,65 @@ kotlin {
     }
 }
 
-// Desktop entry point + native packaging shape. Packaging itself is a
-// release gate (signing/entitlement/license not yet cleared); CI only
-// compiles and tests, it does not produce distributable installers.
+// Desktop entry point + native packaging.
+// MSI test package (2026-12-19, Yi approved): CI on a Windows runner
+// really builds the MSI, installs/upgrades/uninstalls it on the runner
+// only, and uploads it as a short-lived test artifact. This is NOT a
+// public release: license/SBOM and a CA-issued code-signing certificate
+// remain release gates, and a self-signed test signature (when the CI
+// signing secrets are provided) still triggers SmartScreen warnings.
+// See docs/MSI-TEST-PACKAGE.md.
 compose.desktop {
     application {
         mainClass = "com.flylink.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
+            // java.net.http is NOT pulled in by jpackage's automatic
+            // module detection for this app, but the account system
+            // (HttpsCognitoAuthGateway / HttpPortalApi, created before
+            // the main window) needs HttpClient at startup. Without
+            // this the installed app dies with NoClassDefFoundError
+            // on first launch while install CI stays green (PR #11
+            // independent acceptance P0). The windows-msi CI job now
+            // audits jdeps-required modules against the installed
+            // runtime image and really launches the installed exe,
+            // so a future missing module fails CI, not users.
+            // java.instrument + jdk.unsupported: found by the CI
+            // jdeps audit of the installed jars (Compose/Kotlin
+            // runtime paths), also absent from the auto-detected set.
+            modules("java.net.http", "java.instrument", "jdk.unsupported")
             packageName = "FlyLink"
-            packageVersion = "0.1.0"
+            // Overridable so CI can prove an in-place upgrade
+            // (0.1.0 -> 0.1.1) with the same upgradeUuid:
+            //   ./gradlew :app:packageMsi -Pflylink.packageVersion=0.1.1
+            packageVersion =
+                providers.gradleProperty("flylink.packageVersion").orElse("0.1.0").get()
             description = "FlyLink desktop client (development build)"
+            vendor = "FlinkVPN"
+            // Bundled extra files land in the app image resources dir
+            // (compose.application.resources.dir). CI stages the Go
+            // helper at resources/windows-x64/flylink-engine.exe before
+            // packaging; the binary is never committed. This MSI only
+            // carries the helper file: it does NOT register the
+            // FlyLinkEngine service, autostart, or tray (docs only).
+            appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
+            windows {
+                // Per-machine install under Program Files: the app
+                // talks to a LocalSystem service, so its binaries must
+                // not live in a user-writable directory. Installing the
+                // service itself (later, separate step) needs elevation
+                // either way.
+                perUserInstall = false
+                menu = true
+                menuGroup = "FlyLink"
+                shortcut = true
+                dirChooser = true
+                console = false
+                // Stable product-line identity for Windows Installer
+                // upgrades. NEVER change this: a new UUID would install
+                // side-by-side instead of upgrading in place.
+                upgradeUuid = "ae643e6f-8ce9-45ab-b282-5650b74d3bc3"
+            }
         }
     }
 }
