@@ -127,6 +127,7 @@ $settingsDir = Join-Path $env:USERPROFILE '.flylink'
 New-Item -ItemType Directory -Force $settingsDir | Out-Null
 Set-Content -LiteralPath (Join-Path $settingsDir 'settings.properties') `
     -Value @('autoConnect=false', 'minimizeToTray=false') -Encoding ASCII
+Write-Host "[$Label] seeded settings at $settingsDir (USERPROFILE=$env:USERPROFILE)"
 
 # CI runners have no real GPU/display pipeline for Skiko's default
 # render API; force software rendering for the acceptance launch
@@ -146,6 +147,8 @@ public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int count);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
 '@
 function Get-ProcessWindows([int]$ProcessId) {
     $found = [System.Collections.Generic.List[object]]::new()
@@ -226,10 +229,18 @@ try {
             Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
             Select-Object -First 1
         if ($main) {
-            [void][FlyLinkCi.Win32]::PostMessage(
+            [void][FlyLinkCi.Win32]::SetForegroundWindow($main.Handle)
+            [void][FlyLinkCi.Win32]::SendMessage(
                 $main.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
         }
         Start-Sleep -Milliseconds 1000
+        if (-not $proc.HasExited) {
+            $wins = @(Get-ProcessWindows $proc.Id)
+            $desc = ($wins | ForEach-Object {
+                "hwnd=$($_.Handle) visible=$($_.Visible) title='$($_.Title)'"
+            }) -join '; '
+            Write-Host "[$Label] after close attempt: windows=[$desc]"
+        }
     }
     if (-not $proc.WaitForExit(30000)) {
         throw "[$Label] FlyLink.exe did not exit within 30s of window close"
