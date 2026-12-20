@@ -24,6 +24,7 @@ import (
 	"sync"
 
 	"flylink/windows-helper/internal/engine"
+	"flylink/windows-helper/internal/provision"
 )
 
 const (
@@ -40,6 +41,20 @@ var Whitelist = map[string]bool{
 	"config.commit": true, "config.abort": true, "grant.challenge": true,
 	"engine.start": true, "engine.stop": true, "engine.status": true,
 	"engine.subscribe": true, "engine.diagnostics": true,
+	// Provisioning (BE-GRANT-01 config delivery): the client triggers
+	// and proves device-key possession; issuer/keys/paths are never
+	// accepted from the pipe (see internal/provision).
+	"helper.provisionChallenge": true, "helper.provision": true,
+	"helper.provisionStatus": true,
+}
+
+// Provisioner is the shared provisioning service (one per helper
+// process). Nil means this build has no provisioning wired; the
+// provision types then refuse with GRANT_NOT_CONFIGURED.
+type Provisioner interface {
+	NewChallenge() (provision.Challenge, error)
+	Provision(ctx context.Context, req provision.Request) (provision.Status, error)
+	Status() provision.Status
 }
 
 type Envelope struct {
@@ -101,6 +116,11 @@ type Server struct {
 	// process, across pipe connections). Nil means this helper has no
 	// grant/engine configuration and start refuses honestly.
 	engine *engine.Manager
+	// provisioner is shared across pipe connections like engine.
+	provisioner Provisioner
+	// binaries reports controlled-path Mihomo/Wintun presence for
+	// provisionStatus/diagnostics; set by cmd wiring. Nil => unknown.
+	binaries func() map[string]any
 	// StartExecutions counts engine.start calls that actually brought
 	// a session up; replay must never bump it.
 	StartExecutions int
@@ -108,6 +128,20 @@ type Server struct {
 
 // SetEngine wires the shared session manager into this connection.
 func (s *Server) SetEngine(m *engine.Manager) { s.engine = m }
+
+// SetProvisioner wires the shared provisioning service.
+func (s *Server) SetProvisioner(p Provisioner) { s.provisioner = p }
+
+// SetBinariesReporter wires controlled-path binary presence reporting
+// (presence + sha256 only, never paths from the client).
+func (s *Server) SetBinariesReporter(fn func() map[string]any) { s.binaries = fn }
+
+func (s *Server) provisioned() bool {
+	if s.provisioner != nil {
+		return s.provisioner.Status().Provisioned
+	}
+	return s.engine != nil && s.engine.Configured()
+}
 
 func (s *Server) state() string {
 	if s.engine == nil {
@@ -176,11 +210,12 @@ func (s *Server) dispatch(e Envelope) Envelope {
 		s.seq++
 		s.sessionID = fmt.Sprintf("sess-%d-%d", s.epoch, s.seq)
 		return ok(e.ID, e.Type, s.sessionID, map[string]any{
-			"service":   ServiceName,
-			"pid":       s.pid,
-			"supported": []int{SupportedV},
-			"sessionId": s.sessionID,
-			"state":     s.state(),
+			"service":     ServiceName,
+			"pid":         s.pid,
+			"supported":   []int{SupportedV},
+			"sessionId":   s.sessionID,
+			"state":       s.state(),
+			"provisioned": s.provisioned(),
 		})
 	}
 	if !s.helloed {
@@ -194,6 +229,46 @@ func (s *Server) dispatch(e Envelope) Envelope {
 	}
 	sess := s.sessionID
 	switch e.Type {
+	case "helper.provisionChallenge":
+		if s.provisioner == nil {
+			return fail(e.ID, e.Type, sess, engine.CatNotConfigured)
+		}
+		c, err := s.provisioner.NewChallenge()
+		if err != nil {
+			return fail(e.ID, e.Type, sess, "PROVISION_CHALLENGE_INVALID")
+		}
+		return ok(e.ID, e.Type, sess, map[string]any{
+			"challengeId": c.ID, "challengeNonce": c.Nonce,
+			"expires_at_ms": c.ExpiresAtMs,
+		})
+	case "helper.provision":
+		if s.provisioner == nil {
+			return fail(e.ID, e.Type, sess, engine.CatNotConfigured)
+		}
+		var req provision.Request
+		dec := json.NewDecoder(strings.NewReader(string(e.Payload)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			// Unknown fields (issuer/keys/path smuggling) refuse whole.
+			return fail(e.ID, e.Type, sess, provision.CatInvalid)
+		}
+		st, err := s.provisioner.Provision(context.Background(), req)
+		if err != nil {
+			code := provision.CategoryOf(err)
+			if code == "" {
+				code = provision.CatInvalid
+			}
+			return fail(e.ID, e.Type, sess, code)
+		}
+		return ok(e.ID, e.Type, sess, s.provisionStatusPayload(st))
+	case "helper.provisionStatus":
+		if s.provisioner == nil {
+			return ok(e.ID, e.Type, sess, map[string]any{
+				"provisioned": s.provisioned(), "state": s.state(),
+			})
+		}
+		return ok(e.ID, e.Type, sess,
+			s.provisionStatusPayload(s.provisioner.Status()))
 	case "grant.challenge":
 		if s.engine == nil {
 			return fail(e.ID, e.Type, sess, engine.CatNotConfigured)
@@ -316,6 +391,7 @@ func (s *Server) dispatch(e Envelope) Envelope {
 	case "engine.diagnostics":
 		payload := map[string]any{
 			"service": ServiceName, "version": "dev", "state": s.state(),
+			"provisioned": s.provisioned(),
 		}
 		if s.engine != nil {
 			st := s.engine.Status()
@@ -329,6 +405,19 @@ func (s *Server) dispatch(e Envelope) Envelope {
 	default:
 		return fail(e.ID, e.Type, sess, "IPC_UNKNOWN_TYPE")
 	}
+}
+
+func (s *Server) provisionStatusPayload(st provision.Status) map[string]any {
+	b, _ := json.Marshal(st)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	m["state"] = s.state()
+	if s.binaries != nil {
+		for k, v := range s.binaries() {
+			m[k] = v
+		}
+	}
+	return m
 }
 
 func categoryOf(err error) string {

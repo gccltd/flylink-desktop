@@ -49,18 +49,18 @@ var persistedEnvKeys = []string{
 	"FLYLINK_INSTALL_DIR",
 	"FLYLINK_EXPECTED_SIGNER",
 	"FLYLINK_EXPECTED_SESSION",
-	// Grant/engine configuration (public keys file path, device
-	// identity, binary paths, state dir; no secrets). The kill-switch
-	// gate persists only if the installer explicitly set it after
-	// isolated verification; absent means off.
-	"FLYLINK_GRANT_ISSUER",
-	"FLYLINK_GRANT_KEYS_FILE",
-	"FLYLINK_DEVICE_ID",
-	"FLYLINK_DEVICE_KEY_ID",
-	"FLYLINK_CONFIG_VERSION",
+	// Grant-keys origin override + controlled binary paths/pins and
+	// state dir (no secrets). Provisioned issuer/keys/device persist
+	// in the state dir, not the registry. The isolated-test bootstrap
+	// env (issuer/keys file/device) is deliberately NOT persisted:
+	// a production service must provision, never bootstrap from env.
+	// The kill-switch gate persists only if the installer explicitly
+	// set it after isolated verification; absent means off.
+	"FLYLINK_GRANT_KEYS_URL",
 	"FLYLINK_MIHOMO_PATH",
 	"FLYLINK_MIHOMO_SHA256",
 	"FLYLINK_WINTUN_DLL",
+	"FLYLINK_WINTUN_SHA256",
 	"FLYLINK_STATE_DIR",
 	"FLYLINK_ALLOW_KILL_SWITCH",
 }

@@ -18,7 +18,7 @@ Compose Multiplatform 1.11.1 / JDK 17 / Go helper（go.mod 1.23）。
 | 5 | 超时 | 分类型有界超时；超时关通道+会话失效，迟到帧随通道丢弃 | commonTest 超时失效；传输层 Future 硬界 | 实机慢 helper 迟到帧演练未做 |
 | 6 | 断连重连 | 断开 bump epoch、服务端新会话；旧会话帧重连后 IPC_UNAUTHORIZED | commonTest + Go 单测 + 真管道重连会话轮换 | JVM 崩溃/Service 重启后重鉴权实机演练未做（Service 本体未建） |
 | 7 | 版本 | hello 协商 supported 含 v1；v≠1 帧双侧拒 | commonTest + Go 单测 | 合同降级路径未设计（v2 不存在） |
-| 8 | 非法命令 | 白名单外/畸形/超长/path·command·cmd·url·executable·shell 键双侧拒、无副作用 | commonTest（非法帧不进管道）+ Go 单测 | — |
+| 8 | 非法命令 | 白名单（含 helper.provision*）外/畸形/超长/path·command·cmd·url·executable·shell 键双侧拒、无副作用；provision 未知字段（issuer/keys 夹带）整单拒 | commonTest（非法帧不进管道）+ Go 单测 | — |
 | 9 | 重放 | 同会话重复 id 返回首结果不重执行；重连后捕获帧会话不符拒；重复响应 id 客户端拒 | commonTest + Go 单测 | Service 重启后重放（Service 未建）；engine.start 执行计数恒 0（引擎未接） |
 
 ## 诚实状态边界

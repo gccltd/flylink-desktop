@@ -14,16 +14,15 @@ import java.util.Properties
 /**
  * Backend half of BE-GRANT-01 as the desktop client sees it.
  *
- * Endpoints follow the approved plan; the sub-line 1 contract was not
- * final when this was written, so every wire name is a
- * CONTRACT-ALIGN point concentrated in this file:
- *   POST /api/desktop/devices/register  -> { device_id }
+ * Endpoints follow contract v1 (finalised 2026-12-19):
+ *   POST /api/desktop/devices/register  -> { device_id, device_key_id }
  *   POST /api/desktop/grants            -> { grant, config_projection
- *                                            (base64), expires_at_ms }
+ *                                            (base64url), expires_at_ms,
+ *                                            grant_id }
+ *   GET  /api/desktop/grant-keys        -> fetched by the helper
+ *                                            itself, never by the client
  *   error body { error: { code } } or { code }
- * Snake_case and camelCase spellings are both accepted on read so a
- * contract spelling choice does not break the client; requests send
- * snake_case as in the plan.
+ * Requests send snake_case as in the contract.
  *
  * Offline is fail-closed (D5): a network failure while asking for a
  * Grant refuses the new connection with a plain explanation; it never
@@ -144,6 +143,17 @@ class HttpGrantBackend(
         )
         val response = post("/api/desktop/devices/register", accessToken, body, null)
         val root = parseObject(response)
+        // device_key_id is sha256("<x>.<y>") by contract; a mismatch
+        // means the registration result is not for this device key
+        // and must not be provisioned into the helper.
+        val deviceKeyId = stringField(root, "device_key_id", "deviceKeyId")
+        if (deviceKeyId != null &&
+            deviceKeyId != registration.publicKey.fingerprint
+        ) {
+            throw ConnectFailure.denied(
+                GrantDenyReason.UNKNOWN, "REGISTER_DEVICE_KEY_MISMATCH",
+            )
+        }
         return stringField(root, "device_id", "deviceId")
             ?: throw ConnectFailure.denied(GrantDenyReason.UNKNOWN, "REGISTER_NO_DEVICE_ID")
     }

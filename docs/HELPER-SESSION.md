@@ -1,8 +1,8 @@
 # Windows helper 真实会话（M3+M4 骨架，BE-GRANT-01 子线 3/3）
 
-状态：Draft，未合并、未部署、未发布。基线为 PR #8 分支
-（`feat/wfp-kill-switch`，含 #4/#5 nettx 与 WFP Kill Switch 后端），
-本 PR 叠加其上，不改 #6–#10 本身。Yi 已拍板 10 项全按推荐
+状态：Draft，未合并、未部署、未发布。原 PR #14（基线 #8）已与
+#12/#13 整合为单一整合分支，配置下发见
+`docs/BE-GRANT-PROVISIONING.md`。Yi 已拍板 10 项全按推荐
 （2026-12-19 20:15 PST）。
 
 ## 结论先行
@@ -30,7 +30,7 @@ ES256。九步任一不过即拒并回类别（IPC error code）：
 | 1 | 严格解析：≤8KiB、三段、重复键/未知字段/缺字段、字段形状、schema/format | `GRANT_MALFORMED` |
 | 2 | `alg=ES256`、`typ=FLGRANT`、kid 受信任且在有效窗、`key_id` 一致 | `GRANT_ALG_REJECTED` / `GRANT_UNKNOWN_KEY` |
 | 3 | ES256 签名（raw r‖s、低 s、r/s 范围） | `GRANT_SIGNATURE_INVALID` |
-| 4 | issuer 钉死值、audience ∈ {`windows`, `windows-service`} | `GRANT_ISSUER_MISMATCH` / `GRANT_AUDIENCE_MISMATCH` |
+| 4 | issuer=`flylink-desktop-grant`、audience=`windows`（单认） | `GRANT_ISSUER_MISMATCH` / `GRANT_AUDIENCE_MISMATCH` |
 | 5 | 时间窗：issued≤nbf≤exp、TTL≤300s、skew 60s、未生效/过期 | `GRANT_TIME_INVALID` / `GRANT_NOT_YET_VALID` / `GRANT_EXPIRED` |
 | 6 | Challenge 三元组绑定、未过期、未消费 | `GRANT_CHALLENGE_MISMATCH` / `_EXPIRED` / `_REPLAY` |
 | 7 | device_id/device_key_id 与 helper 钉死设备一致 | `GRANT_DEVICE_MISMATCH` |
@@ -38,17 +38,15 @@ ES256。九步任一不过即拒并回类别（IPC error code）：
 | 9 | 三 scope epoch 不回滚、grant_id 一次性消费（原子临界区） | `GRANT_REVOKED_EPOCH` / `GRANT_CHALLENGE_REPLAY` |
 
 - Challenge 由 helper CSPRNG 生成（session_id/challenge_id UUID +
-  32B nonce，180s），`grant.challenge` 回三元组+过期时间；只有最新
-  一个有效，成功验签才消费，拒绝不烧 Challenge。
+  32B nonce，180s），`grant.challenge` 回三元组+`expires_at_ms`；
+  只有最新一个有效，成功验签才消费，拒绝不烧 Challenge。
+  `engine.start` 携带的 challenge_id/nonce 仅兼容接收、helper
+  忽略（内部消费自己的 Challenge）。
 - epoch 地板持久化到 state 目录 `grant-epochs.json`（只存数字，
   不存 Grant/配置/凭据），重启不回滚；持久化失败拒绝启动。
-- 公钥集走 `FLYLINK_GRANT_KEYS_FILE` JSON
-  （`[{"key_id","x","y","not_before","not_after"}]`，JWK 坐标，
-  验点在曲线上），支持双钥轮换过渡。
-- **待对齐**：audience 拼写方案文写 `windows`、POC 写
-  `windows-service`，本验签两者都认（同一 helper，不扩信任面）；
-  后端子线定版后收敛为一个。issuer 定版值、端点路径同理以
-  M1 合同为准，helper 侧只认配置钉死值。
+- 公钥集由 helper 直连固定 origin 拉 `grant-keys` 并钉扎/轮换
+  （provisioning，见 BE-GRANT-PROVISIONING.md）；env 公钥文件只
+  作隔离 bootstrap。audience 已收敛单认 `windows`。
 
 ## 配置投影（D2，只进内存）
 
@@ -72,8 +70,10 @@ ES256。九步任一不过即拒并回类别（IPC error code）：
 
 ## Mihomo 子进程（`internal/engine/proc.go`）
 
-- 二进制只认 `FLYLINK_MIHOMO_PATH` 显式路径（不搜 PATH），可选
-  `FLYLINK_MIHOMO_SHA256` 哈希钉死，每次启动前校验。
+- 二进制只认安装目录受控路径 `mihomo.exe`（不搜 PATH、不经 IPC
+  下发；env 覆盖须在安装目录内且固定 basename），可选
+  `FLYLINK_MIHOMO_SHA256` 哈希钉死，每次启动前校验。Wintun 同理
+  （`wintun.dll` + `FLYLINK_WINTUN_SHA256`，加载前校验）。
 - **GPL-3.0 红线**：Mihomo 二进制不进仓、不随包分发；许可证审查
   未过只许内测。内测取用须记录来源/版本/SHA-256（见下「隔离
   验证」清单），与钉死哈希一致才启动。
@@ -142,10 +142,11 @@ ES256。九步任一不过即拒并回类别（IPC error code）：
 只用测试账号/节点，不碰真实订阅流量；禁止 Yi PC 弹窗；Kill
 Switch 本轮不启用。执行前记录 Mihomo 来源/版本/SHA-256 并钉死。
 
-1. 备齐：测试后端签发（或隔离签发桩）+ 公钥文件 + 设备钉死值 +
-   Mihomo 内测二进制（记哈希）+ 官方 wintun.dll。
-2. 启 helper（控制台，环境变量如上，Kill Switch 门关），客户端
-   走 challenge → 申请 Grant+投影 → 分块递配置 → `engine.start`。
+1. 备齐：隔离后端签发 + Mihomo 内测二进制（记哈希，放安装目录）
+   + 官方 wintun.dll（同目录）。
+2. 启 helper（控制台，Kill Switch 门关），客户端走注册 →
+   provision → challenge → 申请 Grant+投影 → 分块递配置 →
+   `engine.start`。
 3. 验：回执 CONNECTED 后查 TUN 卡/分段路由/DNS/旁路路由；
    测试节点真实流量通（出口 IP 为测试节点）；断开后路由/DNS
    与连接前逐项一致、卡消失、state 目录无会话残留。
@@ -164,5 +165,4 @@ journal 恢复残留为零、换网旁路迁移、Mihomo 子进程 stdin 配置/
 
 未证：真实 Mihomo+Wintun 真机流量、Kill Switch 真机拦截、
 休眠唤醒/换网真机、helper 模式包泵真机收发、MTU/地址 IP Helper
-调用真机效果、与后端子线/客户端子线的端到端联调（issuer/
-audience/投影格式定版对齐）。
+调用真机效果、真实节点投影与流量、连接中失效通道。

@@ -422,11 +422,13 @@ func TestFileEpochStoreRoundTrip(t *testing.T) {
 	}
 }
 
-func TestWindowsServiceAudienceAlsoAccepted(t *testing.T) {
+func TestWindowsServiceAudienceRejected(t *testing.T) {
+	// Contract v1: audience is single-valued "windows"; the POC
+	// spelling must not verify (dual-accept removed).
 	i, v, c, _ := fresh(t)
 	p := i.payload(c)
 	p["audience"] = "windows-service"
-	if _, err := v.VerifyAndConsume(i.sign(t, i.header(), p), testConfig); err != nil {
-		t.Fatalf("windows-service audience rejected: %v", err)
+	if _, err := v.VerifyAndConsume(i.sign(t, i.header(), p), testConfig); CategoryOf(err) != CatAudience {
+		t.Fatalf("windows-service audience category = %v", err)
 	}
 }

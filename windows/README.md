@@ -14,12 +14,14 @@
   （ES256）、Mihomo 子进程（stdin 配置、健康检查、崩溃拉起）、
   TUN、路由/DNS/Kill Switch 事务（Kill Switch 最后开最先关、
   默认门关未真机启用）；无 Grant 拒 GRANT_INVALID、未配置拒
-  GRANT_NOT_CONFIGURED、验签不过拒对应类别，永不模拟已连接。
+  GRANT_NOT_CONFIGURED（provision 后 live 配置）、验签不过拒对应
+  类别，永不模拟已连接。Mihomo/Wintun 只认安装目录受控路径。
   两种形态：控制台进程（开发/E2E）与 Windows Service
   `FlyLinkEngine`（LocalSystem、开机自启、崩溃自动重启）。
   固定动词 `flylink-engine service install|uninstall|start|stop|status`
-  （需提权 shell，程序不自提权；配置仍只走环境变量，安装时把校验过的
-  配置以白名单写入服务注册表 Environment，含管道用户 SID——SYSTEM
+  （需提权 shell，程序不自提权；Grant 配置经 helper.provision 下发
+  并持久化 state 目录，见 docs/BE-GRANT-PROVISIONING.md；安装姿态
+  以白名单写入服务注册表 Environment，含管道用户 SID——SYSTEM
   形态下默认用户会变 SYSTEM，必须显式持久化；dev 放宽
   FLYLINK_PIPE_ALLOW_NETWORK_LOGON 永不持久化）。SCM 启动时自动识别
   服务形态；停止信号可中断管道 accept/会话等待。管道 DACL 不因

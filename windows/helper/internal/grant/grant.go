@@ -46,15 +46,17 @@ const (
 	SignatureFormat = "jws-compact"
 	// SchemaVersion is the only accepted payload schema.
 	SchemaVersion = "1"
+	// PinnedIssuer / PinnedAudience are the contract-v1 final values
+	// (BE-GRANT-01, Yi 2026-12-19). Provisioning may not change them:
+	// a key set naming any other issuer/audience is refused whole.
+	PinnedIssuer   = "flylink-desktop-grant"
+	PinnedAudience = "windows"
+	// PinnedConfigVersion is the contract-v1 config_version.
+	PinnedConfigVersion = "cfg-v1"
 )
 
-// Audiences accepted by this helper. The plan text says "windows"; the
-// contract POC used "windows-service". Both denote this helper and only
-// this helper; every other audience (e.g. the macOS provider) is
-// rejected. The issuer must still settle on one spelling (see
-// docs/HELPER-SESSION.md); accepting both spellings of the same
-// audience does not widen trust to any other component.
-var Audiences = map[string]bool{"windows": true, "windows-service": true}
+// Audience is single-valued by contract v1: only "windows". The POC
+// spelling "windows-service" is rejected like any other audience.
 
 // Rejection categories. These strings are returned to the client as the
 // IPC error code so the UI can show a plain-language reason per class
@@ -135,6 +137,10 @@ type Challenge struct {
 	ExpiresAt int64  `json:"expires_at"`
 	consumed  bool
 }
+
+// ExpiresAtMs is the IPC spelling of the challenge expiry
+// (expires_at_ms everywhere on the client/helper boundary).
+func (c Challenge) ExpiresAtMs() int64 { return c.ExpiresAt * 1000 }
 
 // Claims is the verified Grant payload (only returned on success).
 type Claims struct {
@@ -468,7 +474,7 @@ func (v *Verifier) VerifyAndConsume(token string, stagedConfig []byte) (Claims, 
 	if p.Issuer != v.cfg.Issuer {
 		return Claims{}, reject(CatIssuer, p.Issuer)
 	}
-	if !Audiences[p.Audience] {
+	if p.Audience != PinnedAudience {
 		return Claims{}, reject(CatAudience, p.Audience)
 	}
 

@@ -1,11 +1,9 @@
 # BE-GRANT-01 桌面客户端串联（M2）
 
-> 基线：PR #10 head `798e010`。本分支单独 Draft，不改 #6–#10 本身。
+> 原 PR #13 已与 #12/#14 整合为单一整合分支（Draft）。
 > Yi 2026-12-19 20:15 PST 拍板 10 项全按推荐（ES256、签发随附配置
 > 投影、设备上限同池、离线 fail-closed、软件钥登记等级 D6 等）。
-> 后端合同（子线 1）定版前按方案接口开发；对接点集中在
-> `grant/GrantBackend.kt` 与 `grant/GrantModels.kt` 的
-> CONTRACT-ALIGN 标注处，合同文件出现后只对齐字段名/错误码。
+> 合同 v1 已定版；配置下发见 `docs/BE-GRANT-PROVISIONING.md`。
 
 ## 连接链（EngineController 状态机）
 
@@ -13,8 +11,11 @@
 点连接
 → hello+status 查引擎服务（不在 → 「引擎服务未启动」，不提示换节点）
 → 已 CONNECTED 回执 → 采纳为已连接（按钮变断开）
-→ grant.challenge 向 helper 要 Challenge（CSPRNG 三 ID，客户端校验
-  nonce 为 32 字节，旧确定性序号 nonce 判服务版本过旧）
+→ 设备注册（无缓存时）→ helper.provision 下发注册结果
+  （设备钥证明；helper 自拉 grant-keys 钉扎，见 provisioning 文档）
+→ grant.challenge 向 helper 要 Challenge（UUID 三 ID +
+  expires_at_ms，客户端校验 UUID 形状/32 字节 nonce/未过期，
+  ch-/sess- 旧式 ID 判服务版本过旧）
 → 设备钥（CNG P-256 不可导出，TPM 优先、软件钥登记 grade）签名
   设备证明 → 后端申请 Grant + 配置投影
   （拒绝透传大白话：到期/耗尽/设备超限/未注册/账号停用/登录失效/
@@ -42,7 +43,7 @@
   自动重注册）；Grant 原文不缓存、不进日志、不进 toString；配置
   投影只在内存 ByteArray，递交后清零，不落盘明文。
 
-## 后端接口（方案定版前形状，CONTRACT-ALIGN）
+## 后端接口（合同 v1）
 
 | 接口 | 请求要点 | 响应 |
 |---|---|---|
@@ -51,39 +52,32 @@
 
 - 读响应兼容 snake_case/camelCase；错误体 `{error:{code}}` 或
   `{code}`，已知码映射大白话，未知码保留原码不猜。
-- `config_hash` 现为连接意图哈希（node+mode）。若合同定版为投影
-  字节哈希，须由后端随 Grant 返回投影哈希供 helper 校验——客户端
-  在收到投影前算不出投影哈希（见 GrantModels 标注）。
+- 请求 `config_hash` 为连接意图哈希（node+mode）；Grant 内
+  `config_hash` 为投影确切字节 SHA-256，helper 自算核对。
 
-## helper 侧（同 PR，连接链文件）
+## helper 侧（整合后）
 
-- `grant.challenge` 重写：CSPRNG 三 ID（session_id/challenge_id/
-  32 字节 challenge_nonce）+ `expires_at_ms`（2 分钟），内存登记。
-- `engine.start`  presented challenge 一次性消费：不符/已消费 →
-  `CHALLENGE_INVALID`，过期 → `CHALLENGE_EXPIRED`。Grant 九步验签
-  仍属 M3，本 PR 不冒充已验签；引擎未接时仍诚实
-  `ENGINE_NOT_READY`，绝不模拟 CONNECTED。
+- Challenge 保留 #14 实现：UUID session/challenge + 32 字节
+  nonce + `expires_at_ms`；#13 自带 `ch-`/`sess-` 实现已删除
+  （后端 isUuid 必拒）。
+- `engine.start` 携带 challenge_id/nonce 仅兼容，helper 忽略并
+  内部消费自己的 Challenge（九步验签第 6 步）。
 - `config.abort` 同时清 staged 副本（断开/回滚清理）。
+- 配置下发 `helper.provision*` 见 BE-GRANT-PROVISIONING.md。
 
-## 并行线冲突标注
+## 整合说明
 
-- 第一线（#10 的 11 项异常）：本 PR 只在 `AccountController.kt`
-  加了一个只读 token 出口 `accessTokenForDesktopGrant()`（纯新增）；
-  未改 `App.kt`（其默认 note 旧文案留待第一线/合并时统一）、
-  `ConnectionState.kt`、`AccountModels.kt`、`DpapiSecureStore.kt`。
-- 第三线（MSI 接新 UI）：本 PR 未改 MSI/打包文件；`Main.kt` 接线
-  与第三线同文件时以本 PR 的 Grant 接线为准合并。
-- 合并顺序建议：#10 为基线 → 第一线异常修复 → 本 PR（M2）→
-  第三线 MSI（#11）→ #8/#9 按方案依次并入，#6/#7 关闭。
+整合分支同时含 #12（账号稳定修复）、#13（本客户端串联）、
+#14（helper 会话，含 #8 KS 门）。唯一同文件冲突
+`windows/helper/internal/ipc/ipc.go`(+test) 按 #14 解决；
+#11 MSI 线并行未动其分支。
 
 ## 未证项
 
-- 后端合同未定版：字段名/错误码/投影哈希口径待子线 1 文件对齐，
-  未对真实/隔离后端联调。
+- 未对真实后端联调：后端仍隔离签发（#1157 Draft，未部署），
+  真实节点投影/归属校验未做。
 - CNG 设备钥未在 lucky 真机验证（Windows CI 跑 create/sign/verify/
   delete；TPM 在 lucky 上是否可用、grade 登记结果待实机）。
-- helper 仍 `ENGINE_NOT_READY`：真实隧道（M3）、路由/DNS/Kill
-  Switch（M4）、MSI 注册 Service（M5）不在本 PR；lucky 上点连接
-  的预期结果是走到授权/递交后以「节点故障：引擎尚未就绪」回滚，
-  或在后端未上线时以「授权被拒」呈现——都不会假装已连接。
+- 真实流量未证：Mihomo 分发/许可证、Wintun 真机、Kill Switch
+  真机启用、连接中失效通道不在本轮；都不会假装已连接。
 - 未改 Yi 账号/节点选择；桌面 GUI/真机只在 lucky。

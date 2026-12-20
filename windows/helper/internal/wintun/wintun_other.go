@@ -10,10 +10,11 @@ import (
 
 // Device is the non-Windows stub: builds everywhere, refuses honestly.
 type Device struct {
-	DLLPath string
-	Sink    func([]byte) error
-	Source  <-chan []byte
-	Log     func(string)
+	DLLPath      string
+	PinnedSHA256 string
+	Sink         func([]byte) error
+	Source       <-chan []byte
+	Log          func(string)
 }
 
 func (d *Device) Open(ctx context.Context, cfg engine.TunConfig) (int, error) {

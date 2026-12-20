@@ -13,8 +13,12 @@
 // restricted-token engine process and code signing are later stages /
 // release gates — see windows/README.md.
 //
-// Configuration is environment-only (never argv: config/grant must not
-// leak through process lists):
+// Grant/engine configuration is provisioned after device
+// registration over the pipe (helper.provision; the helper fetches
+// grant-keys itself and persists the pinned set in its state dir —
+// see docs/BE-GRANT-PROVISIONING.md). Environment remains only for
+// install-time posture and isolated-test bootstrap (never argv:
+// config/grant must not leak through process lists):
 //
 //	FLYLINK_PIPE_NAME                  pipe name (default flylink-engine-v1)
 //	FLYLINK_PIPE_USER_SID              DACL target user (default: current user)
@@ -25,13 +29,20 @@
 //	FLYLINK_INSTALL_DIR                expected client image directory
 //	FLYLINK_EXPECTED_SIGNER            expected client signer
 //	FLYLINK_EXPECTED_SESSION           expected client session id
-//	FLYLINK_GRANT_ISSUER               pinned Grant issuer
-//	FLYLINK_GRANT_KEYS_FILE            JSON public key set (kid/x/y)
-//	FLYLINK_DEVICE_ID / _DEVICE_KEY_ID pinned device identity
-//	FLYLINK_CONFIG_VERSION             expected config_version (optional)
-//	FLYLINK_MIHOMO_PATH                mihomo binary (never in repo)
-//	FLYLINK_MIHOMO_SHA256              optional binary hash pin
-//	FLYLINK_WINTUN_DLL                 wintun.dll path
+//	FLYLINK_GRANT_KEYS_URL             grant-keys origin override
+//	                                   (installer-only; https FlyLink
+//	                                   domain or http loopback tests)
+//	FLYLINK_GRANT_ISSUER               isolated-test bootstrap only
+//	FLYLINK_GRANT_KEYS_FILE            isolated-test bootstrap only
+//	FLYLINK_DEVICE_ID / _DEVICE_KEY_ID isolated-test bootstrap only
+//	FLYLINK_MIHOMO_PATH                controlled-path override:
+//	                                   absolute, basename mihomo(.exe),
+//	                                   under FLYLINK_INSTALL_DIR
+//	FLYLINK_MIHOMO_SHA256              binary hash pin
+//	FLYLINK_WINTUN_DLL                 controlled-path override:
+//	                                   absolute, basename wintun.dll,
+//	                                   under FLYLINK_INSTALL_DIR
+//	FLYLINK_WINTUN_SHA256              wintun.dll hash pin
 //	FLYLINK_STATE_DIR                  journal/epochs/session state dir
 //	FLYLINK_ALLOW_KILL_SWITCH=1        enable WFP kill switch (gated)
 package main
@@ -53,10 +64,11 @@ type config struct {
 	grantKeysFile     string
 	deviceID          string
 	deviceKeyID       string
-	configVersion     string
+	grantKeysURL      string
 	mihomoPath        string
 	mihomoSHA256      string
 	wintunDLL         string
+	wintunSHA256      string
 	stateDir          string
 	allowKillSwitch   bool
 	pipeName          string
@@ -98,10 +110,11 @@ func loadConfig() (config, error) {
 	c.grantKeysFile = os.Getenv("FLYLINK_GRANT_KEYS_FILE")
 	c.deviceID = os.Getenv("FLYLINK_DEVICE_ID")
 	c.deviceKeyID = os.Getenv("FLYLINK_DEVICE_KEY_ID")
-	c.configVersion = os.Getenv("FLYLINK_CONFIG_VERSION")
+	c.grantKeysURL = os.Getenv("FLYLINK_GRANT_KEYS_URL")
 	c.mihomoPath = os.Getenv("FLYLINK_MIHOMO_PATH")
 	c.mihomoSHA256 = os.Getenv("FLYLINK_MIHOMO_SHA256")
 	c.wintunDLL = os.Getenv("FLYLINK_WINTUN_DLL")
+	c.wintunSHA256 = os.Getenv("FLYLINK_WINTUN_SHA256")
 	c.stateDir = os.Getenv("FLYLINK_STATE_DIR")
 	if c.stateDir == "" {
 		if pd := os.Getenv("ProgramData"); pd != "" {

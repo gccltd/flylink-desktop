@@ -27,8 +27,8 @@ import kotlin.test.assertTrue
  * BE-GRANT-01 M2 client chaining tests: apply -> stage -> start,
  * refusal presentation, receipt-only 已连接, disconnect cleanup and
  * the three error classes. The helper and backend are fakes here;
- * the real pipe is covered by NamedPipeIntegrationTest (Windows CI)
- * and the real backend contract is sub-line 1 (not final yet).
+ * the real pipe is covered by NamedPipeIntegrationTest (Windows CI).
+ * Wire shapes follow contract v1.
  */
 class EngineControllerGrantTest {
 
@@ -41,6 +41,7 @@ class EngineControllerGrantTest {
         var stopState: String = "DISCONNECTED",
         var helloError: String? = null,
         var weakChallenge: Boolean = false,
+        var provisionError: String? = null,
     ) : EngineTransport {
         val requests = mutableListOf<Pair<String, Map<String, Any?>>>()
         val stagedChunks = mutableListOf<ByteArray>()
@@ -75,6 +76,26 @@ class EngineControllerGrantTest {
                         ),
                     )
                 "engine.status" -> ok(mapOf("state" to statusState))
+                "helper.provisionChallenge" -> ok(
+                    mapOf(
+                        "challengeId" to
+                            "11111111-2222-4333-8444-555555555555",
+                        "challengeNonce" to
+                            base64Url(ByteArray(32) { 9 }),
+                        "expires_at_ms" to 9_999_999_999L,
+                    ),
+                )
+                "helper.provision" -> provisionError?.let { err(it) }
+                    ?: ok(
+                        mapOf(
+                            "provisioned" to true,
+                            "deviceId" to payload["deviceId"],
+                            "state" to "DISCONNECTED",
+                        ),
+                    )
+                "helper.provisionStatus" -> ok(
+                    mapOf("provisioned" to true, "state" to statusState),
+                )
                 "grant.challenge" -> {
                     challengeCount++
                     val nonce = if (weakChallenge) {
@@ -84,8 +105,11 @@ class EngineControllerGrantTest {
                     }
                     ok(
                         mapOf(
-                            "session_id" to "sess-test",
-                            "challenge_id" to "ch-test-$challengeCount",
+                            "session_id" to
+                                "aaaaaaaa-1111-4222-8333-444444444444",
+                            "challenge_id" to
+                                "bbbbbbbb-1111-4222-8333-" +
+                                challengeCount.toString().padStart(12, '0'),
                             "challenge_nonce" to nonce,
                             "expires_at_ms" to 9_999_999_999L,
                         ),
@@ -231,7 +255,9 @@ class EngineControllerGrantTest {
         assertEquals("断开", h.last.buttonLabel)
         assertEquals(
             listOf(
-                "ipc.hello", "engine.status", "grant.challenge",
+                "ipc.hello", "engine.status",
+                "helper.provisionChallenge", "helper.provision",
+                "grant.challenge",
                 "config.begin", "config.chunk", "config.commit",
                 "engine.start",
             ),
@@ -245,7 +271,7 @@ class EngineControllerGrantTest {
         val start = h.transport.payloadOf("engine.start")
         assertEquals("grant-secret-text", start["grant"])
         assertEquals("stg-1", start["stagedConfigRef"])
-        assertEquals("ch-test-1", start["challenge_id"])
+        assertEquals("bbbbbbbb-1111-4222-8333-000000000001", start["challenge_id"])
         // Device registered once, proof verifies over the 9 fields.
         assertEquals(1, h.backend.registerCount)
         val reg = h.backend.lastRegistration!!
@@ -270,6 +296,26 @@ class EngineControllerGrantTest {
                     req.mode, req.idempotencyKey, req.issuedAtMs,
                 ),
                 base64UrlDecode(req.proofSignature),
+            ),
+        )
+        // Provisioning carried only the registration result + proof:
+        // no issuer/keys/path fields, proof verifies over the
+        // provision canonical payload.
+        val prov = h.transport.payloadOf("helper.provision")
+        assertEquals("device-1", prov["deviceId"])
+        assertFalse(prov.containsKey("issuer"))
+        assertFalse(prov.containsKey("keys"))
+        assertFalse(prov.containsKey("path"))
+        assertTrue(
+            h.deviceKey.verify(
+                provisionProofPayload(
+                    prov["deviceId"] as String,
+                    prov["deviceKeyId"] as String,
+                    prov["challengeId"] as String,
+                    prov["challengeNonce"] as String,
+                    (prov["issuedAtMs"] as Number).toLong(),
+                ),
+                base64UrlDecode(prov["proofSignature"] as String),
             ),
         )
         // No snapshot before the receipt claimed Connected, and the
@@ -379,7 +425,28 @@ class EngineControllerGrantTest {
             ConnectFailureCategory.SERVICE_NOT_STARTED, h.last.failureCategory,
         )
         assertEquals(0, h.backend.grantRequests.size)
-        assertEquals(0, h.backend.registerCount)
+        // Registration+provisioning precede the challenge (an
+        // unprovisioned helper refuses challenges), so the device
+        // was registered once before the weak challenge was seen.
+        assertEquals(1, h.backend.registerCount)
+    }
+
+    @Test
+    fun provisionFailureStopsBeforeChallengeAndGrant() {
+        val h = Harness(
+            transport = FakeTransport(
+                provisionError = "PROVISION_KEYS_UNAVAILABLE",
+            ),
+        )
+        h.controller.onButtonClick()
+        assertTrue(h.last.state is ConnectionState.Failed)
+        assertEquals(
+            ConnectFailureCategory.AUTHORIZATION_DENIED,
+            h.last.failureCategory,
+        )
+        assertTrue(h.last.note.contains("连不上授权服务"))
+        assertFalse("grant.challenge" in h.transport.types())
+        assertEquals(0, h.backend.grantRequests.size)
     }
 
     // --- authorization refusals --------------------------------------

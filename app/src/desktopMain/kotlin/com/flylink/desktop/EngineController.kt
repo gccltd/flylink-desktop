@@ -16,6 +16,7 @@ import com.flylink.desktop.grant.base64Url
 import com.flylink.desktop.grant.base64UrlDecode
 import com.flylink.desktop.grant.configIntentHash
 import com.flylink.desktop.grant.grantProofPayload
+import com.flylink.desktop.grant.provisionProofPayload
 import com.flylink.desktop.grant.registrationProofPayload
 import com.flylink.desktop.grant.sha256Hex
 import com.flylink.shared.core.ConnectionEvent
@@ -74,7 +75,10 @@ private class AppliedGrant(
  *   -> hello+status: helper unreachable = 服务未启动 (never suggests
  *      switching nodes; the node was never reached)
  *   -> already CONNECTED receipt: adopt it, button becomes 断开
- *   -> grant.challenge from the helper (CSPRNG three IDs, validated)
+ *   -> device registration (if needed) then helper provisioning:
+ *      the client proves device-key possession, the helper fetches
+ *      and pins grant-keys itself (no issuer/keys/paths over IPC)
+ *   -> grant.challenge from the helper (UUID three IDs, validated)
  *   -> device proof + backend Grant application (refusals surface as
  *      授权被拒 with the plain reason: 到期/耗尽/设备超限/未注册/
  *      离线 fail-closed)
@@ -224,10 +228,14 @@ class EngineController(
     }
 
     /**
-     * Challenge -> (register if needed) -> Grant application.
-     * A DEVICE_NOT_REGISTERED refusal re-registers once and retries
-     * with a brand-new Challenge and idempotency key, because the
-     * first Challenge may already be consumed server-side.
+     * Register (if needed) -> provision helper -> Challenge -> Grant
+     * application. Provisioning must precede the Challenge: an
+     * unprovisioned helper refuses grant.challenge with
+     * GRANT_NOT_CONFIGURED, so asking first would deadlock first
+     * install. A DEVICE_NOT_REGISTERED refusal re-registers once,
+     * re-provisions and retries with a brand-new Challenge and
+     * idempotency key, because the first Challenge may already be
+     * consumed server-side.
      */
     private fun applyForGrant(
         c: EngineIpcClient,
@@ -247,10 +255,11 @@ class EngineController(
         var attempt = 0
         while (true) {
             attempt++
-            val challenge = requestChallenge(c)
             if (deviceId == null) {
                 deviceId = registerDevice(deps, token, publicKey)
             }
+            provisionHelper(c, deps, publicKey, deviceId)
+            val challenge = requestChallenge(c, deps)
             val configHash = configIntentHash(nodeId, intent.mode)
             val idempotencyKey = deps.idempotencyKeyFactory()
             val issuedAtMs = deps.nowMs()
@@ -291,6 +300,82 @@ class EngineController(
         }
     }
 
+    /**
+     * Delivers the registration result to the helper: device_id +
+     * device public key + proof of possession over the helper's
+     * one-time provision challenge. Issuer/audience are contract
+     * constants in the helper and the public key set is fetched and
+     * pinned by the helper itself from the fixed grant-keys origin,
+     * so nothing here can substitute trust roots or binary paths
+     * (docs/BE-GRANT-PROVISIONING.md). Runs on every connect so key
+     * rotation and device rebinding take effect without reinstall;
+     * the helper refuses while CONNECTED.
+     */
+    private fun provisionHelper(
+        c: EngineIpcClient,
+        deps: GrantConnectDependencies,
+        publicKey: DevicePublicKey,
+        deviceId: String,
+    ) {
+        try {
+            val pc = c.request("helper.provisionChallenge").payload
+            val challengeId = (pc["challengeId"] as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?: throw ConnectFailure.serviceNotStarted(
+                    "PROVISION_NO_CHALLENGE",
+                )
+            val challengeNonce = (pc["challengeNonce"] as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?: throw ConnectFailure.serviceNotStarted(
+                    "PROVISION_NO_CHALLENGE",
+                )
+            val issuedAtMs = deps.nowMs()
+            val proof = base64Url(
+                deps.deviceKey.signEs256(
+                    provisionProofPayload(
+                        deviceId, publicKey.fingerprint,
+                        challengeId, challengeNonce, issuedAtMs,
+                    ),
+                ),
+            )
+            val resp = c.request(
+                "helper.provision",
+                mapOf(
+                    "deviceId" to deviceId,
+                    "deviceKeyId" to publicKey.fingerprint,
+                    "devicePublicKeyX" to publicKey.x,
+                    "devicePublicKeyY" to publicKey.y,
+                    "challengeId" to challengeId,
+                    "challengeNonce" to challengeNonce,
+                    "issuedAtMs" to issuedAtMs,
+                    "proofSignature" to proof,
+                ),
+            )
+            val p = resp.payload
+            if (p["provisioned"] != true || p["deviceId"] != deviceId) {
+                throw ConnectFailure.serviceNotStarted(
+                    "PROVISION_NOT_CONFIRMED",
+                )
+            }
+        } catch (e: IpcException) {
+            throw when (e.code) {
+                "PROVISION_KEYS_UNAVAILABLE" -> ConnectFailure.denied(
+                    GrantDenyReason.OFFLINE, e.code,
+                )
+                "IPC_UNKNOWN_TYPE" -> ConnectFailure(
+                    ConnectFailureCategory.SERVICE_NOT_STARTED,
+                    "引擎服务版本过旧（不支持授权配置下发），请更新或重启引擎服务后再试。",
+                    "PROVISION_UNSUPPORTED_HELPER",
+                )
+                else -> ConnectFailure(
+                    ConnectFailureCategory.SERVICE_NOT_STARTED,
+                    "引擎服务还没有完成授权配置，请稍后再试。",
+                    e.code,
+                )
+            }
+        }
+    }
+
     private fun registerDevice(
         deps: GrantConnectDependencies,
         token: String,
@@ -316,7 +401,10 @@ class EngineController(
      * three IDs must be present and the nonce must be 32 CSPRNG bytes
      * (the old deterministic seq nonce is rejected as a stale helper).
      */
-    private fun requestChallenge(c: EngineIpcClient): DeviceChallenge {
+    private fun requestChallenge(
+        c: EngineIpcClient,
+        deps: GrantConnectDependencies,
+    ): DeviceChallenge {
         val resp = c.request("grant.challenge")
         val p = resp.payload
         val sessionId = (p["session_id"] as? String)
@@ -335,7 +423,20 @@ class EngineController(
                 "CHALLENGE_WEAK_NONCE",
             )
         }
+        // Backend isUuid-validates both IDs; a ch-/sess- style ID
+        // means a stale helper build and would be refused server-side.
+        if (!UUID_SHAPE.matches(sessionId) || !UUID_SHAPE.matches(challengeId)) {
+            throw ConnectFailure(
+                ConnectFailureCategory.SERVICE_NOT_STARTED,
+                "引擎服务版本过旧（授权挑战不合规），请更新或重启引擎服务后再试。",
+                "CHALLENGE_WEAK_ID",
+            )
+        }
         val expiresAtMs = (p["expires_at_ms"] as? Number)?.toLong()
+            ?: throw ConnectFailure.serviceNotStarted("CHALLENGE_NO_EXPIRY")
+        if (expiresAtMs <= deps.nowMs()) {
+            throw ConnectFailure.serviceNotStarted("CHALLENGE_EXPIRED")
+        }
         return DeviceChallenge(sessionId, challengeId, nonce, expiresAtMs)
     }
 
@@ -464,6 +565,12 @@ class EngineController(
         "IPC_VERSION_UNSUPPORTED", "IPC_MESSAGE_TOO_LARGE",
         -> ConnectFailure.serviceNotStarted(e.code)
         "GRANT_INVALID", "GRANT_EXPIRED", "GRANT_REPLAYED",
+        "GRANT_SIGNATURE_INVALID", "GRANT_ISSUER_MISMATCH",
+        "GRANT_AUDIENCE_MISMATCH", "GRANT_UNKNOWN_KEY",
+        "GRANT_CHALLENGE_MISMATCH", "GRANT_CHALLENGE_EXPIRED",
+        "GRANT_CHALLENGE_REPLAY", "GRANT_DEVICE_MISMATCH",
+        "GRANT_CONFIG_MISMATCH", "GRANT_REVOKED_EPOCH",
+        "GRANT_NOT_CONFIGURED",
         "CHALLENGE_INVALID", "CHALLENGE_EXPIRED", "DEVICE_NOT_REGISTERED",
         -> ConnectFailure(
             ConnectFailureCategory.AUTHORIZATION_DENIED,
@@ -505,6 +612,9 @@ class EngineController(
     private companion object {
         /** Raw bytes per chunk; base64 stays well under the 64 KiB cap. */
         const val CHUNK_BYTES = 16 * 1024
+        val UUID_SHAPE = Regex(
+            "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        )
         val NOT_REGISTERED_CODES = setOf(
             "DEVICE_NOT_REGISTERED", "DEVICE_UNKNOWN", "DEVICE_UNREGISTERED",
         )

@@ -60,7 +60,7 @@ var (
 func loadDLL(path string) (*syscall.DLL, error) {
 	if path == "" {
 		return nil, &engine.Error{Category: engine.CatTunFailed,
-			Detail: "wintun.dll path not configured (FLYLINK_WINTUN_DLL)"}
+			Detail: "wintun.dll controlled path not resolved"}
 	}
 	dll, err := syscall.LoadDLL(path)
 	if err != nil {
@@ -317,6 +317,8 @@ func CleanupStaleAdapter(dllPath, name string) error {
 // Device adapts Adapter to engine.TunDevice for helper mode.
 type Device struct {
 	DLLPath string
+	// PinnedSHA256, when set, is verified before the DLL is loaded.
+	PinnedSHA256 string
 	// Sink/Source wire the packet pump to an engine that consumes raw
 	// packets. Both nil (stock Mihomo) refuses Open honestly.
 	Sink   func([]byte) error
@@ -332,6 +334,9 @@ func (d *Device) Open(ctx context.Context, cfg engine.TunConfig) (int, error) {
 	if d.Sink == nil && d.Source == nil {
 		return 0, &engine.Error{Category: engine.CatTunMode,
 			Detail: "helper-owned Wintun session has no packet sink wired (stock Mihomo TUN inbound owns the adapter; use tun.mode=engine)"}
+	}
+	if err := VerifyDLL(d.DLLPath, d.PinnedSHA256); err != nil {
+		return 0, err
 	}
 	adapter, err := CreateAdapter(d.DLLPath, cfg.Name)
 	if err != nil {

@@ -11,12 +11,8 @@ import java.util.Base64
  * plan's max_devices in one pool, fail-closed offline, software keys
  * allowed with a registered grade (TPM preferred, D6).
  *
- * The backend contract (sub-line 1) was not final when this was written,
- * so the wire shapes below follow the approved plan
- * (be-grant-01-full-connection-plan-2026-12-19.md) exactly and every
- * alignment point is marked CONTRACT-ALIGN. When the contract file
- * lands, only [HttpGrantBackend] parsing/field names should need to
- * change; the state machine and proof canonicalisation stay.
+ * Wire shapes follow contract v1 (be-grant-01-contract-v1.md,
+ * finalised 2026-12-19).
  *
  * Hard rules honoured here:
  * - The Grant text is never cached, never logged, never put in
@@ -164,12 +160,9 @@ fun base64UrlDecode(text: String): ByteArray =
     Base64.getUrlDecoder().decode(text)
 
 /**
- * Hash of the connection intent (node + mode) reported to the backend
- * when asking for a Grant. CONTRACT-ALIGN: if the final contract
- * defines config_hash over the projection bytes instead, the backend
- * must return the projection hash with the Grant and the helper
- * checks the staged bytes against it; the client cannot hash bytes
- * it has not received yet.
+ * Request config_hash (contract v1): intent hash over node + mode.
+ * The Grant's config_hash is a different value — sha256 of the
+ * projection bytes — which the helper recomputes over staged bytes.
  */
 fun configIntentHash(nodeId: String, mode: String): String =
     sha256Hex("flylink-config-v1|$nodeId|$mode".toByteArray(Charsets.UTF_8))
@@ -181,7 +174,7 @@ private fun canonical(fields: List<Pair<String, String>>): ByteArray =
 /**
  * The 9-field device registration proof. The signature covers every
  * field; tampering with any one must fail verification server-side
- * (audit G-26). CONTRACT-ALIGN: field names/order with sub-line 1.
+ * (audit G-26; contract v1 field order).
  */
 fun registrationProofFields(
     publicKey: DevicePublicKey,
@@ -209,7 +202,7 @@ fun registrationProofPayload(
  * Device proof for one Grant application: binds this device key to
  * this helper Challenge, this config intent and this idempotency key,
  * so a stolen device_id alone is useless (audit G-15).
- * CONTRACT-ALIGN: field names/order with sub-line 1.
+ * Contract v1 field order.
  */
 fun grantProofFields(
     deviceId: String,
@@ -245,5 +238,43 @@ fun grantProofPayload(
 ): ByteArray = canonical(
     grantProofFields(
         deviceId, challenge, configHash, nodeId, mode, idempotencyKey, issuedAtMs,
+    ),
+)
+
+/**
+ * Device proof for helper provisioning (config delivery): binds the
+ * registered device_id/device_key_id to the helper's one-time
+ * provision challenge. The client never sends issuer, public keys or
+ * paths to the helper — the helper fetches grant-keys itself from
+ * the fixed origin and pins them (docs/BE-GRANT-PROVISIONING.md).
+ * Field order mirrors provision.ProofPayload in the Go helper.
+ */
+fun provisionProofFields(
+    deviceId: String,
+    deviceKeyId: String,
+    challengeId: String,
+    challengeNonce: String,
+    issuedAtMs: Long,
+): List<Pair<String, String>> = listOf(
+    "v" to "1",
+    "purpose" to "helper-provision",
+    "platform" to "windows",
+    "audience" to "windows",
+    "device_id" to deviceId,
+    "device_key_id" to deviceKeyId,
+    "challenge_id" to challengeId,
+    "challenge_nonce" to challengeNonce,
+    "issued_at_ms" to issuedAtMs.toString(),
+)
+
+fun provisionProofPayload(
+    deviceId: String,
+    deviceKeyId: String,
+    challengeId: String,
+    challengeNonce: String,
+    issuedAtMs: Long,
+): ByteArray = canonical(
+    provisionProofFields(
+        deviceId, deviceKeyId, challengeId, challengeNonce, issuedAtMs,
     ),
 )

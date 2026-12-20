@@ -333,12 +333,43 @@ func (m *Manager) SetRecoveryError(err error) {
 	m.recoveryErr = err
 }
 
+// Configured reports whether a Grant verifier is installed
+// (provisioned or env-bootstrapped). Challenge/Start refuse with
+// GRANT_NOT_CONFIGURED while false.
+func (m *Manager) Configured() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.verifier != nil
+}
+
+// Reconfigure swaps the Grant verifier after (re)provisioning: new
+// key set (rotation) and/or device binding. It refuses while a
+// session is CONNECTING/CONNECTED so a live tunnel never changes
+// trust roots mid-flight, and it carries the revocation-epoch floors
+// over so reprovisioning cannot roll revocation back. Any
+// outstanding Challenge dies with the old verifier.
+func (m *Manager) Reconfigure(v *grant.Verifier) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.state == StateConnected || m.state == StateConnecting {
+		return failf("PROVISION_BUSY_CONNECTED", "state %s", m.state)
+	}
+	if v != nil && m.verifier != nil {
+		v.RestoreEpochs(m.verifier.Epochs())
+	}
+	m.verifier = v
+	return nil
+}
+
 // Challenge issues the next one-time Challenge for a Grant request.
 func (m *Manager) Challenge() (grant.Challenge, error) {
-	if m.verifier == nil {
+	m.mu.Lock()
+	v := m.verifier
+	m.mu.Unlock()
+	if v == nil {
 		return grant.Challenge{}, failf(CatNotConfigured, "grant verifier not configured")
 	}
-	return m.verifier.NewChallenge()
+	return v.NewChallenge()
 }
 
 func (m *Manager) Status() Status {
