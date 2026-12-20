@@ -177,7 +177,10 @@ try {
         $proc.Refresh()
         $title = $proc.MainWindowTitle
         if ($title -eq 'FlinkVPN' -and $proc.MainWindowHandle -ne 0) { break }
-        $wins = @(Get-ProcessWindows $proc.Id)
+        $candidatePids = @($proc.Id) + @(Get-CimInstance Win32_Process |
+            Where-Object { $_.ParentProcessId -eq $proc.Id } |
+            ForEach-Object { [int]$_.ProcessId })
+        $wins = @($candidatePids | ForEach-Object { Get-ProcessWindows $_ })
         $main = $wins | Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
             Select-Object -First 1
         if ($main) { $title = $main.Title; break }
@@ -186,7 +189,11 @@ try {
             $desc = ($wins | ForEach-Object {
                 "hwnd=$($_.Handle) visible=$($_.Visible) title='$($_.Title)'"
             }) -join '; '
-            Write-Host "[$Label] waiting for window: pid=$($proc.Id) cpu=$($proc.CPU) windows=[$desc]"
+            $children = @(Get-CimInstance Win32_Process |
+                Where-Object { $_.ParentProcessId -eq $proc.Id } |
+                ForEach-Object { "$($_.Name)#$($_.ProcessId)" }) -join ','
+            $threads = @($proc.Threads | ForEach-Object { $_.ThreadState }) -join ','
+            Write-Host "[$Label] waiting for window: pid=$($proc.Id) session=$($proc.SessionId) cpu=$($proc.CPU) threads=[$threads] children=[$children] windows=[$desc]"
         }
         Start-Sleep -Milliseconds 500
     }
