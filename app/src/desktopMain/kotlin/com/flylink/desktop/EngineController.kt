@@ -20,6 +20,7 @@ import com.flylink.desktop.grant.registrationProofPayload
 import com.flylink.desktop.grant.sha256Hex
 import com.flylink.shared.core.ConnectionEvent
 import com.flylink.shared.core.ConnectionState
+import com.flylink.shared.core.transition
 import com.flylink.shared.core.ipc.EngineIpc
 import com.flylink.shared.core.ipc.EngineIpcClient
 import com.flylink.shared.core.ipc.EngineState
