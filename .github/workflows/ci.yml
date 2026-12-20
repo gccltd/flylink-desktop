@@ -398,7 +398,14 @@ jobs:
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-install.log"
           $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_PATH, "/quiet", "/norestart", "/L*v", $log) -Wait -PassThru
           Write-Host "msiexec install exit: $($p.ExitCode)"
-          if ($p.ExitCode -notin 0, 3010) { throw "MSI install failed" }
+          if ($p.ExitCode -notin 0, 3010) {
+            $svcLog = Join-Path $env:ProgramData "FlyLinkEngine\service.log"
+            if (Test-Path $svcLog) { Get-Content $svcLog | ForEach-Object { Write-Host "service.log: $_" } }
+            Get-WinEvent -LogName System -MaxEvents 50 -ErrorAction SilentlyContinue |
+              Where-Object { $_.Message -match "FlyLinkEngine" } |
+              ForEach-Object { Write-Host "eventlog: $($_.TimeCreated) $($_.Message)" }
+            throw "MSI install failed"
+          }
           $installDir = Join-Path $env:ProgramFiles "FlyLink"
           $appExe = Join-Path $installDir "FlyLink.exe"
           if (-not (Test-Path $appExe)) { throw "installed FlyLink.exe not found" }

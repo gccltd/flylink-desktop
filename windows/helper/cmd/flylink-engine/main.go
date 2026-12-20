@@ -159,8 +159,13 @@ func main() {
 	}
 	cfg, err := loadConfig()
 	if err != nil {
+		serviceLog("config error: %v", err)
 		fmt.Fprintln(os.Stderr, "config:", err)
 		os.Exit(2)
+	}
+	if verb != "" || isWindowsService() {
+		serviceLog("start verb=%q service=%v pipe=%s userSID=%s stateDir=%s",
+			verb, isWindowsService(), cfg.pipeName, cfg.userSID, cfg.stateDir)
 	}
 	switch {
 	case verb != "":
@@ -171,6 +176,7 @@ func main() {
 		err = serve(cfg)
 	}
 	if err != nil {
+		serviceLog("exit error: %v", err)
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
