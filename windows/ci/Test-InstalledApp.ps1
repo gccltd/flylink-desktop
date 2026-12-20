@@ -214,20 +214,22 @@ try {
     }
     Write-Host "[$Label] RESPONSIVE-OK: window responsive after 5s"
 
-    $closed = $proc.CloseMainWindow()
-    if (-not $closed) {
-        # MainWindowHandle can be 0 in a CI session even when the
-        # window exists; send WM_CLOSE to the enumerated window.
+    # Close with retries: CloseMainWindow can transiently return
+    # false in a CI session, and MainWindowHandle can be 0 even when
+    # the window exists, so also send WM_CLOSE to the enumerated
+    # window. Success is the process exiting, not the send result.
+    $closeDeadline = (Get-Date).AddSeconds(20)
+    while (-not $proc.HasExited -and (Get-Date) -lt $closeDeadline) {
+        $proc.Refresh()
+        [void]$proc.CloseMainWindow()
         $main = @(Get-ProcessWindows $proc.Id) |
             Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
             Select-Object -First 1
         if ($main) {
-            $closed = [FlyLinkCi.Win32]::PostMessage(
+            [void][FlyLinkCi.Win32]::PostMessage(
                 $main.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
         }
-    }
-    if (-not $closed) {
-        throw "[$Label] could not send window close"
+        Start-Sleep -Milliseconds 1000
     }
     if (-not $proc.WaitForExit(30000)) {
         throw "[$Label] FlyLink.exe did not exit within 30s of window close"
