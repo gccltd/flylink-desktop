@@ -238,12 +238,14 @@ try {
     try {
         Add-Type -AssemblyName UIAutomationClient
         Add-Type -AssemblyName UIAutomationTypes
-        $root = [System.Windows.Automation.AutomationElement]::RootElement
-        $cond = [System.Windows.Automation.PropertyCondition]::new(
-            [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
-            $proc.Id)
-        $winEl = $root.FindFirst(
-            [System.Windows.Automation.TreeScope]::Children, $cond)
+        $mainWin = @(Get-ProcessWindows $proc.Id) |
+            Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
+            Select-Object -First 1
+        $winEl = $null
+        if ($mainWin) {
+            $winEl = [System.Windows.Automation.AutomationElement]::FromHandle(
+                $mainWin.Handle)
+        }
         if ($winEl) {
             $btnCond = [System.Windows.Automation.AndCondition]::new(
                 [System.Windows.Automation.PropertyCondition]::new(
@@ -269,6 +271,24 @@ try {
         Write-Host "[$Label] UI Automation close failed: $($_.Exception.Message)"
     }
     Start-Sleep -Seconds 5
+    if (-not $proc.HasExited) {
+        # Alt+F4 fallback: a real keystroke close, unlike raw WM_CLOSE.
+        try {
+            $mainWin = @(Get-ProcessWindows $proc.Id) |
+                Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
+                Select-Object -First 1
+            if ($mainWin) {
+                [void][FlyLinkCi.Win32]::SetForegroundWindow($mainWin.Handle)
+                Start-Sleep -Milliseconds 500
+                Add-Type -AssemblyName System.Windows.Forms
+                [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
+                Write-Host "[$Label] Alt+F4 sent"
+                Start-Sleep -Seconds 5
+            }
+        } catch {
+            Write-Host "[$Label] Alt+F4 failed: $($_.Exception.Message)"
+        }
+    }
     $closeDeadline = (Get-Date).AddSeconds(20)
     while (-not $proc.HasExited -and (Get-Date) -lt $closeDeadline) {
         $proc.Refresh()
