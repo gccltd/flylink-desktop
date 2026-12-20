@@ -1,10 +1,11 @@
 # 路由 / DNS / Kill Switch 事务（nettx）
 
 状态：事务核心 + Windows 路由/DNS 后端 + WFP Kill Switch 后端已落地
-（`windows/helper/internal/nettx`）。`engine.start` 仍拒绝
-`ENGINE_NOT_READY`（BE-GRANT-01 阻塞、引擎 session 未接），后端目前
-只由隔离探针 `cmd/nettx-probe` 调用；Kill Switch 尚未在实机启用
-验证过（见文末已证/未证边界），验证前不得宣称可连接或已受保护。
+（`windows/helper/internal/nettx`），engine session 已接入
+（`internal/engine`，见 `docs/HELPER-SESSION.md`）：验签通过后按
+旁路→隧道路由→DNS→Kill Switch 顺序 Apply、断开逆序 Revert。
+Kill Switch 默认门关、尚未在实机启用验证过（见文末已证/未证
+边界），验证前不得宣称已受 Kill Switch 保护。
 
 ## 为什么先做事务核心
 
@@ -125,5 +126,5 @@ windows/amd64 交叉 vet/build、事务顺序/回滚/日志恢复既有单测。
 强杀进程后动态对象是否清零、与 Windows 防火墙/杀软 sublayer 的
 相互作用，均待隔离实机探针（文档地址端点、事后残留清零并核对
 路由/DNS/默认路由不变）后才能宣称。入站方向（ALE_AUTH_RECV_ACCEPT）
-不在本开关范围；`engine.start` 仍 `ENGINE_NOT_READY`，本后端
-不构成可连接证据。
+不在本开关范围；engine session 接入不等于 Kill Switch 已真机
+验证，本后端仍不构成「已受保护」证据。

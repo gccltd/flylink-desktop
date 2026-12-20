@@ -9,9 +9,12 @@
   （CreateNamedPipeW + SDDL DACL 只放行 SYSTEM 与目标用户 SID、
   PIPE_REJECT_REMOTE_CLIENTS）、客户端身份收集（PID/SID/会话/完整性/
   映像/创建时间，SID 绑定恒强制）、IPC-01 分发（hello 服务端会话、
-  白名单、去重/重放、配置分块上传 SHA 校验）。引擎未接：
-  engine.start 无 Grant 拒 GRANT_INVALID、有 Grant 拒
-  ENGINE_NOT_READY，状态恒诚实 DISCONNECTED，永不模拟已连接。
+  白名单、去重/重放、配置分块上传 SHA 校验）。真实会话已接
+  （M3+M4 骨架，见 `docs/HELPER-SESSION.md`）：Grant 九步验签
+  （ES256）、Mihomo 子进程（stdin 配置、健康检查、崩溃拉起）、
+  TUN、路由/DNS/Kill Switch 事务（Kill Switch 最后开最先关、
+  默认门关未真机启用）；无 Grant 拒 GRANT_INVALID、未配置拒
+  GRANT_NOT_CONFIGURED、验签不过拒对应类别，永不模拟已连接。
   两种形态：控制台进程（开发/E2E）与 Windows Service
   `FlyLinkEngine`（LocalSystem、开机自启、崩溃自动重启）。
   固定动词 `flylink-engine service install|uninstall|start|stop|status`

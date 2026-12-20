@@ -23,9 +23,10 @@ Compose Multiplatform 1.11.1 / JDK 17 / Go helper（go.mod 1.23）。
 
 ## 诚实状态边界
 
-- engine.start：无 Grant → GRANT_INVALID；有 Grant 字符串但引擎未接
-  → ENGINE_NOT_READY。helper 永不报告模拟 CONNECTED，UI 永不显示假
-  已连接。BE-GRANT-01 仍 BLOCKED。
+- engine.start：无 Grant → GRANT_INVALID；helper 未配置
+  Grant/引擎 → GRANT_NOT_CONFIGURED；Grant 验签不过 → 对应拒绝
+  类别；全过且隧道/事务成功才回 CONNECTED。helper 永不报告模拟
+  CONNECTED，UI 永不显示假已连接。见 `docs/HELPER-SESSION.md`。
 - helper 当前是用户态进程形态，不是 Windows Service；Service
   安装/卸载、日常零 UAC、崩溃自恢复、受限令牌/AppContainer、WFP
   均未做，不得宣称。

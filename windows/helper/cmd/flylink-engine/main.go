@@ -1,10 +1,13 @@
 // flylink-engine: formal Windows engine helper (Named Pipe IPC-01 server).
 //
 // Scope of this build: real pipe with DACL, client identity collection,
-// hello/session/status/config-upload dispatch, honest DISCONNECTED state.
-// The engine itself (Wintun session, routes/DNS, grant verification
-// against BE-GRANT-01) is not wired yet; engine.start is refused, never
-// simulated. It runs as a console process for development or as the
+// hello/session/status/config-upload dispatch, and the real tunnel
+// session (Grant nine-step verification, Mihomo subprocess, TUN,
+// route/DNS/kill-switch transaction) when grant/engine configuration
+// is present; without it engine.start refuses with
+// GRANT_NOT_CONFIGURED, never simulated. The kill switch stays gated
+// off unless FLYLINK_ALLOW_KILL_SWITCH=1 (isolated real-machine
+// verification first). It runs as a console process for development or as the
 // FlyLinkEngine Windows Service (LocalSystem) via the fixed
 // `service install|uninstall|start|stop|status` verbs / SCM launch;
 // restricted-token engine process and code signing are later stages /
@@ -22,6 +25,15 @@
 //	FLYLINK_INSTALL_DIR                expected client image directory
 //	FLYLINK_EXPECTED_SIGNER            expected client signer
 //	FLYLINK_EXPECTED_SESSION           expected client session id
+//	FLYLINK_GRANT_ISSUER               pinned Grant issuer
+//	FLYLINK_GRANT_KEYS_FILE            JSON public key set (kid/x/y)
+//	FLYLINK_DEVICE_ID / _DEVICE_KEY_ID pinned device identity
+//	FLYLINK_CONFIG_VERSION             expected config_version (optional)
+//	FLYLINK_MIHOMO_PATH                mihomo binary (never in repo)
+//	FLYLINK_MIHOMO_SHA256              optional binary hash pin
+//	FLYLINK_WINTUN_DLL                 wintun.dll path
+//	FLYLINK_STATE_DIR                  journal/epochs/session state dir
+//	FLYLINK_ALLOW_KILL_SWITCH=1        enable WFP kill switch (gated)
 package main
 
 import (
@@ -37,6 +49,16 @@ import (
 var pipeNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 type config struct {
+	grantIssuer       string
+	grantKeysFile     string
+	deviceID          string
+	deviceKeyID       string
+	configVersion     string
+	mihomoPath        string
+	mihomoSHA256      string
+	wintunDLL         string
+	stateDir          string
+	allowKillSwitch   bool
 	pipeName          string
 	userSID           string
 	sddl              string
@@ -72,6 +94,23 @@ func loadConfig() (config, error) {
 	if err := ipc.ValidateSDDLWithOptions(c.sddl, c.userSID, !c.allowNetworkLogon); err != nil {
 		return c, err
 	}
+	c.grantIssuer = os.Getenv("FLYLINK_GRANT_ISSUER")
+	c.grantKeysFile = os.Getenv("FLYLINK_GRANT_KEYS_FILE")
+	c.deviceID = os.Getenv("FLYLINK_DEVICE_ID")
+	c.deviceKeyID = os.Getenv("FLYLINK_DEVICE_KEY_ID")
+	c.configVersion = os.Getenv("FLYLINK_CONFIG_VERSION")
+	c.mihomoPath = os.Getenv("FLYLINK_MIHOMO_PATH")
+	c.mihomoSHA256 = os.Getenv("FLYLINK_MIHOMO_SHA256")
+	c.wintunDLL = os.Getenv("FLYLINK_WINTUN_DLL")
+	c.stateDir = os.Getenv("FLYLINK_STATE_DIR")
+	if c.stateDir == "" {
+		if pd := os.Getenv("ProgramData"); pd != "" {
+			c.stateDir = pd + `\FlyLinkEngine`
+		} else {
+			c.stateDir = os.TempDir() + "/flylink-engine-state"
+		}
+	}
+	c.allowKillSwitch = os.Getenv("FLYLINK_ALLOW_KILL_SWITCH") == "1"
 	c.requireIdentity = os.Getenv("FLYLINK_REQUIRE_CLIENT_IDENTITY") == "1"
 	c.installDir = os.Getenv("FLYLINK_INSTALL_DIR")
 	c.expectedSigner = os.Getenv("FLYLINK_EXPECTED_SIGNER")

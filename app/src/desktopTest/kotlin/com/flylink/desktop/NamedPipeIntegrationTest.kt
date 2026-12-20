@@ -67,7 +67,7 @@ class NamedPipeIntegrationTest {
                 client.request("engine.start", mapOf("stagedConfigRef" to "stg-none"))
             }
             assertTrue(
-                e.code in setOf("GRANT_INVALID", "CONFIG_INVALID", "ENGINE_NOT_READY"),
+                e.code in setOf("GRANT_INVALID", "CONFIG_INVALID", "GRANT_NOT_CONFIGURED"),
                 "unexpected start refusal code: ${e.code}",
             )
             assertEquals(EngineState.DISCONNECTED, client.status())

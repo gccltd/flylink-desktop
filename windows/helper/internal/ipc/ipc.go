@@ -4,14 +4,17 @@
 // state. It is platform-independent logic; the Named Pipe transport and
 // Win32 identity collection live in cmd/flylink-engine (pipe_windows.go).
 //
-// Honest-state rule: the engine (Wintun session) is not wired into this
-// helper yet, so engine.start can never report CONNECTED here. Without a
-// Connection Grant it is GRANT_INVALID; with one it is ENGINE_NOT_READY
-// until the engine lands. Status therefore reports DISCONNECTED, and the
-// UI must relay exactly that.
+// Honest-state rule: engine.start reports CONNECTED only after the
+// Grant verified (nine steps), the engine subprocess is healthy, the
+// TUN interface exists and the route/DNS/kill-switch transaction
+// applied. Without a Grant it is GRANT_INVALID; with an invalid Grant
+// it is the verification category; with no engine configured on this
+// helper it is GRANT_NOT_CONFIGURED. Status always relays the real
+// session state, never a simulated one.
 package ipc
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,6 +22,8 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
+	"flylink/windows-helper/internal/engine"
 )
 
 const (
@@ -92,10 +97,23 @@ type Server struct {
 	uploads   map[string]*upload
 	staged    map[string]*upload
 	seq       int
-	// StartExecutions counts engine.start attempts that passed grant and
-	// config checks; replay must never bump it. It stays 0 while the
-	// engine is not wired (start is refused before execution).
+	// engine is the shared tunnel session manager (one per helper
+	// process, across pipe connections). Nil means this helper has no
+	// grant/engine configuration and start refuses honestly.
+	engine *engine.Manager
+	// StartExecutions counts engine.start calls that actually brought
+	// a session up; replay must never bump it.
 	StartExecutions int
+}
+
+// SetEngine wires the shared session manager into this connection.
+func (s *Server) SetEngine(m *engine.Manager) { s.engine = m }
+
+func (s *Server) state() string {
+	if s.engine == nil {
+		return engine.StateDisconnected
+	}
+	return s.engine.Status().State
 }
 
 func NewServer(epoch uint64, ident Identity, servicePID int) *Server {
@@ -162,7 +180,7 @@ func (s *Server) dispatch(e Envelope) Envelope {
 			"pid":       s.pid,
 			"supported": []int{SupportedV},
 			"sessionId": s.sessionID,
-			"state":     "DISCONNECTED",
+			"state":     s.state(),
 		})
 	}
 	if !s.helloed {
@@ -177,10 +195,18 @@ func (s *Server) dispatch(e Envelope) Envelope {
 	sess := s.sessionID
 	switch e.Type {
 	case "grant.challenge":
-		s.seq++
+		if s.engine == nil {
+			return fail(e.ID, e.Type, sess, engine.CatNotConfigured)
+		}
+		c, err := s.engine.Challenge()
+		if err != nil {
+			return fail(e.ID, e.Type, sess, categoryOf(err))
+		}
 		return ok(e.ID, e.Type, sess, map[string]any{
-			"challenge_id":    fmt.Sprintf("ch-%d-%d", s.epoch, s.seq),
-			"challenge_nonce": fmt.Sprintf("nonce-%d-%d", s.epoch, s.seq),
+			"session_id":      c.SessionID,
+			"challenge_id":    c.ID,
+			"challenge_nonce": c.Nonce,
+			"expires_at":      c.ExpiresAt,
 		})
 	case "config.begin":
 		var p struct {
@@ -252,31 +278,93 @@ func (s *Server) dispatch(e Envelope) Envelope {
 		if u == nil || u.ownerSID != s.ident.SID || u.consumed {
 			return fail(e.ID, e.Type, sess, "CONFIG_INVALID")
 		}
-		// Engine (Wintun session) is not wired into this helper yet and
-		// BE-GRANT-01 has no production issuer: refuse honestly instead
-		// of reporting a simulated CONNECTED.
-		return fail(e.ID, e.Type, sess, "ENGINE_NOT_READY")
+		if s.engine == nil {
+			return fail(e.ID, e.Type, sess, engine.CatNotConfigured)
+		}
+		st, err := s.engine.Start(context.Background(), p.Grant, u.buf)
+		if err != nil {
+			// Grant/config rejection categories pass through so the UI
+			// can distinguish authorization refusal from node failure.
+			// The staged config is kept for a retry with a fresh
+			// Challenge+Grant unless the session actually started.
+			return fail(e.ID, e.Type, sess, categoryOf(err))
+		}
+		u.consumed = true
+		wipe(u.buf)
+		delete(s.staged, p.StagedConfigRef)
+		s.StartExecutions++
+		return ok(e.ID, e.Type, sess, statusPayload(st))
 	case "engine.stop":
-		return ok(e.ID, e.Type, sess, map[string]any{"state": "DISCONNECTED"})
-	case "engine.status":
-		return ok(e.ID, e.Type, sess, map[string]any{"state": "DISCONNECTED"})
-	case "engine.subscribe":
-		return ok(e.ID, e.Type, sess, map[string]any{"state": "DISCONNECTED"})
+		if s.engine != nil {
+			_ = s.engine.Stop(context.Background(), "client-stop")
+		}
+		return ok(e.ID, e.Type, sess, map[string]any{"state": s.state()})
+	case "engine.status", "engine.subscribe":
+		if s.engine == nil {
+			return ok(e.ID, e.Type, sess, map[string]any{"state": engine.StateDisconnected})
+		}
+		return ok(e.ID, e.Type, sess, statusPayload(s.engine.Status()))
 	case "engine.diagnostics":
-		return ok(e.ID, e.Type, sess, map[string]any{
-			"service": ServiceName, "version": "dev", "state": "DISCONNECTED",
-		})
+		payload := map[string]any{
+			"service": ServiceName, "version": "dev", "state": s.state(),
+		}
+		if s.engine != nil {
+			st := s.engine.Status()
+			payload["category"] = st.Category
+			payload["tunIfIndex"] = st.TunIfIndex
+			payload["enginePid"] = st.EnginePID
+			payload["engineVersion"] = st.EngineVer
+			payload["restarts"] = st.Restarts
+		}
+		return ok(e.ID, e.Type, sess, payload)
 	default:
 		return fail(e.ID, e.Type, sess, "IPC_UNKNOWN_TYPE")
 	}
 }
 
-// Disconnect voids uncommitted uploads (04 §2.3). The session dies with
-// the connection; reconnecting requires a fresh hello.
+func categoryOf(err error) string {
+	if c := engine.CategoryOf(err); c != "" {
+		return c
+	}
+	return "ENGINE_START_FAILED"
+}
+
+func statusPayload(st engine.Status) map[string]any {
+	return map[string]any{
+		"state": st.State, "category": st.Category, "grantId": st.GrantID,
+		"endpoint": st.Endpoint, "tunIfIndex": st.TunIfIndex,
+		"enginePid": st.EnginePID, "engineVersion": st.EngineVer,
+		"restarts": st.Restarts, "connectedAt": st.ConnectedAt,
+	}
+}
+
+func wipe(b []byte) {
+	for i := range b {
+		b[i] = 0
+	}
+}
+
+// Disconnect voids uncommitted uploads (04 §2.3), wipes staged config
+// bytes, and stops any live tunnel session: a killed/crashed client
+// must restore pre-connection routing instead of stranding routes,
+// DNS or the kill switch (recovery case: client killed). The IPC
+// session dies with the connection; reconnecting requires a fresh
+// hello and a fresh Challenge+Grant to connect again.
 func (s *Server) Disconnect() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	for _, u := range s.uploads {
+		wipe(u.buf)
+	}
+	for _, u := range s.staged {
+		wipe(u.buf)
+	}
 	s.uploads = map[string]*upload{}
+	s.staged = map[string]*upload{}
 	s.helloed = false
 	s.sessionID = ""
+	eng := s.engine
+	s.mu.Unlock()
+	if eng != nil {
+		_ = eng.Stop(context.Background(), "client-disconnect")
+	}
 }

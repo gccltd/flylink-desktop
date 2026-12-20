@@ -145,13 +145,14 @@ func TestItem4And9DedupReplayNoSideEffects(t *testing.T) {
 	if r.OK == nil || *r.OK || r.Error.Code != "GRANT_INVALID" {
 		t.Fatalf("start without grant = %+v", r)
 	}
-	// Start with a grant string: still refused (engine not wired), never
-	// a simulated CONNECTED, and no execution counted.
+	// Start with a grant string but no engine configured on this
+	// helper: refused with GRANT_NOT_CONFIGURED, never a simulated
+	// CONNECTED, and no execution counted.
 	start2 := frame("e1-6", "engine.start", sess, map[string]any{
 		"stagedConfigRef": staging, "grant": "test-grant",
 	})
 	r, _ = s.Handle(start2)
-	if r.OK == nil || *r.OK || r.Error.Code != "ENGINE_NOT_READY" {
+	if r.OK == nil || *r.OK || r.Error.Code != "GRANT_NOT_CONFIGURED" {
 		t.Fatalf("start with grant = %+v", r)
 	}
 	if s.StartExecutions != 0 {
@@ -229,5 +230,18 @@ func TestConfigDigestMismatchAndDisorder(t *testing.T) {
 	}))
 	if r.Error == nil || r.Error.Code != "CONFIG_UPLOAD_INVALID" {
 		t.Fatalf("disordered chunk = %+v", r)
+	}
+}
+
+func TestChallengeWithoutEngineRefusesHonestly(t *testing.T) {
+	s := NewServer(1, Identity{SID: "S-1-5-21-1"}, 1)
+	sess := hello(t, s, "c-1")
+	r, _ := s.Handle(frame("c-2", "grant.challenge", sess, nil))
+	if r.OK == nil || *r.OK || r.Error.Code != "GRANT_NOT_CONFIGURED" {
+		t.Fatalf("challenge without engine = %+v", r)
+	}
+	r, _ = s.Handle(frame("c-3", "engine.status", sess, nil))
+	if p := payloadMap(t, r); p["state"] != "DISCONNECTED" {
+		t.Fatalf("status = %v", p)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"flylink/windows-helper/internal/engine"
 	"flylink/windows-helper/internal/ipc"
 )
 
@@ -74,8 +75,9 @@ type securityAttributes struct {
 // pipeServer owns the current connection handle so a service stop can
 // interrupt a blocked accept/read instead of hanging SCM shutdown.
 type pipeServer struct {
-	cfg  config
-	stop <-chan struct{}
+	cfg    config
+	stop   <-chan struct{}
+	engine *engine.Manager
 
 	mu        sync.Mutex
 	handle    uintptr
@@ -89,7 +91,15 @@ func serve(cfg config) error { return serveWithStop(cfg, nil) }
 // a dummy self-connect unblocks ConnectNamedPipe, then the connection
 // handle is disconnected/closed exactly once.
 func serveWithStop(cfg config, stop <-chan struct{}) error {
-	ps := &pipeServer{cfg: cfg, stop: stop}
+	mgr, reason := buildEngineManager(cfg)
+	if mgr == nil {
+		fmt.Printf("engine session not configured: %s (engine.start will refuse GRANT_NOT_CONFIGURED)\n", reason)
+	} else {
+		fmt.Printf("engine session configured: issuer=%s device=%s killSwitchGate=%v\n",
+			cfg.grantIssuer, cfg.deviceID, cfg.allowKillSwitch)
+	}
+	startupRecover(cfg, mgr)
+	ps := &pipeServer{cfg: cfg, stop: stop, engine: mgr}
 	if stop != nil {
 		go func() {
 			<-stop
@@ -197,6 +207,7 @@ func (ps *pipeServer) serveOne(epoch uint64) error {
 	}
 
 	server := ipc.NewServer(epoch, ident, os.Getpid())
+	server.SetEngine(ps.engine)
 	defer server.Disconnect()
 	file := os.NewFile(handle, cfg.pipeName)
 	// os.NewFile takes ownership semantics for Close; we close the raw
