@@ -77,3 +77,28 @@ runner 临时文件、签完即删。secret 不在位时步骤明确打印
 - MSI 构建成功 ≠ 可分发：许可证/SBOM、CA 证书、Service 注册、
   Wintun/WFP 实机、睡眠唤醒、卸载残留（注册表/日志/驱动）均未证。
 - 引擎仍诚实 DISCONNECTED；装上 MSI 不等于能连 VPN。
+
+## 整合版 UI 入包（2026-12-19 第三线，Draft）
+
+本分支 = PR #10 整合版（概念 UI + 账户/订阅/节点，head `798e010`）
+合并 PR #9 MSI 打包（head `03b9db8`），单独 Draft PR，不合并、
+不部署、不发布。MSI 内 app 即 #10 整合版，不再是旧骨架 UI；
+CI 装后核安装目录 jar 内的整合版标记
+（`AccountController`/`DpapiSecureStore`/`PortalApi` 类 +
+`art/shield.jpg` 等概念图资源），缺一即失败。artifact 名
+`flylink-msi-test-integrated-ui-0.1.0`，保留 7 天，测试包。
+
+Service：CI 新增用**安装目录里的捆绑 helper**真跑
+`service install → start → status=running → stop → uninstall`
+并核 SCM 无残留。**缺口如实**：MSI 本身仍不会在安装时自动注册
+`FlyLinkEngine`（jpackage 无原生 Service 注册，需 WiX 自定义动作
+或独立提权安装步骤，单独评审放行）；CI 证明的是捆绑二进制与动词
+在安装位置可用，不等于用户装完自动有服务。lucky 真机安装须 Yi
+另行点头，本轮只 CI；禁止在 Yi PC 安装/弹窗。
+
+Kill Switch（PR #8）本轮**不纳入**：#8 WFP 后端尚未真机验证，
+启用会阻断 100.64/10 覆盖网远程控制通道、无本地移除路径时有
+失联风险；保持独立 Draft、默认不启用，待隔离真机窗口验证后再
+决定是否随包。引擎仍诚实 `ENGINE_NOT_READY`/DISCONNECTED，
+装上整合版 MSI 不等于能连 VPN（BE-GRANT-01 + 引擎会话未通）。
+自签名仍是测试签名，SmartScreen 会警告未知发布者。

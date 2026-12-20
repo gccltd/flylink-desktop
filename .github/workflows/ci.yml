@@ -337,7 +337,7 @@ jobs:
       - name: Upload MSI test artifact (7 days, test only, not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: flylink-msi-test-0.1.0
+          name: flylink-msi-test-integrated-ui-0.1.0
           path: app/build/compose/binaries/main/msi/FlyLink-0.1.0.msi
           if-no-files-found: error
           retention-days: 7
@@ -359,6 +359,73 @@ jobs:
           Write-Host "service check OK: FlyLinkEngine NOT registered by MSI (by design)"
           $lnk = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlyLink\FlyLink.lnk"
           Write-Host "start menu shortcut exists: $(Test-Path $lnk) ($lnk)"
+          # Integrated-UI evidence (PR #10 in the MSI, not the old
+          # skeleton): the installed jars must carry the account /
+          # subscription / node classes and concept art resources.
+          # Absence of any marker fails the job.
+          $installDir = Join-Path $env:ProgramFiles "FlyLink"
+          $markers = @(
+            "com/flylink/desktop/account/AccountController.class",
+            "com/flylink/desktop/account/DpapiSecureStore.class",
+            "com/flylink/desktop/account/PortalApi.class",
+            "art/shield.jpg", "art/mail.jpg", "art/atlas.jpg"
+          )
+          $found = @{}
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          Get-ChildItem $installDir -Recurse -Filter *.jar | ForEach-Object {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($_.FullName)
+            try {
+              foreach ($entry in $zip.Entries) {
+                if ($markers -contains $entry.FullName) { $found[$entry.FullName] = $_.Name }
+              }
+            } finally { $zip.Dispose() }
+          }
+          foreach ($m in $markers) {
+            if (-not $found.ContainsKey($m)) { throw "integrated-UI marker missing in installed MSI: $m" }
+            Write-Host "integrated-UI marker OK: $m (in $($found[$m]))"
+          }
+          Write-Host "INTEGRATED-UI-OK: installed MSI carries PR #10 account/subscription/node UI"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Integrated UI (#10) in MSI: markers verified in installed jars"
+      # Service registration flow, CI-verifiable with the BUNDLED
+      # helper from the install dir (install/start/status/stop/
+      # uninstall on the runner only). GAP, stated plainly: the MSI
+      # itself still does NOT auto-register FlyLinkEngine on install
+      # (jpackage/WiX custom action not yet built); this step proves
+      # the bundled binary + verbs work from the installed location,
+      # not that end users get a registered service automatically.
+      - name: Bundled helper Service lifecycle from install dir (runner only)
+        shell: pwsh
+        env:
+          FLYLINK_PIPE_NAME: flylink-engine-msi-ci-${{ github.run_id }}
+        run: |
+          $helper = Get-ChildItem (Join-Path $env:ProgramFiles "FlyLink") -Recurse -Filter flylink-engine.exe | Select-Object -First 1
+          if (-not $helper) { throw "bundled flylink-engine.exe not found" }
+          try {
+            & $helper.FullName service install
+            if ($LASTEXITCODE -ne 0) { throw "bundled service install failed" }
+            & $helper.FullName service start
+            if ($LASTEXITCODE -ne 0) { throw "bundled service start failed" }
+            Start-Sleep -Seconds 3
+            $status = & $helper.FullName service status
+            Write-Host $status
+            if ($status -notmatch "state=running") { throw "bundled service not running" }
+            $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+            if (-not $svc) { throw "FlyLinkEngine not in SCM after install" }
+            Write-Host "SERVICE-REGISTER-OK: FlyLinkEngine registered+running from bundled helper"
+            & $helper.FullName service stop
+            if ($LASTEXITCODE -ne 0) { throw "bundled service stop failed" }
+            Start-Sleep -Seconds 2
+            $status = & $helper.FullName service status
+            Write-Host $status
+            if ($status -notmatch "state=stopped") { throw "bundled service not stopped" }
+          } finally {
+            & $helper.FullName service uninstall
+          }
+          Start-Sleep -Seconds 2
+          $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+          if ($svc) { throw "FlyLinkEngine still registered after uninstall" }
+          Write-Host "SERVICE-UNREGISTER-OK: FlyLinkEngine removed, no residue"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Service lifecycle from bundled helper: install/start/stop/uninstall OK (MSI auto-register still a gap)"
       - name: Build MSI 0.1.1 and prove in-place upgrade
         shell: bash
         run: ./gradlew :app:packageMsi -Pflylink.packageVersion=0.1.1 --stacktrace
