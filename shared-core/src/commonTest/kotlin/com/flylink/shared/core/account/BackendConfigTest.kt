@@ -40,6 +40,8 @@ class BackendConfigTest {
         assertEquals("https://web.flinkvpn.com", config.portalWebOrigin)
         assertNull(config.bannerLabel)
         assertEquals("production", config.storageNamespace)
+        // Production login is Cognito, never iso-login.
+        assertFalse(config.usesIsoLogin)
     }
 
     @Test
@@ -66,8 +68,18 @@ class BackendConfigTest {
         assertTrue(config.bannerLabel!!.contains("隔离模式"))
         assertTrue(config.bannerLabel!!.contains("127.0.0.1:8787"))
         assertTrue(config.storageNamespace.startsWith("isolated-"))
-        // Cognito untouched unless explicitly overridden as a group.
-        assertEquals(PortalConfig.COGNITO_USER_POOL_ID, config.cognitoPoolId)
+        // Isolated login is iso-login only; no Cognito identity is
+        // carried, so the production pool is unreachable from here.
+        assertTrue(config.usesIsoLogin)
+        assertEquals(
+            "http://127.0.0.1:8787/api/desktop/iso-login",
+            config.isoLoginUrl,
+        )
+        assertEquals("", config.cognitoEndpoint)
+        assertEquals("", config.cognitoPoolId)
+        assertEquals("", config.cognitoMainClientId)
+        assertNull(config.cognitoBootstrapClientId)
+        assertTrue(config.logLabel.contains("login=iso-login"))
     }
 
     @Test
@@ -97,8 +109,12 @@ class BackendConfigTest {
     }
 
     @Test
-    fun isolatedCognitoGroupOverridesIdentityPool() {
-        val config = ok(
+    fun isolatedCognitoVarsAreRejectedNotIgnored() {
+        // Full former "isolated Cognito group": still refused —
+        // isolated login is iso-login, and silently ignoring these
+        // would let the operator believe a different login path
+        // is in effect.
+        val message = invalid(
             mapOf(
                 "FLYLINK_ISOLATED_BACKEND" to "1",
                 "FLYLINK_ISOLATED_API_ORIGIN" to "http://localhost:8787",
@@ -110,14 +126,17 @@ class BackendConfigTest {
                     "isoMainClient123456",
             ),
         )
-        assertEquals(
-            "https://cognito-idp.ap-northeast-1.amazonaws.com/",
-            config.cognitoEndpoint,
+        assertTrue(message.contains("iso-login"))
+        assertTrue(message.contains("不会回退到生产"))
+        // A single stray Cognito variable is refused the same way.
+        invalid(
+            mapOf(
+                "FLYLINK_ISOLATED_BACKEND" to "1",
+                "FLYLINK_ISOLATED_API_ORIGIN" to "http://127.0.0.1:8787",
+                "FLYLINK_ISOLATED_COGNITO_BOOTSTRAP_CLIENT_ID" to
+                    "isoBootstrap123456",
+            ),
         )
-        assertEquals("IsoPool123", config.cognitoPoolName)
-        assertEquals("isoMainClient123456", config.cognitoMainClientId)
-        // No bootstrap client in an isolated pool unless given.
-        assertNull(config.cognitoBootstrapClientId)
     }
 
     @Test
@@ -139,7 +158,7 @@ class BackendConfigTest {
                 "FLYLINK_ISOLATED_API_ORIGIN" to "http://127.0.0.1:8787",
             ),
         )
-        // Partial Cognito group would mix identity pools.
+        // Any Cognito variable in isolated mode: iso-login only.
         invalid(
             mapOf(
                 "FLYLINK_ISOLATED_BACKEND" to "1",

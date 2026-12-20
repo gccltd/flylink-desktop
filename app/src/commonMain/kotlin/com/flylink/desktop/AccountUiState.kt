@@ -45,6 +45,14 @@ data class AccountUiState(
      * persistent banner so isolation is never silent.
      */
     val backendBanner: String? = null,
+    /**
+     * True only in isolated-backend mode: login is the isolated
+     * test username + password (iso-login, ~1h, nothing remembered,
+     * no register/reset/Portal entries), never a production email
+     * account. False in production and when isolation is
+     * misconfigured (login blocked, banner explains).
+     */
+    val isolatedMode: Boolean = false,
 ) {
     val signedIn: Boolean get() = phase == AccountPhase.SIGNED_IN
     val busy: Boolean

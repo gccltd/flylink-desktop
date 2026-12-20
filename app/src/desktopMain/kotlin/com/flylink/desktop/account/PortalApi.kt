@@ -16,11 +16,32 @@ import java.time.Duration
 import java.util.UUID
 
 /**
- * Formal read/write surface client. All calls carry the Cognito access
- * token as Bearer and nothing else (no cookies, no ingress key — the
- * same boundary as Portal's BFF calls and Android's formal transport).
- * A 401 surfaces as SESSION_EXPIRED so the controller can refresh once.
+ * Formal read/write surface client. All calls carry the access
+ * token as a Bearer credential and nothing else (no cookies, no
+ * ingress key - the same boundary as Portal's BFF calls and
+ * Android's formal transport). Production token is Cognito's;
+ * isolated mode carries the iso-login token to the isolated
+ * origin instead. A 401 surfaces as SESSION_EXPIRED so the
+ * controller can refresh once (production) or land on
+ * "login expired" (isolated, where no refresh token exists).
+ *
+ * Path shapes differ by backend: production goes through the
+ * Portal relay (`/api/read/v1/...`, `/api/write/v1/...`), while
+ * an isolated origin IS the Worker, which mounts the same
+ * handlers at `/v1/...` (verified live against the local
+ * isolated instance 2026-12-20: `/api/read/v1/me` 404s there,
+ * `/v1/me` answers). [portalApiPath] is the single place that
+ * knows this.
  */
+internal fun portalApiPath(
+    isolated: Boolean,
+    write: Boolean,
+    suffix: String,
+): String = when {
+    isolated -> "/v1$suffix"
+    write -> "/api/write/v1$suffix"
+    else -> "/api/read/v1$suffix"
+}
 interface PortalApi {
     /** GET /api/read/v1/me -> bound account id (active accounts only). */
     fun accountId(accessToken: String): String
@@ -48,16 +69,22 @@ class HttpPortalApi(
 ) : PortalApi {
     private val apiOrigin: String get() = config.apiOrigin
 
+    private fun readPath(suffix: String): String =
+        portalApiPath(config.isolated, write = false, suffix)
+
+    private fun writePath(suffix: String): String =
+        portalApiPath(config.isolated, write = true, suffix)
+
     override fun accountId(accessToken: String): String {
-        val body = get("/api/read/v1/me", accessToken)
+        val body = get(readPath("/me"), accessToken)
         return parseMeAccountId(body) ?: throw AccountException.sessionExpired()
     }
 
     override fun subscription(accessToken: String, nowEpochMs: Long): SubscriptionSnapshot {
-        val entitlements = get("/api/read/v1/me/entitlements", accessToken)
+        val entitlements = get(readPath("/me/entitlements"), accessToken)
         // Usage is a rollup; if it fails the plan still renders with
         // honest "暂无数据" usage instead of failing the whole sync.
-        val usage = runCatching { get("/api/read/v1/me/usage", accessToken) }
+        val usage = runCatching { get(readPath("/me/usage"), accessToken) }
             .getOrElse { e ->
                 if (e is AccountException &&
                     e.kind == AccountErrorKind.SESSION_EXPIRED
@@ -74,7 +101,7 @@ class HttpPortalApi(
         nowEpochMs: Long,
         fallbackPlanId: String?,
     ): List<NodeItem> {
-        val requests = get("/api/read/v1/me/subscription/requests", accessToken)
+        val requests = get(readPath("/me/subscription/requests"), accessToken)
         val delivery = parseSubscriptionDelivery(requests, nowEpochMs)
         var url = delivery.subscriptionUrl
         if (url == null) {
@@ -94,7 +121,7 @@ class HttpPortalApi(
      */
     private fun generateSubscriptionUrl(accessToken: String, planId: String): String? {
         val body = post(
-            "/api/write/v1/me/subscription/generate",
+            writePath("/me/subscription/generate"),
             accessToken,
             Json.encode(mapOf("planId" to planId, "clientTarget" to "clash")),
             idempotencyKey = "desktop-${UUID.randomUUID()}",

@@ -10,9 +10,16 @@ package com.flylink.shared.core.account
  * - No environment at all => production, byte-for-byte the previous
  *   behaviour ([PortalConfig] constants).
  * - `FLYLINK_ISOLATED_BACKEND=1` plus `FLYLINK_ISOLATED_API_ORIGIN`
- *   points login (Cognito, when overridden), entitlements/nodes
- *   (PortalApi), device registration + Grant issuance (GrantBackend)
- *   and the subscription-artifact allowlist at the isolated backend.
+ *   points login, entitlements/nodes (PortalApi), device
+ *   registration + Grant issuance (GrantBackend) and the
+ *   subscription-artifact allowlist at the isolated backend.
+ *   Isolated login is ALWAYS the backend's isolated-only test
+ *   login (`POST /api/desktop/iso-login`, username + password,
+ *   1-hour token, no refresh token; Yi 2026-12-20): it never
+ *   touches production Cognito, and there is no isolated Cognito
+ *   pool to configure — stray `FLYLINK_ISOLATED_COGNITO_*`
+ *   variables are a configuration error, not silently ignored.
+ *   Production login stays on Cognito, unchanged.
  * - Any `FLYLINK_ISOLATED_*` variable present without the master
  *   switch, or an invalid origin, is a configuration error. The
  *   client must refuse to log in / connect in that state instead of
@@ -20,9 +27,7 @@ package com.flylink.shared.core.account
  *   they are isolated must never touch production by accident.
  * - Isolated origins are restricted to http(s) loopback or https on
  *   a FlyLink-owned domain — the same policy the helper enforces for
- *   its grant-keys override (provision.ValidateKeysURL). The
- *   Cognito endpoint may additionally be https on amazonaws.com
- *   (an isolated user pool) or loopback (a local mock).
+ *   its grant-keys override (provision.ValidateKeysURL).
  * - In isolated mode the subscription allowlist contains ONLY the
  *   isolated origins (never the production sub.* hosts), and Portal
  *   web destinations are blocked unless an isolated Portal origin is
@@ -37,15 +42,30 @@ data class DesktopBackendConfig(
     val apiOrigin: String,
     /** Only these origins may serve a subscription artifact. */
     val subscriptionOrigins: Set<String>,
+    /**
+     * Cognito identity for PRODUCTION login only. Blank in isolated
+     * mode (login is iso-login there), so even a wiring mistake
+     * cannot point an isolated client at the production pool.
+     */
     val cognitoEndpoint: String,
     val cognitoPoolId: String,
     val cognitoMainClientId: String,
-    /** Null = no bootstrap first login (isolated pool needs none). */
+    /** Null = no bootstrap first login. */
     val cognitoBootstrapClientId: String?,
     /** Null in isolated mode without an isolated Portal: blocked. */
     val portalWebOrigin: String?,
 ) {
     val cognitoPoolName: String get() = cognitoPoolId.substringAfter('_')
+
+    /**
+     * True only in isolated mode: login goes to the isolated
+     * backend's `/api/desktop/iso-login` (test username + password),
+     * never to Cognito. Production is always false.
+     */
+    val usesIsoLogin: Boolean get() = isolated
+
+    /** Iso-login endpoint for this backend; isolated mode only. */
+    val isoLoginUrl: String get() = "$apiOrigin/api/desktop/iso-login"
 
     /** Where the helper must fetch grant-keys for this backend. */
     val grantKeysUrl: String get() = "$apiOrigin/api/desktop/grant-keys"
@@ -66,7 +86,7 @@ data class DesktopBackendConfig(
         get() = if (!isolated) {
             null
         } else {
-            "隔离模式：后端 $apiOrigin（非生产，登录/权益/节点/授权均走隔离后端）"
+            "隔离模式：后端 $apiOrigin（非生产，隔离账号登录，权益/节点/授权均走隔离后端）"
         }
 
     /** One-line log identity; origins only, never credentials. */
@@ -74,9 +94,9 @@ data class DesktopBackendConfig(
         get() = if (!isolated) {
             "backend=production api=$apiOrigin"
         } else {
-            "backend=ISOLATED api=$apiOrigin subscription=" +
-                "${subscriptionOrigins.sorted()} cognito=$cognitoEndpoint " +
-                "pool=$cognitoPoolId portalWeb=${portalWebOrigin ?: "blocked"} " +
+            "backend=ISOLATED api=$apiOrigin login=iso-login " +
+                "subscription=${subscriptionOrigins.sorted()} " +
+                "portalWeb=${portalWebOrigin ?: "blocked"} " +
                 "grantKeys=$grantKeysUrl namespace=$storageNamespace"
         }
 
@@ -183,54 +203,25 @@ fun parseBackendConfig(env: Map<String, String>): BackendConfigResult {
         }
     }
 
-    // Cognito override is all-or-nothing (endpoint + pool + main
-    // client); a partial override would mix identity pools.
-    val cognitoEndpoint = value(IsolatedBackendEnv.COGNITO_ENDPOINT)
-    val cognitoPoolId = value(IsolatedBackendEnv.COGNITO_POOL_ID)
-    val cognitoMain = value(IsolatedBackendEnv.COGNITO_MAIN_CLIENT_ID)
-    val cognitoBootstrap = value(IsolatedBackendEnv.COGNITO_BOOTSTRAP_CLIENT_ID)
-    val cognitoParts = listOfNotNull(cognitoEndpoint, cognitoPoolId, cognitoMain)
-    val production = DesktopBackendConfig.production()
-    val cognito: DesktopBackendConfig = when {
-        cognitoParts.isEmpty() && cognitoBootstrap == null -> production
-        cognitoParts.size != 3 -> return BackendConfigResult.Invalid(
-            "隔离 Cognito 必须同时设置 ${IsolatedBackendEnv.COGNITO_ENDPOINT}、" +
-                "${IsolatedBackendEnv.COGNITO_POOL_ID}、" +
-                "${IsolatedBackendEnv.COGNITO_MAIN_CLIENT_ID}（三者缺一不可）。" +
-                "已阻止登录与连接，不会混用生产身份池。",
+    // Isolated login is iso-login only (see class doc): there is no
+    // isolated Cognito pool to point at, and the production pool
+    // must never be reachable from here. Stray Cognito variables
+    // mean the operator expects a different login path than the
+    // one that will run, so refuse instead of silently ignoring
+    // them (same fail-closed rule as a partial configuration).
+    val cognitoVars = listOf(
+        IsolatedBackendEnv.COGNITO_ENDPOINT,
+        IsolatedBackendEnv.COGNITO_POOL_ID,
+        IsolatedBackendEnv.COGNITO_MAIN_CLIENT_ID,
+        IsolatedBackendEnv.COGNITO_BOOTSTRAP_CLIENT_ID,
+    ).filter { value(it) != null }
+    if (cognitoVars.isNotEmpty()) {
+        return BackendConfigResult.Invalid(
+            "隔离模式登录走隔离后端的 iso-login（隔离测试账号），" +
+                "不使用 Cognito；检测到 ${cognitoVars.joinToString(", ")}，" +
+                "请清除这些变量后重启。已阻止登录与连接，" +
+                "不会回退到生产后端。",
         )
-        else -> {
-            validateCognitoEndpoint(cognitoEndpoint!!)?.let {
-                return BackendConfigResult.Invalid(
-                    "${IsolatedBackendEnv.COGNITO_ENDPOINT} 不合规：$it",
-                )
-            }
-            if (!Regex("^[a-z]{2}-[a-z]+-\\d_[A-Za-z0-9]+$")
-                    .matches(cognitoPoolId!!)
-            ) {
-                return BackendConfigResult.Invalid(
-                    "${IsolatedBackendEnv.COGNITO_POOL_ID} 形状不合规" +
-                        "（应为 <region>_<pool>）。",
-                )
-            }
-            if (!Regex("^[A-Za-z0-9]{10,64}$").matches(cognitoMain!!) ||
-                (cognitoBootstrap != null &&
-                    !Regex("^[A-Za-z0-9]{10,64}$").matches(cognitoBootstrap))
-            ) {
-                return BackendConfigResult.Invalid(
-                    "隔离 Cognito client id 形状不合规。",
-                )
-            }
-            production.copy(
-                cognitoEndpoint = normalizeEndpoint(cognitoEndpoint),
-                cognitoPoolId = cognitoPoolId,
-                cognitoMainClientId = cognitoMain,
-                // No bootstrap client unless explicitly given: the
-                // bootstrap login is the production hash-import
-                // migration step, an isolated pool does not need it.
-                cognitoBootstrapClientId = cognitoBootstrap,
-            )
-        }
     }
 
     return BackendConfigResult.Ok(
@@ -238,10 +229,12 @@ fun parseBackendConfig(env: Map<String, String>): BackendConfigResult {
             isolated = true,
             apiOrigin = api,
             subscriptionOrigins = subscriptionOrigins,
-            cognitoEndpoint = cognito.cognitoEndpoint,
-            cognitoPoolId = cognito.cognitoPoolId,
-            cognitoMainClientId = cognito.cognitoMainClientId,
-            cognitoBootstrapClientId = cognito.cognitoBootstrapClientId,
+            // Blank on purpose: no Cognito identity exists in
+            // isolated mode (see the field doc).
+            cognitoEndpoint = "",
+            cognitoPoolId = "",
+            cognitoMainClientId = "",
+            cognitoBootstrapClientId = null,
             portalWebOrigin = portalWeb?.let { normalizeOrigin(it) },
         ),
     )
@@ -330,23 +323,6 @@ fun validateIsolatedOrigin(raw: String): String? {
     }
 }
 
-private fun validateCognitoEndpoint(raw: String): String? {
-    val parts = parseOrigin(raw.trim())
-        ?: return "必须是形如 https://cognito-idp.<region>.amazonaws.com/ " +
-            "或 http://127.0.0.1:<port>/ 的 endpoint。"
-    if (parts.rest.isNotEmpty() && parts.rest != "/") {
-        return "只能是 endpoint origin，不能带路径/查询串。"
-    }
-    return when {
-        isLoopbackHost(parts.host) && parts.scheme in setOf("http", "https") ->
-            null
-        parts.scheme == "https" &&
-            (parts.host == "amazonaws.com" ||
-                parts.host.endsWith(".amazonaws.com")) -> null
-        else -> "只允许 https amazonaws.com（隔离用户池）或 http(s) loopback。"
-    }
-}
-
 private fun normalizeOrigin(raw: String): String {
     val parts = parseOrigin(raw.trim())!!
     val host = if (':' in parts.host) "[${parts.host}]" else parts.host
@@ -354,5 +330,3 @@ private fun normalizeOrigin(raw: String): String {
     return "${parts.scheme}://$host$port"
 }
 
-private fun normalizeEndpoint(raw: String): String =
-    normalizeOrigin(raw) + "/"

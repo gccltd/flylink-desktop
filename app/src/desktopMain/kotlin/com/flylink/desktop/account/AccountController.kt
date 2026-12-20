@@ -28,6 +28,13 @@ import java.util.concurrent.atomic.AtomicLong
  *   verified native endpoint, so sign-out is local and says so.
  * - A 401 triggers one refresh-and-retry; a failed refresh clears the
  *   stored session and lands on an honest "登录已过期" state.
+ * - Isolated mode (config.isolated): login is the backend's
+ *   iso-login test account via [IsoLoginAuthGateway] — a ~1h token
+ *   with no refresh token. Nothing is remembered (restore never
+ *   resurrects an iso session), expiry means signing in again, and
+ *   the same token authorizes entitlements/nodes/Grant calls,
+ *   which already point at the isolated origin. Production login
+ *   (Cognito) is unchanged.
  */
 class AccountController(
     private val auth: AuthGateway,
@@ -57,6 +64,7 @@ class AccountController(
         secureStoreLabel = store.protectionLabel,
         persistentSessionAvailable = store.persistentAvailable,
         backendBanner = configError ?: config.bannerLabel,
+        isolatedMode = config.isolated && configError == null,
     )
 
     // Memory-only session material. Never logged, never in UI state.
@@ -95,6 +103,22 @@ class AccountController(
     fun restore() {
         if (configError != null) {
             emit { it.copy(phase = AccountPhase.SIGNED_OUT, error = configError) }
+            return
+        }
+        if (config.isolated) {
+            // Iso sessions are never remembered (no refresh token):
+            // clear any session an older build may have stored in
+            // this namespace so it cannot be resurrected, keep node
+            // prefs, and land signed out for a fresh iso-login.
+            runCatching { store.markLoggedOut() }
+            runCatching { store.clearSession() }
+            emit {
+                it.copy(
+                    phase = AccountPhase.SIGNED_OUT,
+                    rememberedEmail = null,
+                    error = null,
+                )
+            }
             return
         }
         val gen = generation.get()
@@ -185,14 +209,25 @@ class AccountController(
         }
     }
 
-    fun login(rawEmail: String, password: String, remember: Boolean) {
+    fun login(rawIdentity: String, password: String, remember: Boolean) {
         if (configError != null) {
             emit { it.copy(error = configError, notice = null) }
             return
         }
-        val loginEmail = rawEmail.trim()
-        if (loginEmail.isBlank() || password.isEmpty()) {
-            emit { it.copy(error = "请输入邮箱和密码。", notice = null) }
+        // Production identity is an email; isolated identity is the
+        // iso-login test username. Same field, different label.
+        val loginIdentity = rawIdentity.trim()
+        if (loginIdentity.isBlank() || password.isEmpty()) {
+            emit {
+                it.copy(
+                    error = if (config.isolated) {
+                        "请输入隔离用户名和密码。"
+                    } else {
+                        "请输入邮箱和密码。"
+                    },
+                    notice = null,
+                )
+            }
             return
         }
         val gen = generation.incrementAndGet()
@@ -213,7 +248,7 @@ class AccountController(
         }
         executor.execute {
             try {
-                when (val outcome = auth.login(loginEmail, password)) {
+                when (val outcome = auth.login(loginIdentity, password)) {
                     is AuthOutcome.TotpRequired -> {
                         if (gen != generation.get()) return@execute
                         pendingTotp = outcome
@@ -221,15 +256,15 @@ class AccountController(
                         emit {
                             it.copy(
                                 phase = AccountPhase.TOTP_REQUIRED,
-                                email = loginEmail,
+                                email = loginIdentity,
                             )
                         }
                     }
                     is AuthOutcome.Authenticated -> {
-                        acceptTokens(outcome.tokens, loginEmail, remember)
+                        acceptTokens(outcome.tokens, loginIdentity, remember)
                         val id = api.accountId(accessToken!!)
                         if (gen != generation.get()) return@execute
-                        finishSignIn(id, loginEmail, remember, gen)
+                        finishSignIn(id, loginIdentity, remember, gen)
                     }
                 }
             } catch (e: AccountException) {
@@ -238,7 +273,7 @@ class AccountController(
                 emit {
                     it.copy(
                         phase = AccountPhase.SIGNED_OUT,
-                        rememberedEmail = loginEmail,
+                        rememberedEmail = loginIdentity,
                         error = e.message,
                     )
                 }
@@ -324,6 +359,7 @@ class AccountController(
                 persistentSessionAvailable = store.persistentAvailable,
                 logoutCleanupPending = !cleared,
                 backendBanner = configError ?: config.bannerLabel,
+                isolatedMode = config.isolated && configError == null,
             )
         }
     }
@@ -411,7 +447,17 @@ class AccountController(
             runCatching { store.clearNodePrefs() }
         }
         accountId = id
-        val persisted = persistSessionIfRemembered(id, userEmail, remember)
+        val persisted = if (config.isolated) {
+            // Iso token has no refresh token and must not be
+            // remembered: drop any stored session in this namespace
+            // (tombstone first) and never warn about a save that was
+            // never attempted. Restart/expiry = sign in again.
+            runCatching { store.markLoggedOut() }
+            runCatching { store.clearSession() }
+            true
+        } else {
+            persistSessionIfRemembered(id, userEmail, remember)
+        }
         val prefs = runCatching { store.loadNodePrefs() }.getOrNull()
             ?.takeIf { it.accountId == id }
             ?: NodePrefs(accountId = id)
@@ -422,7 +468,7 @@ class AccountController(
                 rememberedEmail = userEmail,
                 nodePrefs = prefs,
                 error = null,
-                notice = if (remember && !persisted) {
+                notice = if (!config.isolated && remember && !persisted) {
                     "已登录，但记住登录保存失败，下次启动需要重新登录。"
                 } else {
                     null
@@ -653,6 +699,7 @@ class AccountController(
                 persistentSessionAvailable = store.persistentAvailable,
                 logoutCleanupPending = !cleared,
                 backendBanner = configError ?: config.bannerLabel,
+                isolatedMode = config.isolated && configError == null,
             )
         }
     }
@@ -679,7 +726,13 @@ class AccountController(
             config: DesktopBackendConfig = DesktopBackendConfig.production(),
             configError: String? = null,
         ): AccountController = AccountController(
-            auth = HttpsCognitoAuthGateway(config = config),
+            // Isolated mode signs in via iso-login only; production
+            // keeps the Cognito gateway, byte-for-byte.
+            auth = if (config.usesIsoLogin) {
+                IsoLoginAuthGateway(config = config)
+            } else {
+                HttpsCognitoAuthGateway(config = config)
+            },
             api = HttpPortalApi(config = config),
             store = DpapiSecureSessionStore.create(config.storageNamespace),
             openUrl = openUrl,

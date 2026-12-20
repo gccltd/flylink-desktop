@@ -6,6 +6,12 @@
 > 按 server id/name 匹配恒 `NODE_NOT_ENTITLED`。本轮在统一整合版
 > Draft PR #16 分支补齐三项，仍 Draft：未合并、未部署、未发布、
 > 未在 lucky/Yi PC 安装。
+>
+> 追加（2026-12-20，Yi 放行）：隔离登录接线。后端隔离专用登录
+> （proxy-gateway-minimal #1157 Draft，`POST /api/desktop/iso-login`，
+> 仅隔离模式可用）已完成，客户端隔离模式登录改走 iso-login
+> 测试账号，不再碰生产 Cognito（此前未设隔离 Cognito 时仍走
+> 生产池的口径作废）。生产模式 Cognito 路径不变。
 
 ## 1. 客户端隔离 origin 开关
 
@@ -14,16 +20,14 @@
 
 ```powershell
 $env:FLYLINK_ISOLATED_BACKEND = "1"
-$env:FLYLINK_ISOLATED_API_ORIGIN = "http://127.0.0.1:8787"
+# 隔离后端 origin（示例为本地隔离实例端口，以实际实例为准）
+$env:FLYLINK_ISOLATED_API_ORIGIN = "http://127.0.0.1:18787"
 # 可选：订阅产物 origin（缺省 = API origin）
-$env:FLYLINK_ISOLATED_SUBSCRIPTION_ORIGIN = "http://127.0.0.1:8787"
+$env:FLYLINK_ISOLATED_SUBSCRIPTION_ORIGIN = "http://127.0.0.1:18787"
 # 可选：隔离 Portal（缺省阻断 Portal 跳转，绝不打开生产 Portal）
 $env:FLYLINK_ISOLATED_PORTAL_WEB_ORIGIN = "https://iso-web.gccwebos.com"
-# 可选：隔离 Cognito（三者必须同时设置；bootstrap client 可选）
-$env:FLYLINK_ISOLATED_COGNITO_ENDPOINT = "https://cognito-idp.ap-northeast-1.amazonaws.com"
-$env:FLYLINK_ISOLATED_COGNITO_POOL_ID = "ap-northeast-1_<pool>"
-$env:FLYLINK_ISOLATED_COGNITO_MAIN_CLIENT_ID = "<client-id>"
-# $env:FLYLINK_ISOLATED_COGNITO_BOOTSTRAP_CLIENT_ID = "<client-id>"
+# 注意：不要设置任何 FLYLINK_ISOLATED_COGNITO_* —— 隔离登录走
+# iso-login 测试账号，带 Cognito 变量会被 fail-closed 拒绝。
 & "$env:ProgramFiles\FlyLink\FlyLink.exe"
 ```
 
@@ -33,26 +37,32 @@ $env:FLYLINK_ISOLATED_COGNITO_MAIN_CLIENT_ID = "<client-id>"
 
 | 面 | 隔离指向 |
 |---|---|
-| 登录 | Cognito endpoint/pool/client（设置隔离组时）；未设置则仍生产池，账号绑定/权益仍走隔离 API |
-| 权益/节点 | `PortalApi`（`/api/read/v1/*`、订阅 generate）→ 隔离 API origin |
+| 登录 | 隔离后端 `POST /api/desktop/iso-login`（隔离测试用户名+密码，1 小时 token，无 refresh）；绝不走生产 Cognito，无 TOTP/注册/找回入口 |
+| 权益/节点 | `PortalApi` → 隔离 API origin；路径用 Worker 直挂的 `/v1/me*`（生产 relay 的 `/api/read/v1/*`、`/api/write/v1/*` 在隔离 origin 上 404，2026-12-20 本地实例实测） |
 | 订阅白名单 | 只允许隔离 origin（API + 可选订阅 origin）；生产 `sub.*` 被拒，http loopback 允许 |
 | grant 注册/签发 | `GrantBackend`（`/api/desktop/devices/register`、`/api/desktop/grants`）→ 隔离 API origin |
 | Portal 跳转 | 隔离 Portal origin；未配置则阻断并明说，不打开生产 Portal |
-| 会话/设备缓存 | 按后端命名空间隔离（`FlyLink-isolated-<hash>` 目录、`device-isolated-<hash>.properties`），生产 refresh token / device_id 不进隔离后端，反之亦然 |
+| 会话/设备缓存 | 按后端命名空间隔离（`FlyLink-isolated-<hash>` 目录、`device-isolated-<hash>.properties`），生产 refresh token / device_id 不进隔离后端，反之亦然；iso 会话不记住登录，重启/到期重新登录 |
 
 校验与 fail-closed：
 
 - origin 只允许 http(s) loopback 或 https FlyLink 自有域名
   （`*.flinkvpn.com` / `*.gccwebos.com`），无账号、无路径；与
-  helper grant-keys 的 `ValidateKeysURL` 同口径。Cognito endpoint
-  只允许 https `*.amazonaws.com` 或 loopback。
+  helper grant-keys 的 `ValidateKeysURL` 同口径。
 - 出现任一 `FLYLINK_ISOLATED_*` 但没开 `FLYLINK_ISOLATED_BACKEND=1`、
-  开了开关没给 API origin、origin 不合规、Cognito 只给一部分：
-  客户端照常打开但**阻止登录与连接**，界面横幅 + 日志明说原因，
-  **绝不静默回退生产**。
+  开了开关没给 API origin、origin 不合规、或带任何
+  `FLYLINK_ISOLATED_COGNITO_*`（隔离登录只有 iso-login 一条路，
+  不静默忽略）：客户端照常打开但**阻止登录与连接**，界面横幅 +
+  日志明说原因，**绝不静默回退生产**。
+- iso-login 失败口径：错用户名/错密码同为「隔离用户名或密码
+  不正确」（后端 401 不可区分）；后端未开隔离登录（503）明说
+  「隔离后端未开启隔离登录」，不误报账密错误。登录成功后同一
+  Bearer token 走权益/节点（`/v1/me*`、订阅 generate）与
+  grant 设备注册/签发（`/api/desktop/devices/register`、
+  `/api/desktop/grants`），全部在隔离 origin 上。
 - 隔离模式界面顶部常驻黄色横幅「隔离模式：后端 <origin>（非生产…）」，
   窗口标题/托盘带「（隔离模式）」，启动日志打
-  `backend=ISOLATED api=... grantKeys=... namespace=...`。
+  `backend=ISOLATED api=... login=iso-login grantKeys=... namespace=...`。
   生产模式无横幅、标题不变。
 
 ## 2. node_id 口径（与后端 #1157 对齐）
@@ -80,7 +90,7 @@ $env:FLYLINK_ISOLATED_COGNITO_MAIN_CLIENT_ID = "<client-id>"
 
 ```powershell
 msiexec /i FlyLink-0.1.0.msi /quiet `
-  FLYLINK_GRANT_KEYS_URL=http://127.0.0.1:8787/api/desktop/grant-keys
+  FLYLINK_GRANT_KEYS_URL=http://127.0.0.1:18787/api/desktop/grant-keys
 ```
 
 - 公开 MSI 属性 `FLYLINK_GRANT_KEYS_URL`（Secure）→ immediate
@@ -105,10 +115,15 @@ msiexec /i FlyLink-0.1.0.msi /quiet `
 
 ## CI 证据（exact head）
 
-- shared-core 单测：生产默认不变、loopback/自有子域隔离、Cognito
-  组、未开开关/部分配置 fail-closed、非法 origin 拒绝、
+- shared-core 单测：生产默认不变（不用 iso-login）、loopback/
+  自有子域隔离（iso-login + 无 Cognito 身份）、隔离 Cognito 变量
+  拒绝、未开开关/部分配置 fail-closed、非法 origin 拒绝、
   grantNodeId 口径与产物解析（含嵌套 id 不误认）。
-- app 单测：隔离横幅、Portal 阻断、配置错误阻断登录。
+- app 单测：隔离横幅、Portal 阻断、配置错误阻断登录；iso-login
+  网关（本地 HTTP 服务：请求形状/1 小时 token/401 不可区分/503
+  明说/畸形响应拒绝/生产配置拒绝发送/无 refresh 无 TOTP）；
+  隔离登录全流程（iso token 进权益同步与 Grant 取 token、不记住
+  登录、restore 不复活旧会话）。
 - Go 单测：`apply-grant-keys-url` 参数解析、Environment 合并/清除。
 - Windows MSI job：带 loopback 属性安装 → 服务 Environment 含
   `FLYLINK_GRANT_KEYS_URL=...` 且服务 running；升级不带属性 →
@@ -117,7 +132,7 @@ msiexec /i FlyLink-0.1.0.msi /quiet `
 
 ## 未做 / 仍需窗口前置
 
-隔离后端实例部署、schema/0033、隔离签名钥、测试账号权益/绑定
-seed、隔离节点材料、Clash TUN 共存定版、lucky 本地人配合——仍按
-窗口报告 G2/G4/G5 清单另行备齐后重核再开窗。本轮未安装、未真连、
-Kill Switch 未开。
+隔离节点服务端启动与出口验证、Clash TUN 共存定版、lucky 本地
+人配合、真机窗口 iso-login→权益/节点→grant 注册签发→真连全链
+——仍按窗口报告清单另行备齐后重核再开窗。本轮未安装 lucky、
+未真连、Kill Switch 未开、未改 Yi 账号节点。

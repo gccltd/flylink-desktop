@@ -470,8 +470,19 @@ private fun LoginForm(
     onOpenPortal: (PortalDestination) -> Unit,
 ) {
     var hint by remember { mutableStateOf("") }
+    // Isolated mode signs in with the backend's iso-login test
+    // username (not an email, never a production account).
+    val isolated = account.isolatedMode
     Text("欢迎回来", fontSize = 32.sp, fontWeight = FontWeight.Bold)
-    Text("使用邮箱和密码登录 FlinkVPN", color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
+    Text(
+        if (isolated) {
+            "使用隔离测试账号登录（用户名 + 密码，非生产账号）"
+        } else {
+            "使用邮箱和密码登录 FlinkVPN"
+        },
+        color = FlinkColors.Muted,
+        modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
+    )
     account.error?.let {
         Text(it, color = FlinkColors.Danger, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
     }
@@ -506,57 +517,84 @@ private fun LoginForm(
             color = FlinkColors.Muted, modifier = Modifier.padding(bottom = 14.dp),
         )
     }
-    FieldLabel("电子邮箱")
-    OutlinedTextField(draft.email, { draft.email = it }, placeholder = { Text("请输入邮箱地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    FieldLabel(if (isolated) "隔离用户名" else "电子邮箱")
+    OutlinedTextField(
+        draft.email, { draft.email = it },
+        placeholder = {
+            Text(if (isolated) "请输入隔离用户名" else "请输入邮箱地址")
+        },
+        singleLine = true, modifier = Modifier.fillMaxWidth(),
+    )
     Spacer(Modifier.height(18.dp))
     FieldLabel("密码")
     OutlinedTextField(
         draft.password, { draft.password = it }, placeholder = { Text("请输入密码") }, singleLine = true,
         visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
     )
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(draft.rememberMe, { draft.rememberMe = it }); Text("记住登录", fontSize = 14.sp)
-        Spacer(Modifier.weight(1f))
-        TextButton(onClick = { onNavigate(Screen.ResetPassword) }) { Text("忘记密码？") }
+    if (isolated) {
+        // Iso token lives ~1h with no refresh token: nothing is
+        // remembered, and there is no password reset to offer.
+        Text(
+            "隔离登录有效期约 1 小时，不保存登录状态；" +
+                "重启客户端或到期后需重新登录。不保存密码。",
+            color = FlinkColors.Muted, fontSize = 12.sp,
+            modifier = Modifier.padding(top = 12.dp, bottom = 14.dp),
+        )
+    } else {
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(draft.rememberMe, { draft.rememberMe = it }); Text("记住登录", fontSize = 14.sp)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { onNavigate(Screen.ResetPassword) }) { Text("忘记密码？") }
+        }
+        Text(
+            if (account.persistentSessionAvailable) {
+                "登录状态由${account.secureStoreLabel}保护，不保存密码。"
+            } else {
+                "当前系统安全存储接入中，重启后需重新登录；不保存密码。"
+            },
+            color = FlinkColors.Muted, fontSize = 12.sp,
+            modifier = Modifier.padding(bottom = 14.dp),
+        )
     }
-    Text(
-        if (account.persistentSessionAvailable) {
-            "登录状态由${account.secureStoreLabel}保护，不保存密码。"
-        } else {
-            "当前系统安全存储接入中，重启后需重新登录；不保存密码。"
-        },
-        color = FlinkColors.Muted, fontSize = 12.sp,
-        modifier = Modifier.padding(bottom = 14.dp),
-    )
     val signingIn = account.phase == AccountPhase.SIGNING_IN
     PrimaryButton(
         if (signingIn) "登录中…" else "登录  →",
         enabled = !signingIn && account.phase != AccountPhase.RESTORING,
     ) {
         hint = when {
-            !emailLooksValid(draft.email) -> "请先填写正确的邮箱地址。"
+            isolated && draft.email.isBlank() -> "请先填写隔离用户名。"
+            !isolated && !emailLooksValid(draft.email) ->
+                "请先填写正确的邮箱地址。"
             draft.password.isEmpty() -> "请先填写密码。"
             else -> ""
         }
         if (hint.isEmpty()) {
-            // Password leaves the draft at submit; only the SRP
-            // exchange sees it, and it is never persisted.
+            // Password leaves the draft at submit; only the login
+            // exchange (SRP in production, iso-login in isolated
+            // mode) sees it, and it is never persisted.
             val submitted = draft.password
             draft.password = ""
-            onLogin(draft.email.trim(), submitted, draft.rememberMe)
+            onLogin(
+                draft.email.trim(), submitted,
+                if (isolated) false else draft.rememberMe,
+            )
         }
     }
     HintText(hint)
-    if (account.rememberedEmail != null &&
-        account.phase == AccountPhase.SIGNED_OUT
-    ) {
-        TextButton(onClick = onRestore) { Text("恢复登录") }
-    }
-    PortalButton("在用户中心登录  ↗") { onOpenPortal(PortalDestination.LOGIN_HELP) }
-    Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
-        Text("还没有账户？", color = FlinkColors.Muted)
-        Text("  立即注册", color = FlinkColors.Brand, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clickable { onNavigate(Screen.Register) })
+    if (!isolated) {
+        if (account.rememberedEmail != null &&
+            account.phase == AccountPhase.SIGNED_OUT
+        ) {
+            TextButton(onClick = onRestore) { Text("恢复登录") }
+        }
+        PortalButton("在用户中心登录  ↗") {
+            onOpenPortal(PortalDestination.LOGIN_HELP)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
+            Text("还没有账户？", color = FlinkColors.Muted)
+            Text("  立即注册", color = FlinkColors.Brand, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable { onNavigate(Screen.Register) })
+        }
     }
 }
 

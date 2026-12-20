@@ -78,11 +78,17 @@ private class FakeApi(
     var fail401Once: Boolean = false,
     var nodesFailure: AccountException? = null,
 ) : PortalApi {
-    override fun accountId(accessToken: String): String = account
+    var lastAccountToken: String? = null
+    var lastSubscriptionToken: String? = null
+    override fun accountId(accessToken: String): String {
+        lastAccountToken = accessToken
+        return account
+    }
     override fun subscription(
         accessToken: String,
         nowEpochMs: Long,
     ): SubscriptionSnapshot {
+        lastSubscriptionToken = accessToken
         if (fail401Once) {
             fail401Once = false
             throw AccountException.sessionExpired()
@@ -513,6 +519,97 @@ class DpapiSecureStoreTest {
         assertTrue(
             controller.currentState().error!!.contains("已阻止打开生产 Portal"),
         )
+    }
+
+    private fun isolatedConfig() = (parseBackendConfig(
+        mapOf(
+            "FLYLINK_ISOLATED_BACKEND" to "1",
+            "FLYLINK_ISOLATED_API_ORIGIN" to "http://127.0.0.1:18787",
+        ),
+    ) as BackendConfigResult.Ok).config
+
+    private fun awaitSignedIn(
+        controller: AccountController,
+    ): AccountUiState {
+        repeat(100) {
+            val state = controller.currentState()
+            if (state.phase == AccountPhase.SIGNED_IN && !state.syncing) {
+                return state
+            }
+            Thread.sleep(50)
+        }
+        return controller.currentState()
+    }
+
+    @Test
+    fun isolatedLoginUsesIsoTokenAndRemembersNothing() {
+        // Iso-login outcome: access token only, no refresh token.
+        val auth = FakeAuth(
+            loginOutcome = AuthOutcome.Authenticated(
+                AuthTokens("iso-token-1", null, 3600),
+            ),
+        )
+        val api = FakeApi(account = "acct-iso-1")
+        val store = MemorySecureSessionStore()
+        val controller = AccountController(
+            auth = auth,
+            api = api,
+            store = store,
+            openUrl = {},
+            nowMs = { 1_700_000_000_000L },
+            onState = {},
+            config = isolatedConfig(),
+        )
+        assertTrue(controller.currentState().isolatedMode)
+        // Username (not an email) + remember checked: the iso
+        // session must still not be persisted.
+        controller.login("iso-tester", "pw", remember = true)
+        val state = awaitSignedIn(controller)
+        assertEquals(AccountPhase.SIGNED_IN, state.phase)
+        assertEquals("iso-tester", state.email)
+        assertEquals(2, state.nodes.size)
+        // The iso token is what entitlements/account calls carry;
+        // Grant registration/issuance reads the same accessor.
+        assertEquals("iso-token-1", api.lastAccountToken)
+        assertEquals("iso-token-1", api.lastSubscriptionToken)
+        assertEquals(
+            "iso-token-1", controller.accessTokenForDesktopGrant(),
+        )
+        assertNull(store.loadSession())
+        assertFalse(
+            state.notice?.contains("记住登录保存失败") ?: false,
+        )
+        assertEquals(0, auth.refreshCalls)
+    }
+
+    @Test
+    fun isolatedRestoreNeverResurrectsASession() {
+        val auth = FakeAuth()
+        val store = MemorySecureSessionStore()
+        // A session an older build may have left in the isolated
+        // namespace must be dropped, never refreshed/restored.
+        store.saveSession(
+            StoredSession(
+                email = "iso-tester", accountId = "acct-iso-1",
+                refreshToken = "stale-refresh",
+                savedAtEpochMs = 1_700_000_000_000L, rememberMe = true,
+            ),
+        )
+        val controller = AccountController(
+            auth = auth,
+            api = FakeApi(),
+            store = store,
+            openUrl = {},
+            nowMs = { 1_700_000_000_000L },
+            onState = {},
+            config = isolatedConfig(),
+        )
+        controller.restore()
+        val state = controller.currentState()
+        assertEquals(AccountPhase.SIGNED_OUT, state.phase)
+        assertNull(state.rememberedEmail)
+        assertNull(store.loadSession())
+        assertEquals(0, auth.refreshCalls)
     }
 
     @Test
