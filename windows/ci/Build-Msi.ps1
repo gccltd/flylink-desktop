@@ -159,18 +159,18 @@ $($componentRefs.ToString())
     <CustomAction Id="CaptureInstallUser" FileKey="$engineFileId"
         ExeCommand="service capture-user" Execute="deferred"
         Impersonate="yes" Return="check" />
-    <!-- Immediate action stashes the command line in
-         CustomActionData (the only property a deferred action may
-         read); the deferred elevated action runs the helper verb
-         that validates the URL and writes the service Environment. -->
-    <CustomAction Id="SetApplyGrantKeysData" Property="ApplyGrantKeysUrl"
-        Value="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;" />
+    <!-- Deferred elevated action runs the helper verb that
+         validates the URL and writes the service Environment. The
+         command line is formatted from the Secure public property
+         when the install script is generated. (CustomActionData
+         was tried first: MSI scheduled the exe with an empty
+         Target, so the helper started serving and install hung —
+         CI run 50600330778. Do not reintroduce it.) -->
     <CustomAction Id="ApplyGrantKeysUrl" FileKey="$engineFileId"
-        ExeCommand="[CustomActionData]" Execute="deferred"
-        Impersonate="no" Return="check" />
+        ExeCommand="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;"
+        Execute="deferred" Impersonate="no" Return="check" />
     <InstallExecuteSequence>
       <Custom Action="CaptureInstallUser" After="InstallFiles">NOT REMOVE</Custom>
-      <Custom Action="SetApplyGrantKeysData" After="InstallInitialize">FLYLINK_GRANT_KEYS_URL AND NOT REMOVE</Custom>
       <Custom Action="ApplyGrantKeysUrl" After="InstallServices">FLYLINK_GRANT_KEYS_URL AND NOT REMOVE</Custom>
     </InstallExecuteSequence>
     <UIRef Id="WixUI_Minimal" />

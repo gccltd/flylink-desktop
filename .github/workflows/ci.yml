@@ -399,7 +399,8 @@ jobs:
           # Isolated grant-keys wiring: installer property must land
           # in the FlyLinkEngine service Environment (helper verb
           # validates loopback/own-domain before writing).
-          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_GRANT_KEYS_URL=http://127.0.0.1:8787/api/desktop/grant-keys") -Wait -PassThru
+          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_GRANT_KEYS_URL=http://127.0.0.1:8787/api/desktop/grant-keys") -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec install timed out after 300s (hung custom action? see msi-install.log)" }
           Write-Host "msiexec install exit: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) {
             $svcLog = Join-Path $env:ProgramData "FlyLinkEngine\service.log"
@@ -489,7 +490,8 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-upgrade.log"
-          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log) -Wait -PassThru
+          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log) -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec upgrade timed out after 300s" }
           Write-Host "msiexec upgrade exit: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) { throw "MSI upgrade failed" }
           $entry = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
@@ -519,7 +521,8 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-uninstall.log"
-          $p = Start-Process msiexec.exe -ArgumentList @("/x", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log) -Wait -PassThru
+          $p = Start-Process msiexec.exe -ArgumentList @("/x", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log) -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec uninstall timed out after 300s" }
           Write-Host "msiexec uninstall exit: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) { throw "MSI uninstall failed" }
           $appExe = Join-Path $env:ProgramFiles "FlyLink\FlyLink.exe"
@@ -533,7 +536,8 @@ jobs:
         run: |
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-invalid-grant-keys.log"
           try {
-            $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_GRANT_KEYS_URL=https://evil.example/api/desktop/grant-keys") -Wait -PassThru
+            $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_GRANT_KEYS_URL=https://evil.example/api/desktop/grant-keys") -PassThru
+            if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec invalid grant-keys install timed out after 300s" }
             Write-Host "msiexec invalid grant-keys install exit: $($p.ExitCode)"
             if ($p.ExitCode -in 0, 3010) {
               throw "MSI accepted a non-FlyLink grant-keys origin"
