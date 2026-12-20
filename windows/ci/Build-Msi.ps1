@@ -141,7 +141,7 @@ $($componentRefs.ToString())
       <ComponentRef Id="cmp_shortcut_desktop" />
     </Feature>
     <CustomAction Id="CaptureInstallUser" FileKey="$engineFileId"
-        ExeCommand="service capture-user" Execute="immediate"
+        ExeCommand="service capture-user" Execute="deferred"
         Impersonate="yes" Return="check" />
     <InstallExecuteSequence>
       <Custom Action="CaptureInstallUser" After="InstallFiles">NOT REMOVE</Custom>

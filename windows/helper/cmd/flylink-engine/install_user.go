@@ -12,7 +12,7 @@ import (
 
 // Install-user SID capture: the MSI registers FlyLinkEngine as
 // LocalSystem with no per-user environment, so the service cannot
-// know which account the pipe DACL should admit. An immediate,
+// know which account the pipe DACL should admit. A deferred,
 // impersonated MSI custom action runs `service capture-user` as the
 // installing user before StartServices; it records that user's SID
 // under ProgramData, and the service binds the pipe DACL to it.

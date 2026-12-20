@@ -23,7 +23,7 @@ var serviceVerbs = map[string]bool{
 	"start":     true,
 	"stop":      true,
 	"status":    true,
-	// MSI immediate custom action (impersonated): records the
+	// MSI deferred custom action (impersonated): records the
 	// installing user's SID for the LocalSystem service pipe DACL.
 	"capture-user": true,
 }
