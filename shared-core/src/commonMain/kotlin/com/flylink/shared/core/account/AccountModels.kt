@@ -200,17 +200,23 @@ data class SubscriptionSnapshot(
             validUntilEpochMs = null, usageUpdatedAtEpochMs = null,
             maxDevices = null,
         )
+
+        /** Server data could not be confirmed — never render as NONE. */
+        val UNKNOWN = NONE.copy(state = PlanState.UNKNOWN)
     }
 }
 
-/** Portal plan labels (user-portal-parsers planLabel); unknown ids pass through. */
+/**
+ * Portal plan labels (user-portal-parsers planLabel). Unknown internal
+ * ids are never shown raw; they fall back to a generic product name.
+ */
 fun planLabel(planId: String): String = when (planId) {
     "yearly" -> "年度套餐"
     "monthly_basic" -> "基础月付"
     "monthly_plus" -> "标准月付"
     "trial" -> "7 天订阅"
     "monthly" -> "月付套餐"
-    else -> planId
+    else -> "订阅套餐"
 }
 
 /**

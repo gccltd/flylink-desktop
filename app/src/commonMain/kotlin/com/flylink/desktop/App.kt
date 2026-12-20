@@ -58,6 +58,7 @@ import com.flylink.shared.core.account.PortalDestination
 import com.flylink.shared.core.account.filterNodes
 import com.flylink.shared.core.account.formatBytes
 import com.flylink.shared.core.account.formatDateUtc
+import com.flylink.shared.core.connectionFailureHint
 import com.flylink.shared.core.label
 
 /**
@@ -779,7 +780,7 @@ private fun HomeScreen(
                     ConnectionState.Connected -> "连接已由引擎确认"
                     ConnectionState.Connecting -> "正在连接，请稍候"
                     ConnectionState.Disconnecting -> "正在断开，恢复网络"
-                    is ConnectionState.Failed -> "连接失败，可重试或切换节点"
+                    is ConnectionState.Failed -> connectionFailureHint(state.reason)
                     ConnectionState.Disconnected -> "点击电源按钮开始连接"
                 },
                 color = FlinkColors.Muted, modifier = Modifier.padding(top = 6.dp),

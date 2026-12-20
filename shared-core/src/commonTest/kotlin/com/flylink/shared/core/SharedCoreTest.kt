@@ -62,6 +62,19 @@ class ConnectionStateTest {
             ConnectionState.Connecting.transition(ConnectionEvent.DISCONNECT_REQUESTED),
         )
     }
+
+    @Test
+    fun failureHintDistinguishesEngineGrantAndNode() {
+        // Engine not started: never suggest switching nodes.
+        val engine = connectionFailureHint("引擎服务未运行")
+        assertTrue(engine.contains("引擎服务未启动"))
+        assertFalse(engine.contains("切换节点"))
+        val grant = connectionFailureHint("GRANT_INVALID 连接授权无效")
+        assertTrue(grant.contains("授权"))
+        assertFalse(grant.contains("切换节点"))
+        val node = connectionFailureHint("节点连接超时")
+        assertTrue(node.contains("切换节点"))
+    }
 }
 
 class DomainModelTest {

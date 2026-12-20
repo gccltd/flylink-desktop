@@ -42,7 +42,7 @@ class DpapiSecureSessionStore(
     }
 
     override fun clearSession() {
-        deleteQuietly(sessionFile)
+        deleteVerified(sessionFile)
     }
 
     override fun loadNodePrefs(): NodePrefs? =
@@ -53,7 +53,7 @@ class DpapiSecureSessionStore(
     }
 
     override fun clearNodePrefs() {
-        deleteQuietly(prefsFile)
+        deleteVerified(prefsFile)
     }
 
     private fun readDecrypted(file: File): String? {
@@ -100,6 +100,15 @@ class DpapiSecureSessionStore(
     private fun deleteQuietly(file: File) {
         runCatching { Files.deleteIfExists(file.toPath()) }
         runCatching { Files.deleteIfExists(File(dir, file.name + ".tmp").toPath()) }
+    }
+
+    /** Logout clear: a file that survives deletion is an error, not silence. */
+    private fun deleteVerified(file: File) {
+        Files.deleteIfExists(file.toPath())
+        runCatching { Files.deleteIfExists(File(dir, file.name + ".tmp").toPath()) }
+        if (file.exists()) {
+            throw IllegalStateException("secure store file could not be deleted")
+        }
     }
 
     companion object {

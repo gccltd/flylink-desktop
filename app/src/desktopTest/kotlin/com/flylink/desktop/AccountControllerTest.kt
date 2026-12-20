@@ -12,6 +12,7 @@ import com.flylink.shared.core.account.MemorySecureSessionStore
 import com.flylink.shared.core.account.NodeItem
 import com.flylink.shared.core.account.NodePrefs
 import com.flylink.shared.core.account.PlanState
+import com.flylink.shared.core.account.SecureSessionStore
 import com.flylink.shared.core.account.StoredSession
 import com.flylink.shared.core.account.SubscriptionSnapshot
 import java.io.File
@@ -72,6 +73,7 @@ private class FakeApi(
         NodeItem("n2", "新加坡 01", "ss", supported = true, info = false),
     ),
     var fail401Once: Boolean = false,
+    var nodesFailure: AccountException? = null,
 ) : PortalApi {
     override fun accountId(accessToken: String): String = account
     override fun subscription(
@@ -89,14 +91,55 @@ private class FakeApi(
         accessToken: String,
         nowEpochMs: Long,
         fallbackPlanId: String?,
-    ): List<NodeItem> = nodeList
+    ): List<NodeItem> {
+        nodesFailure?.let { throw it }
+        return nodeList
+    }
 }
+
+/** Store whose clear/save can throw or silently do nothing. */
+private class FaultyStore(
+    val inner: MemorySecureSessionStore = MemorySecureSessionStore(),
+    var clearThrows: Boolean = false,
+    var clearQuietlyFails: Boolean = false,
+    var saveThrows: Boolean = false,
+    var saveQuietlyFails: Boolean = false,
+) : SecureSessionStore by inner {
+    override fun saveSession(session: StoredSession) {
+        if (saveThrows) throw IllegalStateException("save failed")
+        if (!saveQuietlyFails) inner.saveSession(session)
+    }
+
+    override fun clearSession() {
+        if (clearThrows) throw IllegalStateException("clear failed")
+        if (!clearQuietlyFails) inner.clearSession()
+    }
+
+    override fun clearNodePrefs() {
+        if (clearThrows) throw IllegalStateException("clear failed")
+        if (!clearQuietlyFails) inner.clearNodePrefs()
+    }
+
+    override fun clearAll() {
+        clearSession()
+        clearNodePrefs()
+    }
+}
+
+private fun snapshotInState(state: PlanState): SubscriptionSnapshot =
+    SubscriptionSnapshot(
+        planId = "monthly_basic", planLabel = "基础月付",
+        state = state, totalBytes = 1000, unlimited = false,
+        usedBytes = 100, remainingBytes = 900,
+        validFromEpochMs = 0, validUntilEpochMs = Long.MAX_VALUE / 2,
+        usageUpdatedAtEpochMs = 0, maxDevices = 3,
+    )
 
 class AccountControllerTest {
     private fun controller(
         auth: FakeAuth = FakeAuth(),
         api: FakeApi = FakeApi(),
-        store: MemorySecureSessionStore = MemorySecureSessionStore(),
+        store: SecureSessionStore = MemorySecureSessionStore(),
     ): Pair<AccountController, () -> AccountUiState> {
         val latch = CountDownLatch(1)
         var latest = AccountUiState()
@@ -273,6 +316,133 @@ class AccountControllerTest {
         assertEquals(PlanState.NONE, state.subscription?.state)
         assertTrue(state.nodes.isEmpty())
         assertTrue(state.notice!!.contains("暂无套餐"))
+    }
+
+    // --- External acceptance 2026-12-19: 11 supplemental failures ---
+
+    private fun awaitSync(controller: AccountController) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (controller.currentState().syncing &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(20)
+        }
+        Thread.sleep(50)
+    }
+
+    @Test
+    fun logoutStorageException() {
+        val store = FaultyStore()
+        val (controller, awaitState) = controller(store = store)
+        controller.login("yi@example.com", "pw", remember = true)
+        awaitState()
+        store.clearThrows = true
+        controller.logout()
+        val state = controller.currentState()
+        assertEquals(AccountPhase.SIGNED_OUT, state.phase)
+        // Must not claim the local session was cleared.
+        assertTrue(state.error!!.contains("未能清除"))
+        assertFalse((state.notice ?: "").contains("已清除"))
+    }
+
+    @Test
+    fun logoutQuietDeleteFailure() {
+        val store = FaultyStore()
+        val (controller, awaitState) = controller(store = store)
+        controller.login("yi@example.com", "pw", remember = true)
+        awaitState()
+        store.clearQuietlyFails = true
+        controller.logout()
+        val state = controller.currentState()
+        assertTrue(state.error!!.contains("未能清除"))
+        assertFalse((state.notice ?: "").contains("已清除"))
+    }
+
+    private fun staleAfterPlanChange(newState: PlanState) {
+        val api = FakeApi()
+        val (controller, awaitState) = controller(api = api)
+        controller.login("yi@example.com", "pw", remember = true)
+        assertEquals(PlanState.ACTIVE, awaitState().subscription?.state)
+        api.snapshot = snapshotInState(newState)
+        api.nodesFailure = AccountException.network()
+        controller.sync()
+        awaitSync(controller)
+        val state = controller.currentState()
+        assertEquals(newState, state.subscription?.state)
+        assertTrue(state.nodes.isEmpty())
+        assertFalse((state.notice ?: "").contains("切换到可用节点"))
+    }
+
+    @Test
+    fun staleAfterExpiry() = staleAfterPlanChange(PlanState.EXPIRED)
+
+    @Test
+    fun staleAfterQuotaExhaustion() =
+        staleAfterPlanChange(PlanState.EXHAUSTED)
+
+    @Test
+    fun staleAfterDisable() = staleAfterPlanChange(PlanState.DISABLED)
+
+    @Test
+    fun firstSyncRetainsExpiredPlanWhenNodesFail() {
+        val api = FakeApi(
+            snapshot = snapshotInState(PlanState.EXPIRED),
+            nodesFailure = AccountException.network(),
+        )
+        val (controller, awaitState) = controller(api = api)
+        controller.login("yi@example.com", "pw", remember = true)
+        val state = awaitState()
+        assertEquals(PlanState.EXPIRED, state.subscription?.state)
+        assertTrue(state.nodes.isEmpty())
+    }
+
+    @Test
+    fun noSwitchClaimAfterNoNodes() {
+        val api = FakeApi()
+        val (controller, awaitState) = controller(api = api)
+        controller.login("yi@example.com", "pw", remember = true)
+        awaitState()
+        api.nodeList = emptyList()
+        controller.sync()
+        awaitSync(controller)
+        val state = controller.currentState()
+        assertTrue(state.nodes.isEmpty())
+        assertFalse((state.notice ?: "").contains("切换到可用节点"))
+        assertTrue((state.notice ?: "").contains("没有可用节点"))
+    }
+
+    @Test
+    fun noSwitchClaimAfterLossOfPlan() {
+        val api = FakeApi()
+        val (controller, awaitState) = controller(api = api)
+        controller.login("yi@example.com", "pw", remember = true)
+        awaitState()
+        api.snapshot = SubscriptionSnapshot.NONE
+        controller.sync()
+        awaitSync(controller)
+        val state = controller.currentState()
+        assertEquals(PlanState.NONE, state.subscription?.state)
+        assertTrue(state.nodes.isEmpty())
+        assertFalse((state.notice ?: "").contains("切换到可用节点"))
+    }
+
+    @Test
+    fun failedSaveMustBeVisible() {
+        for (quiet in listOf(false, true)) {
+            val store = FaultyStore(
+                saveThrows = !quiet,
+                saveQuietlyFails = quiet,
+            )
+            val (controller, awaitState) = controller(store = store)
+            controller.login("yi@example.com", "pw", remember = true)
+            val state = awaitState()
+            assertEquals(AccountPhase.SIGNED_IN, state.phase)
+            val visible = (state.error ?: "") + (state.notice ?: "")
+            assertTrue(
+                visible.contains("记住登录") && visible.contains("失败"),
+                "quiet=$quiet visible=$visible",
+            )
+        }
     }
 }
 

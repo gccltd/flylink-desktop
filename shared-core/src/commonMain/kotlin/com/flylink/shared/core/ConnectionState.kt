@@ -52,6 +52,22 @@ fun ConnectionState.transition(
     }
 }
 
+/**
+ * Next-step hint for a failure, by cause. Engine-not-started and
+ * grant/authorization failures must never suggest switching nodes —
+ * the node is not the problem.
+ */
+fun connectionFailureHint(reason: String): String = when {
+    reason.contains("引擎服务未运行") || reason.contains("引擎服务未就绪") ||
+        reason.contains("ENGINE_NOT_RUNNING") || reason.contains("ENGINE_NOT_READY") ->
+        "引擎服务未启动，请先启动引擎服务后再连接"
+    reason.contains("授权") || reason.contains("GRANT", ignoreCase = true) ->
+        "连接授权未通过，请重新登录或稍后再试"
+    reason.contains("身份校验") || reason.contains("版本不兼容") ->
+        "引擎服务校验未通过，请更新客户端后再试"
+    else -> "连接失败，可重试或切换节点"
+}
+
 /** Plain-language label for the UI. No marketing claims, no fake status. */
 fun ConnectionState.label(): String = when (this) {
     ConnectionState.Disconnected -> "未连接"

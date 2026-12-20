@@ -32,6 +32,8 @@ internal fun SubscriptionSection(subscription: SubscriptionSnapshot?) {
         when (subscription.state) {
             PlanState.NONE ->
                 Text("暂无套餐。购买后点“手动同步”即可看到订阅和节点。")
+            PlanState.UNKNOWN ->
+                Text("套餐状态暂时无法确认，请稍后手动同步；确认前请勿重复购买。")
             else -> {
                 Text(
                     "${subscription.planLabel ?: "套餐"} · " +

@@ -245,16 +245,43 @@ class AccountController(
         val remembered = email ?: state.rememberedEmail
         clearMemorySession()
         pendingTotp = null
-        runCatching { store.clearAll() }
+        val cleared = clearStoreVerified()
         emit {
             AccountUiState(
                 phase = AccountPhase.SIGNED_OUT,
                 rememberedEmail = remembered,
-                notice = "已退出登录，本机保存的登录状态和节点记录已清除。",
+                notice = if (cleared) {
+                    "已退出登录，本机保存的登录状态和节点记录已清除。"
+                } else {
+                    null
+                },
+                error = if (cleared) {
+                    null
+                } else {
+                    "已退出登录，但本机保存的登录状态未能清除，" +
+                        "下次启动可能恢复旧账号。请重试退出或手动删除本机数据。"
+                },
                 secureStoreLabel = store.protectionLabel,
                 persistentSessionAvailable = store.persistentAvailable,
             )
         }
+    }
+
+    /**
+     * Clear the secure store and verify by reading back. A store can
+     * throw or silently fail to delete; either way the caller must not
+     * claim the session is gone while it can still be restored.
+     */
+    private fun clearStoreVerified(): Boolean {
+        repeat(2) {
+            runCatching { store.clearAll() }
+            val sessionGone = runCatching { store.loadSession() }
+                .getOrElse { return@repeat } == null
+            val prefsGone = runCatching { store.loadNodePrefs() }
+                .getOrElse { return@repeat } == null
+            if (sessionGone && prefsGone) return true
+        }
+        return false
     }
 
     /** Manual sync of subscription + nodes (also used after sign-in). */
@@ -303,7 +330,7 @@ class AccountController(
             runCatching { store.clearNodePrefs() }
         }
         accountId = id
-        persistSessionIfRemembered(id, userEmail, remember)
+        val persisted = persistSessionIfRemembered(id, userEmail, remember)
         val prefs = runCatching { store.loadNodePrefs() }.getOrNull()
             ?.takeIf { it.accountId == id }
             ?: NodePrefs(accountId = id)
@@ -314,20 +341,33 @@ class AccountController(
                 rememberedEmail = userEmail,
                 nodePrefs = prefs,
                 error = null,
-                notice = null,
+                notice = if (remember && !persisted) {
+                    "已登录，但记住登录保存失败，下次启动需要重新登录。"
+                } else {
+                    null
+                },
             )
         }
         syncLocked(gen)
     }
 
-    private fun persistSessionIfRemembered(id: String, userEmail: String, remember: Boolean) {
-        val refresh = refreshToken ?: return
+    /**
+     * Persist the refresh token when remembered; verified by reading
+     * back. Returns false when saving threw or silently did nothing,
+     * so the UI can warn instead of promising a remembered login.
+     */
+    private fun persistSessionIfRemembered(
+        id: String,
+        userEmail: String,
+        remember: Boolean,
+    ): Boolean {
         if (!remember) {
             // "记住登录" off: nothing persisted, restart means sign-in.
             runCatching { store.clearSession() }
-            return
+            return true
         }
-        runCatching {
+        val refresh = refreshToken ?: return false
+        val saved = runCatching {
             store.saveSession(
                 StoredSession(
                     email = userEmail,
@@ -337,52 +377,66 @@ class AccountController(
                     rememberMe = true,
                 ),
             )
-        }
+        }.isSuccess
+        if (!saved) return false
+        return runCatching { store.loadSession() }.getOrNull()
+            ?.let { it.accountId == id && it.refreshToken == refresh } == true
     }
 
     private fun syncLocked(gen: Long) {
         val id = accountId ?: return
+        val priorNotice = state.notice?.takeIf { it.contains("记住登录保存失败") }
         emit { it.copy(syncing = true, error = null) }
-        try {
-            val snapshot = withFreshAccess { token ->
-                api.subscription(token, nowMs())
-            }
+        // Stage 1: subscription. A confirmed plan state (expired /
+        // exhausted / disabled / none / unknown) is applied on its own;
+        // a later node failure must never resurrect "生效中".
+        val snapshot = try {
+            withFreshAccess { token -> api.subscription(token, nowMs()) }
+        } catch (e: AccountException) {
             if (gen != generation.get()) return
-            val nodes = if (snapshot.state ==
-                com.flylink.shared.core.account.PlanState.NONE
-            ) {
-                emptyList()
+            if (e.kind == AccountErrorKind.SESSION_EXPIRED) {
+                expireSession()
             } else {
-                withFreshAccess { token ->
-                    api.nodes(token, nowMs(), snapshot.planId)
-                }
+                emit { it.copy(syncing = false, error = "同步失败：${e.message}") }
             }
-            if (gen != generation.get()) return
+            return
+        }
+        if (gen != generation.get()) return
+        val planState = snapshot.state
+        val usable = snapshot.usable
+        if (!usable) {
+            // No usable plan: nodes are not fetched and any previous
+            // list/selection is cleared, whatever the node API would do.
             val basePrefs = state.nodePrefs?.takeIf { it.accountId == id }
                 ?: NodePrefs(accountId = id)
-            val reconciled = reconcileNodePrefs(basePrefs, nodes)
+            val reconciled = reconcileNodePrefs(basePrefs, emptyList())
             runCatching { store.saveNodePrefs(reconciled.prefs) }
             emit {
                 it.copy(
                     subscription = snapshot,
-                    nodes = nodes,
+                    nodes = emptyList(),
                     nodePrefs = reconciled.prefs,
                     syncing = false,
                     lastSyncEpochMs = nowMs(),
                     error = null,
-                    notice = when {
-                        reconciled.selectionVanished ->
-                            "上次选择的节点「${reconciled.vanishedNodeName ?: "未知"}」" +
-                                "已失效，已为你切换到可用节点。"
-                        snapshot.state ==
-                            com.flylink.shared.core.account.PlanState.NONE ->
+                    notice = when (planState) {
+                        com.flylink.shared.core.account.PlanState.NONE ->
                             "当前账号暂无套餐，可到 Portal 购买后手动同步。"
-                        nodes.isEmpty() ->
-                            "服务器暂未下发节点，可稍后手动同步或到 Portal 查看。"
-                        else -> null
+                        com.flylink.shared.core.account.PlanState.UNKNOWN ->
+                            "套餐状态暂时无法确认，请稍后手动同步；" +
+                                "确认前请勿重复购买。"
+                        else ->
+                            "套餐${snapshot.stateLabel()}，节点已不可用。" +
+                                "可到 Portal 处理后手动同步。"
                     },
                 )
             }
+            return
+        }
+        // Stage 2: nodes for a usable plan. Failure keeps the fresh
+        // subscription and the previous node list, with an honest error.
+        val nodes = try {
+            withFreshAccess { token -> api.nodes(token, nowMs(), snapshot.planId) }
         } catch (e: AccountException) {
             if (gen != generation.get()) return
             if (e.kind == AccountErrorKind.SESSION_EXPIRED) {
@@ -390,11 +444,43 @@ class AccountController(
             } else {
                 emit {
                     it.copy(
+                        subscription = snapshot,
                         syncing = false,
-                        error = "同步失败：${e.message}",
+                        lastSyncEpochMs = nowMs(),
+                        error = "节点同步失败：${e.message}",
+                        notice = priorNotice,
                     )
                 }
             }
+            return
+        }
+        if (gen != generation.get()) return
+        val basePrefs = state.nodePrefs?.takeIf { it.accountId == id }
+            ?: NodePrefs(accountId = id)
+        val reconciled = reconcileNodePrefs(basePrefs, nodes)
+        runCatching { store.saveNodePrefs(reconciled.prefs) }
+        val hasSelectable = nodes.any { it.selectable }
+        emit {
+            it.copy(
+                subscription = snapshot,
+                nodes = nodes,
+                nodePrefs = reconciled.prefs,
+                syncing = false,
+                lastSyncEpochMs = nowMs(),
+                error = null,
+                notice = when {
+                    reconciled.selectionVanished && hasSelectable ->
+                        "上次选择的节点「${reconciled.vanishedNodeName ?: "未知"}」" +
+                            "已失效，已为你切换到可用节点。"
+                    reconciled.selectionVanished ->
+                        "上次选择的节点「${reconciled.vanishedNodeName ?: "未知"}」" +
+                            "已失效，当前没有可用节点，可稍后手动同步。"
+                    nodes.isEmpty() ->
+                        "服务器暂未下发节点，当前没有可用节点，" +
+                            "可稍后手动同步或到 Portal 查看。"
+                    else -> priorNotice
+                },
+            )
         }
     }
 
@@ -433,12 +519,14 @@ class AccountController(
         val remembered = email ?: state.rememberedEmail
         clearMemorySession()
         pendingTotp = null
-        runCatching { store.clearAll() }
+        val cleared = clearStoreVerified()
         emit {
             AccountUiState(
                 phase = AccountPhase.SIGNED_OUT,
                 rememberedEmail = remembered,
                 notice = "登录已过期，请重新登录。",
+                error = if (cleared) null else
+                    "本机保存的登录状态未能清除，请重试或手动删除本机数据。",
                 secureStoreLabel = store.protectionLabel,
                 persistentSessionAvailable = store.persistentAvailable,
             )
