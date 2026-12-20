@@ -71,7 +71,8 @@ private fun openExternal(url: String) {
     }
 }
 
-fun main() = application {
+fun main() {
+    application {
     val trayState = rememberTrayState()
     var windowVisible by remember { mutableStateOf(true) }
 
@@ -186,4 +187,12 @@ fun main() = application {
             onOpenPortal = accountController::openPortal,
         )
     }
+}
+    // exitApplication() closes windows and returns from application{},
+    // but tray/AWT and HttpClient keep non-daemon threads alive, so the
+    // process would linger with no window (found by installed-app CI
+    // startup acceptance). Once the application scope has ended the
+    // user asked to exit: terminate the process explicitly. Hiding to
+    // tray never reaches here because application{} keeps running.
+    kotlin.system.exitProcess(0)
 }
