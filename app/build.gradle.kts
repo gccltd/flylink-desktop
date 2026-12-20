@@ -81,7 +81,10 @@ compose.desktop {
             // audits jdeps-required modules against the installed
             // runtime image and really launches the installed exe,
             // so a future missing module fails CI, not users.
-            modules("java.net.http")
+            // java.instrument + jdk.unsupported: found by the CI
+            // jdeps audit of the installed jars (Compose/Kotlin
+            // runtime paths), also absent from the auto-detected set.
+            modules("java.net.http", "java.instrument", "jdk.unsupported")
             packageName = "FlyLink"
             // Overridable so CI can prove an in-place upgrade
             // (0.1.0 -> 0.1.1) with the same upgradeUuid:
