@@ -102,3 +102,30 @@ Kill Switch（PR #8）本轮**不纳入**：#8 WFP 后端尚未真机验证，
 决定是否随包。引擎仍诚实 `ENGINE_NOT_READY`/DISCONNECTED，
 装上整合版 MSI 不等于能连 VPN（BE-GRANT-01 + 引擎会话未通）。
 自签名仍是测试签名，SmartScreen 会警告未知发布者。
+
+## 运行时模块 P0 修复 + 安装后启动验收（2026-12-19 独立验收后）
+
+独立验收发现：MSI 内置 Java Runtime 只有 7 个模块，缺
+`java.net.http`；账户系统（`HttpsCognitoAuthGateway`/`HttpPortalApi`，
+在主窗口创建前初始化）依赖 `HttpClient`，装后首次启动会
+`NoClassDefFoundError`。CI 当时只验安装/升级/卸载，所以全绿漏过。
+
+修复与防再犯：
+
+- `app/build.gradle.kts` 的 `nativeDistributions` 增加
+  `modules("java.net.http")`。源码导入审计：其余 JDK 导入都在
+  `java.base`/`java.desktop`，无 `java.sql`/`javax.*` 业务依赖
+  （`javax.crypto` 在 `java.base`）。
+- CI 新增 `windows/ci/Test-InstalledApp.ps1`（安装后、升级后各跑
+  一次）：核运行时模块含 `java.net.http`；用 `jdeps` 审计全部
+  app jar 的模块依赖必须是运行时镜像子集（仅 PKCS#11/smartcard
+  两个反射可选模块白名单并注明理由），再缺任何模块 CI 直接失败；
+  用 `windows/ci/CheckDesktopModules.java` 在打包模块集下解析
+  账户/Portal 类；真启动安装目录 `FlyLink.exe`，核 `FlinkVPN`
+  主窗口出现、保持响应、关窗正常退出（runner 预置
+  `minimizeToTray=false`，产品默认仍是隐藏到托盘）。
+
+仍存缺口：MSI 安装时仍不自动注册 `FlyLinkEngine` Service；
+`FlyLink.exe`/`flylink-engine.exe` 本体未签名（只有 MSI 自签名）；
+本包未包含 #12 账户稳定性修复、#13 连接逻辑、#8 Kill Switch；
+lucky 真机安装仍须 Yi 另行点头，本轮不在 lucky 安装。

@@ -386,6 +386,17 @@ jobs:
           }
           Write-Host "INTEGRATED-UI-OK: installed MSI carries PR #10 account/subscription/node UI"
           Add-Content $env:GITHUB_STEP_SUMMARY "Integrated UI (#10) in MSI: markers verified in installed jars"
+      # Installed-app startup acceptance (PR #11 P0 regression guard):
+      # runtime module audit (java.net.http + jdeps subset check),
+      # account/Portal class probe under the packaged module set, and
+      # a real FlyLink.exe launch -> main window -> responsive ->
+      # normal exit on the runner. Install-green alone shipped a
+      # runtime that could not start; this step closes that hole.
+      - name: Installed app startup acceptance (modules + launch + exit)
+        shell: pwsh
+        run: |
+          & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "install-0.1.0"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.0): modules/probe/launch/responsive/exit OK"
       # Service registration flow, CI-verifiable with the BUNDLED
       # helper from the install dir (install/start/status/stop/
       # uninstall on the runner only). GAP, stated plainly: the MSI
@@ -448,6 +459,11 @@ jobs:
           Write-Host "registry DisplayName=$($entry.DisplayName) DisplayVersion=$($entry.DisplayVersion)"
           if ($entry.DisplayVersion -ne "0.1.1") { throw "upgrade did not land: DisplayVersion=$($entry.DisplayVersion)" }
           Write-Host "UPGRADE-OK: 0.1.0 -> 0.1.1 in place (same upgradeUuid)"
+      - name: Upgraded app startup acceptance (modules + launch + exit)
+        shell: pwsh
+        run: |
+          & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "upgrade-0.1.1"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.1 after upgrade): modules/probe/launch/responsive/exit OK"
       - name: Uninstall + verify removal
         shell: pwsh
         run: |

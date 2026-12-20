@@ -1,0 +1,177 @@
+# Installed-app acceptance for the windows-msi CI job (runner only).
+#
+# Why this exists (PR #11 independent acceptance, P0): the MSI built,
+# signed, installed, upgraded and uninstalled green, but its bundled
+# Java runtime was missing java.net.http, so the account system
+# (created before the main window) would fail class loading on first
+# launch. Install checks alone cannot catch that. This script proves,
+# against the actually-installed payload:
+#   1. the runtime image carries java.net.http;
+#   2. jdeps module dependencies of every app jar are a subset of the
+#      runtime image modules (audit: no other module silently absent);
+#   3. account/Portal classes resolve under exactly the packaged
+#      module set (CheckDesktopModules probe);
+#   4. FlyLink.exe really launches, the FlinkVPN main window appears
+#      and stays responsive, and the app exits normally on window
+#      close (minimize-to-tray pre-seeded off for the runner user).
+#
+# Never run this against a real user install: it launches the app and
+# writes %USERPROFILE%\.flylink\settings.properties.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$AppRoot,
+    [string]$Label = "installed"
+)
+$ErrorActionPreference = 'Stop'
+
+$runtimeModulesFile = Join-Path $AppRoot 'runtime/lib/modules'
+$appDir = Join-Path $AppRoot 'app'
+$configPath = Join-Path $appDir 'FlyLink.cfg'
+$appExe = Join-Path $AppRoot 'FlyLink.exe'
+foreach ($p in @($runtimeModulesFile, $configPath, $appExe)) {
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
+        throw "[$Label] required installed file absent: $p"
+    }
+}
+
+$jdkBin = Split-Path -Parent (Get-Command javac.exe -CommandType Application -ErrorAction Stop).Source
+$java = Join-Path $jdkBin 'java.exe'
+$javac = Join-Path $jdkBin 'javac.exe'
+$jimage = Join-Path $jdkBin 'jimage.exe'
+$jdeps = Join-Path $jdkBin 'jdeps.exe'
+
+# 1. Runtime module list from the installed image.
+$modules = @(& $jimage list $runtimeModulesFile |
+    Where-Object { $_ -match '^Module: ' } |
+    ForEach-Object { ($_ -replace '^Module: ', '').Trim() })
+if ($LASTEXITCODE -ne 0 -or -not $modules.Count) {
+    throw "[$Label] cannot list runtime modules"
+}
+Write-Host "[$Label] runtime modules ($($modules.Count)): $($modules -join ',')"
+if ('java.net.http' -notin $modules) {
+    throw "[$Label] P0 REGRESSION: java.net.http missing from packaged runtime"
+}
+Write-Host "[$Label] MODULE-OK: java.net.http present"
+
+# App classpath from the jpackage launcher config.
+$config = Get-Content -LiteralPath $configPath -Encoding UTF8
+$cp = @(
+    foreach ($row in $config) {
+        if (-not $row.StartsWith('app.classpath=')) { continue }
+        if ($row -notmatch '^app\.classpath=\$APPDIR[\\/]([A-Za-z0-9._+-]+\.jar)$') {
+            throw "[$Label] unexpected classpath entry: $row"
+        }
+        $path = Join-Path $appDir $Matches[1]
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "[$Label] missing application JAR: $path"
+        }
+        (Get-Item -LiteralPath $path).FullName
+    }
+)
+if (-not $cp.Count) { throw "[$Label] application classpath is empty" }
+Write-Host "[$Label] classpath jars: $($cp.Count)"
+
+# 2. jdeps audit: every JDK module the app jars statically depend on
+#    must be in the runtime image. Optional/reflective-only modules
+#    that jdeps still reports are listed explicitly with the reason;
+#    anything else missing fails the job so it gets added to
+#    nativeDistributions.modules instead of failing at user launch.
+$optionalModules = @{
+    # PKCS#11 / smartcard providers are only reached via JCA provider
+    # lookup when such hardware is configured; the app never does.
+    'jdk.crypto.cryptoki' = 'JCA PKCS#11 provider, never configured by the app'
+    'java.smartcardio'    = 'smartcard API, unused by the app'
+}
+$jdepsOut = & $jdeps --ignore-missing-deps --multi-release 17 `
+    --print-module-deps @cp 2>&1
+if ($LASTEXITCODE -ne 0) {
+    throw "[$Label] jdeps failed: $jdepsOut"
+}
+$required = @(($jdepsOut | Select-Object -Last 1) -split ',' |
+    ForEach-Object { $_.Trim() } | Where-Object { $_ })
+Write-Host "[$Label] jdeps required modules: $($required -join ',')"
+$missing = @($required | Where-Object { $_ -notin $modules })
+foreach ($m in $missing) {
+    if ($optionalModules.ContainsKey($m)) {
+        Write-Host "[$Label] jdeps optional module absent (allowed): $m - $($optionalModules[$m])"
+    }
+}
+$missingHard = @($missing | Where-Object { -not $optionalModules.ContainsKey($_) })
+if ($missingHard.Count) {
+    throw "[$Label] runtime image missing jdeps-required modules: $($missingHard -join ',') - add them to nativeDistributions.modules in app/build.gradle.kts"
+}
+Write-Host "[$Label] JDEPS-OK: all required modules present in runtime image"
+
+# 3. Class-resolution probe under exactly the packaged module set.
+$probeSource = Join-Path $PSScriptRoot 'CheckDesktopModules.java'
+$work = Join-Path ([IO.Path]::GetTempPath()) ('flylink-module-probe-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work | Out-Null
+try {
+    & $javac -proc:none -encoding UTF-8 -d $work $probeSource
+    if ($LASTEXITCODE -ne 0) { throw "[$Label] probe compilation failed" }
+    $moduleList = $modules -join ','
+    & $java "-Duser.home=$work" --limit-modules $moduleList `
+        --add-modules $moduleList -cp "$work;$($cp -join ';')" CheckDesktopModules
+    if ($LASTEXITCODE -ne 0) {
+        throw "[$Label] account/Portal classes do not resolve under packaged modules"
+    }
+    Write-Host "[$Label] PROBE-OK: account/Portal classes resolve under packaged modules"
+} finally {
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 4. Real launch: main window must appear, stay responsive, exit on
+#    close. Pre-seed minimizeToTray=false so CloseMainWindow means
+#    exit (the product default hides to tray).
+$settingsDir = Join-Path $env:USERPROFILE '.flylink'
+New-Item -ItemType Directory -Force $settingsDir | Out-Null
+Set-Content -LiteralPath (Join-Path $settingsDir 'settings.properties') `
+    -Value @('autoConnect=false', 'minimizeToTray=false') -Encoding ASCII
+
+$proc = Start-Process -FilePath $appExe -PassThru
+try {
+    $deadline = (Get-Date).AddSeconds(90)
+    $title = ''
+    while ((Get-Date) -lt $deadline) {
+        if ($proc.HasExited) {
+            throw "[$Label] FlyLink.exe exited early (code $($proc.ExitCode)) before main window appeared - startup failure"
+        }
+        $proc.Refresh()
+        $title = $proc.MainWindowTitle
+        if ($title -eq 'FlinkVPN' -and $proc.MainWindowHandle -ne 0) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if ($title -ne 'FlinkVPN') {
+        throw "[$Label] main window 'FlinkVPN' did not appear within 90s (title='$title')"
+    }
+    Write-Host "[$Label] LAUNCH-OK: main window appeared (pid $($proc.Id), title '$title')"
+    # Stay-alive + responsive check: account init happens before the
+    # window, so a class-loading failure would already have killed
+    # the process; also give async restore a few seconds to crash.
+    Start-Sleep -Seconds 5
+    $proc.Refresh()
+    if ($proc.HasExited) {
+        throw "[$Label] FlyLink.exe exited shortly after launch (code $($proc.ExitCode))"
+    }
+    if (-not $proc.Responding) {
+        throw "[$Label] FlyLink.exe main window not responding"
+    }
+    Write-Host "[$Label] RESPONSIVE-OK: window responsive after 5s"
+
+    if (-not $proc.CloseMainWindow()) {
+        throw "[$Label] CloseMainWindow returned false"
+    }
+    if (-not $proc.WaitForExit(30000)) {
+        throw "[$Label] FlyLink.exe did not exit within 30s of window close"
+    }
+    Write-Host "[$Label] EXIT-OK: normal exit, code $($proc.ExitCode)"
+    if ($proc.ExitCode -ne 0) {
+        throw "[$Label] FlyLink.exe exit code $($proc.ExitCode), expected 0"
+    }
+} finally {
+    if (-not $proc.HasExited) {
+        Write-Host "[$Label] cleanup: killing leftover FlyLink.exe pid $($proc.Id)"
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    }
+}
+Write-Host "[$Label] INSTALLED-APP-OK: modules + probe + launch + responsive + normal exit"

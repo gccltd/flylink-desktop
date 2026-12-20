@@ -71,6 +71,17 @@ compose.desktop {
         mainClass = "com.flylink.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
+            // java.net.http is NOT pulled in by jpackage's automatic
+            // module detection for this app, but the account system
+            // (HttpsCognitoAuthGateway / HttpPortalApi, created before
+            // the main window) needs HttpClient at startup. Without
+            // this the installed app dies with NoClassDefFoundError
+            // on first launch while install CI stays green (PR #11
+            // independent acceptance P0). The windows-msi CI job now
+            // audits jdeps-required modules against the installed
+            // runtime image and really launches the installed exe,
+            // so a future missing module fails CI, not users.
+            modules("java.net.http")
             packageName = "FlyLink"
             // Overridable so CI can prove an in-place upgrade
             // (0.1.0 -> 0.1.1) with the same upgradeUuid:
