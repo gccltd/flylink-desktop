@@ -26,6 +26,10 @@ object EngineIpc {
         "ipc.hello", "config.begin", "config.chunk", "config.commit",
         "config.abort", "grant.challenge", "engine.start", "engine.stop",
         "engine.status", "engine.subscribe", "engine.diagnostics",
+        // BE-GRANT provisioning: device proof only; issuer/keys/paths
+        // never cross IPC (helper fetches grant-keys itself).
+        "helper.provisionChallenge", "helper.provision",
+        "helper.provisionStatus",
     )
 
     /** Bounded per-type timeouts (04 §2.4 design values). */
@@ -40,6 +44,10 @@ object EngineIpc {
         "engine.stop" to 60_000,
         "engine.diagnostics" to 10_000,
         "grant.challenge" to 10_000,
+        "helper.provisionChallenge" to 10_000,
+        // Provision includes the helper's grant-keys HTTPS fetch.
+        "helper.provision" to 30_000,
+        "helper.provisionStatus" to 10_000,
         "config.chunk" to 10_000,
     )
 
