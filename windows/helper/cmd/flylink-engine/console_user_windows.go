@@ -3,6 +3,7 @@
 package main
 
 import (
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -23,6 +24,19 @@ var (
 // then keeps the SYSTEM SID and the pipe stays SYSTEM-only until the
 // service restarts after logon — honest, never widened.
 func consoleUserSID() string {
+	// Bounded: WTS calls can stall in odd session states (CI runner);
+	// service start must never hang on SID resolution.
+	done := make(chan string, 1)
+	go func() { done <- consoleUserSIDBlocking() }()
+	select {
+	case sid := <-done:
+		return sid
+	case <-time.After(3 * time.Second):
+		return ""
+	}
+}
+
+func consoleUserSIDBlocking() string {
 	r1, _, _ := procWTSGetActiveConsoleId.Call()
 	sessionID := uint32(r1)
 	if sessionID == 0xFFFFFFFF {
