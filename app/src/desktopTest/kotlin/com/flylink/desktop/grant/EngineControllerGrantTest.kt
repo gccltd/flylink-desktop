@@ -82,7 +82,7 @@ class EngineControllerGrantTest {
                             "11111111-2222-4333-8444-555555555555",
                         "challengeNonce" to
                             base64Url(ByteArray(32) { 9 }),
-                        "expires_at_ms" to 9_999_999_999L,
+                        "expires_at_ms" to 1_900_000_000_000L,
                     ),
                 )
                 "helper.provision" -> provisionError?.let { err(it) }
@@ -111,7 +111,7 @@ class EngineControllerGrantTest {
                                 "bbbbbbbb-1111-4222-8333-" +
                                 challengeCount.toString().padStart(12, '0'),
                             "challenge_nonce" to nonce,
-                            "expires_at_ms" to 9_999_999_999L,
+                            "expires_at_ms" to 1_900_000_000_000L,
                         ),
                     )
                 }
@@ -146,7 +146,7 @@ class EngineControllerGrantTest {
             GrantIssued(
                 "grant-secret-text",
                 "projection-bytes".toByteArray(),
-                9_999_999_999L,
+                1_900_000_000_000L,
             )
         },
     ) : GrantBackend {
