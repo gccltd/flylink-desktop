@@ -238,14 +238,13 @@ try {
     try {
         Add-Type -AssemblyName UIAutomationClient
         Add-Type -AssemblyName UIAutomationTypes
-        $mainWin = @(Get-ProcessWindows $proc.Id) |
-            Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
-            Select-Object -First 1
+        $proc.Refresh()
         $winEl = $null
-        if ($mainWin) {
+        if ($proc.MainWindowHandle -ne 0) {
             $winEl = [System.Windows.Automation.AutomationElement]::FromHandle(
-                $mainWin.Handle)
+                $proc.MainWindowHandle)
         }
+        Write-Host "[$Label] UIA handle=$($proc.MainWindowHandle) title='$($proc.MainWindowTitle)'"
         if ($winEl) {
             $btnCond = [System.Windows.Automation.AndCondition]::new(
                 [System.Windows.Automation.PropertyCondition]::new(
@@ -274,11 +273,9 @@ try {
     if (-not $proc.HasExited) {
         # Alt+F4 fallback: a real keystroke close, unlike raw WM_CLOSE.
         try {
-            $mainWin = @(Get-ProcessWindows $proc.Id) |
-                Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
-                Select-Object -First 1
-            if ($mainWin) {
-                [void][FlyLinkCi.Win32]::SetForegroundWindow($mainWin.Handle)
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne 0) {
+                [void][FlyLinkCi.Win32]::SetForegroundWindow($proc.MainWindowHandle)
                 Start-Sleep -Milliseconds 500
                 Add-Type -AssemblyName System.Windows.Forms
                 [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
