@@ -15,6 +15,10 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
 import com.flylink.desktop.account.AccountController
+import com.flylink.desktop.grant.CngDeviceKeyStore
+import com.flylink.desktop.grant.ConnectIntent
+import com.flylink.desktop.grant.FileDeviceIdStore
+import com.flylink.desktop.grant.HttpGrantBackend
 import com.flylink.shared.core.label
 import java.awt.Desktop
 import java.net.URI
@@ -28,10 +32,11 @@ import org.jetbrains.skia.Image
  * the account controller restores a remembered Cognito session
  * (DPAPI-backed on Windows, memory-only elsewhere) and the
  * subscription/node surface shows real server data. On Windows the
- * connect button drives the real Named Pipe IPC client (hello +
- * status receipts decide the displayed state); selecting a node
- * does not start the engine — grant/config staging (BE-GRANT-01)
- * is still blocked, so the UI never simulates a connection. On
+ * connect button drives the BE-GRANT-01 chain (helper Challenge ->
+ * device proof -> backend Grant + config projection -> chunked
+ * staging -> engine.start; only a CONNECTED receipt shows 已连接);
+ * selecting a node does not start the engine and the UI never
+ * simulates a connection. On
  * other hosts the engine bridge is not wired yet, so the button
  * stays disabled with an honest note.
  *
@@ -85,8 +90,8 @@ fun main() = application {
         mutableStateOf(
             if (NamedPipeTransport.isWindows()) {
                 UiSnapshot(
-                    note = "开发版：登录后可查看订阅与节点；" +
-                        "引擎授权接入完成后开放连接。",
+                    note = "登录并选择节点后点连接；" +
+                        "只有引擎服务回执确认后才会显示已连接。",
                 )
             } else {
                 UiSnapshot(
@@ -97,7 +102,6 @@ fun main() = application {
             },
         )
     }
-    val controller = remember { EngineController(onSnapshot = { snapshot = it }) }
 
     // Account state also lives at application scope: tray hide/restore
     // must not drop the session or re-run restore.
@@ -110,10 +114,46 @@ fun main() = application {
     }
     LaunchedEffect(Unit) { accountController.restore() }
 
-    // Auto-connect setting, honoured once at launch: contact the
-    // engine and show its real receipt. This build still cannot
-    // start the engine without grant wiring (BE-GRANT-01), so it
-    // never fakes CONNECTED; it only surfaces the true state.
+    // BE-GRANT-01 connect chain (Windows only): backend Grant
+    // application + CNG device key + live account intent. The intent
+    // is read at click time on the engine thread so the token and the
+    // selected node are current; selecting a node never starts the
+    // engine by itself, and only a helper CONNECTED receipt can show
+    // 已连接.
+    val accountRef = remember { mutableStateOf(AccountUiState()) }
+    LaunchedEffect(accountState) { accountRef.value = accountState }
+    val controller = remember {
+        EngineController(
+            connectDeps = if (NamedPipeTransport.isWindows()) {
+                GrantConnectDependencies(
+                    backend = HttpGrantBackend(),
+                    deviceKey = CngDeviceKeyStore(),
+                    deviceIdStore = FileDeviceIdStore(),
+                    intentProvider = {
+                        val account = accountRef.value
+                        val selectedId = account.nodePrefs?.selectedNodeId
+                        val selected = account.nodes.firstOrNull { it.id == selectedId }
+                        ConnectIntent(
+                            accessToken = if (account.signedIn) {
+                                accountController.accessTokenForDesktopGrant()
+                            } else {
+                                null
+                            },
+                            nodeId = selected?.id,
+                            nodeName = selected?.name,
+                        )
+                    },
+                )
+            } else {
+                null
+            },
+            onSnapshot = { snapshot = it },
+        )
+    }
+
+    // Auto-connect setting, honoured once at launch: run the same
+    // connect chain as a button click. It still never fakes
+    // CONNECTED; only a helper receipt can show that.
     val autoConnectAtLaunch = remember { settings.autoConnect }
     LaunchedEffect(Unit) {
         if (autoConnectAtLaunch && NamedPipeTransport.isWindows()) {

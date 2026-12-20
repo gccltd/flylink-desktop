@@ -12,6 +12,7 @@
 package ipc
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -77,6 +79,16 @@ type upload struct {
 	consumed  bool
 }
 
+type challenge struct {
+	nonce     string
+	expiresAt time.Time
+	consumed  bool
+}
+
+// ChallengeTTL bounds how long an issued challenge stays usable; the
+// backend Grant TTL (5 min) is the outer bound, this is the local one.
+const ChallengeTTL = 2 * time.Minute
+
 // Server serves one pipe connection (one epoch). A reconnect creates a new
 // Server with a new epoch and a fresh server-issued session, so captured
 // frames from a previous connection are rejected on session mismatch and
@@ -91,6 +103,9 @@ type Server struct {
 	sessionID string
 	uploads   map[string]*upload
 	staged    map[string]*upload
+	// challenges holds issued grant challenges by id until consumed
+	// or expired (BE-GRANT-01 M2: CSPRNG three IDs, one-time use).
+	challenges map[string]*challenge
 	seq       int
 	// StartExecutions counts engine.start attempts that passed grant and
 	// config checks; replay must never bump it. It stays 0 while the
@@ -102,7 +117,7 @@ func NewServer(epoch uint64, ident Identity, servicePID int) *Server {
 	return &Server{
 		epoch: epoch, ident: ident, pid: servicePID,
 		seen: map[string]Envelope{}, uploads: map[string]*upload{},
-		staged: map[string]*upload{},
+		staged: map[string]*upload{}, challenges: map[string]*challenge{},
 	}
 }
 
@@ -177,10 +192,27 @@ func (s *Server) dispatch(e Envelope) Envelope {
 	sess := s.sessionID
 	switch e.Type {
 	case "grant.challenge":
-		s.seq++
+		// CSPRNG three IDs (session_id/challenge_id/challenge_nonce):
+		// the nonce is 32 random bytes, never a sequence number, so
+		// a captured challenge cannot be predicted or replayed after
+		// expiry/consumption (audit: deterministic stub replaced).
+		idBytes := make([]byte, 16)
+		nonceBytes := make([]byte, 32)
+		if _, err := rand.Read(idBytes); err != nil {
+			return fail(e.ID, e.Type, sess, "CHALLENGE_UNAVAILABLE")
+		}
+		if _, err := rand.Read(nonceBytes); err != nil {
+			return fail(e.ID, e.Type, sess, "CHALLENGE_UNAVAILABLE")
+		}
+		challengeID := "ch-" + base64.RawURLEncoding.EncodeToString(idBytes)
+		nonce := base64.RawURLEncoding.EncodeToString(nonceBytes)
+		expiresAt := time.Now().Add(ChallengeTTL)
+		s.challenges[challengeID] = &challenge{nonce: nonce, expiresAt: expiresAt}
 		return ok(e.ID, e.Type, sess, map[string]any{
-			"challenge_id":    fmt.Sprintf("ch-%d-%d", s.epoch, s.seq),
-			"challenge_nonce": fmt.Sprintf("nonce-%d-%d", s.epoch, s.seq),
+			"session_id":      sess,
+			"challenge_id":    challengeID,
+			"challenge_nonce": nonce,
+			"expires_at_ms":   expiresAt.UnixMilli(),
 		})
 	case "config.begin":
 		var p struct {
@@ -238,15 +270,33 @@ func (s *Server) dispatch(e Envelope) Envelope {
 		}
 		_ = json.Unmarshal(e.Payload, &p)
 		delete(s.uploads, p.StagingID)
+		delete(s.staged, p.StagingID)
 		return ok(e.ID, e.Type, sess, map[string]any{})
 	case "engine.start":
 		var p struct {
 			StagedConfigRef string `json:"stagedConfigRef"`
 			Grant           string `json:"grant"`
+			ChallengeID     string `json:"challenge_id"`
+			ChallengeNonce  string `json:"challenge_nonce"`
 		}
 		_ = json.Unmarshal(e.Payload, &p)
 		if p.Grant == "" { // production: grant mandatory (04 §2.2.4)
 			return fail(e.ID, e.Type, sess, "GRANT_INVALID")
+		}
+		// One-time Challenge: when the client presents the challenge
+		// it applied with, it must be ours, unexpired, unconsumed and
+		// nonce-matching; presenting it consumes it either way so a
+		// replayed start can never reuse it. Full Grant verification
+		// (signature/epoch/config_hash) is the M3 nine-step check.
+		if p.ChallengeID != "" {
+			ch := s.challenges[p.ChallengeID]
+			if ch == nil || ch.consumed || ch.nonce != p.ChallengeNonce {
+				return fail(e.ID, e.Type, sess, "CHALLENGE_INVALID")
+			}
+			ch.consumed = true
+			if time.Now().After(ch.expiresAt) {
+				return fail(e.ID, e.Type, sess, "CHALLENGE_EXPIRED")
+			}
 		}
 		u := s.staged[p.StagedConfigRef]
 		if u == nil || u.ownerSID != s.ident.SID || u.consumed {
@@ -277,6 +327,7 @@ func (s *Server) Disconnect() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.uploads = map[string]*upload{}
+	s.challenges = map[string]*challenge{}
 	s.helloed = false
 	s.sessionID = ""
 }

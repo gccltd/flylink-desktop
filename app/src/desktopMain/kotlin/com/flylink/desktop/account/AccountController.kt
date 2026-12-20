@@ -64,6 +64,21 @@ class AccountController(
 
     fun currentState(): AccountUiState = state
 
+    /**
+     * Fresh access token for the BE-GRANT-01 connect chain, or null
+     * when signed out / refresh fails. Called on the engine
+     * controller thread at click time; the token is used once for the
+     * Grant application and never stored by the caller.
+     * CONFLICT-NOTE: first line is editing this file (11 anomalies);
+     * this accessor is additive only.
+     */
+    fun accessTokenForDesktopGrant(): String? = try {
+        ensureAccessToken()
+        accessToken
+    } catch (e: Exception) {
+        null
+    }
+
     /** Launch: restore a remembered session, if one is stored. */
     fun restore() {
         val gen = generation.get()

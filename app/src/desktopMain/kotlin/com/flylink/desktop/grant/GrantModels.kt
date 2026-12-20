@@ -1,0 +1,249 @@
+package com.flylink.desktop.grant
+
+import java.security.MessageDigest
+import java.util.Base64
+
+/**
+ * BE-GRANT-01 client-side connection contract (M2, desktop chaining).
+ *
+ * Yi approved the 10 decisions on 2026-12-19 (all as recommended):
+ * ES256, config projection issued with the Grant, device limit from the
+ * plan's max_devices in one pool, fail-closed offline, software keys
+ * allowed with a registered grade (TPM preferred, D6).
+ *
+ * The backend contract (sub-line 1) was not final when this was written,
+ * so the wire shapes below follow the approved plan
+ * (be-grant-01-full-connection-plan-2026-12-19.md) exactly and every
+ * alignment point is marked CONTRACT-ALIGN. When the contract file
+ * lands, only [HttpGrantBackend] parsing/field names should need to
+ * change; the state machine and proof canonicalisation stay.
+ *
+ * Hard rules honoured here:
+ * - The Grant text is never cached, never logged, never put in
+ *   toString(); the config projection lives only in a ByteArray that
+ *   the caller wipes after staging it to the helper.
+ * - Nothing in this package can mark the UI connected; only a helper
+ *   CONNECTED receipt does that (EngineController).
+ */
+
+/** The three plain-language failure classes the UI must keep apart. */
+enum class ConnectFailureCategory(val plainLabel: String) {
+    /** Engine service/helper not reachable or not started. */
+    SERVICE_NOT_STARTED("引擎服务未启动"),
+
+    /** Backend refused authorisation (or no session/node to ask with). */
+    AUTHORIZATION_DENIED("授权被拒"),
+
+    /** Helper/engine/node failed after authorisation was granted. */
+    NODE_FAILURE("节点故障"),
+}
+
+/** Why authorisation was refused, in words Yi/users can act on. */
+enum class GrantDenyReason(val plainMessage: String) {
+    EXPIRED("套餐已到期，续费后才能连接。"),
+    EXHAUSTED("本期流量已用完，暂时不能连接。"),
+    DEVICE_LIMIT("已绑定的设备达到套餐上限，请先在 Portal 解绑一台旧设备再试。"),
+    DEVICE_NOT_REGISTERED("这台设备还没有注册，已尝试重新注册，请再点一次连接。"),
+    ACCOUNT_DISABLED("账号已被停用，不能连接，请联系客服。"),
+    SESSION_EXPIRED("登录状态已失效，请重新登录后再连接。"),
+    NOT_SIGNED_IN("请先登录，再点连接。"),
+    NO_NODE_SELECTED("请先选择一个节点，再点连接。"),
+    OFFLINE("连不上授权服务，暂时不能新建连接（已连接的不会被断开）。"),
+    UNKNOWN("授权服务拒绝了这次连接，请稍后再试。"),
+}
+
+/** One connection failure, already classified for the UI. */
+class ConnectFailure(
+    val category: ConnectFailureCategory,
+    val plainMessage: String,
+    val code: String,
+) : Exception("$code: $plainMessage") {
+    /** Full note shown in the UI: class first, then the plain reason. */
+    val uiNote: String get() = "${category.plainLabel}：$plainMessage"
+
+    companion object {
+        fun serviceNotStarted(code: String = "ENGINE_NOT_RUNNING") = ConnectFailure(
+            ConnectFailureCategory.SERVICE_NOT_STARTED,
+            // Deliberately no "try another node" advice: the node was
+            // never reached, switching nodes cannot fix a dead service.
+            "引擎服务没有响应，请确认 FlyLink 引擎服务已启动后再试。",
+            code,
+        )
+
+        fun denied(reason: GrantDenyReason, code: String = reason.name) = ConnectFailure(
+            ConnectFailureCategory.AUTHORIZATION_DENIED,
+            reason.plainMessage,
+            code,
+        )
+
+        fun nodeFailure(plainMessage: String, code: String) = ConnectFailure(
+            ConnectFailureCategory.NODE_FAILURE,
+            plainMessage,
+            code,
+        )
+    }
+}
+
+/** What the user asked to connect to, captured at click time. */
+data class ConnectIntent(
+    val accessToken: String?,
+    val nodeId: String?,
+    val nodeName: String?,
+    /** Routing mode; part of the config-intent hash. */
+    val mode: String = "default",
+) {
+    // Never print the token.
+    override fun toString(): String =
+        "ConnectIntent(nodeId=$nodeId, nodeName=$nodeName, mode=$mode, token=[REDACTED])"
+}
+
+/** Challenge issued by the local helper (CSPRNG three IDs). */
+data class DeviceChallenge(
+    val sessionId: String,
+    val challengeId: String,
+    /** Base64url of 32 CSPRNG bytes. */
+    val nonce: String,
+    val expiresAtMs: Long?,
+)
+
+/**
+ * A freshly issued Grant plus the minimal config projection for this
+ * one connection. [configProjection] is wiped by the caller right
+ * after staging; [grant] is handed to the helper once and dropped.
+ */
+class GrantIssued(
+    val grant: String,
+    val configProjection: ByteArray,
+    val expiresAtMs: Long?,
+) {
+    fun wipeConfig() {
+        configProjection.fill(0)
+    }
+
+    override fun toString(): String =
+        "GrantIssued(grant=[REDACTED], configBytes=${configProjection.size})"
+}
+
+/** Device key grade registered with the backend (D6: TPM preferred). */
+enum class KeyGrade(val wireName: String) {
+    TPM("tpm"),
+    SOFTWARE("software"),
+}
+
+/** Public half of the device key; the private half never leaves CNG. */
+data class DevicePublicKey(
+    /** Base64url, 32-byte P-256 X coordinate. */
+    val x: String,
+    /** Base64url, 32-byte P-256 Y coordinate. */
+    val y: String,
+    val grade: KeyGrade,
+    val keyName: String,
+) {
+    /** Stable fingerprint used to detect a replaced device key. */
+    val fingerprint: String get() = sha256Hex("$x.$y".toByteArray(Charsets.UTF_8))
+}
+
+/**
+ * Device key operations. Implementations must keep the private key
+ * non-exportable (Windows CNG) and sign with ES256, returning the raw
+ * JOSE r||s signature (64 bytes).
+ */
+interface DeviceKeyStore {
+    fun ensureKey(): DevicePublicKey
+    fun signEs256(data: ByteArray): ByteArray
+}
+
+fun sha256Hex(data: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(data)
+        .joinToString("") { "%02x".format(it) }
+
+fun base64Url(data: ByteArray): String =
+    Base64.getUrlEncoder().withoutPadding().encodeToString(data)
+
+fun base64UrlDecode(text: String): ByteArray =
+    Base64.getUrlDecoder().decode(text)
+
+/**
+ * Hash of the connection intent (node + mode) reported to the backend
+ * when asking for a Grant. CONTRACT-ALIGN: if the final contract
+ * defines config_hash over the projection bytes instead, the backend
+ * must return the projection hash with the Grant and the helper
+ * checks the staged bytes against it; the client cannot hash bytes
+ * it has not received yet.
+ */
+fun configIntentHash(nodeId: String, mode: String): String =
+    sha256Hex("flylink-config-v1|$nodeId|$mode".toByteArray(Charsets.UTF_8))
+
+private fun canonical(fields: List<Pair<String, String>>): ByteArray =
+    fields.joinToString("\n") { (k, v) -> "$k=$v" }
+        .toByteArray(Charsets.UTF_8)
+
+/**
+ * The 9-field device registration proof. The signature covers every
+ * field; tampering with any one must fail verification server-side
+ * (audit G-26). CONTRACT-ALIGN: field names/order with sub-line 1.
+ */
+fun registrationProofFields(
+    publicKey: DevicePublicKey,
+    clientNonce: String,
+    issuedAtMs: Long,
+): List<Pair<String, String>> = listOf(
+    "v" to "1",
+    "platform" to "windows",
+    "audience" to "flylink-desktop",
+    "alg" to "ES256",
+    "key_grade" to publicKey.grade.wireName,
+    "public_key_x" to publicKey.x,
+    "public_key_y" to publicKey.y,
+    "client_nonce" to clientNonce,
+    "issued_at_ms" to issuedAtMs.toString(),
+)
+
+fun registrationProofPayload(
+    publicKey: DevicePublicKey,
+    clientNonce: String,
+    issuedAtMs: Long,
+): ByteArray = canonical(registrationProofFields(publicKey, clientNonce, issuedAtMs))
+
+/**
+ * Device proof for one Grant application: binds this device key to
+ * this helper Challenge, this config intent and this idempotency key,
+ * so a stolen device_id alone is useless (audit G-15).
+ * CONTRACT-ALIGN: field names/order with sub-line 1.
+ */
+fun grantProofFields(
+    deviceId: String,
+    challenge: DeviceChallenge,
+    configHash: String,
+    nodeId: String,
+    mode: String,
+    idempotencyKey: String,
+    issuedAtMs: Long,
+): List<Pair<String, String>> = listOf(
+    "v" to "1",
+    "platform" to "windows",
+    "audience" to "flylink-desktop",
+    "device_id" to deviceId,
+    "session_id" to challenge.sessionId,
+    "challenge_id" to challenge.challengeId,
+    "challenge_nonce" to challenge.nonce,
+    "config_hash" to configHash,
+    "node_id" to nodeId,
+    "mode" to mode,
+    "idempotency_key" to idempotencyKey,
+    "issued_at_ms" to issuedAtMs.toString(),
+)
+
+fun grantProofPayload(
+    deviceId: String,
+    challenge: DeviceChallenge,
+    configHash: String,
+    nodeId: String,
+    mode: String,
+    idempotencyKey: String,
+    issuedAtMs: Long,
+): ByteArray = canonical(
+    grantProofFields(
+        deviceId, challenge, configHash, nodeId, mode, idempotencyKey, issuedAtMs,
+    ),
+)

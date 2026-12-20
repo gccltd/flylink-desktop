@@ -1,96 +1,389 @@
 package com.flylink.desktop
 
+import com.flylink.desktop.grant.ConnectFailure
+import com.flylink.desktop.grant.ConnectFailureCategory
+import com.flylink.desktop.grant.ConnectIntent
+import com.flylink.desktop.grant.DeviceChallenge
+import com.flylink.desktop.grant.DeviceIdStore
+import com.flylink.desktop.grant.DeviceKeyStore
+import com.flylink.desktop.grant.DevicePublicKey
+import com.flylink.desktop.grant.DeviceRegistration
+import com.flylink.desktop.grant.GrantBackend
+import com.flylink.desktop.grant.GrantDenyReason
+import com.flylink.desktop.grant.GrantIssued
+import com.flylink.desktop.grant.GrantRequest
+import com.flylink.desktop.grant.base64Url
+import com.flylink.desktop.grant.base64UrlDecode
+import com.flylink.desktop.grant.configIntentHash
+import com.flylink.desktop.grant.grantProofPayload
+import com.flylink.desktop.grant.registrationProofPayload
+import com.flylink.desktop.grant.sha256Hex
 import com.flylink.shared.core.ConnectionEvent
 import com.flylink.shared.core.ConnectionState
+import com.flylink.shared.core.ipc.EngineIpc
 import com.flylink.shared.core.ipc.EngineIpcClient
 import com.flylink.shared.core.ipc.EngineState
 import com.flylink.shared.core.ipc.IpcException
-import com.flylink.shared.core.transition
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /** Immutable UI snapshot fed to [FlyLinkApp]. */
 data class UiSnapshot(
     val state: ConnectionState = ConnectionState.Disconnected,
-    val note: String = "开发版：登录后可查看订阅与节点；引擎授权接入完成后开放连接。",
+    val note: String = "登录并选择节点后点连接；只有引擎服务回执确认后才会显示已连接。",
     val buttonLabel: String = "连接",
     val buttonEnabled: Boolean = true,
+    /** Set on failure so the UI/tests can tell the three classes apart. */
+    val failureCategory: ConnectFailureCategory? = null,
 )
 
 /**
- * Owns the engine IPC client on a background thread and translates helper
- * receipts into UI state. The state machine only advances on receipts:
+ * Everything the connect chain needs beyond the helper pipe. Null in
+ * previews/tests that only probe the helper; the real Windows build
+ * wires the HTTP backend, the CNG device key and the live account
+ * intent (see Main). [intentProvider] runs on the controller thread
+ * at click time so the access token is fresh.
+ */
+class GrantConnectDependencies(
+    val backend: GrantBackend,
+    val deviceKey: DeviceKeyStore,
+    val deviceIdStore: DeviceIdStore,
+    val intentProvider: () -> ConnectIntent?,
+    val nowMs: () -> Long = System::currentTimeMillis,
+    val idempotencyKeyFactory: () -> String = { "desktop-${UUID.randomUUID()}" },
+    val clientNonceFactory: () -> String = {
+        base64Url(ByteArray(32).also { SecureRandom().nextBytes(it) })
+    },
+)
+
+private class AppliedGrant(
+    val challenge: DeviceChallenge,
+    val issued: GrantIssued,
+)
+
+/**
+ * Owns the engine IPC client on a background thread and runs the full
+ * BE-GRANT-01 connection chain. The state machine only advances on
+ * receipts; nothing here simulates a connection:
  *
- * - hello+status succeed and helper says DISCONNECTED -> stays
- *   [ConnectionState.Disconnected], note explains the engine service
- *   answered but account/grant are not wired yet (engine.start needs a
- *   staged config + Connection Grant; BE-GRANT-01 is still blocked, so
- *   this build never asks the helper to start and never fakes CONNECTED).
- * - helper says CONNECTED -> [ConnectionState.Connected]; button becomes
- *   断开 and sends a real engine.stop.
- * - helper unreachable / identity mismatch / timeout ->
- *   [ConnectionState.Failed] with the plain reason.
+ *   click connect
+ *   -> hello+status: helper unreachable = 服务未启动 (never suggests
+ *      switching nodes; the node was never reached)
+ *   -> already CONNECTED receipt: adopt it, button becomes 断开
+ *   -> grant.challenge from the helper (CSPRNG three IDs, validated)
+ *   -> device proof + backend Grant application (refusals surface as
+ *      授权被拒 with the plain reason: 到期/耗尽/设备超限/未注册/
+ *      离线 fail-closed)
+ *   -> config projection staged in chunks (SHA-256 checked by helper)
+ *   -> engine.start(Grant): only a CONNECTED receipt shows 已连接;
+ *      refusal/timeout rolls back with the class (授权被拒 vs
+ *      节点故障) and wipes the local config copy
+ *   disconnect -> engine.stop -> only a DISCONNECTED receipt shows
+ *   未连接; the local config copy is cleared either way.
+ *
+ * Every connect (including after a node change) takes a fresh
+ * Challenge and a fresh Grant with a fresh idempotency key; the
+ * Grant text is never cached or logged.
  */
 class EngineController(
     private val clientFactory: () -> EngineIpcClient = {
         EngineIpcClient({ NamedPipeTransport() }, clockMs = { System.currentTimeMillis() })
     },
+    private val connectDeps: GrantConnectDependencies? = null,
+    private val executor: Executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "flylink-engine-controller").apply { isDaemon = true }
+    },
     private val onSnapshot: (UiSnapshot) -> Unit,
 ) {
-    private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "flylink-engine-controller").apply { isDaemon = true }
-    }
     private var client: EngineIpcClient? = null
     private var state: ConnectionState = ConnectionState.Disconnected
+
+    /**
+     * Local copy of the staged config projection. Wiped right after
+     * staging and again on disconnect/failure; retained only as a
+     * zeroed reference so cleanup is explicit, never as usable bytes.
+     */
+    private var localConfigCopy: ByteArray? = null
 
     fun onButtonClick() {
         when (state) {
             ConnectionState.Connected -> disconnectEngine()
             ConnectionState.Connecting, ConnectionState.Disconnecting -> Unit
-            else -> probeEngine()
+            else -> connectEngine()
         }
     }
 
-    private fun probeEngine() {
+    private fun connectEngine() {
         state = state.transition(ConnectionEvent.CONNECT_REQUESTED)
         emit(note = "正在联系引擎服务…", enabled = false)
         executor.execute {
+            var stagedRef: String? = null
+            var issued: GrantIssued? = null
             try {
                 val c = clientFactory()
                 client = c
                 val hello = c.connect()
-                val engineState = c.status()
-                when (engineState) {
+                when (c.status()) {
                     EngineState.CONNECTED -> {
                         state = state.transition(ConnectionEvent.ENGINE_CONNECTED)
                         emit(
                             note = "引擎服务已确认连接（服务进程 ${hello.servicePid ?: "?"}）。",
                             label = "断开",
                         )
+                        return@execute
                     }
-                    EngineState.BUSY -> {
-                        state = ConnectionState.Disconnected
-                        emit(note = "引擎服务正被其他会话占用，当前未连接。")
-                    }
-                    else -> {
-                        // Honest disconnected: helper answered, engine is
-                        // not started, and this build cannot start it yet.
-                        state = ConnectionState.Disconnected
-                        emit(
-                            note = "引擎服务已响应（进程 ${hello.servicePid ?: "?"}），当前未连接。" +
-                                "引擎授权接入完成后开放连接。",
-                        )
-                    }
+                    EngineState.BUSY -> throw ConnectFailure.nodeFailure(
+                        "引擎服务正被其他会话占用，当前未连接。", "ENGINE_BUSY",
+                    )
+                    else -> Unit
                 }
+                val deps = connectDeps
+                if (deps == null) {
+                    // Probe-only build (preview/tests): honest
+                    // disconnected, helper answered, nothing faked.
+                    state = ConnectionState.Disconnected
+                    emit(
+                        note = "引擎服务已响应（进程 ${hello.servicePid ?: "?"}），当前未连接。",
+                    )
+                    closeClient()
+                    return@execute
+                }
+                val intent = deps.intentProvider()
+                    ?: throw ConnectFailure.denied(GrantDenyReason.NOT_SIGNED_IN)
+                val token = intent.accessToken?.takeIf { it.isNotBlank() }
+                    ?: throw ConnectFailure.denied(GrantDenyReason.NOT_SIGNED_IN)
+                val nodeId = intent.nodeId?.takeIf { it.isNotBlank() }
+                    ?: throw ConnectFailure.denied(GrantDenyReason.NO_NODE_SELECTED)
+
+                emit(note = "正在向授权服务申请连接授权…", enabled = false)
+                val applied = applyForGrant(c, deps, token, intent, nodeId)
+                issued = applied.issued
+
+                emit(note = "授权通过，正在把配置递给引擎服务…", enabled = false)
+                stagedRef = stageConfig(c, issued.configProjection)
+                localConfigCopy = issued.configProjection
+
+                emit(note = "正在启动连接，等引擎服务确认…", enabled = false)
+                val startResp = c.request(
+                    "engine.start",
+                    mapOf(
+                        "stagedConfigRef" to stagedRef,
+                        "grant" to issued.grant,
+                        "challenge_id" to applied.challenge.challengeId,
+                        "challenge_nonce" to applied.challenge.nonce,
+                    ),
+                )
+                val reported = parseState(startResp.payload["state"] as? String)
+                if (reported != EngineState.CONNECTED) {
+                    // An ok envelope without a CONNECTED receipt is
+                    // not a connection. Roll back and say so.
+                    runCatching { c.stopEngine() }
+                    throw ConnectFailure.nodeFailure(
+                        "引擎服务没有确认连接成功，当前未连接。", "START_NOT_CONNECTED",
+                    )
+                }
+                state = state.transition(ConnectionEvent.ENGINE_CONNECTED)
+                emit(
+                    note = "已连接${intent.nodeName?.let { "：$it" } ?: ""}" +
+                        "（引擎服务已回执确认）。",
+                    label = "断开",
+                )
+            } catch (e: ConnectFailure) {
+                rollbackAfterFailure(stagedRef)
+                state = state.transition(ConnectionEvent.ENGINE_FAILED, e.plainMessage)
+                emit(note = e.uiNote, failureCategory = e.category)
             } catch (e: IpcException) {
-                state = state.transition(ConnectionEvent.ENGINE_FAILED, plainReason(e))
-                emit(note = "引擎服务未就绪，请确认 FlyLink 引擎服务已启动后再试。")
+                val failure = classifyIpcFailure(e)
+                rollbackAfterFailure(stagedRef)
+                state = state.transition(ConnectionEvent.ENGINE_FAILED, failure.plainMessage)
+                emit(note = failure.uiNote, failureCategory = failure.category)
             } catch (e: Exception) {
+                rollbackAfterFailure(stagedRef)
                 state = state.transition(
                     ConnectionEvent.ENGINE_FAILED,
                     e.message ?: "未知错误",
                 )
-                emit(note = "联系引擎服务失败，请稍后再试。")
+                emit(
+                    note = "节点故障：连接失败，请稍后再试。",
+                    failureCategory = ConnectFailureCategory.NODE_FAILURE,
+                )
+            } finally {
+                // Grant/config never outlive the attempt in usable
+                // form, connected or not: the helper holds its own
+                // staged copy, ours is wiped.
+                issued?.wipeConfig()
+                if (state != ConnectionState.Connected) {
+                    clearLocalConfigCopy()
+                }
             }
+        }
+    }
+
+    /**
+     * Challenge -> (register if needed) -> Grant application.
+     * A DEVICE_NOT_REGISTERED refusal re-registers once and retries
+     * with a brand-new Challenge and idempotency key, because the
+     * first Challenge may already be consumed server-side.
+     */
+    private fun applyForGrant(
+        c: EngineIpcClient,
+        deps: GrantConnectDependencies,
+        token: String,
+        intent: ConnectIntent,
+        nodeId: String,
+    ): AppliedGrant {
+        val publicKey = try {
+            deps.deviceKey.ensureKey()
+        } catch (e: Exception) {
+            throw ConnectFailure.denied(
+                GrantDenyReason.UNKNOWN, "DEVICE_KEY_UNAVAILABLE",
+            )
+        }
+        var deviceId = deps.deviceIdStore.load(publicKey.fingerprint)
+        var attempt = 0
+        while (true) {
+            attempt++
+            val challenge = requestChallenge(c)
+            if (deviceId == null) {
+                deviceId = registerDevice(deps, token, publicKey)
+            }
+            val configHash = configIntentHash(nodeId, intent.mode)
+            val idempotencyKey = deps.idempotencyKeyFactory()
+            val issuedAtMs = deps.nowMs()
+            val proof = base64Url(
+                deps.deviceKey.signEs256(
+                    grantProofPayload(
+                        deviceId, challenge, configHash, nodeId,
+                        intent.mode, idempotencyKey, issuedAtMs,
+                    ),
+                ),
+            )
+            try {
+                return AppliedGrant(
+                    challenge,
+                    deps.backend.requestGrant(
+                    token,
+                    GrantRequest(
+                        deviceId = deviceId,
+                        challenge = challenge,
+                        configHash = configHash,
+                        nodeId = nodeId,
+                        mode = intent.mode,
+                        idempotencyKey = idempotencyKey,
+                        issuedAtMs = issuedAtMs,
+                        proofSignature = proof,
+                    ),
+                    ),
+                )
+            } catch (e: ConnectFailure) {
+                val notRegistered = e.code in NOT_REGISTERED_CODES
+                if (notRegistered && attempt == 1) {
+                    deps.deviceIdStore.clear()
+                    deviceId = null
+                    continue
+                }
+                throw e
+            }
+        }
+    }
+
+    private fun registerDevice(
+        deps: GrantConnectDependencies,
+        token: String,
+        publicKey: DevicePublicKey,
+    ): String {
+        val clientNonce = deps.clientNonceFactory()
+        val issuedAtMs = deps.nowMs()
+        val proof = base64Url(
+            deps.deviceKey.signEs256(
+                registrationProofPayload(publicKey, clientNonce, issuedAtMs),
+            ),
+        )
+        val deviceId = deps.backend.registerDevice(
+            token,
+            DeviceRegistration(publicKey, clientNonce, issuedAtMs, proof),
+        )
+        deps.deviceIdStore.save(publicKey.fingerprint, deviceId)
+        return deviceId
+    }
+
+    /**
+     * Asks the helper for a Challenge and validates its shape: the
+     * three IDs must be present and the nonce must be 32 CSPRNG bytes
+     * (the old deterministic seq nonce is rejected as a stale helper).
+     */
+    private fun requestChallenge(c: EngineIpcClient): DeviceChallenge {
+        val resp = c.request("grant.challenge")
+        val p = resp.payload
+        val sessionId = (p["session_id"] as? String)
+            ?: (p["sessionId"] as? String)
+            ?: c.sessionId
+            ?: throw ConnectFailure.serviceNotStarted("CHALLENGE_NO_SESSION")
+        val challengeId = (p["challenge_id"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw ConnectFailure.serviceNotStarted("CHALLENGE_NO_ID")
+        val nonce = (p["challenge_nonce"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw ConnectFailure.serviceNotStarted("CHALLENGE_NO_NONCE")
+        val nonceBytes = runCatching { base64UrlDecode(nonce) }.getOrNull()
+        if (nonceBytes == null || nonceBytes.size < 32) {
+            throw ConnectFailure(
+                ConnectFailureCategory.SERVICE_NOT_STARTED,
+                "引擎服务版本过旧（授权挑战不合规），请更新或重启引擎服务后再试。",
+                "CHALLENGE_WEAK_NONCE",
+            )
+        }
+        val expiresAtMs = (p["expires_at_ms"] as? Number)?.toLong()
+        return DeviceChallenge(sessionId, challengeId, nonce, expiresAtMs)
+    }
+
+    /** Stages the projection via config.begin/chunk/commit (+SHA). */
+    private fun stageConfig(c: EngineIpcClient, projection: ByteArray): String {
+        if (projection.isEmpty() || projection.size > EngineIpc.MAX_CONFIG_BYTES) {
+            throw ConnectFailure.nodeFailure(
+                "授权服务下发的配置不合规，当前未连接。", "CONFIG_PROJECTION_SIZE",
+            )
+        }
+        val begin = c.request(
+            "config.begin",
+            mapOf(
+                "totalBytes" to projection.size.toLong(),
+                "sha256" to sha256Hex(projection),
+            ),
+        )
+        val stagingId = (begin.payload["stagingId"] as? String)
+            ?: throw ConnectFailure.nodeFailure(
+                "引擎服务没有接受配置递交，当前未连接。", "CONFIG_BEGIN_NO_ID",
+            )
+        try {
+            var offset = 0
+            var seq = 0
+            while (offset < projection.size) {
+                val end = minOf(offset + CHUNK_BYTES, projection.size)
+                val chunk = projection.copyOfRange(offset, end)
+                c.request(
+                    "config.chunk",
+                    mapOf(
+                        "stagingId" to stagingId,
+                        "seq" to seq.toLong(),
+                        "data" to Base64.getEncoder().encodeToString(chunk),
+                    ),
+                )
+                chunk.fill(0)
+                offset = end
+                seq++
+            }
+            val commit = c.request(
+                "config.commit",
+                mapOf("stagingId" to stagingId),
+            )
+            return (commit.payload["stagedConfigRef"] as? String) ?: stagingId
+        } catch (e: Exception) {
+            runCatching {
+                c.request("config.abort", mapOf("stagingId" to stagingId))
+            }
+            throw e
         }
     }
 
@@ -100,44 +393,119 @@ class EngineController(
         executor.execute {
             try {
                 val reported = client?.stopEngine()
-                state = if (reported == EngineState.DISCONNECTED) {
-                    state.transition(ConnectionEvent.ENGINE_DISCONNECTED)
+                if (reported == EngineState.DISCONNECTED) {
+                    state = state.transition(ConnectionEvent.ENGINE_DISCONNECTED)
+                    emit(note = "已断开。登录并选择节点后可再次连接。")
                 } else {
-                    state.transition(
+                    state = state.transition(
                         ConnectionEvent.ENGINE_FAILED,
-                        "引擎服务未确认断开（$reported）",
+                        "引擎服务未确认断开",
+                    )
+                    emit(
+                        note = "节点故障：引擎服务没有确认断开，请稍后再试或重启引擎服务。",
+                        failureCategory = ConnectFailureCategory.NODE_FAILURE,
                     )
                 }
-                emit(note = "开发版：登录后可查看订阅与节点；引擎授权接入完成后开放连接。")
             } catch (e: Exception) {
+                val failure = (e as? IpcException)?.let { classifyIpcFailure(it) }
                 state = state.transition(
                     ConnectionEvent.ENGINE_FAILED,
-                    (e as? IpcException)?.let { plainReason(it) } ?: (e.message ?: "未知错误"),
+                    failure?.plainMessage ?: (e.message ?: "未知错误"),
                 )
-                emit(note = "断开失败，请稍后再试。")
+                emit(
+                    note = failure?.uiNote ?: "断开失败，请稍后再试。",
+                    failureCategory = failure?.category
+                        ?: ConnectFailureCategory.NODE_FAILURE,
+                )
             } finally {
-                runCatching { client?.disconnect() }
-                client = null
+                clearLocalConfigCopy()
+                closeClient()
             }
         }
     }
 
-    private fun plainReason(e: IpcException): String = when (e.code) {
-        "ENGINE_NOT_RUNNING" -> "引擎服务未运行"
-        "IPC_TIMEOUT" -> "引擎服务无响应（超时）"
-        "IPC_UNAUTHORIZED" -> "引擎服务身份校验未通过"
-        "IPC_VERSION_UNSUPPORTED" -> "引擎服务版本不兼容"
-        else -> e.message ?: e.code
+    /** Best-effort helper cleanup + transport close after a failure. */
+    private fun rollbackAfterFailure(stagedRef: String?) {
+        val c = client ?: return
+        if (stagedRef != null) {
+            runCatching {
+                c.request("config.abort", mapOf("stagingId" to stagedRef))
+            }
+        }
+        closeClient()
     }
 
-    private fun emit(note: String, label: String = "连接", enabled: Boolean = true) {
+    private fun clearLocalConfigCopy() {
+        localConfigCopy?.fill(0)
+        localConfigCopy = null
+    }
+
+    private fun closeClient() {
+        runCatching { client?.disconnect() }
+        client = null
+    }
+
+    private fun parseState(raw: String?): EngineState = when (raw) {
+        "DISCONNECTED" -> EngineState.DISCONNECTED
+        "CONNECTED" -> EngineState.CONNECTED
+        "BUSY" -> EngineState.BUSY
+        else -> EngineState.UNKNOWN
+    }
+
+    /**
+     * IPC error -> one of the three classes. Service reachability and
+     * identity/version problems are 服务未启动; Grant/Challenge
+     * refusals from the helper are 授权被拒; everything after that
+     * (config, engine, node) is 节点故障.
+     */
+    private fun classifyIpcFailure(e: IpcException): ConnectFailure = when (e.code) {
+        "ENGINE_NOT_RUNNING", "IPC_TIMEOUT", "IPC_UNAUTHORIZED",
+        "IPC_VERSION_UNSUPPORTED", "IPC_MESSAGE_TOO_LARGE",
+        -> ConnectFailure.serviceNotStarted(e.code)
+        "GRANT_INVALID", "GRANT_EXPIRED", "GRANT_REPLAYED",
+        "CHALLENGE_INVALID", "CHALLENGE_EXPIRED", "DEVICE_NOT_REGISTERED",
+        -> ConnectFailure(
+            ConnectFailureCategory.AUTHORIZATION_DENIED,
+            "连接授权没有通过引擎服务校验，请重新点连接（会重新申请授权）。",
+            e.code,
+        )
+        "ENGINE_NOT_READY" -> ConnectFailure.nodeFailure(
+            "引擎服务已响应，但连接引擎尚未就绪，当前未连接。",
+            e.code,
+        )
+        "CONFIG_INVALID", "CONFIG_UPLOAD_INVALID", "CONFIG_DIGEST_MISMATCH",
+        -> ConnectFailure.nodeFailure(
+            "配置递交没有通过引擎服务校验，当前未连接。",
+            e.code,
+        )
+        else -> ConnectFailure.nodeFailure(
+            "连接失败，当前未连接，请稍后再试。",
+            e.code,
+        )
+    }
+
+    private fun emit(
+        note: String,
+        label: String = "连接",
+        enabled: Boolean = true,
+        failureCategory: ConnectFailureCategory? = null,
+    ) {
         onSnapshot(
             UiSnapshot(
                 state = state,
                 note = note,
                 buttonLabel = label,
                 buttonEnabled = enabled,
+                failureCategory = failureCategory,
             ),
+        )
+    }
+
+    private companion object {
+        /** Raw bytes per chunk; base64 stays well under the 64 KiB cap. */
+        const val CHUNK_BYTES = 16 * 1024
+        val NOT_REGISTERED_CODES = setOf(
+            "DEVICE_NOT_REGISTERED", "DEVICE_UNKNOWN", "DEVICE_UNREGISTERED",
         )
     }
 }
