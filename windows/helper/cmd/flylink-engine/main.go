@@ -91,21 +91,17 @@ func loadConfig() (config, error) {
 		return c, fmt.Errorf("invalid FLYLINK_PIPE_NAME %q", c.pipeName)
 	}
 	c.userSID = os.Getenv("FLYLINK_PIPE_USER_SID")
-	serviceLog("loadConfig pipe=%s envSID=%q", c.pipeName, c.userSID)
 	if c.userSID == "" {
 		u, err := user.Current()
 		if err != nil {
 			return c, fmt.Errorf("current user: %w", err)
 		}
 		c.userSID = u.Uid // on Windows this is the user SID
-		serviceLog("loadConfig current user sid=%s", c.userSID)
 		// LocalSystem service (MSI-registered, no per-user env):
 		// current user is SYSTEM (S-1-5-18); bind the pipe DACL to
-		// the interactive console user instead, when one exists.
+		// the installing user captured by the MSI custom action.
 		if c.userSID == "S-1-5-18" {
-			serviceLog("loadConfig resolving console user SID")
-			if sid := consoleUserSID(); sid != "" {
-				serviceLog("loadConfig console sid=%s", sid)
+			if sid := readInstallUserSID(); sid != "" {
 				c.userSID = sid
 			}
 		}
@@ -164,6 +160,14 @@ func main() {
 		}
 	}()
 	verb, err := parseArgs(os.Args[1:])
+	if err == nil && verb == "capture-user" {
+		if err := captureInstallUser(); err != nil {
+			serviceLog("capture-user error: %v", err)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

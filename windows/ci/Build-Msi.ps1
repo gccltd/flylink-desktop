@@ -44,6 +44,7 @@ $dirs = @{}
 $components = New-Object System.Text.StringBuilder
 $componentRefs = New-Object System.Text.StringBuilder
 $index = 0
+$engineFileId = $null
 foreach ($file in $files) {
     $index++
     $rel = $file.FullName.Substring($appImageDir.Length).TrimStart('\')
@@ -74,6 +75,7 @@ foreach ($file in $files) {
     [void]$components.AppendLine(
         "        <File Id=`"$fileId`" Source=`"$(XmlEscape $file.FullName)`" KeyPath=`"yes`" />")
     if ($file.FullName -eq $engineExe.FullName) {
+        $engineFileId = $fileId
         [void]$components.AppendLine(@"
         <ServiceInstall Id="FlyLinkEngineInstall" Name="FlyLinkEngine"
             DisplayName="FlyLink Engine"
@@ -138,6 +140,12 @@ $($componentRefs.ToString())
       <ComponentRef Id="cmp_shortcut_menu" />
       <ComponentRef Id="cmp_shortcut_desktop" />
     </Feature>
+    <CustomAction Id="CaptureInstallUser" FileKey="$engineFileId"
+        ExeCommand="service capture-user" Execute="immediate"
+        Impersonate="yes" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="CaptureInstallUser" After="InstallFiles">NOT REMOVE</Custom>
+    </InstallExecuteSequence>
     <UIRef Id="WixUI_Minimal" />
   </Product>
 </Wix>

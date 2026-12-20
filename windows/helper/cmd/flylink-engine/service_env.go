@@ -23,6 +23,9 @@ var serviceVerbs = map[string]bool{
 	"start":     true,
 	"stop":      true,
 	"status":    true,
+	// MSI immediate custom action (impersonated): records the
+	// installing user's SID for the LocalSystem service pipe DACL.
+	"capture-user": true,
 }
 
 // parseArgs returns "" for the normal serve path (console or SCM-launched
@@ -34,7 +37,7 @@ func parseArgs(args []string) (string, error) {
 	if len(args) == 2 && args[0] == "service" && serviceVerbs[args[1]] {
 		return args[1], nil
 	}
-	return "", fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status] " +
+	return "", fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user] " +
 		"(no other args; config is environment-only)")
 }
 
