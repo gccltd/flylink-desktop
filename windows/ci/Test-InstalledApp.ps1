@@ -171,7 +171,7 @@ function Get-ProcessWindows([int]$ProcessId) {
             $sb = [System.Text.StringBuilder]::new(256)
             [void][FlyLinkCi.Win32]::GetWindowText($hWnd, $sb, 256)
             $found.Add([pscustomobject]@{
-                Handle = $hWnd; Title = $sb.ToString()
+                Handle = $hWnd; Owner = [int]$owner; Title = $sb.ToString()
                 Visible = [FlyLinkCi.Win32]::IsWindowVisible($hWnd)
             })
         }
@@ -238,13 +238,18 @@ try {
     try {
         Add-Type -AssemblyName UIAutomationClient
         Add-Type -AssemblyName UIAutomationTypes
-        $proc.Refresh()
+        $candidatePids = @($proc.Id) + @(Get-CimInstance Win32_Process |
+            Where-Object { $_.ParentProcessId -eq $proc.Id } |
+            ForEach-Object { [int]$_.ProcessId })
+        $mainWin = @($candidatePids | ForEach-Object { Get-ProcessWindows $_ }) |
+            Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
+            Select-Object -First 1
         $winEl = $null
-        if ($proc.MainWindowHandle -ne 0) {
+        if ($mainWin) {
             $winEl = [System.Windows.Automation.AutomationElement]::FromHandle(
-                $proc.MainWindowHandle)
+                $mainWin.Handle)
         }
-        Write-Host "[$Label] UIA handle=$($proc.MainWindowHandle) title='$($proc.MainWindowTitle)'"
+        Write-Host "[$Label] UIA window owner=$($mainWin.Owner) handle=$($mainWin.Handle)"
         if ($winEl) {
             $btnCond = [System.Windows.Automation.AndCondition]::new(
                 [System.Windows.Automation.PropertyCondition]::new(
@@ -273,9 +278,14 @@ try {
     if (-not $proc.HasExited) {
         # Alt+F4 fallback: a real keystroke close, unlike raw WM_CLOSE.
         try {
-            $proc.Refresh()
-            if ($proc.MainWindowHandle -ne 0) {
-                [void][FlyLinkCi.Win32]::SetForegroundWindow($proc.MainWindowHandle)
+            $candidatePids = @($proc.Id) + @(Get-CimInstance Win32_Process |
+                Where-Object { $_.ParentProcessId -eq $proc.Id } |
+                ForEach-Object { [int]$_.ProcessId })
+            $mainWin = @($candidatePids | ForEach-Object { Get-ProcessWindows $_ }) |
+                Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
+                Select-Object -First 1
+            if ($mainWin) {
+                [void][FlyLinkCi.Win32]::SetForegroundWindow($mainWin.Handle)
                 Start-Sleep -Milliseconds 500
                 Add-Type -AssemblyName System.Windows.Forms
                 [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
@@ -290,7 +300,10 @@ try {
     while (-not $proc.HasExited -and (Get-Date) -lt $closeDeadline) {
         $proc.Refresh()
         [void]$proc.CloseMainWindow()
-        $main = @(Get-ProcessWindows $proc.Id) |
+        $candidatePids = @($proc.Id) + @(Get-CimInstance Win32_Process |
+            Where-Object { $_.ParentProcessId -eq $proc.Id } |
+            ForEach-Object { [int]$_.ProcessId })
+        $main = @($candidatePids | ForEach-Object { Get-ProcessWindows $_ }) |
             Where-Object { $_.Visible -and $_.Title -eq 'FlinkVPN' } |
             Select-Object -First 1
         if ($main) {
