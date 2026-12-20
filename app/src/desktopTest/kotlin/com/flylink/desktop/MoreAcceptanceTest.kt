@@ -97,6 +97,9 @@ class MoreAcceptanceTest {
         return next.restore().signedIn
     }
     private fun lockedLogout(denyRead:Boolean, noPrefs:Boolean=false){
+        // Real DPAPI + Windows sharing locks: Windows only (CI windows
+        // runner / lucky). Elsewhere this skips, not evidence.
+        org.junit.Assume.assumeTrue(DpapiSecureSessionStore.isWindows())
         val dir=java.nio.file.Files.createTempDirectory("fixture-exit-").toFile()
         val store=DpapiSecureSessionStore(dir)
         val run=UnitRun(store=store)
@@ -130,6 +133,7 @@ class MoreAcceptanceTest {
     @Test fun dpapiReadDeleteBlockedNoPrefs()=lockedLogout(true,true)
     @Test fun dpapiDeleteBlockedNoPrefs()=lockedLogout(false,true)
     @Test fun dpapiNormalControl() {
+        org.junit.Assume.assumeTrue(DpapiSecureSessionStore.isWindows())
         val dir=java.nio.file.Files.createTempDirectory("fixture-normal-").toFile()
         val store=DpapiSecureSessionStore(dir)
         val run=UnitRun(store=store)
