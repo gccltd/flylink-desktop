@@ -232,6 +232,43 @@ try {
     # false in a CI session, and MainWindowHandle can be 0 even when
     # the window exists, so also send WM_CLOSE to the enumerated
     # window. Success is the process exiting, not the send result.
+    # Prefer a real close-button click via UI Automation: a raw
+    # WM_CLOSE was observed to dispose the AWT window without the
+    # Compose onCloseRequest callback firing in the CI session.
+    try {
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        $cond = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
+            $proc.Id)
+        $winEl = $root.FindFirst(
+            [System.Windows.Automation.TreeScope]::Children, $cond)
+        if ($winEl) {
+            $btnCond = [System.Windows.Automation.AndCondition]::new(
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                    [System.Windows.Automation.ControlType]::Button),
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::NameProperty,
+                    'Close'))
+            $btn = $winEl.FindFirst(
+                [System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+            if ($btn) {
+                $invoke = $btn.GetCurrentPattern(
+                    [System.Windows.Automation.InvokePattern]::Pattern)
+                $invoke.Invoke()
+                Write-Host "[$Label] close button invoked via UI Automation"
+            } else {
+                Write-Host "[$Label] UI Automation: Close button not found"
+            }
+        } else {
+            Write-Host "[$Label] UI Automation: window element not found"
+        }
+    } catch {
+        Write-Host "[$Label] UI Automation close failed: $($_.Exception.Message)"
+    }
+    Start-Sleep -Seconds 5
     $closeDeadline = (Get-Date).AddSeconds(20)
     while (-not $proc.HasExited -and (Get-Date) -lt $closeDeadline) {
         $proc.Refresh()
