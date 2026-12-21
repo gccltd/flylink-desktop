@@ -124,6 +124,38 @@ class TrayMenuFontTest {
     }
 
     @Test
+    fun physicalClickAt200PercentScalingConvertsToLogical() {
+        // lucky: 2880x1920 physical at 200% scaling, logical
+        // bounds 1440x960. Tray MouseEvent reports physical
+        // pixels; feeding them into logical placement jammed
+        // the menu into the bottom-right corner (Yi: 没修好).
+        val screens = listOf(Rectangle(0, 0, 1440, 960) to 2.0)
+        assertEquals(Point(1080, 940), logicalTrayClick(Point(2160, 1880), screens))
+        // Menu then anchors above the icon, not the corner.
+        val size = Dimension(220, 190)
+        val location = trayPopupLocation(
+            logicalTrayClick(Point(2160, 1880), screens),
+            size,
+            Rectangle(0, 0, 1440, 960),
+            Insets(0, 0, 24, 0),
+        )
+        assertEquals(1080 + 16, location.x + size.width)
+        assertTrue(location.x + size.width < 1440 - TRAY_POPUP_MARGIN)
+        assertTrue(location.y + size.height <= 960 - 24)
+    }
+
+    @Test
+    fun logicalClickPassesThroughUnchanged() {
+        // 100% scaling / macOS / Linux: click already logical.
+        val screens = listOf(Rectangle(0, 0, 1920, 1080) to 1.0)
+        assertEquals(Point(1850, 1050), logicalTrayClick(Point(1850, 1050), screens))
+        // Also unchanged when it lands inside logical bounds of
+        // a scaled screen (left half at 200%).
+        val scaled = listOf(Rectangle(0, 0, 1440, 960) to 2.0)
+        assertEquals(Point(700, 900), logicalTrayClick(Point(700, 900), scaled))
+    }
+
+    @Test
     fun popupWithRoomBelowOpensBelowIcon() {
         val screen = Rectangle(0, 0, 1920, 1080)
         val insets = Insets(0, 0, 48, 0)
