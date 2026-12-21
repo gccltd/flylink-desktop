@@ -160,6 +160,57 @@ internal fun buildTrayPopupMenu(
     return popup
 }
 
+/**
+ * Convert a tray click to logical (Java) coordinates.
+ *
+ * On Windows the tray MouseEvent reports PHYSICAL pixels, while
+ * GraphicsConfiguration.bounds and popup placement use LOGICAL
+ * coordinates scaled by the display factor. lucky runs 200%
+ * scaling (2880x1920 physical, 1440x960 logical): a click at
+ * physical x=2160 fed straight into the placement math is far
+ * past the logical screen width, so clamping jammed the menu
+ * into the bottom-right corner, far from the icon — PR #21's
+ * margin only moved it 8px off the edge (Yi: 没修好).
+ *
+ * If the click already falls inside some screen's logical
+ * bounds it is used as-is (100% scaling, macOS/Linux). Otherwise
+ * it is matched against each screen's physical bounds
+ * (logical bounds x scale) and divided back to logical.
+ */
+internal fun logicalTrayClick(
+    click: Point,
+    screens: List<Pair<Rectangle, Double>>,
+): Point {
+    if (screens.any { (bounds, _) -> bounds.contains(click) }) return click
+    for ((bounds, scale) in screens) {
+        if (scale <= 0.0 || scale == 1.0) continue
+        val physical = Rectangle(
+            Math.round(bounds.x * scale).toInt(),
+            Math.round(bounds.y * scale).toInt(),
+            Math.round(bounds.width * scale).toInt(),
+            Math.round(bounds.height * scale).toInt(),
+        )
+        if (physical.contains(click)) {
+            return Point(
+                bounds.x + Math.round((click.x - physical.x) / scale).toInt(),
+                bounds.y + Math.round((click.y - physical.y) / scale).toInt(),
+            )
+        }
+    }
+    // No screen matched either space (odd multi-monitor layout):
+    // fall back to the first screen's scale so placement at
+    // least lands in logical space and clamps on-screen.
+    val scale = screens.firstOrNull()?.second ?: 1.0
+    return if (scale > 0.0 && scale != 1.0) {
+        Point(
+            Math.round(click.x / scale).toInt(),
+            Math.round(click.y / scale).toInt(),
+        )
+    } else {
+        click
+    }
+}
+
 /** Gap kept between the popup and the screen edge / tray icon. */
 internal const val TRAY_POPUP_MARGIN = 8
 
@@ -304,12 +355,19 @@ internal fun FlyLinkTray(
                     onExit = { currentOnExit() },
                 )
                 trayHandle.popup = popup
-                // The screen the click actually happened on, not
-                // always the default one (multi-monitor taskbars).
+                // Tray clicks arrive in physical pixels on
+                // Windows; bounds/placement are logical. Convert
+                // first (200% scaling: physical 2160 -> logical
+                // 1080), then pick the screen the click actually
+                // happened on (multi-monitor taskbars).
                 val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
-                val gc = ge.screenDevices
-                    .map { it.defaultConfiguration }
-                    .firstOrNull { it.bounds.contains(click) }
+                val configs = ge.screenDevices.map { it.defaultConfiguration }
+                val logicalClick = logicalTrayClick(
+                    click,
+                    configs.map { it.bounds to it.defaultTransform.scaleX },
+                )
+                val gc = configs
+                    .firstOrNull { it.bounds.contains(logicalClick) }
                     ?: ge.defaultScreenDevice.defaultConfiguration
                 val screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(gc)
                 // Realise the popup first so its size is the size
@@ -329,7 +387,7 @@ internal fun FlyLinkTray(
                     popup.preferredSize
                 }
                 val location = trayPopupLocation(
-                    click = click,
+                    click = logicalClick,
                     popupSize = measured,
                     screenBounds = gc.bounds,
                     screenInsets = screenInsets,
@@ -352,7 +410,7 @@ internal fun FlyLinkTray(
                 SwingUtilities.invokeLater {
                     if (popup.isVisible) {
                         val corrected = trayPopupLocation(
-                            click = click,
+                            click = logicalClick,
                             popupSize = popup.size,
                             screenBounds = gc.bounds,
                             screenInsets = screenInsets,
