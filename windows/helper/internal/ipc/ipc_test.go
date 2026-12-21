@@ -245,3 +245,57 @@ func TestChallengeWithoutEngineRefusesHonestly(t *testing.T) {
 		t.Fatalf("status = %v", p)
 	}
 }
+
+func TestStartLocalChannelGuards(t *testing.T) {
+	s := NewServer(1, Identity{SID: "S-1-5-21-1"}, 1)
+	sess := hello(t, s, "s1-1")
+	body := []byte("local-projection-bytes")
+	sum := sha256.Sum256(body)
+	r1, _ := s.Handle(frame("s1-2", "config.begin", sess, map[string]any{
+		"totalBytes": len(body), "sha256": hex.EncodeToString(sum[:]),
+	}))
+	staging := payloadMap(t, r1)["stagingId"].(string)
+	if r, _ := s.Handle(frame("s1-3", "config.chunk", sess, map[string]any{
+		"stagingId": staging, "seq": 0,
+		"data": base64.StdEncoding.EncodeToString(body),
+	})); r.OK == nil || !*r.OK {
+		t.Fatalf("chunk failed: %+v", r)
+	}
+	if r, _ := s.Handle(frame("s1-4", "config.commit", sess, map[string]any{
+		"stagingId": staging,
+	})); r.OK == nil || !*r.OK {
+		t.Fatalf("commit failed: %+v", r)
+	}
+	// A grant smuggled into the local channel refuses whole.
+	r, _ := s.Handle(frame("s1-5", "engine.startLocal", sess, map[string]any{
+		"stagedConfigRef": staging, "source": "subscription", "grant": "x",
+	}))
+	if r.OK == nil || *r.OK || r.Error.Code != "LOCAL_CONFIG_INVALID" {
+		t.Fatalf("startLocal with grant = %+v", r)
+	}
+	// Wrong source refuses.
+	r, _ = s.Handle(frame("s1-6", "engine.startLocal", sess, map[string]any{
+		"stagedConfigRef": staging, "source": "account",
+	}))
+	if r.OK == nil || *r.OK || r.Error.Code != "LOCAL_CONFIG_INVALID" {
+		t.Fatalf("startLocal wrong source = %+v", r)
+	}
+	// Well-formed but no engine configured: honest refusal, no
+	// simulated CONNECTED, no execution counted.
+	r, _ = s.Handle(frame("s1-7", "engine.startLocal", sess, map[string]any{
+		"stagedConfigRef": staging, "source": "subscription",
+	}))
+	if r.OK == nil || *r.OK || r.Error.Code != "ENGINE_NOT_CONFIGURED" {
+		t.Fatalf("startLocal no engine = %+v", r)
+	}
+	if s.StartExecutions != 0 {
+		t.Fatal("no start execution may be counted")
+	}
+	// Account channel still requires a grant.
+	r, _ = s.Handle(frame("s1-8", "engine.start", sess, map[string]any{
+		"stagedConfigRef": staging,
+	}))
+	if r.OK == nil || *r.OK || r.Error.Code != "GRANT_INVALID" {
+		t.Fatalf("start without grant = %+v", r)
+	}
+}

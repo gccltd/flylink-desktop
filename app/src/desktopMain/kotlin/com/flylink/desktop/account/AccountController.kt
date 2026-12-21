@@ -2,16 +2,35 @@ package com.flylink.desktop.account
 
 import com.flylink.desktop.AccountPhase
 import com.flylink.desktop.AccountUiState
+import com.flylink.desktop.NodeSource
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.NodePrefs
 import com.flylink.shared.core.account.PortalConfig
 import com.flylink.shared.core.account.PortalDestination
+import com.flylink.shared.core.account.RawSubProxy
 import com.flylink.shared.core.account.SecureSessionStore
 import com.flylink.shared.core.account.StoredSession
+import com.flylink.shared.core.account.StoredSubLink
+import com.flylink.shared.core.account.buildSubLinkProjection
+import com.flylink.shared.core.account.parseSubscriptionLinkArtifact
 import com.flylink.shared.core.account.SubscriptionSnapshot
 import com.flylink.shared.core.account.reconcileNodePrefs
+import java.net.InetAddress
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+
+/** Subscription-mode connect payload (projection wiped by caller). */
+class LocalConnectIntent(
+    val nodeName: String?,
+    val projection: ByteArray,
+) {
+    override fun toString(): String =
+        "LocalConnectIntent(nodeName=$nodeName, projection=[REDACTED])"
+}
 
 /**
  * Owns the account session on a background thread.
@@ -47,6 +66,7 @@ class AccountController(
         DesktopBackendConfig.production(),
     /** Non-null: isolation misconfigured; login/restore are blocked. */
     private val configError: String? = null,
+    private val subLinkFetcher: SubLinkFetcher = HttpSubLinkFetcher(),
 ) {
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "flylink-account-controller").apply { isDaemon = true }
@@ -65,9 +85,15 @@ class AccountController(
         persistentSessionAvailable = store.persistentAvailable,
         backendBanner = configError ?: config.bannerLabel,
         isolatedMode = config.isolated && configError == null,
+        hasSubLink = runCatching { store.hasStoredSubLink() }
+            .getOrDefault(false),
     )
 
     // Memory-only session material. Never logged, never in UI state.
+    // Retained raw subscription proxies (credentials), keyed by node
+    // id. Memory only; cleared on identity switch / clear / logout.
+    @Volatile
+    private var rawSubProxies: Map<String, RawSubProxy> = emptyMap()
     private var accessToken: String? = null
     private var accessExpiresAtMs: Long = 0
     private var refreshToken: String? = null
@@ -99,9 +125,43 @@ class AccountController(
         null
     }
 
-    /** Launch: restore a remembered session, if one is stored. */
-    fun restore() {
+    /**
+     * Launch restore: whichever identity was last active wins. An
+     * active subscription link re-syncs itself; otherwise the
+     * remembered account session restores as before. The two never
+     * delete each other.
+     */
+    fun restore() = restoreInternal(forceAccount = false)
+
+    /** Login-page "恢复登录": account session specifically. */
+    fun restoreAccountSession() = restoreInternal(forceAccount = true)
+
+    private fun restoreInternal(forceAccount: Boolean) {
+        if (configError != null && forceAccount) {
+            emit { it.copy(phase = AccountPhase.SIGNED_OUT, error = configError) }
+            return
+        }
+        if (!forceAccount) {
+            val storedLink = runCatching { store.loadSubLink() }.getOrNull()
+            if (storedLink != null && storedLink.active) {
+                val gen = generation.incrementAndGet()
+                emit {
+                    it.copy(
+                        phase = AccountPhase.RESTORING,
+                        source = NodeSource.SUBSCRIPTION_LINK,
+                        hasSubLink = true,
+                        error = null,
+                    )
+                }
+                executor.execute {
+                    syncSubLinkLocked(gen, storedLink.url, saveAsActive = true)
+                }
+                return
+            }
+        }
         if (configError != null) {
+            // No active subscription link and the account backend is
+            // misconfigured: signed out with the config error.
             emit { it.copy(phase = AccountPhase.SIGNED_OUT, error = configError) }
             return
         }
@@ -234,9 +294,12 @@ class AccountController(
         // Switching accounts: drop every trace of the previous account
         // before the new login starts.
         clearMemorySession()
+        rawSubProxies = emptyMap()
         emit {
             it.copy(
                 phase = AccountPhase.SIGNING_IN,
+                source = NodeSource.ACCOUNT,
+                subLinkImporting = false,
                 email = null,
                 subscription = null,
                 nodes = emptyList(),
@@ -334,7 +397,12 @@ class AccountController(
      * for native clients, so the server account is untouched.
      */
     fun logout() {
+        if (state.source == NodeSource.SUBSCRIPTION_LINK && state.signedIn) {
+            clearSubLink()
+            return
+        }
         generation.incrementAndGet()
+        rawSubProxies = emptyMap()
         val remembered = email ?: state.rememberedEmail
         clearMemorySession()
         pendingTotp = null
@@ -360,6 +428,7 @@ class AccountController(
                 logoutCleanupPending = !cleared,
                 backendBanner = configError ?: config.bannerLabel,
                 isolatedMode = config.isolated && configError == null,
+                hasSubLink = storedHasSubLink(),
             )
         }
     }
@@ -390,6 +459,15 @@ class AccountController(
 
     /** Manual sync of subscription + nodes (also used after sign-in). */
     fun sync() {
+        if (state.source == NodeSource.SUBSCRIPTION_LINK) {
+            val stored = runCatching { store.loadSubLink() }.getOrNull()
+                ?: return
+            val gen = generation.get()
+            executor.execute {
+                syncSubLinkLocked(gen, stored.url, saveAsActive = true)
+            }
+            return
+        }
         if (accountId == null) return
         val gen = generation.get()
         executor.execute { syncLocked(gen) }
@@ -399,13 +477,13 @@ class AccountController(
         val node = state.nodes.firstOrNull { it.id == nodeId } ?: return
         if (!node.selectable) return
         val prefs = (state.nodePrefs ?: return).withSelection(node)
-        runCatching { store.saveNodePrefs(prefs) }
+        savePrefsForSource(prefs)
         emit { it.copy(nodePrefs = prefs, notice = null) }
     }
 
     fun toggleFavorite(nodeId: String) {
         val prefs = (state.nodePrefs ?: return).withFavoriteToggled(nodeId)
-        runCatching { store.saveNodePrefs(prefs) }
+        savePrefsForSource(prefs)
         emit { it.copy(nodePrefs = prefs) }
     }
 
@@ -427,6 +505,317 @@ class AccountController(
             .onFailure {
                 emit { it.copy(error = "无法打开浏览器，请手动访问 $url") }
             }
+    }
+
+
+    // --- subscription-link mode ---------------------------------------
+    //
+    // Identity rules: importing a link switches the node source to
+    // the link and drops the in-memory account session, but the
+    // stored account session and its prefs are untouched (and vice
+    // versa). The link itself is only ever read from the secure
+    // store, fetched, and handed to the parser — never logged,
+    // never shown back, never put in UI state.
+
+    /**
+     * Import a pasted link: fetch, parse, persist, enter nodes.
+     * Independent of the FlyLink backend config: a misconfigured
+     * isolation backend blocks account login, never the user's own
+     * subscription link.
+     */
+    fun importSubLink(rawUrl: String) {
+        val url = rawUrl.trim()
+        if (url.isEmpty()) {
+            emit {
+                it.copy(
+                    source = NodeSource.SUBSCRIPTION_LINK,
+                    error = SubLinkErrorKind.INVALID_LINK.plainMessage,
+                    notice = null,
+                )
+            }
+            return
+        }
+        val gen = generation.incrementAndGet()
+        clearMemorySession()
+        pendingTotp = null
+        rawSubProxies = emptyMap()
+        emit {
+            it.copy(
+                phase = AccountPhase.SIGNED_OUT,
+                source = NodeSource.SUBSCRIPTION_LINK,
+                subLinkImporting = true,
+                email = null,
+                subscription = null,
+                nodes = emptyList(),
+                nodePrefs = null,
+                lastSyncEpochMs = null,
+                lastSyncLabel = null,
+                error = null,
+                notice = null,
+            )
+        }
+        executor.execute {
+            syncSubLinkLocked(gen, url, saveAsActive = true, isImport = true)
+        }
+    }
+
+    /** Re-enter a previously stored link without re-pasting it. */
+    fun restoreSavedSubLink() {
+        val stored = runCatching { store.loadSubLink() }.getOrNull()
+        if (stored == null) {
+            emit {
+                it.copy(
+                    source = NodeSource.SUBSCRIPTION_LINK,
+                    hasSubLink = false,
+                    error = "本机没有保存的订阅链接，请粘贴链接导入。",
+                )
+            }
+            return
+        }
+        val gen = generation.incrementAndGet()
+        clearMemorySession()
+        pendingTotp = null
+        rawSubProxies = emptyMap()
+        emit {
+            it.copy(
+                phase = AccountPhase.SIGNED_OUT,
+                source = NodeSource.SUBSCRIPTION_LINK,
+                subLinkImporting = true,
+                hasSubLink = true,
+                email = null,
+                subscription = null,
+                nodes = emptyList(),
+                nodePrefs = null,
+                error = null,
+                notice = null,
+            )
+        }
+        executor.execute {
+            syncSubLinkLocked(gen, stored.url, saveAsActive = true, isImport = true)
+        }
+    }
+
+    /**
+     * Clear the subscription link and its prefs. The account
+     * session (stored or remembered) is not touched. Caller
+     * disconnects the engine first when connected.
+     */
+    fun clearSubLink() {
+        generation.incrementAndGet()
+        rawSubProxies = emptyMap()
+        var cleared = true
+        runCatching { store.clearSubLink() }.onFailure { cleared = false }
+        runCatching { store.clearSubLinkNodePrefs() }.onFailure { cleared = false }
+        val stillStored = storedHasSubLink()
+        emit {
+            AccountUiState(
+                phase = AccountPhase.SIGNED_OUT,
+                rememberedEmail = it.rememberedEmail,
+                source = NodeSource.SUBSCRIPTION_LINK,
+                hasSubLink = stillStored,
+                notice = if (cleared && !stillStored) {
+                    "订阅链接已清除，本机保存的链接和节点记录已删除。"
+                } else {
+                    null
+                },
+                error = if (cleared && !stillStored) {
+                    null
+                } else {
+                    "已退出订阅模式，但本机保存的订阅链接未能清除，请重试。"
+                },
+                secureStoreLabel = store.protectionLabel,
+                persistentSessionAvailable = store.persistentAvailable,
+                backendBanner = configError ?: config.bannerLabel,
+                isolatedMode = config.isolated && configError == null,
+            )
+        }
+    }
+
+    /**
+     * Local connect intent for the engine controller, or null when
+     * not in subscription-link mode. Resolves the selected node's
+     * endpoint (public addresses only) and builds the single-node
+     * projection. Throws IllegalStateException with a plain message
+     * when the selected node cannot connect right now; the caller
+     * surfaces it as a node failure, never a fake connection.
+     */
+    fun localConnectIntent(): LocalConnectIntent? {
+        if (!state.subLinkMode) return null
+        val selectedId = state.nodePrefs?.selectedNodeId
+            ?: throw IllegalStateException("请先选择一个节点，再点连接。")
+        val node = state.nodes.firstOrNull { it.id == selectedId }
+            ?: throw IllegalStateException("所选节点已失效，请同步订阅后重新选择。")
+        val raw = rawSubProxies[selectedId]
+            ?: throw IllegalStateException(
+                "这个节点暂时不能连接，请同步订阅后重试或换一个节点。",
+            )
+        val endpoint = resolvePublicEndpoint(raw.server)
+            ?: throw IllegalStateException(
+                "连不上所选节点（地址解析失败），请换一个节点或稍后重试。",
+            )
+        return LocalConnectIntent(
+            nodeName = node.name,
+            projection = buildSubLinkProjection(raw, endpoint)
+                .toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    private fun resolvePublicEndpoint(server: String): String? {
+        val addresses = try {
+            InetAddress.getAllByName(server)
+        } catch (e: Exception) {
+            return null
+        }
+        fun public(addr: InetAddress): Boolean =
+            !addr.isLoopbackAddress && !addr.isSiteLocalAddress &&
+                !addr.isLinkLocalAddress && !addr.isMulticastAddress &&
+                !addr.isAnyLocalAddress
+        val chosen = addresses.firstOrNull { it is java.net.Inet4Address && public(it) }
+            ?: addresses.firstOrNull { public(it) }
+            ?: return null
+        return chosen.hostAddress
+    }
+
+    private fun storedHasSubLink(): Boolean =
+        runCatching { store.hasStoredSubLink() }.getOrDefault(false)
+
+    private fun savePrefsForSource(prefs: NodePrefs) {
+        runCatching {
+            if (state.source == NodeSource.SUBSCRIPTION_LINK) {
+                store.saveSubLinkNodePrefs(prefs)
+            } else {
+                store.saveNodePrefs(prefs)
+            }
+        }
+    }
+
+    private fun subLinkPrefsId(url: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(url.toByteArray(Charsets.UTF_8))
+        return "sublink:" + digest.joinToString("") { "%02x".format(it) }
+            .take(16)
+    }
+
+    private fun syncTimeLabel(epochMs: Long): String =
+        DateTimeFormatter.ofPattern("HH:mm")
+            .withZone(ZoneId.systemDefault())
+            .format(Instant.ofEpochMilli(epochMs))
+
+    /**
+     * Fetch + parse + apply one subscription artifact. On import /
+     * restore a failure lands signed-out with the plain reason and
+     * the previously stored link (if any) is left untouched; on a
+     * manual sync of a live identity the previous nodes stay usable
+     * and the failure is reported alongside them.
+     */
+    private fun syncSubLinkLocked(
+        gen: Long,
+        url: String,
+        saveAsActive: Boolean,
+        isImport: Boolean = false,
+    ) {
+        val keepExisting = state.subLinkMode && state.nodes.isNotEmpty()
+        if (!isImport) {
+            emit { it.copy(syncing = true, error = null) }
+        }
+        val imported = try {
+            val artifact = subLinkFetcher.fetch(url)
+            parseSubscriptionLinkArtifact(artifact)
+        } catch (e: SubLinkException) {
+            if (gen != generation.get()) return
+            emitSubLinkFailure(e.kind.plainMessage, keepExisting)
+            return
+        } catch (e: Exception) {
+            if (gen != generation.get()) return
+            emitSubLinkFailure(
+                SubLinkErrorKind.FETCH_FAILED.plainMessage, keepExisting,
+            )
+            return
+        }
+        if (gen != generation.get()) return
+        if (imported.nodes.isEmpty()) {
+            emitSubLinkFailure(
+                SubLinkErrorKind.NO_NODES.plainMessage, keepExisting,
+            )
+            return
+        }
+        if (imported.connectableCount == 0) {
+            emitSubLinkFailure(
+                SubLinkErrorKind.ALL_UNSUPPORTED.plainMessage, keepExisting,
+            )
+            return
+        }
+        // Only a link that actually produced connectable nodes is
+        // persisted (a failed replace keeps the old link working).
+        var saveWarning: String? = null
+        if (saveAsActive) {
+            val saved = runCatching {
+                store.saveSubLink(
+                    StoredSubLink(url, nowMs(), active = true),
+                )
+                store.loadSubLink()?.url == url
+            }.getOrDefault(false)
+            if (!saved) {
+                saveWarning = "节点已导入，但链接保存失败，重启后需要重新导入。"
+            }
+        }
+        val prefsId = subLinkPrefsId(url)
+        val basePrefs = state.nodePrefs?.takeIf { it.accountId == prefsId }
+            ?: runCatching { store.loadSubLinkNodePrefs() }.getOrNull()
+                ?.takeIf { it.accountId == prefsId }
+            ?: NodePrefs(accountId = prefsId)
+        val reconciled = reconcileNodePrefs(basePrefs, imported.nodes)
+        runCatching { store.saveSubLinkNodePrefs(reconciled.prefs) }
+        rawSubProxies = imported.rawByNodeId
+        val now = nowMs()
+        emit {
+            it.copy(
+                phase = AccountPhase.SIGNED_IN,
+                source = NodeSource.SUBSCRIPTION_LINK,
+                hasSubLink = storedHasSubLink(),
+                subLinkImporting = false,
+                syncing = false,
+                email = null,
+                subscription = null,
+                nodes = imported.nodes,
+                nodePrefs = reconciled.prefs,
+                lastSyncEpochMs = now,
+                lastSyncLabel = syncTimeLabel(now),
+                error = null,
+                notice = saveWarning ?: when {
+                    isImport ->
+                        "已导入 ${imported.nodes.size} 个节点，选择节点后点连接。"
+                    reconciled.selectionVanished ->
+                        "上次选择的节点「${reconciled.vanishedNodeName ?: "未知"}」" +
+                            "已失效，已为你切换到可用节点。"
+                    else -> null
+                },
+            )
+        }
+    }
+
+    private fun emitSubLinkFailure(message: String, keepExisting: Boolean) {
+        emit {
+            if (keepExisting) {
+                it.copy(
+                    syncing = false,
+                    subLinkImporting = false,
+                    error = "同步失败：$message",
+                )
+            } else {
+                it.copy(
+                    phase = AccountPhase.SIGNED_OUT,
+                    source = NodeSource.SUBSCRIPTION_LINK,
+                    hasSubLink = storedHasSubLink(),
+                    syncing = false,
+                    subLinkImporting = false,
+                    nodes = emptyList(),
+                    nodePrefs = null,
+                    error = message,
+                    notice = null,
+                )
+            }
+        }
     }
 
     // --- internals -----------------------------------------------------
@@ -458,12 +847,25 @@ class AccountController(
         } else {
             persistSessionIfRemembered(id, userEmail, remember)
         }
+        // Account identity wins now; a stored link stays stored
+        // but inactive so the next launch restores the account.
+        runCatching { store.loadSubLink() }.getOrNull()?.let { link ->
+            if (link.active) {
+                runCatching {
+                    store.saveSubLink(
+                        StoredSubLink(link.url, link.savedAtEpochMs, active = false),
+                    )
+                }
+            }
+        }
         val prefs = runCatching { store.loadNodePrefs() }.getOrNull()
             ?.takeIf { it.accountId == id }
             ?: NodePrefs(accountId = id)
         emit {
             it.copy(
                 phase = AccountPhase.SIGNED_IN,
+                source = NodeSource.ACCOUNT,
+                hasSubLink = storedHasSubLink(),
                 email = userEmail,
                 rememberedEmail = userEmail,
                 nodePrefs = prefs,
@@ -700,6 +1102,7 @@ class AccountController(
                 logoutCleanupPending = !cleared,
                 backendBanner = configError ?: config.bannerLabel,
                 isolatedMode = config.isolated && configError == null,
+                hasSubLink = storedHasSubLink(),
             )
         }
     }

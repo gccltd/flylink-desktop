@@ -1,0 +1,633 @@
+package engine
+
+import (
+	"net/netip"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Subscription-link mode (engine.startLocal): the client generates
+// a single-node Projection locally from a user-pasted subscription.
+// That content is third-party input entering a SYSTEM helper, so
+// this validator is the security boundary: top-level engineConfig
+// keys are whitelist-only, exactly one proxy of a whitelisted type
+// whose server is pinned to the projection endpoint, one GLOBAL
+// group and one MATCH rule. Anything else — external-controller,
+// allow-lan, script, providers, listeners, extra proxies, unknown
+// types — is refused whole. The account channel (engine.start,
+// Grant mandatory) is untouched by this path.
+
+const CatLocalConfigInvalid = "LOCAL_CONFIG_INVALID"
+
+// CatEngineNotConfigured is the local channel's honest refusal when
+// the engine session itself is not configured (the Grant channel
+// keeps GRANT_NOT_CONFIGURED).
+const CatEngineNotConfigured = "ENGINE_NOT_CONFIGURED"
+
+var localTopKeys = map[string]bool{
+	"mode": true, "log-level": true, "ipv6": true, "tun": true,
+	"dns": true, "proxies": true, "proxy-groups": true, "rules": true,
+}
+
+var localProxyTypes = map[string]bool{
+	"ss": true, "vless": true, "hysteria2": true, "tuic": true,
+	"trojan": true, "vmess": true,
+}
+
+var localProxyKeys = map[string]bool{
+	"name": true, "type": true, "server": true, "port": true,
+	"udp": true, "ip-version": true, "tfo": true, "mptcp": true,
+	"keep-alive-interval": true, "fast-open": true,
+	"cipher": true, "password": true, "plugin": true,
+	"plugin-opts": true, "udp-over-tcp": true,
+	"udp-over-tcp-version": true,
+	"uuid":                 true, "alterId": true, "flow": true, "tls": true,
+	"servername": true, "sni": true, "skip-cert-verify": true,
+	"fingerprint": true, "client-fingerprint": true, "alpn": true,
+	"network": true, "ws-opts": true, "grpc-opts": true,
+	"h2-opts": true, "http-opts": true, "reality-opts": true,
+	"encryption": true, "packet-encoding": true, "xudp": true,
+	"global-padding": true, "authenticated-length": true,
+	"auth": true, "obfs": true, "obfs-password": true,
+	"ports": true, "up": true, "down": true,
+	"recv-window-conn": true, "recv-window": true,
+	"disable-mtu-discovery": true,
+	"congestion-controller": true, "udp-relay-mode": true,
+	"reduce-rtt": true, "heartbeat-interval": true,
+	"disable-sni": true, "request-timeout": true,
+	"max-udp-relay-packet-size": true,
+}
+
+var localTunKeys = map[string]bool{
+	"enable": true, "device": true, "stack": true,
+	"auto-route": true, "auto-detect-interface": true,
+	"dns-hijack": true, "strict-route": true, "mtu": true,
+}
+
+var localDnsKeys = map[string]bool{
+	"enable": true, "ipv6": true, "enhanced-mode": true,
+	"fake-ip-range": true, "default-nameserver": true,
+	"nameserver": true, "fallback": true,
+	"proxy-server-nameserver": true, "respect-rules": true,
+	"use-hosts": true, "use-system-hosts": true,
+}
+
+// Rejected at any depth, even inside *-opts maps.
+var localDangerousKeys = map[string]bool{
+	"external-controller": true, "external-controller-tls": true,
+	"external-ui": true, "external-ui-url": true,
+	"allow-lan": true, "bind-address": true, "script": true,
+	"proxy-providers": true, "rule-providers": true,
+	"listeners": true, "socks-port": true, "mixed-port": true,
+	"redir-port": true, "tproxy-port": true, "secret": true,
+	"authentication": true, "skip-auth-prefixes": true,
+	"lan-allowed-ips": true, "lan-disallowed-ips": true,
+	"dialer-proxy": true, "interface-name": true,
+	"routing-mark": true, "smux": true, "ss-opts": true,
+	"listen": true,
+}
+
+var localNestedKeyShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// --- minimal YAML subset (block/flow maps+lists, scalars) ----------
+
+type yamlNode struct {
+	scalar string
+	isMap  bool
+	isSeq  bool
+	fields map[string]*yamlNode
+	order  []string
+	items  []*yamlNode
+}
+
+type yamlLine struct {
+	indent  int
+	content string
+}
+
+func yamlLinesOf(text string) []yamlLine {
+	var out []yamlLine
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimRight(raw, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		out = append(out, yamlLine{
+			indent:  len(line) - len(strings.TrimLeft(line, " ")),
+			content: trimmed,
+		})
+	}
+	return out
+}
+
+type yamlParser struct {
+	lines []yamlLine
+	idx   int
+}
+
+func isYamlMapEntry(content string) bool {
+	if strings.HasPrefix(content, "{") || strings.HasPrefix(content, "[") {
+		return false
+	}
+	colon := strings.Index(content, ":")
+	if colon <= 0 {
+		return false
+	}
+	return colon+1 >= len(content) || content[colon+1] == ' '
+}
+
+func (p *yamlParser) parseBlock(indent int) *yamlNode {
+	if p.idx >= len(p.lines) || p.lines[p.idx].indent < indent {
+		return nil
+	}
+	first := p.lines[p.idx]
+	switch {
+	case first.content == "-" || strings.HasPrefix(first.content, "- "):
+		return p.parseSeq(first.indent)
+	case isYamlMapEntry(first.content):
+		return p.parseMap(first.indent)
+	default:
+		p.idx++
+		return parseYamlInline(first.content)
+	}
+}
+
+func (p *yamlParser) parseSeq(indent int) *yamlNode {
+	node := &yamlNode{isSeq: true}
+	for p.idx < len(p.lines) {
+		line := p.lines[p.idx]
+		if line.indent != indent ||
+			!(line.content == "-" || strings.HasPrefix(line.content, "- ")) {
+			break
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(line.content, "-"))
+		switch {
+		case rest == "":
+			p.idx++
+			if item := p.parseBlock(indent + 1); item != nil {
+				node.items = append(node.items, item)
+			}
+		case isYamlMapEntry(rest):
+			p.lines[p.idx] = yamlLine{indent: indent + 2, content: rest}
+			if item := p.parseMap(indent + 2); item != nil {
+				node.items = append(node.items, item)
+			}
+		default:
+			p.idx++
+			if item := parseYamlInline(rest); item != nil {
+				node.items = append(node.items, item)
+			}
+		}
+		if len(node.items) > 1024 {
+			break
+		}
+	}
+	return node
+}
+
+func (p *yamlParser) parseMap(indent int) *yamlNode {
+	node := &yamlNode{isMap: true, fields: map[string]*yamlNode{}}
+	for p.idx < len(p.lines) {
+		line := p.lines[p.idx]
+		if line.indent != indent || !isYamlMapEntry(line.content) {
+			break
+		}
+		colon := strings.Index(line.content, ":")
+		key := strings.Trim(strings.TrimSpace(line.content[:colon]), `"'`)
+		rest := strings.TrimSpace(line.content[colon+1:])
+		p.idx++
+		var value *yamlNode
+		switch {
+		case rest != "":
+			value = parseYamlInline(rest)
+		case p.idx < len(p.lines) && p.lines[p.idx].indent > indent:
+			value = p.parseBlock(p.lines[p.idx].indent)
+		case p.idx < len(p.lines) && p.lines[p.idx].indent == indent &&
+			(p.lines[p.idx].content == "-" ||
+				strings.HasPrefix(p.lines[p.idx].content, "- ")):
+			value = p.parseSeq(indent)
+		default:
+			value = &yamlNode{scalar: ""}
+		}
+		if key != "" && value != nil {
+			if _, dup := node.fields[key]; !dup {
+				node.fields[key] = value
+				node.order = append(node.order, key)
+			}
+		}
+	}
+	return node
+}
+
+type flowParser struct {
+	text string
+	pos  int
+}
+
+func parseYamlInline(text string) *yamlNode {
+	t := strings.TrimSpace(text)
+	if t == "" {
+		return &yamlNode{scalar: ""}
+	}
+	// Anchors, aliases, tags and block scalars are refused.
+	if strings.HasPrefix(t, "&") || strings.HasPrefix(t, "*") ||
+		strings.HasPrefix(t, "!") || t == "|" || t == ">" ||
+		strings.HasPrefix(t, "|-") || strings.HasPrefix(t, ">-") {
+		return nil
+	}
+	f := &flowParser{text: t}
+	node := f.parseValue()
+	if node == nil || !f.atEnd() {
+		return nil
+	}
+	return node
+}
+
+func (f *flowParser) atEnd() bool {
+	f.skipSpaces()
+	return f.pos >= len(f.text)
+}
+
+func (f *flowParser) skipSpaces() {
+	for f.pos < len(f.text) && f.text[f.pos] == ' ' {
+		f.pos++
+	}
+	if f.pos > 0 && f.pos < len(f.text) && f.text[f.pos] == '#' &&
+		f.text[f.pos-1] == ' ' {
+		f.pos = len(f.text)
+	}
+}
+
+func (f *flowParser) parseValue() *yamlNode {
+	f.skipSpaces()
+	if f.pos >= len(f.text) {
+		return &yamlNode{scalar: ""}
+	}
+	switch f.text[f.pos] {
+	case '{':
+		return f.parseFlowMap()
+	case '[':
+		return f.parseFlowSeq()
+	case '"', '\'':
+		if s, ok := f.parseQuoted(); ok {
+			return &yamlNode{scalar: s}
+		}
+		return nil
+	default:
+		start := f.pos
+		for f.pos < len(f.text) && f.text[f.pos] != ',' &&
+			f.text[f.pos] != '}' && f.text[f.pos] != ']' {
+			f.pos++
+		}
+		value := strings.TrimSpace(f.text[start:f.pos])
+		if i := strings.Index(value, " #"); i >= 0 {
+			value = strings.TrimSpace(value[:i])
+		}
+		return &yamlNode{scalar: value}
+	}
+}
+
+func (f *flowParser) parseFlowMap() *yamlNode {
+	f.pos++
+	node := &yamlNode{isMap: true, fields: map[string]*yamlNode{}}
+	for {
+		f.skipSpaces()
+		if f.pos < len(f.text) && f.text[f.pos] == '}' {
+			f.pos++
+			return node
+		}
+		var key string
+		if f.pos < len(f.text) && (f.text[f.pos] == '"' || f.text[f.pos] == '\'') {
+			s, ok := f.parseQuoted()
+			if !ok {
+				return nil
+			}
+			key = s
+		} else {
+			start := f.pos
+			for f.pos < len(f.text) && f.text[f.pos] != ':' &&
+				f.text[f.pos] != ',' && f.text[f.pos] != '}' {
+				f.pos++
+			}
+			key = strings.TrimSpace(f.text[start:f.pos])
+		}
+		f.skipSpaces()
+		if f.pos >= len(f.text) || f.text[f.pos] != ':' {
+			return nil
+		}
+		f.pos++
+		value := f.parseValue()
+		if value == nil {
+			return nil
+		}
+		if key != "" {
+			if _, dup := node.fields[key]; !dup {
+				node.fields[key] = value
+				node.order = append(node.order, key)
+			}
+		}
+		f.skipSpaces()
+		if f.pos < len(f.text) && f.text[f.pos] == ',' {
+			f.pos++
+		} else if f.pos >= len(f.text) || f.text[f.pos] != '}' {
+			return nil
+		}
+	}
+}
+
+func (f *flowParser) parseFlowSeq() *yamlNode {
+	f.pos++
+	node := &yamlNode{isSeq: true}
+	for {
+		f.skipSpaces()
+		if f.pos < len(f.text) && f.text[f.pos] == ']' {
+			f.pos++
+			return node
+		}
+		value := f.parseValue()
+		if value == nil {
+			return nil
+		}
+		node.items = append(node.items, value)
+		f.skipSpaces()
+		if f.pos < len(f.text) && f.text[f.pos] == ',' {
+			f.pos++
+		} else if f.pos >= len(f.text) || f.text[f.pos] != ']' {
+			return nil
+		}
+	}
+}
+
+func (f *flowParser) parseQuoted() (string, bool) {
+	quote := f.text[f.pos]
+	f.pos++
+	var sb strings.Builder
+	for f.pos < len(f.text) {
+		c := f.text[f.pos]
+		switch {
+		case quote == '"' && c == '\\' && f.pos+1 < len(f.text):
+			next := f.text[f.pos+1]
+			switch next {
+			case 'n':
+				sb.WriteByte('\n')
+			case 't':
+				sb.WriteByte('\t')
+			default:
+				sb.WriteByte(next)
+			}
+			f.pos += 2
+		case c == quote:
+			if quote == '\'' && f.pos+1 < len(f.text) && f.text[f.pos+1] == '\'' {
+				sb.WriteByte('\'')
+				f.pos += 2
+			} else {
+				f.pos++
+				return sb.String(), true
+			}
+		default:
+			sb.WriteByte(c)
+			f.pos++
+		}
+	}
+	return "", false
+}
+
+// --- validation ------------------------------------------------------
+
+func localFail(format string, args ...any) error {
+	return failf(CatLocalConfigInvalid, format, args...)
+}
+
+func scalarOf(node *yamlNode, key string) (string, bool) {
+	if node == nil || !node.isMap {
+		return "", false
+	}
+	v, ok := node.fields[key]
+	if !ok || v.isMap || v.isSeq {
+		return "", false
+	}
+	return v.scalar, true
+}
+
+func checkNested(node *yamlNode, depth int) error {
+	if depth > 4 {
+		return localFail("config nesting too deep")
+	}
+	switch {
+	case node.isMap:
+		for _, key := range node.order {
+			if localDangerousKeys[key] || !localNestedKeyShape.MatchString(key) {
+				return localFail("key %q not allowed", key)
+			}
+			if err := checkNested(node.fields[key], depth+1); err != nil {
+				return err
+			}
+		}
+	case node.isSeq:
+		if len(node.items) > 32 {
+			return localFail("list too long")
+		}
+		for _, item := range node.items {
+			if err := checkNested(item, depth+1); err != nil {
+				return err
+			}
+		}
+	default:
+		if len(node.scalar) > 4096 {
+			return localFail("scalar too long")
+		}
+		for _, r := range node.scalar {
+			if r < 0x20 && r != '\t' {
+				return localFail("control character in scalar")
+			}
+		}
+	}
+	return nil
+}
+
+func checkSectionKeys(node *yamlNode, allowed map[string]bool, section string) error {
+	if node == nil || !node.isMap {
+		return localFail("%s must be a map", section)
+	}
+	for _, key := range node.order {
+		if !allowed[key] {
+			return localFail("%s key %q not allowed", section, key)
+		}
+	}
+	return checkNested(node, 0)
+}
+
+func isPublicAddr(addr netip.Addr) bool {
+	return !addr.IsUnspecified() && !addr.IsLoopback() &&
+		!addr.IsPrivate() && !addr.IsLinkLocalUnicast() &&
+		!addr.IsLinkLocalMulticast() && !addr.IsMulticast()
+}
+
+// ValidateLocalProjection enforces the startLocal shape on top of
+// ParseProjection's generic checks. It never logs config content;
+// error details name keys only, never values with credentials.
+func ValidateLocalProjection(p Projection) error {
+	if len(p.EngineConfig) > 256<<10 {
+		return localFail("engineConfig too large for local channel")
+	}
+	if p.AllowLAN {
+		return localFail("allowLan must be false on local channel")
+	}
+	if p.Tun.Name != DefaultTunName || p.Tun.Mode != "engine" {
+		return localFail("tun must be %s/engine", DefaultTunName)
+	}
+	if p.Tun.Address4 != "172.19.0.1/30" || p.Tun.Address6 != "" {
+		return localFail("tun address must be 172.19.0.1/30")
+	}
+	endpoint, err := netip.ParseAddr(p.Endpoint)
+	if err != nil || !isPublicAddr(endpoint) {
+		return localFail("endpoint must be a public IP literal")
+	}
+	for _, d := range p.DNS {
+		addr, err := netip.ParseAddr(d)
+		if err != nil || !isPublicAddr(addr) {
+			return localFail("dns server must be a public IP literal")
+		}
+	}
+	if strings.Contains(p.EngineConfig, "\t") {
+		return localFail("tabs are not allowed")
+	}
+	lines := yamlLinesOf(p.EngineConfig)
+	if len(lines) == 0 {
+		return localFail("engineConfig empty")
+	}
+	parser := &yamlParser{lines: lines}
+	root := parser.parseBlock(0)
+	if root == nil || !root.isMap || parser.idx != len(lines) {
+		return localFail("engineConfig is not a plain map")
+	}
+	for _, key := range root.order {
+		if !localTopKeys[key] {
+			return localFail("top-level key %q not allowed", key)
+		}
+	}
+	if mode, _ := scalarOf(root, "mode"); mode != "global" {
+		return localFail("mode must be global")
+	}
+	if level, ok := scalarOf(root, "log-level"); ok {
+		switch level {
+		case "silent", "error", "warning", "info":
+		default:
+			return localFail("log-level %q not allowed", level)
+		}
+	}
+	// tun
+	tun := root.fields["tun"]
+	if err := checkSectionKeys(tun, localTunKeys, "tun"); err != nil {
+		return err
+	}
+	if v, _ := scalarOf(tun, "enable"); v != "true" {
+		return localFail("tun.enable must be true")
+	}
+	if v, _ := scalarOf(tun, "device"); v != DefaultTunName {
+		return localFail("tun.device must be %s", DefaultTunName)
+	}
+	if v, _ := scalarOf(tun, "auto-route"); v != "false" {
+		return localFail("tun.auto-route must be false")
+	}
+	if v, ok := scalarOf(tun, "stack"); ok {
+		switch v {
+		case "mixed", "system", "gvisor":
+		default:
+			return localFail("tun.stack %q not allowed", v)
+		}
+	}
+	if hijack, ok := tun.fields["dns-hijack"]; ok {
+		if !hijack.isSeq {
+			return localFail("tun.dns-hijack must be a list")
+		}
+		for _, item := range hijack.items {
+			switch item.scalar {
+			case "any:53", "tcp://any:53", "udp://any:53":
+			default:
+				return localFail("tun.dns-hijack entry not allowed")
+			}
+		}
+	}
+	// dns (no listen key: checkSectionKeys rejects it)
+	if dns := root.fields["dns"]; dns != nil {
+		if err := checkSectionKeys(dns, localDnsKeys, "dns"); err != nil {
+			return err
+		}
+		if v, ok := scalarOf(dns, "enhanced-mode"); ok &&
+			v != "fake-ip" && v != "redir-host" && v != "normal" {
+			return localFail("dns.enhanced-mode %q not allowed", v)
+		}
+	}
+	// proxies: exactly one, whitelisted type/keys, pinned server.
+	proxies := root.fields["proxies"]
+	if proxies == nil || !proxies.isSeq || len(proxies.items) != 1 {
+		return localFail("exactly one proxy is required")
+	}
+	proxy := proxies.items[0]
+	if !proxy.isMap {
+		return localFail("proxy must be a map")
+	}
+	for _, key := range proxy.order {
+		if !localProxyKeys[key] {
+			return localFail("proxy key %q not allowed", key)
+		}
+	}
+	if err := checkNested(proxy, 0); err != nil {
+		return err
+	}
+	proxyName, _ := scalarOf(proxy, "name")
+	if proxyName == "" || len(proxyName) > 64 {
+		return localFail("proxy name missing or too long")
+	}
+	proxyType, _ := scalarOf(proxy, "type")
+	if !localProxyTypes[proxyType] {
+		return localFail("proxy type %q not allowed", proxyType)
+	}
+	server, _ := scalarOf(proxy, "server")
+	serverAddr, err := netip.ParseAddr(server)
+	if err != nil || serverAddr != endpoint {
+		return localFail("proxy server must be pinned to the endpoint IP")
+	}
+	portText, _ := scalarOf(proxy, "port")
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 {
+		return localFail("proxy port invalid")
+	}
+	// proxy-groups: exactly the GLOBAL select group for that proxy.
+	groups := root.fields["proxy-groups"]
+	if groups == nil || !groups.isSeq || len(groups.items) != 1 {
+		return localFail("exactly one proxy group is required")
+	}
+	group := groups.items[0]
+	if !group.isMap {
+		return localFail("proxy group must be a map")
+	}
+	for _, key := range group.order {
+		switch key {
+		case "name", "type", "proxies":
+		default:
+			return localFail("proxy-group key %q not allowed", key)
+		}
+	}
+	if v, _ := scalarOf(group, "name"); v != "GLOBAL" {
+		return localFail("proxy group must be GLOBAL")
+	}
+	if v, _ := scalarOf(group, "type"); v != "select" {
+		return localFail("proxy group type must be select")
+	}
+	members := group.fields["proxies"]
+	if members == nil || !members.isSeq || len(members.items) != 1 ||
+		members.items[0].scalar != proxyName {
+		return localFail("proxy group must contain exactly the proxy")
+	}
+	// rules: exactly MATCH,GLOBAL.
+	rules := root.fields["rules"]
+	if rules == nil || !rules.isSeq || len(rules.items) != 1 ||
+		rules.items[0].scalar != "MATCH,GLOBAL" {
+		return localFail("rules must be exactly MATCH,GLOBAL")
+	}
+	return nil
+}

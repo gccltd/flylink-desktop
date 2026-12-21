@@ -75,9 +75,33 @@ class DesktopRenderTest {
             secureStoreLabel = "本机安全存储（仅当前用户）",
             persistentSessionAvailable = true,
         )
+        // Subscription-link mode fixture (no link, no credentials).
+        val subLink = AccountUiState(
+            phase = AccountPhase.SIGNED_IN,
+            source = NodeSource.SUBSCRIPTION_LINK,
+            hasSubLink = true,
+            lastSyncLabel = "09:41",
+            nodes = listOf(
+                NodeItem("sub-1", "香港 01", "trojan", supported = true, info = false, localConnectable = true),
+                NodeItem("sub-2", "日本 01", "ss", supported = true, info = false, localConnectable = true),
+                NodeItem("sub-3", "剩余流量：80GB", "info", supported = false, info = true),
+            ),
+            nodePrefs = NodePrefs(
+                accountId = "sublink-fixture", selectedNodeId = "sub-1",
+                selectedNodeName = "香港 01",
+                favoriteIds = listOf("sub-2"),
+                recentIds = listOf("sub-1"),
+            ),
+            secureStoreLabel = "本机安全存储（仅当前用户）",
+            persistentSessionAvailable = true,
+        )
         val cases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
             "login" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
             "login-totp" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = totp) },
+            "login-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, initialLoginTab = 1, shieldArt = shield, mailArt = mail, account = signedOut.copy(hasSubLink = true)) },
+            "home-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, atlasArt = atlas, account = subLink) },
+            "nodes-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = subLink) },
+            "account-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = subLink) },
             "register" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
             "verify" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.VerifyEmail) },
             "reset" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.ResetPassword) },

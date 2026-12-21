@@ -3,6 +3,7 @@ package com.flylink.desktop.account
 import com.flylink.shared.core.account.NodePrefs
 import com.flylink.shared.core.account.SecureSessionStore
 import com.flylink.shared.core.account.StoredSession
+import com.flylink.shared.core.account.StoredSubLink
 import com.sun.jna.Library
 import com.sun.jna.Memory
 import com.sun.jna.Native
@@ -33,6 +34,10 @@ class DpapiSecureSessionStore(
 
     private val sessionFile get() = File(dir, "session.dpapi")
     private val prefsFile get() = File(dir, "node-prefs.dpapi")
+    // Subscription-link mode: independent files so account logout
+    // and link clearing never touch each other.
+    private val subLinkFile get() = File(dir, "sub-link.dpapi")
+    private val subLinkPrefsFile get() = File(dir, "sub-link-prefs.dpapi")
     private val markerFile get() = File(dir, "logged-out.marker")
 
     override fun loadSession(): StoredSession? =
@@ -76,6 +81,30 @@ class DpapiSecureSessionStore(
 
     override fun clearNodePrefs() {
         deleteVerified(prefsFile)
+    }
+
+    override fun loadSubLink(): StoredSubLink? =
+        readDecrypted(subLinkFile)?.let { StoredSubLink.decode(it) }
+
+    override fun saveSubLink(link: StoredSubLink) {
+        writeEncrypted(subLinkFile, link.encode())
+    }
+
+    override fun clearSubLink() {
+        deleteVerified(subLinkFile)
+    }
+
+    override fun hasStoredSubLink(): Boolean = subLinkFile.isFile
+
+    override fun loadSubLinkNodePrefs(): NodePrefs? =
+        readDecrypted(subLinkPrefsFile)?.let { NodePrefs.decode(it) }
+
+    override fun saveSubLinkNodePrefs(prefs: NodePrefs) {
+        writeEncrypted(subLinkPrefsFile, prefs.encode())
+    }
+
+    override fun clearSubLinkNodePrefs() {
+        deleteVerified(subLinkPrefsFile)
     }
 
     private fun readDecrypted(file: File): String? {

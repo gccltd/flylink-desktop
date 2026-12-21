@@ -40,7 +40,10 @@ var Whitelist = map[string]bool{
 	"ipc.hello": true, "config.begin": true, "config.chunk": true,
 	"config.commit": true, "config.abort": true, "grant.challenge": true,
 	"engine.start": true, "engine.stop": true, "engine.status": true,
-	"engine.subscribe": true, "engine.diagnostics": true,
+	// Subscription-link mode: locally generated single-node
+	// projection, no Grant; whitelist-validated in engine.
+	"engine.startLocal": true,
+	"engine.subscribe":  true, "engine.diagnostics": true,
 	// Provisioning (BE-GRANT-01 config delivery): the client triggers
 	// and proves device-key possession; issuer/keys/paths are never
 	// accepted from the pipe (see internal/provision).
@@ -378,6 +381,34 @@ func (s *Server) dispatch(e Envelope) Envelope {
 		delete(s.staged, p.StagedConfigRef)
 		s.StartExecutions++
 		return ok(e.ID, e.Type, sess, statusPayload(st))
+	case "engine.startLocal":
+		var p struct {
+			StagedConfigRef string `json:"stagedConfigRef"`
+			Source          string `json:"source"`
+		}
+		dec := json.NewDecoder(strings.NewReader(string(e.Payload)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&p); err != nil || p.Source != "subscription" {
+			// A grant (or anything else) smuggled into the local
+			// channel refuses whole; the channels never mix.
+			return fail(e.ID, e.Type, sess, engine.CatLocalConfigInvalid)
+		}
+		u := s.staged[p.StagedConfigRef]
+		if u == nil || u.ownerSID != s.ident.SID || u.consumed {
+			return fail(e.ID, e.Type, sess, "CONFIG_INVALID")
+		}
+		if s.engine == nil {
+			return fail(e.ID, e.Type, sess, engine.CatEngineNotConfigured)
+		}
+		st, err := s.engine.StartLocal(context.Background(), u.buf)
+		if err != nil {
+			return fail(e.ID, e.Type, sess, categoryOf(err))
+		}
+		u.consumed = true
+		wipe(u.buf)
+		delete(s.staged, p.StagedConfigRef)
+		s.StartExecutions++
+		return ok(e.ID, e.Type, sess, statusPayload(st))
 	case "engine.stop":
 		if s.engine != nil {
 			_ = s.engine.Stop(context.Background(), "client-stop")
@@ -429,7 +460,8 @@ func categoryOf(err error) string {
 
 func statusPayload(st engine.Status) map[string]any {
 	return map[string]any{
-		"state": st.State, "category": st.Category, "grantId": st.GrantID,
+		"state": st.State, "category": st.Category, "source": st.Source,
+		"grantId":  st.GrantID,
 		"endpoint": st.Endpoint, "tunIfIndex": st.TunIfIndex,
 		"enginePid": st.EnginePID, "engineVersion": st.EngineVer,
 		"restarts": st.Restarts, "connectedAt": st.ConnectedAt,

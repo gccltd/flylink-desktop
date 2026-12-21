@@ -3,6 +3,7 @@ package com.flylink.desktop.grant
 import com.flylink.desktop.EngineController
 import com.flylink.desktop.GrantConnectDependencies
 import com.flylink.desktop.UiSnapshot
+import com.flylink.desktop.account.LocalConnectIntent
 import com.flylink.shared.core.ConnectionState
 import com.flylink.shared.core.ipc.EngineIpcClient
 import com.flylink.shared.core.ipc.EngineTransport
@@ -127,6 +128,13 @@ class EngineControllerGrantTest {
                 "config.abort" -> ok(emptyMap())
                 "engine.start" -> startError?.let { err(it) }
                     ?: ok(mapOf("state" to (startState ?: "DISCONNECTED")))
+                "engine.startLocal" -> startError?.let { err(it) }
+                    ?: ok(
+                        mapOf(
+                            "state" to (startState ?: "DISCONNECTED"),
+                            "source" to "subscription",
+                        ),
+                    )
                 "engine.stop" -> ok(mapOf("state" to stopState))
                 else -> err("IPC_UNKNOWN_TYPE")
             }
@@ -223,6 +231,7 @@ class EngineControllerGrantTest {
         val backend: FakeBackend = FakeBackend(),
         val deviceKey: FakeDeviceKey = FakeDeviceKey(),
         intent: ConnectIntent? = ConnectIntent("token-1", "node-1", "节点 A"),
+        localIntent: (() -> LocalConnectIntent?)? = null,
     ) {
         val snapshots = mutableListOf<UiSnapshot>()
         private var idemSeq = 0
@@ -235,6 +244,7 @@ class EngineControllerGrantTest {
                 deviceKey = deviceKey,
                 deviceIdStore = MemoryDeviceIdStore(),
                 intentProvider = { intent },
+                localIntentProvider = localIntent ?: { null },
                 nowMs = { 1_700_000_000_000L },
                 idempotencyKeyFactory = { "idem-${++idemSeq}" },
                 clientNonceFactory = { base64Url(ByteArray(32) { 7 }) },
@@ -575,6 +585,62 @@ class EngineControllerGrantTest {
         assertFalse(issued.toString().contains("super-secret"))
         val intent = ConnectIntent("token-secret", "n", "A")
         assertFalse(intent.toString().contains("token-secret"))
+    }
+
+    // --- subscription-link local channel ---------------------------
+
+    @Test
+    fun localConnectStagesAndStartsWithoutGrant() {
+        val projection = "local-projection".toByteArray()
+        val h = Harness(
+            localIntent = { LocalConnectIntent("香港 01", projection) },
+        )
+        h.controller.onButtonClick()
+        assertEquals(ConnectionState.Connected, h.last.state)
+        assertEquals(
+            listOf(
+                "ipc.hello", "engine.status",
+                "config.begin", "config.chunk", "config.commit",
+                "engine.startLocal",
+            ),
+            h.transport.types(),
+        )
+        val start = h.transport.payloadOf("engine.startLocal")
+        assertEquals("subscription", start["source"])
+        assertFalse(start.containsKey("grant"))
+        assertEquals(0, h.backend.registerCount)
+        assertTrue(h.backend.grantRequests.isEmpty())
+        // Local projection copy wiped after staging.
+        assertTrue(projection.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun localConnectNonConnectedReceiptRollsBack() {
+        val h = Harness(
+            transport = FakeTransport(startState = "DISCONNECTED"),
+            localIntent = {
+                LocalConnectIntent("香港 01", "local-projection".toByteArray())
+            },
+        )
+        h.controller.onButtonClick()
+        assertTrue(h.last.state is ConnectionState.Failed)
+        assertTrue(h.transport.types().contains("engine.stop"))
+    }
+
+    @Test
+    fun localConnectHelperRefusalIsNodeFailure() {
+        val h = Harness(
+            transport = FakeTransport(startError = "LOCAL_CONFIG_INVALID"),
+            localIntent = {
+                LocalConnectIntent("香港 01", "local-projection".toByteArray())
+            },
+        )
+        h.controller.onButtonClick()
+        assertTrue(h.last.state is ConnectionState.Failed)
+        assertEquals(
+            ConnectFailureCategory.NODE_FAILURE,
+            h.last.failureCategory,
+        )
     }
 }
 

@@ -1,5 +1,6 @@
 package com.flylink.desktop
 
+import com.flylink.desktop.account.LocalConnectIntent
 import com.flylink.desktop.grant.ConnectFailure
 import com.flylink.desktop.grant.ConnectFailureCategory
 import com.flylink.desktop.grant.ConnectIntent
@@ -54,6 +55,15 @@ class GrantConnectDependencies(
     val deviceKey: DeviceKeyStore,
     val deviceIdStore: DeviceIdStore,
     val intentProvider: () -> ConnectIntent?,
+    /**
+     * Subscription-link mode: non-null only when the current
+     * identity is an imported link. The projection is generated
+     * locally for the selected node and started through the
+     * helper's engine.startLocal channel (no Grant, whitelist
+     * re-validated helper-side). May throw IllegalStateException
+     * with a plain message when the node cannot connect.
+     */
+    val localIntentProvider: () -> LocalConnectIntent? = { null },
     val nowMs: () -> Long = System::currentTimeMillis,
     val idempotencyKeyFactory: () -> String = { "desktop-${UUID.randomUUID()}" },
     val clientNonceFactory: () -> String = {
@@ -121,13 +131,18 @@ class EngineController(
         }
     }
 
+    /** Disconnect when connected (identity switch / clear). */
+    fun disconnectIfConnected() {
+        if (state == ConnectionState.Connected) disconnectEngine()
+    }
+
     /**
      * Node-page confirm ("使用此节点"): connect with the currently
      * selected node, switching when already connected. Switching is
      * disconnect (only on DISCONNECTED receipt) then a fresh connect
-     * chain (new Challenge + Grant) on the same serial executor —
-     * never a second engine session over the old one, and a failed
-     * disconnect does not proceed to connect.
+     * chain (new Challenge + Grant, or a fresh local projection) on
+     * the same serial executor — never a second engine session over
+     * the old one, and a failed disconnect does not proceed.
      */
     fun useSelectedNode() {
         when (state) {
@@ -143,6 +158,7 @@ class EngineController(
         executor.execute {
             var stagedRef: String? = null
             var issued: GrantIssued? = null
+            var local: LocalConnectIntent? = null
             try {
                 val c = clientFactory()
                 client = c
@@ -171,6 +187,47 @@ class EngineController(
                         note = tr("当前未连接。", "Not connected."),
                     )
                     closeClient()
+                    return@execute
+                }
+                local = try {
+                    deps.localIntentProvider()
+                } catch (e: IllegalStateException) {
+                    throw ConnectFailure.nodeFailure(
+                        e.message ?: "这个节点暂时不能连接，请换一个节点。",
+                        "LOCAL_NODE_UNAVAILABLE",
+                        "This node cannot connect right now. Pick another node.",
+                    )
+                }
+                if (local != null) {
+                    emit(
+                        note = tr("正在连接所选节点…", "Connecting to the selected node…"),
+                        enabled = false,
+                    )
+                    stagedRef = stageConfig(c, local.projection)
+                    localConfigCopy = local.projection
+                    val startResp = c.request(
+                        "engine.startLocal",
+                        mapOf(
+                            "stagedConfigRef" to stagedRef,
+                            "source" to "subscription",
+                        ),
+                    )
+                    val reported = parseState(startResp.payload["state"] as? String)
+                    if (reported != EngineState.CONNECTED) {
+                        runCatching { c.stopEngine() }
+                        throw ConnectFailure.nodeFailure(
+                            "连接没有成功，当前未连接，请稍后再试。",
+                            "START_NOT_CONNECTED",
+                            "The connection did not succeed. Not connected; please try again later.",
+                        )
+                    }
+                    state = state.transition(ConnectionEvent.ENGINE_CONNECTED)
+                    emit(
+                        note = tr("已连接", "Connected") +
+                            (local.nodeName?.let { tr("：$it", ": $it") } ?: "") +
+                            tr("。", "."),
+                        label = "断开",
+                    )
                     return@execute
                 }
                 val intent = deps.intentProvider()
@@ -249,6 +306,7 @@ class EngineController(
                 // form, connected or not: the helper holds its own
                 // staged copy, ours is wiped.
                 issued?.wipeConfig()
+                local?.projection?.fill(0)
                 if (state != ConnectionState.Connected) {
                     clearLocalConfigCopy()
                 }
@@ -625,10 +683,17 @@ class EngineController(
             "The connection service is not ready yet. Not connected; please try again later.",
         )
         "CONFIG_INVALID", "CONFIG_UPLOAD_INVALID", "CONFIG_DIGEST_MISMATCH",
+        "LOCAL_CONFIG_INVALID", "CONFIG_PROJECTION_INVALID",
         -> ConnectFailure.nodeFailure(
             "连接准备没有通过检查，当前未连接，请重新点连接。",
             e.code,
             "Connection setup did not pass its checks. Not connected; tap Connect again.",
+        )
+        "IPC_UNKNOWN_TYPE" -> ConnectFailure(
+            ConnectFailureCategory.SERVICE_NOT_STARTED,
+            "客户端版本过旧，请更新 FlinkVPN 后再试。",
+            e.code,
+            "This app version is too old. Update FlinkVPN and try again.",
         )
         else -> ConnectFailure.nodeFailure(
             "连接失败，当前未连接，请稍后再试。",

@@ -74,6 +74,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -235,6 +236,10 @@ class AuthDraft {
     var rememberMe by mutableStateOf(true)
     var totpCode by mutableStateOf("")
     var agreeTerms by mutableStateOf(false)
+    /** Login tab: 0 = 账号登录, 1 = 订阅链接 (concept dual entry). */
+    var loginTab by mutableStateOf(0)
+    /** Pasted subscription link draft; memory only, cleared on import. */
+    var subLinkText by mutableStateOf("")
 }
 
 /**
@@ -270,6 +275,8 @@ fun FlyLinkApp(
     buttonEnabled: Boolean = false,
     onButtonClick: () -> Unit = {},
     initialScreen: Screen = Screen.Home,
+    // Render-test / deep-link seam: 0 account tab, 1 subscription tab.
+    initialLoginTab: Int = 0,
     settings: UiSettings = UiSettings(),
     onSettingsChange: (UiSettings) -> Unit = {},
     onOpenExternal: (String) -> Unit = {},
@@ -280,6 +287,8 @@ fun FlyLinkApp(
     account: AccountUiState = AccountUiState(),
     onLogin: (email: String, password: String, remember: Boolean) -> Unit =
         { _, _, _ -> },
+    onImportSubLink: (String) -> Unit = {},
+    onRestoreSavedSubLink: () -> Unit = {},
     onSubmitTotp: (String) -> Unit = {},
     onCancelTotp: () -> Unit = {},
     onLogout: () -> Unit = {},
@@ -324,7 +333,7 @@ fun FlyLinkApp(
         LocalTextStyle provides FlinkType.Body,
       ) {
         var nav by remember { mutableStateOf(NavState(initialScreen)) }
-        val draft = remember { AuthDraft() }
+        val draft = remember { AuthDraft().apply { loginTab = initialLoginTab } }
         // Session timer for the home screen: starts when the engine
         // receipt flips state to Connected, resets on any other state.
         // Hoisted here so leaving/returning to Home keeps counting.
@@ -358,8 +367,30 @@ fun FlyLinkApp(
         }
         // Real login success leaves the auth screens for the page the
         // user came from; the draft (email) survives either way.
+        var wasImportingSubLink by remember { mutableStateOf(false) }
+        LaunchedEffect(account.subLinkImporting, account.subLinkMode) {
+            if (wasImportingSubLink && account.subLinkMode &&
+                !account.subLinkImporting
+            ) {
+                // Concept step 3: import lands on node selection.
+                nav = NavState(Screen.Nodes)
+            }
+            wasImportingSubLink = account.subLinkImporting
+        }
         LaunchedEffect(account.signedIn) {
-            if (account.signedIn && nav.current.isAuth) nav = nav.back()
+            if (account.signedIn) draft.subLinkText = ""
+            if (account.signedIn && nav.current.isAuth &&
+                !account.subLinkMode
+            ) {
+                nav = nav.back()
+            }
+        }
+        // Replacing a link lands on the subscription tab; a stored
+        // link with no active identity defaults there too.
+        LaunchedEffect(account.source, account.hasSubLink) {
+            if (account.source == NodeSource.SUBSCRIPTION_LINK) {
+                draft.loginTab = 1
+            }
         }
         // Prefill the remembered account without wiping typed input.
         LaunchedEffect(account.rememberedEmail) {
@@ -427,6 +458,8 @@ fun FlyLinkApp(
                     onBack = { nav = nav.back() },
                     onOpenExternal = onOpenExternal,
                     onLogin = onLogin,
+                    onImportSubLink = onImportSubLink,
+                    onRestoreSavedSubLink = onRestoreSavedSubLink,
                     onSubmitTotp = onSubmitTotp,
                     onCancelTotp = onCancelTotp,
                     onRestore = onRestore,
@@ -444,7 +477,18 @@ fun FlyLinkApp(
                     ) {
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
-                                state, note, buttonLabel, buttonEnabled,
+                                state,
+                                if (account.subLinkMode &&
+                                    state == ConnectionState.Disconnected
+                                ) {
+                                    tr(
+                                        "订阅节点已同步，选择节点后点击连接。",
+                                        "Subscription nodes synced. Pick a node, then connect.",
+                                    )
+                                } else {
+                                    note
+                                },
+                                buttonLabel, buttonEnabled,
                                 onButtonClick, atlasArt, account, onSync, navigate,
                                 connectedSeconds = connectedSeconds,
                                 connectedNodeId = connectedNodeId,
@@ -463,6 +507,14 @@ fun FlyLinkApp(
                                 account = account, onNavigate = navigate,
                                 onOpenExternal = onOpenExternal, onSync = onSync,
                                 onLogout = onLogout, onOpenPortal = onOpenPortal,
+                                onReplaceSubLink = {
+                                    draft.loginTab = 1
+                                    navigate(Screen.Login)
+                                },
+                                onUseAccountLogin = {
+                                    draft.loginTab = 0
+                                    navigate(Screen.Login)
+                                },
                             )
                             Screen.Settings -> SettingsScreen(settings, onSettingsChange)
                             Screen.NoPlan -> NoPlanScreen(shieldArt, navigate, onOpenPortal)
@@ -768,11 +820,32 @@ private fun AuthLayout(
     onBack: () -> Unit,
     onOpenExternal: (String) -> Unit,
     onLogin: (String, String, Boolean) -> Unit,
+    onImportSubLink: (String) -> Unit = {},
+    onRestoreSavedSubLink: () -> Unit = {},
     onSubmitTotp: (String) -> Unit,
     onCancelTotp: () -> Unit,
     onRestore: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
 ) {
+    if (screen == Screen.Login) {
+        LoginLayout(
+            draft = draft,
+            account = account,
+            settings = settings,
+            onSettingsChange = onSettingsChange,
+            onNavigate = onNavigate,
+            onBack = onBack,
+            onOpenExternal = onOpenExternal,
+            onLogin = onLogin,
+            onImportSubLink = onImportSubLink,
+            onRestoreSavedSubLink = onRestoreSavedSubLink,
+            onSubmitTotp = onSubmitTotp,
+            onCancelTotp = onCancelTotp,
+            onRestore = onRestore,
+            onOpenPortal = onOpenPortal,
+        )
+        return
+    }
     Row(Modifier.fillMaxSize()) {
         Box(
             // Sky shows through the auth left panel.
@@ -903,6 +976,404 @@ private fun AuthLayout(
     }
 }
 
+
+/**
+ * Login page, concept 2026-12-22 dual entry: white panel (small
+ * top-left arc, light line wrap, weak shadow) over the shared sky
+ * background; left column explains the active entry in three
+ * steps, right column carries the 账号登录 / 订阅链接 tabs and the
+ * form. Register/verify/reset keep the previous auth layout.
+ */
+@Composable
+private fun LoginLayout(
+    draft: AuthDraft,
+    account: AccountUiState,
+    settings: UiSettings,
+    onSettingsChange: (UiSettings) -> Unit,
+    onNavigate: (Screen) -> Unit,
+    onBack: () -> Unit,
+    onOpenExternal: (String) -> Unit,
+    onLogin: (String, String, Boolean) -> Unit,
+    onImportSubLink: (String) -> Unit,
+    onRestoreSavedSubLink: () -> Unit,
+    onSubmitTotp: (String) -> Unit,
+    onCancelTotp: () -> Unit,
+    onRestore: () -> Unit,
+    onOpenPortal: (PortalDestination) -> Unit,
+) {
+    val subTab = draft.loginTab == 1 &&
+        account.phase != AccountPhase.TOTP_REQUIRED
+    Box(
+        Modifier.fillMaxSize()
+            .clip(RoundedCornerShape(topStart = 14.dp))
+            .background(Color.White)
+            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
+    ) {
+        Row(Modifier.fillMaxSize()) {
+            // Left: entry explanation + three steps (concept).
+            Column(
+                Modifier.width(452.dp).fillMaxHeight()
+                    .padding(start = 56.dp, end = 40.dp, top = 56.dp, bottom = 40.dp),
+            ) {
+                if (subTab) {
+                    Text(tr("订阅链接", "Subscription link"), style = FlinkType.HeroTitle)
+                    Text(
+                        tr("粘贴即可使用", "Paste and connect"),
+                        style = FlinkType.HeroTitle, color = FlinkColors.Brand,
+                    )
+                    Text(
+                        tr(
+                            "无需注册账号，导入订阅后\n自动同步全部节点，直接连接。",
+                            "No account needed. Import a subscription and all nodes sync automatically.",
+                        ),
+                        style = FlinkType.Body, color = FlinkColors.Secondary,
+                        modifier = Modifier.padding(top = 18.dp),
+                    )
+                } else {
+                    Text(
+                        buildAnnotatedString {
+                            append(tr("安全连接，", "Secure connection, "))
+                            withStyle(SpanStyle(color = FlinkColors.Brand)) {
+                                append(tr("隐私优先。", "privacy first."))
+                            }
+                        },
+                        style = FlinkType.HeroTitle,
+                    )
+                    Text(
+                        tr(
+                            "登录后即可查看真实套餐、\n同步并选择节点。",
+                            "Sign in to see your real plan, sync and pick a node.",
+                        ),
+                        style = FlinkType.Body, color = FlinkColors.Secondary,
+                        modifier = Modifier.padding(top = 18.dp),
+                    )
+                }
+                Spacer(Modifier.height(44.dp))
+                val steps = if (subTab) {
+                    listOf(
+                        tr("粘贴订阅链接", "Paste the subscription link"),
+                        tr("自动导入节点", "Nodes import automatically"),
+                        tr("选择节点连接", "Pick a node and connect"),
+                    )
+                } else {
+                    listOf(
+                        tr("登录账号", "Sign in"),
+                        tr("同步订阅节点", "Sync subscription nodes"),
+                        tr("选择节点连接", "Pick a node and connect"),
+                    )
+                }
+                steps.forEachIndexed { i, label ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape)
+                                .background(FlinkColors.SelectedBg)
+                                .border(1.dp, FlinkColors.LineWrap, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                (i + 1).toString(),
+                                style = FlinkType.BodyStrong,
+                                color = FlinkColors.Brand,
+                            )
+                        }
+                        Spacer(Modifier.width(16.dp))
+                        Text(label, style = FlinkType.RowTitleStrong)
+                    }
+                    if (i < steps.lastIndex) {
+                        Box(
+                            Modifier.padding(start = 16.dp)
+                                .width(1.dp).height(26.dp)
+                                .background(FlinkColors.Divider),
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (subTab) {
+                        tr("支持 Clash / 通用订阅链接", "Clash and generic subscription links supported")
+                    } else {
+                        tr("也可以使用订阅链接，无需注册账号", "Or use a subscription link — no account needed")
+                    },
+                    style = FlinkType.Small, color = FlinkColors.Secondary,
+                )
+            }
+            Box(
+                Modifier.padding(vertical = 44.dp).width(1.dp).fillMaxHeight()
+                    .background(FlinkColors.Divider),
+            )
+            // Right: back/language, tabs, form, footer links.
+            Box(
+                Modifier.weight(1f).fillMaxHeight(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    Modifier.width(452.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 20.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onBack) {
+                            Text(
+                                tr("‹ 返回上一页", "‹ Back"),
+                                style = FlinkType.Link, color = FlinkColors.Brand,
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            if (settings.language == UiLanguage.En) "中文" else "EN",
+                            style = FlinkType.BodyStrong, color = FlinkColors.Ink,
+                            modifier = Modifier.clickable {
+                                onSettingsChange(
+                                    settings.copy(
+                                        language = if (settings.language == UiLanguage.En) {
+                                            UiLanguage.Zh
+                                        } else {
+                                            UiLanguage.En
+                                        },
+                                    ),
+                                )
+                            }.padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
+                    if (account.phase != AccountPhase.TOTP_REQUIRED) {
+                        AuthTabs(
+                            subTab = subTab,
+                            onSelect = { draft.loginTab = it },
+                        )
+                        Spacer(Modifier.height(28.dp))
+                    }
+                    if (subTab) {
+                        SubLinkForm(
+                            draft = draft,
+                            account = account,
+                            onImportSubLink = onImportSubLink,
+                            onRestoreSavedSubLink = onRestoreSavedSubLink,
+                            onUseAccountLogin = { draft.loginTab = 0 },
+                        )
+                    } else {
+                        LoginForm(
+                            draft, account, onNavigate, onLogin,
+                            onSubmitTotp, onCancelTotp, onRestore, onOpenPortal,
+                            compact = true,
+                        )
+                    }
+                    Spacer(Modifier.height(26.dp))
+                    Row(
+                        Modifier.align(Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FooterLink(tr("帮助中心", "Help center")) { onOpenExternal(FlinkLinks.Help) }
+                        Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
+                        FooterLink(tr("服务条款", "Terms of Service")) { onOpenExternal(FlinkLinks.Terms) }
+                        Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
+                        FooterLink(tr("隐私政策", "Privacy Policy")) { onOpenExternal(FlinkLinks.Privacy) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 账号登录 / 订阅链接 segmented tabs (concept). */
+@Composable
+private fun AuthTabs(subTab: Boolean, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(FlinkColors.AuxBg)
+            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(12.dp))
+            .padding(4.dp),
+    ) {
+        listOf(
+            tr("账号登录", "Account"),
+            tr("订阅链接", "Subscription link"),
+        ).forEachIndexed { i, label ->
+            val selected = (i == 1) == subTab
+            Box(
+                Modifier.weight(1f).height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) Color.White else Color.Transparent)
+                    .border(
+                        1.dp,
+                        if (selected) FlinkColors.LineWrap else Color.Transparent,
+                        RoundedCornerShape(10.dp),
+                    )
+                    .clickable { onSelect(i) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    style = if (selected) FlinkType.TabSelected else FlinkType.Tab,
+                    color = if (selected) FlinkColors.Brand else FlinkColors.Secondary,
+                )
+            }
+        }
+    }
+}
+
+/** Subscription-link form (concept right column). */
+@Composable
+private fun SubLinkForm(
+    draft: AuthDraft,
+    account: AccountUiState,
+    onImportSubLink: (String) -> Unit,
+    onRestoreSavedSubLink: () -> Unit,
+    onUseAccountLogin: () -> Unit,
+) {
+    var hint by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    val importing = account.subLinkImporting
+    if (account.source == NodeSource.SUBSCRIPTION_LINK) {
+        account.error?.let { ErrorBanner(it, Modifier.padding(bottom = 12.dp)) }
+        account.notice?.let {
+            Text(
+                it, color = FlinkColors.Secondary, style = FlinkType.Small,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+        }
+    }
+    FieldLabel(tr("订阅链接", "Subscription link"))
+    OutlinedTextField(
+        draft.subLinkText,
+        { draft.subLinkText = it },
+        placeholder = {
+            Text(
+                "https://example.com/subscribe?token=••••••\n" +
+                    tr("在此粘贴您的订阅链接", "Paste your subscription link here"),
+                style = FlinkType.Body, color = FlinkColors.Placeholder,
+            )
+        },
+        singleLine = false,
+        minLines = 3,
+        maxLines = 3,
+        textStyle = FlinkType.Small,
+        shape = RoundedCornerShape(12.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = FlinkColors.Brand,
+            unfocusedBorderColor = FlinkColors.ControlBorder,
+            focusedTextColor = FlinkColors.Ink,
+            unfocusedTextColor = FlinkColors.Ink,
+            focusedPlaceholderColor = FlinkColors.Placeholder,
+            unfocusedPlaceholderColor = FlinkColors.Placeholder,
+            focusedContainerColor = Color.White,
+            unfocusedContainerColor = Color.White,
+            cursorColor = FlinkColors.Brand,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            tr("链接仅保存在本机，用于同步节点", "Link stays on this device, for node sync"),
+            style = FlinkType.Small, color = FlinkColors.Secondary,
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedButton(
+            onClick = {
+                val text = clipboard.getText()?.text?.trim().orEmpty()
+                if (text.isEmpty()) {
+                    hint = tr(
+                        "剪贴板里没有链接，请先复制订阅链接再点粘贴。",
+                        "Clipboard is empty. Copy the subscription link first.",
+                    )
+                } else {
+                    draft.subLinkText = text
+                    hint = ""
+                }
+            },
+            modifier = Modifier.width(104.dp).height(42.dp),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, FlinkColors.ControlBorder),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = FlinkColors.AuxBg,
+                contentColor = FlinkColors.Brand,
+            ),
+        ) {
+            Text(tr("粘贴", "Paste"), style = FlinkType.SmallButton, color = FlinkColors.Brand)
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+    PrimaryButton(
+        if (importing) tr("导入中…", "Importing…")
+        else tr("导入并使用  →", "Import and use  →"),
+        enabled = !importing,
+    ) {
+        if (draft.subLinkText.isBlank()) {
+            hint = tr("请先粘贴订阅链接。", "Paste the subscription link first.")
+        } else {
+            hint = ""
+            onImportSubLink(draft.subLinkText)
+        }
+    }
+    HintText(hint)
+    if (account.hasSubLink && !account.subLinkMode) {
+        PortalButton(tr("恢复已保存的订阅", "Restore saved subscription")) {
+            onRestoreSavedSubLink()
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+    Card(
+        Modifier.fillMaxWidth(), radius = 14,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape)
+                    .background(FlinkColors.Connected),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(18.dp)) {
+                    drawLine(
+                        Color.White,
+                        Offset(size.width * 0.18f, size.height * 0.52f),
+                        Offset(size.width * 0.42f, size.height * 0.76f),
+                        strokeWidth = 2.6f,
+                    )
+                    drawLine(
+                        Color.White,
+                        Offset(size.width * 0.42f, size.height * 0.76f),
+                        Offset(size.width * 0.84f, size.height * 0.26f),
+                        strokeWidth = 2.6f,
+                    )
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text(
+                    tr("导入成功后自动同步节点", "Nodes sync automatically after import"),
+                    style = FlinkType.BodyStrong,
+                )
+                Text(
+                    tr(
+                        "节点名称、协议与地区按订阅内容显示",
+                        "Node names, protocols and regions come from the subscription",
+                    ),
+                    style = FlinkType.Small, color = FlinkColors.Secondary,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 18.dp),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            tr("已有账号？", "Already have an account?"),
+            style = FlinkType.Body, color = FlinkColors.Secondary,
+        )
+        Text(
+            tr("  使用账号登录", "  Sign in with account"),
+            color = FlinkColors.Brand, style = FlinkType.LinkStrong,
+            modifier = Modifier.clickable { onUseAccountLogin() },
+        )
+    }
+}
+
 @Composable
 private fun FooterLink(text: String, onClick: () -> Unit) {
     Text(
@@ -926,12 +1397,15 @@ private fun LoginForm(
     onCancelTotp: () -> Unit,
     onRestore: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
+    compact: Boolean = false,
 ) {
     var hint by remember { mutableStateOf("") }
     // Isolated mode signs in with the backend's iso-login test
     // username (not an email, never a production account).
     val isolated = account.isolatedMode
-    Text(tr("欢迎回来", "Welcome back"), style = FlinkType.AuthTitle)
+    if (!compact) {
+        Text(tr("欢迎回来", "Welcome back"), style = FlinkType.AuthTitle)
+    }
     Text(
         if (isolated) {
             tr("使用隔离测试账号登录（用户名 + 密码，非生产账号）", "Sign in with the isolated test account (username + password, not production)")
@@ -1192,10 +1666,11 @@ private fun SideNav(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    if (account.signedIn) {
-                        (account.email?.firstOrNull()?.uppercase() ?: "F")
-                    } else {
-                        "F"
+                    when {
+                        account.subLinkMode -> tr("订", "S")
+                        account.signedIn ->
+                            account.email?.firstOrNull()?.uppercase() ?: "F"
+                        else -> "F"
                     },
                     color = FlinkColors.Brand, style = FlinkType.CardTitle,
                 )
@@ -1204,6 +1679,7 @@ private fun SideNav(
             Column {
                 Text(
                     when {
+                        account.subLinkMode -> tr("订阅链接", "Subscription link")
                         account.signedIn -> account.email ?: tr("已登录", "Signed in")
                         account.phase == AccountPhase.RESTORING -> tr("正在恢复登录…", "Restoring sign-in…")
                         else -> tr("未登录", "Not signed in")
@@ -1212,7 +1688,11 @@ private fun SideNav(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    if (account.signedIn) tr("个人账户", "Personal account") else tr("点击登录 · 个人账户", "Sign in · Personal account"),
+                    when {
+                        account.subLinkMode -> tr("订阅链接导入", "Imported subscription")
+                        account.signedIn -> tr("个人账户", "Personal account")
+                        else -> tr("点击登录 · 个人账户", "Sign in · Personal account")
+                    },
                     color = FlinkColors.Secondary, style = FlinkType.Small,
                 )
             }
@@ -1329,7 +1809,7 @@ private fun HomeScreen(
                             syncHint = ""
                             onSync()
                         } else {
-                            syncHint = tr("请先登录，登录后可同步真实订阅与节点。", "Sign in first to sync your real subscription and nodes.")
+                            syncHint = tr("请先登录或导入订阅链接，再同步节点。", "Sign in or import a subscription link first.")
                         }
                     }.padding(vertical = 6.dp),
                 )
@@ -1449,7 +1929,7 @@ private fun HomeScreen(
                                 selectedNode != null ->
                                     selectedNode.protocol + tr(" · 已选择", " · Selected")
                                 account.signedIn -> tr("在节点页选择节点", "Pick a node on the Nodes page")
-                                else -> tr("登录并同步订阅后选择节点", "Sign in and sync to pick a node")
+                                else -> tr("登录或导入订阅链接后选择节点", "Sign in or import a link to pick a node")
                             },
                             color = FlinkColors.Secondary, style = FlinkType.Small,
                         )
@@ -1496,18 +1976,24 @@ private fun HomeScreen(
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.width(168.dp)) {
                         Text(
-                            if (account.signedIn && subscription != null &&
-                                subscription.state != PlanState.NONE
-                            ) {
-                                subscription.planLabel ?: tr("套餐", "Plan")
-                            } else {
-                                tr("套餐", "Plan")
+                            when {
+                                account.subLinkMode -> tr("订阅链接", "Subscription link")
+                                account.signedIn && subscription != null &&
+                                    subscription.state != PlanState.NONE ->
+                                    subscription.planLabel ?: tr("套餐", "Plan")
+                                else -> tr("套餐", "Plan")
                             },
                             style = FlinkType.CardTitle, maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             when {
+                                account.subLinkMode ->
+                                    tr("共 ", "") + account.nodes.size +
+                                        tr(" 个节点", " nodes") +
+                                        (account.lastSyncLabel?.let {
+                                            tr(" · 上次同步 ", " · Synced ") + it
+                                        } ?: "")
                                 !account.signedIn ->
                                     tr("登录后显示剩余流量", "Sign in to see remaining data")
                                 subscription == null -> tr("正在同步订阅信息…", "Syncing subscription…")
@@ -1528,7 +2014,15 @@ private fun HomeScreen(
                     Column(Modifier.weight(1f)) {
                         val remaining = subscription?.remainingBytes
                         val total = subscription?.totalBytes
-                        if (account.signedIn && subscription != null &&
+                        if (account.subLinkMode) {
+                            Text(
+                                tr(
+                                    "链接仅保存在本机，节点按订阅内容同步；流量以服务商订阅为准。",
+                                    "Link stays on this device; data allowance follows your provider.",
+                                ),
+                                color = FlinkColors.Secondary, style = FlinkType.Small,
+                            )
+                        } else if (account.signedIn && subscription != null &&
                             subscription.state != PlanState.NONE &&
                             (subscription.unlimited || remaining != null)
                         ) {
@@ -1590,13 +2084,22 @@ private fun HomeScreen(
                     Spacer(Modifier.width(20.dp))
                     // Segment 3: manage entry.
                     OutlinedButton(
-                        onClick = { onNavigate(Screen.Account) },
+                        onClick = {
+                            onNavigate(
+                                if (account.subLinkMode) Screen.Login
+                                else Screen.Account,
+                            )
+                        },
                         modifier = Modifier.height(43.dp),
                         shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, FlinkColors.ControlBorder),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = FlinkColors.Brand),
                     ) {
-                        Text(tr("管理套餐  ↗", "Manage plan  ↗"), style = FlinkType.SmallButton, color = FlinkColors.Brand)
+                        Text(
+                            if (account.subLinkMode) tr("更换链接  ›", "Replace link  ›")
+                            else tr("管理套餐  ↗", "Manage plan  ↗"),
+                            style = FlinkType.SmallButton, color = FlinkColors.Brand,
+                        )
                     }
                 }
             }
@@ -1938,8 +2441,8 @@ private fun NodesScreen(
                             syncHint = ""; onSync()
                         } else {
                             syncHint = tr(
-                                "请先登录，登录后可同步真实订阅与节点。",
-                                "Sign in first to sync your real subscription and nodes.",
+                                "请先登录或导入订阅链接，再同步节点。",
+                                "Sign in or import a subscription link first.",
                             )
                         }
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1973,6 +2476,41 @@ private fun NodesScreen(
         account.error?.let { ErrorBanner(it, Modifier.padding(top = 8.dp)) }
         account.notice?.let {
             Text(it, color = FlinkColors.Muted, style = FlinkType.Small, modifier = Modifier.padding(top = 8.dp))
+        }
+        if (account.subLinkMode) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(FlinkColors.SelectedBg)
+                    .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    tr("订阅链接导入", "Imported from subscription link") +
+                        (account.lastSyncLabel?.let {
+                            tr(" · 上次同步 ", " · Last sync ") + it
+                        } ?: "") +
+                        tr(" · 共 ", " · ") + account.nodes.size +
+                        tr(" 个节点", " nodes"),
+                    style = FlinkType.SmallStrong, color = FlinkColors.BodyDark,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (account.syncing) tr("同步中…", "Syncing…")
+                    else tr("同步", "Sync"),
+                    style = FlinkType.LinkStrong, color = FlinkColors.Brand,
+                    modifier = Modifier.clickable(enabled = !account.syncing) {
+                        onSync()
+                    }.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                Text(
+                    tr("更换链接", "Replace link"),
+                    style = FlinkType.LinkStrong, color = FlinkColors.Brand,
+                    modifier = Modifier.clickable { onNavigate(Screen.Login) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
         }
         Spacer(Modifier.height(14.dp))
         // Search: compact, Ctrl+F focuses, clear button, shortcut badge.
@@ -2152,14 +2690,14 @@ private fun NodesScreen(
                 )
                 Text(
                     tr(
-                        "登录并同步订阅后，这里显示你的真实节点、协议与状态。",
-                        "After signing in and syncing, your real nodes, protocols and status appear here.",
+                        "登录并同步订阅，或导入订阅链接后，这里显示节点、协议与状态。",
+                        "After signing in or importing a subscription link, nodes appear here.",
                     ),
                     color = FlinkColors.Muted, style = FlinkType.Small,
                     modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
                 )
                 OutlinedButton(onClick = { onNavigate(Screen.Login) }) {
-                    Text(tr("去登录", "Sign in"), style = FlinkType.SmallButton)
+                    Text(tr("去登录 / 导入链接", "Sign in / import link"), style = FlinkType.SmallButton)
                 }
             }
             return@Column
@@ -2168,11 +2706,17 @@ private fun NodesScreen(
             Card(Modifier.fillMaxWidth(), radius = 20, contentPadding = PaddingValues(22.dp)) {
                 Text(tr("暂无节点", "No nodes"), style = FlinkType.Section)
                 Text(
-                    if (account.syncing) tr("正在同步节点…", "Syncing nodes…")
-                    else tr(
-                        "确认已有生效套餐后点「同步订阅」；仍为空请到用户中心查看订阅状态。",
-                        "If you have an active plan, tap Sync subscription; if still empty, check your subscription in the user center.",
-                    ),
+                    when {
+                        account.syncing -> tr("正在同步节点…", "Syncing nodes…")
+                        account.subLinkMode -> tr(
+                            "订阅里暂时没有节点，点「同步节点」重试，或更换订阅链接。",
+                            "No nodes in this subscription yet. Sync again or replace the link.",
+                        )
+                        else -> tr(
+                            "确认已有生效套餐后点「同步订阅」；仍为空请到用户中心查看订阅状态。",
+                            "If you have an active plan, tap Sync subscription; if still empty, check your subscription in the user center.",
+                        )
+                    },
                     color = FlinkColors.Muted, style = FlinkType.Small,
                     modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
                 )
@@ -2206,12 +2750,12 @@ private fun NodesScreen(
         // A node without a grant-addressable id cannot be staged or
         // used; when none can, say why once instead of a page of
         // unexplained grey rows with a checked-but-disabled footer.
-        val anyUsable = account.nodes.any { it.selectable && it.grantNodeId != null }
+        val anyUsable = account.nodes.any { it.usable }
         val stagedNode = account.nodes.firstOrNull {
-            it.id == pendingId && it.selectable && it.grantNodeId != null
+            it.id == pendingId && it.usable
         }
         val savedNode = account.nodes.firstOrNull { it.id == prefs?.selectedNodeId }
-        if (!anyUsable && account.nodes.any { it.selectable }) {
+        if (!anyUsable && account.nodes.any { it.selectable || it.info }) {
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFFFFF4E0))
@@ -2220,10 +2764,17 @@ private fun NodesScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    tr(
-                        "正式桌面连接尚未开通，当前节点暂不可连接；可以先收藏，开通后可直接使用。",
-                        "Desktop connection is not open yet, so these nodes cannot connect for now. You can favorite them first.",
-                    ),
+                    if (account.subLinkMode) {
+                        tr(
+                            "订阅里的节点暂时都不能连接（协议不支持或配置不完整），可以同步或更换链接。",
+                            "No node in this subscription can connect yet. Sync or replace the link.",
+                        )
+                    } else {
+                        tr(
+                            "正式桌面连接尚未开通，当前节点暂不可连接；可以先收藏，开通后可直接使用。",
+                            "Desktop connection is not open yet, so these nodes cannot connect for now. You can favorite them first.",
+                        )
+                    },
                     color = Color(0xFF8A5A00), style = FlinkType.Footer,
                 )
             }
@@ -2292,7 +2843,7 @@ private fun NodesScreen(
                     items(visible, key = { it.id }) { node ->
                         val pending = stagedNode?.id == node.id
                         val favorite = prefs != null && node.id in prefs.favoriteIds
-                        val usable = node.selectable && node.grantNodeId != null
+                        val usable = node.usable
                         Column {
                             Row(
                                 Modifier.fillMaxWidth().height(54.dp)
@@ -2346,8 +2897,8 @@ private fun NodesScreen(
                                     Text(
                                         when {
                                             node.info -> tr("服务通知", "Notice")
-                                            !node.supported -> tr("不支持", "Unsupported")
-                                            node.grantNodeId == null ->
+                                            !node.supported -> tr("不支持的协议", "Unsupported protocol")
+                                            !node.usable ->
                                                 tr("暂不可连接", "Not yet connectable")
                                             connectedNodeId == node.id &&
                                                 connectionState ==
@@ -2447,10 +2998,17 @@ private fun NodesScreen(
                 )
                 if (pendingNode == null && savedNode != null) {
                     Text(
-                        tr(
-                            "该节点暂不可连接，开通后可直接使用。",
-                            "This node cannot connect yet; it will be usable once desktop connection opens.",
-                        ),
+                        if (account.subLinkMode) {
+                            tr(
+                                "该节点暂时不能连接，请同步订阅或换一个节点。",
+                                "This node cannot connect yet. Sync or pick another.",
+                            )
+                        } else {
+                            tr(
+                                "该节点暂不可连接，开通后可直接使用。",
+                                "This node cannot connect yet; it will be usable once desktop connection opens.",
+                            )
+                        },
                         color = FlinkColors.Muted, style = FlinkType.Micro,
                     )
                 } else if (pendingNode == null && anyUsable) {
@@ -2464,8 +3022,8 @@ private fun NodesScreen(
                 connectionState == ConnectionState.Disconnecting
             val alreadyUsing = connectionState == ConnectionState.Connected &&
                 pendingNode != null && pendingNode.id == connectedNodeId
-            val canUse = pendingNode != null && pendingNode.selectable &&
-                pendingNode.grantNodeId != null && !busy && !alreadyUsing
+            val canUse = pendingNode != null && pendingNode.usable &&
+                !busy && !alreadyUsing
             Button(
                 onClick = {
                     if (pendingNode != null) {
@@ -2525,6 +3083,30 @@ private fun StarGlyph(filled: Boolean, sizeDp: Int) {
     }
 }
 
+/** Tappable settings/account row: title, plain subtitle, chevron. */
+@Composable
+private fun SettingActionRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }
+            .padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = FlinkType.RowTitleStrong)
+            Text(
+                subtitle,
+                style = FlinkType.Small, color = FlinkColors.Secondary,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+        }
+        Text("›", style = FlinkType.Section, color = FlinkColors.Secondary)
+    }
+}
+
 @Composable
 private fun AccountScreen(
     account: AccountUiState,
@@ -2533,6 +3115,8 @@ private fun AccountScreen(
     onSync: () -> Unit,
     onLogout: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
+    onReplaceSubLink: () -> Unit = { onNavigate(Screen.Login) },
+    onUseAccountLogin: () -> Unit = { onNavigate(Screen.Login) },
 ) {
     Column(
         Modifier.fillMaxSize()
@@ -2542,7 +3126,7 @@ private fun AccountScreen(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             PageTitle(tr("账户中心", "Account"))
             Spacer(Modifier.weight(1f))
-            if (account.signedIn) {
+            if (account.signedIn && !account.subLinkMode) {
                 Text(
                     tr("退出登录", "Sign out"), style = FlinkType.Body,
                     color = FlinkColors.Secondary,
@@ -2555,7 +3139,158 @@ private fun AccountScreen(
             Text(it, style = FlinkType.Small, color = FlinkColors.Secondary, modifier = Modifier.padding(top = 10.dp))
         }
         Spacer(Modifier.height(20.dp))
-        if (account.signedIn) {
+        if (account.subLinkMode) {
+            var confirmingClear by remember { mutableStateOf(false) }
+            Card(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(70.dp).clip(CircleShape)
+                            .background(FlinkColors.SelectedBg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            tr("订", "S"),
+                            color = FlinkColors.Brand,
+                            style = FlinkType.AvatarInitial,
+                        )
+                    }
+                    Spacer(Modifier.width(24.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            tr("订阅链接", "Subscription link"),
+                            style = FlinkType.AccountEmail,
+                        )
+                        Text(
+                            tr("共 ", "") + account.nodes.size +
+                                tr(" 个节点", " nodes") +
+                                (account.lastSyncLabel?.let {
+                                    tr(" · 上次同步 ", " · Last sync ") + it
+                                } ?: "") +
+                                tr(
+                                    " · 链接仅保存在本机",
+                                    " · Link stays on this device",
+                                ),
+                            style = FlinkType.Footer,
+                            color = FlinkColors.Secondary,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onSync, enabled = !account.syncing,
+                        modifier = Modifier.height(44.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FlinkColors.ControlBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.White,
+                            contentColor = FlinkColors.Brand,
+                        ),
+                    ) {
+                        Text(
+                            if (account.syncing) tr("同步中…", "Syncing…")
+                            else tr("同步节点", "Sync nodes"),
+                            style = FlinkType.SmallButton,
+                            color = FlinkColors.Brand,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    OutlinedButton(
+                        onClick = onReplaceSubLink,
+                        modifier = Modifier.height(44.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FlinkColors.ControlBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.White,
+                            contentColor = FlinkColors.Brand,
+                        ),
+                    ) {
+                        Text(
+                            tr("更换链接", "Replace link"),
+                            style = FlinkType.SmallButton,
+                            color = FlinkColors.Brand,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            Card(Modifier.fillMaxWidth()) {
+                Column {
+                    SettingActionRow(
+                        tr("使用账号登录", "Sign in with account"),
+                        tr(
+                            "改用账号查看套餐与节点；已保存的订阅链接不会删除。",
+                            "Use an account instead; the saved link is kept.",
+                        ),
+                        onUseAccountLogin,
+                    )
+                    Box(
+                        Modifier.fillMaxWidth().height(1.dp)
+                            .background(FlinkColors.Divider),
+                    )
+                    SettingActionRow(
+                        tr("清除订阅", "Remove subscription"),
+                        tr(
+                            "删除本机保存的订阅链接与节点记录，不影响账号登录。",
+                            "Deletes the saved link and nodes on this device.",
+                        ),
+                    ) { confirmingClear = true }
+                }
+            }
+            if (confirmingClear) {
+                Spacer(Modifier.height(24.dp))
+                Card(Modifier.fillMaxWidth()) {
+                    Column {
+                        Text(
+                            tr("确定清除订阅？", "Remove this subscription?"),
+                            style = FlinkType.Section,
+                        )
+                        Text(
+                            tr(
+                                "本机保存的订阅链接和节点记录会被删除，之后需要重新粘贴链接才能使用。",
+                                "The saved link and node records on this device will be deleted.",
+                            ),
+                            style = FlinkType.Body,
+                            color = FlinkColors.Secondary,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row {
+                            OutlinedButton(
+                                onClick = { confirmingClear = false },
+                                modifier = Modifier.height(44.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    1.dp, FlinkColors.ControlBorder,
+                                ),
+                            ) {
+                                Text(
+                                    tr("取消", "Cancel"),
+                                    style = FlinkType.SmallButton,
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Button(
+                                onClick = {
+                                    confirmingClear = false
+                                    onLogout()
+                                },
+                                modifier = Modifier.height(44.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = FlinkColors.Danger,
+                                    contentColor = Color.White,
+                                ),
+                            ) {
+                                Text(
+                                    tr("确定清除", "Remove"),
+                                    style = FlinkType.SmallButton,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (account.signedIn) {
             // Concept account banner: avatar, email, personal-account
             // caption, white user-center button on light-blue gradient.
             Card(
@@ -2690,6 +3425,7 @@ private fun AccountScreen(
                 }
             }
         }
+        if (!account.subLinkMode) {
         Spacer(Modifier.height(30.dp))
         Text(tr("常用服务", "Common services"), style = FlinkType.Section)
         Spacer(Modifier.height(18.dp))
@@ -2711,6 +3447,7 @@ private fun AccountScreen(
                 tr("账户安全", "Account security"),
                 tr("在用户中心打开", "Open in user center"),
             ) { onOpenPortal(PortalDestination.LOGIN_HELP) }
+        }
         }
     }
 }

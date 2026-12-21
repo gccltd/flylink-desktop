@@ -161,7 +161,12 @@ fun main() {
     var snapshot by remember {
         mutableStateOf(
             if (backendConfigError != null) {
-                UiSnapshot(note = backendConfigError, buttonEnabled = false)
+                // Account backend misconfigured; a subscription link
+                // can still import and connect locally on Windows.
+                UiSnapshot(
+                    note = backendConfigError,
+                    buttonEnabled = NamedPipeTransport.isWindows(),
+                )
             } else if (NamedPipeTransport.isWindows()) {
                 UiSnapshot(
                     note = (backendConfig.bannerLabel?.let { "$it。" } ?: "") +
@@ -211,9 +216,7 @@ fun main() {
     // 已连接.
     val controller = remember {
         EngineController(
-            connectDeps = if (NamedPipeTransport.isWindows() &&
-                backendConfigError == null
-            ) {
+            connectDeps = if (NamedPipeTransport.isWindows()) {
                 GrantConnectDependencies(
                     backend = HttpGrantBackend(config = backendConfig),
                     deviceKey = CngDeviceKeyStore(),
@@ -247,6 +250,12 @@ fun main() {
                             nodeId = selected?.grantNodeId,
                             nodeName = selected?.name,
                         )
+                    },
+                    // Subscription-link mode: locally generated
+                    // single-node projection via engine.startLocal
+                    // (no Grant). Null in account mode.
+                    localIntentProvider = {
+                        accountController.localConnectIntent()
                     },
                 )
             } else {
@@ -379,10 +388,23 @@ fun main() {
             mailArt = mailArt,
             account = accountState,
             onLogin = accountController::login,
+            onImportSubLink = { url ->
+                controller.disconnectIfConnected()
+                accountController.importSubLink(url)
+            },
+            onRestoreSavedSubLink = {
+                controller.disconnectIfConnected()
+                accountController.restoreSavedSubLink()
+            },
             onSubmitTotp = accountController::submitTotp,
             onCancelTotp = accountController::cancelTotp,
-            onLogout = accountController::logout,
-            onRestore = accountController::restore,
+            onLogout = {
+                // Identity switch/clear disconnects first so a live
+                // tunnel never outlives its identity.
+                controller.disconnectIfConnected()
+                accountController.logout()
+            },
+            onRestore = accountController::restoreAccountSession,
             onSync = accountController::sync,
             onSelectNode = accountController::selectNode,
             onUseNode = { controller.useSelectedNode() },
