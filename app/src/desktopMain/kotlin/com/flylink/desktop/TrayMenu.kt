@@ -276,6 +276,34 @@ internal fun trayPopupLocation(
     return Point(x, y)
 }
 
+/** Logical click point for a raw tray mouse event (see [logicalTrayClick]). */
+internal fun logicalTrayClickFor(click: Point): Point {
+    val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
+    val configs = ge.screenDevices.map { it.defaultConfiguration }
+    return logicalTrayClick(
+        click,
+        configs.map { it.bounds to it.defaultTransform.scaleX },
+    )
+}
+
+/**
+ * Where to place the left-click popup card for a logical tray
+ * click: same anchoring/clamping as the right-click menu, on the
+ * screen the click happened on.
+ */
+internal fun trayPopupWindowLocation(click: Point, popupSize: Dimension): Point {
+    val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
+    val configs = ge.screenDevices.map { it.defaultConfiguration }
+    val gc = configs.firstOrNull { it.bounds.contains(click) }
+        ?: ge.defaultScreenDevice.defaultConfiguration
+    return trayPopupLocation(
+        click = click,
+        popupSize = popupSize,
+        screenBounds = gc.bounds,
+        screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(gc),
+    )
+}
+
 private class TrayHandle(
     val icon: TrayIcon,
     val invoker: JFrame,
@@ -297,11 +325,21 @@ internal fun FlyLinkTray(
     onOpen: () -> Unit,
     onHide: () -> Unit,
     onExit: () -> Unit,
+    // Left-click popup card (Yi concept reference 2026-12-21):
+    // single click toggles the card at the logical click point,
+    // double click opens the main window, right click keeps the
+    // menu below and hides the card first.
+    onLeftClick: (Point) -> Unit = {},
+    onDoubleClick: () -> Unit = onOpen,
+    onRightClick: () -> Unit = {},
 ) {
     val currentOnAction by rememberUpdatedState(onAction)
     val currentOnOpen by rememberUpdatedState(onOpen)
     val currentOnHide by rememberUpdatedState(onHide)
     val currentOnExit by rememberUpdatedState(onExit)
+    val currentOnLeftClick by rememberUpdatedState(onLeftClick)
+    val currentOnDoubleClick by rememberUpdatedState(onDoubleClick)
+    val currentOnRightClick by rememberUpdatedState(onRightClick)
 
     val handle = remember {
         if (!systemTraySupported()) return@remember null
@@ -339,7 +377,10 @@ internal fun FlyLinkTray(
         // shows the Swing menu instead (see file header).
         val icon = TrayIcon(scaled, tooltip).apply {
             isImageAutoSize = true
-            addActionListener { currentOnOpen() }
+            // No ActionListener: single left click toggles the popup
+            // card and double click opens the main window, both via
+            // the mouse listener below. An action listener would
+            // also fire on double click and fight the toggle.
         }
         val trayHandle = TrayHandle(icon, invoker)
 
@@ -362,10 +403,7 @@ internal fun FlyLinkTray(
                 // happened on (multi-monitor taskbars).
                 val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
                 val configs = ge.screenDevices.map { it.defaultConfiguration }
-                val logicalClick = logicalTrayClick(
-                    click,
-                    configs.map { it.bounds to it.defaultTransform.scaleX },
-                )
+                val logicalClick = logicalTrayClickFor(click)
                 val gc = configs
                     .firstOrNull { it.bounds.contains(logicalClick) }
                     ?: ge.defaultScreenDevice.defaultConfiguration
@@ -429,8 +467,19 @@ internal fun FlyLinkTray(
             }
         })
         icon.addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                if (e.button != MouseEvent.BUTTON1) return
+                trayHandle.popup?.let { if (it.isVisible) it.isVisible = false }
+                if (e.clickCount >= 2) {
+                    currentOnDoubleClick()
+                } else {
+                    currentOnLeftClick(logicalTrayClickFor(Point(e.x, e.y)))
+                }
+            }
+
             override fun mouseReleased(e: MouseEvent) {
                 if (e.isPopupTrigger || e.button == MouseEvent.BUTTON3) {
+                    currentOnRightClick()
                     showMenu(Point(e.x, e.y))
                 }
             }
@@ -438,6 +487,7 @@ internal fun FlyLinkTray(
             override fun mousePressed(e: MouseEvent) {
                 // macOS/Linux report the popup trigger on press.
                 if (e.isPopupTrigger) {
+                    currentOnRightClick()
                     showMenu(Point(e.x, e.y))
                 }
             }

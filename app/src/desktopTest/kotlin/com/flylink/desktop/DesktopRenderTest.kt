@@ -112,6 +112,57 @@ class DesktopRenderTest {
         for ((name, content) in smallCases) {
             renderAndAssertNonBlank(name, 960, 640, shotsDir, content)
         }
+
+        // Tray left-click popup card at its real window size:
+        // connected (green power, timer, flag node, remaining data)
+        // and signed-out disconnected (honest empty states).
+        val popupCases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
+            "tray-popup-connected" to {
+                TrayPopupContent(
+                    state = ConnectionState.Connected, buttonLabel = "断开",
+                    buttonEnabled = true, onPowerClick = {},
+                    connectedSeconds = 1116L, connectedNodeId = "fixture-1",
+                    account = signedIn,
+                    onOpenMain = {}, onOpenNodes = {},
+                    onOpenSettings = {}, onExit = {},
+                )
+            },
+            "tray-popup-disconnected" to {
+                TrayPopupContent(
+                    state = ConnectionState.Disconnected, buttonLabel = "连接",
+                    buttonEnabled = true, onPowerClick = {},
+                    connectedSeconds = 0L, connectedNodeId = null,
+                    account = signedOut,
+                    onOpenMain = {}, onOpenNodes = {},
+                    onOpenSettings = {}, onExit = {},
+                )
+            },
+            "tray-popup-failed" to {
+                TrayPopupContent(
+                    state = ConnectionState.Failed("engine"), buttonLabel = "连接",
+                    buttonEnabled = true, onPowerClick = {},
+                    connectedSeconds = 0L, connectedNodeId = null,
+                    account = signedIn,
+                    onOpenMain = {}, onOpenNodes = {},
+                    onOpenSettings = {}, onExit = {},
+                )
+            },
+        )
+        for ((name, content) in popupCases) {
+            renderAndAssertNonBlank(name, 380, 580, shotsDir, content)
+        }
+    }
+
+    @Test
+    fun trayPopupUsageFractionIsHonest() {
+        kotlin.test.assertEquals(0.75f, trayPopupUsageFraction(75, 100, unlimited = false))
+        kotlin.test.assertEquals(1f, trayPopupUsageFraction(150, 100, unlimited = false))
+        kotlin.test.assertEquals(0f, trayPopupUsageFraction(0, 100, unlimited = false))
+        // No honest figure: unlimited, unknown remaining/total, zero total.
+        kotlin.test.assertEquals(null, trayPopupUsageFraction(75, 100, unlimited = true))
+        kotlin.test.assertEquals(null, trayPopupUsageFraction(null, 100, unlimited = false))
+        kotlin.test.assertEquals(null, trayPopupUsageFraction(75, null, unlimited = false))
+        kotlin.test.assertEquals(null, trayPopupUsageFraction(75, 0, unlimited = false))
     }
 
     private fun renderAndAssertNonBlank(
