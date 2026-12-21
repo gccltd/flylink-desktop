@@ -19,7 +19,6 @@ import com.flylink.desktop.grant.HttpGrantBackend
 import com.flylink.shared.core.account.BackendConfigResult
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.parseBackendConfig
-import com.flylink.shared.core.label
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
@@ -98,6 +97,7 @@ fun main() {
     // Settings: loaded once, persisted on every change.
     val settingsStore = remember { SettingsStore() }
     var settings by remember { mutableStateOf(settingsStore.load()) }
+    LanguageState.current = settings.language
 
     // Engine state lives here, not inside the Window, so hide/restore
     // never recreates the controller or resets the snapshot.
@@ -215,9 +215,9 @@ fun main() {
     // non-Chinese Windows locale its Chinese labels were tofu.
     val trayAvailable = remember { systemTraySupported() }
     if (trayAvailable) FlyLinkTray(
-        tooltip = "FlinkVPN${if (backendConfig.isolated) "（隔离模式）" else ""} · ${snapshot.state.label()}",
-        statusLabel = "状态：${snapshot.state.label()}",
-        actionLabel = snapshot.buttonLabel,
+        tooltip = "FlinkVPN${if (backendConfig.isolated) tr("（隔离模式）", " (isolated)") else ""} · ${snapshot.state.localizedLabel()}",
+        statusLabel = tr("状态：", "Status: ") + snapshot.state.localizedLabel(),
+        actionLabel = localizedButtonLabel(snapshot.buttonLabel),
         actionEnabled = snapshot.buttonEnabled,
         onAction = { controller.onButtonClick() },
         onOpen = { windowVisible = true },
@@ -236,14 +236,14 @@ fun main() {
                 CloseAction.Exit -> exitApplication()
             }
         },
-        title = if (backendConfig.isolated) "FlinkVPN（隔离模式）" else "FlinkVPN",
+        title = if (backendConfig.isolated) tr("FlinkVPN（隔离模式）", "FlinkVPN (isolated)") else "FlinkVPN",
         state = rememberWindowState(width = 1120.dp, height = 744.dp),
         visible = windowVisible,
     ) {
         FlyLinkApp(
             state = snapshot.state,
             note = snapshot.note,
-            buttonLabel = snapshot.buttonLabel,
+            buttonLabel = localizedButtonLabel(snapshot.buttonLabel),
             buttonEnabled = snapshot.buttonEnabled,
             onButtonClick = { controller.onButtonClick() },
             settings = settings,

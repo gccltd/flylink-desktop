@@ -87,6 +87,9 @@ private class TrayHandle(
     val icon: TrayIcon,
     val statusItem: MenuItem,
     val actionItem: MenuItem,
+    val openItem: MenuItem,
+    val hideItem: MenuItem,
+    val exitItem: MenuItem,
 )
 
 @Composable
@@ -124,15 +127,18 @@ internal fun FlyLinkTray(
         val statusItem = item("", {})
         statusItem.isEnabled = false
         val actionItem = item("") { currentOnAction() }
+        val openItem = item("") { currentOnOpen() }
+        val hideItem = item("") { currentOnHide() }
+        val exitItem = item("") { currentOnExit() }
         val popup = PopupMenu().apply {
             setFont(font)
             add(statusItem)
             add(actionItem)
             addSeparator()
-            add(item("打开 FlinkVPN") { currentOnOpen() })
-            add(item("隐藏到托盘") { currentOnHide() })
+            add(openItem)
+            add(hideItem)
             addSeparator()
-            add(item("退出") { currentOnExit() })
+            add(exitItem)
         }
 
         val tray = SystemTray.getSystemTray()
@@ -151,7 +157,7 @@ internal fun FlyLinkTray(
         } catch (e: Exception) {
             return@remember null
         }
-        TrayHandle(icon, statusItem, actionItem)
+        TrayHandle(icon, statusItem, actionItem, openItem, hideItem, exitItem)
     }
 
     if (handle != null) {
@@ -160,6 +166,11 @@ internal fun FlyLinkTray(
             handle.statusItem.label = statusLabel
             handle.actionItem.label = actionLabel
             handle.actionItem.isEnabled = actionEnabled
+            // Read during composition so a language switch in
+            // Settings relabels the native menu too.
+            handle.openItem.label = tr("打开 FlinkVPN", "Open FlinkVPN")
+            handle.hideItem.label = tr("隐藏到托盘", "Hide to tray")
+            handle.exitItem.label = tr("退出", "Exit")
         }
         DisposableEffect(handle) {
             onDispose {

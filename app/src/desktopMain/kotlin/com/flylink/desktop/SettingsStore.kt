@@ -28,6 +28,11 @@ class SettingsStore(
                 ?: defaults.autoConnect,
             minimizeToTray = props.getProperty(KEY_MINIMIZE_TO_TRAY)?.toBooleanStrictOrNull()
                 ?: defaults.minimizeToTray,
+            language = when (props.getProperty(KEY_LANGUAGE)) {
+                "en" -> UiLanguage.En
+                "zh" -> UiLanguage.Zh
+                else -> defaults.language
+            },
         )
     }
 
@@ -35,6 +40,10 @@ class SettingsStore(
         val props = Properties()
         props.setProperty(KEY_AUTO_CONNECT, settings.autoConnect.toString())
         props.setProperty(KEY_MINIMIZE_TO_TRAY, settings.minimizeToTray.toString())
+        props.setProperty(
+            KEY_LANGUAGE,
+            if (settings.language == UiLanguage.En) "en" else "zh",
+        )
         try {
             file.parentFile?.mkdirs()
             file.outputStream().use { props.store(it, "FlinkVPN desktop settings") }
@@ -47,6 +56,7 @@ class SettingsStore(
     private companion object {
         const val KEY_AUTO_CONNECT = "autoConnect"
         const val KEY_MINIMIZE_TO_TRAY = "minimizeToTray"
+        const val KEY_LANGUAGE = "language"
     }
 }
 
