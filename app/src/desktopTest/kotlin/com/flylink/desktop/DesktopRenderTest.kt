@@ -28,7 +28,7 @@ class DesktopRenderTest {
         fun art(path: String) = javaClass.getResourceAsStream(path)?.use {
             org.jetbrains.skia.Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap()
         }
-        val atlas = art("/art/atlas.jpg"); val shield = art("/art/shield.jpg"); val mail = art("/art/mail.jpg")
+        val atlas = art("/art/atlas.jpg"); val shield = art("/art/shield.jpg"); val mail = art("/art/mail.jpg"); val sky = art("/art/sky.png")
         // Integration fixtures (test-only, labelled as fixtures in the
         // rendered text itself): prove the concept shell draws the
         // real account states — signed out, TOTP, signed in with
@@ -76,25 +76,25 @@ class DesktopRenderTest {
             persistentSessionAvailable = true,
         )
         val cases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
-            "login" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
-            "login-totp" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = totp) },
-            "register" to { FlyLinkApp(initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
-            "verify" to { FlyLinkApp(initialScreen = Screen.VerifyEmail) },
-            "reset" to { FlyLinkApp(initialScreen = Screen.ResetPassword) },
-            "home" to { FlyLinkApp(initialScreen = Screen.Home, atlasArt = atlas, account = signedOut) },
-            "home-signed-in" to { FlyLinkApp(initialScreen = Screen.Home, atlasArt = atlas, account = signedIn) },
+            "login" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
+            "login-totp" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = totp) },
+            "register" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
+            "verify" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.VerifyEmail) },
+            "reset" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.ResetPassword) },
+            "home" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, atlasArt = atlas, account = signedOut) },
+            "home-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, atlasArt = atlas, account = signedIn) },
             "home-connected" to {
-                FlyLinkApp(state = ConnectionState.Connected, buttonLabel = "断开", initialScreen = Screen.Home, atlasArt = atlas)
+                FlyLinkApp(skyArt = sky, state = ConnectionState.Connected, buttonLabel = "断开", initialScreen = Screen.Home, atlasArt = atlas)
             },
             "home-failed" to {
-                FlyLinkApp(state = ConnectionState.Failed("engine"), initialScreen = Screen.Home, atlasArt = atlas)
+                FlyLinkApp(skyArt = sky, state = ConnectionState.Failed("engine"), initialScreen = Screen.Home, atlasArt = atlas)
             },
-            "nodes" to { FlyLinkApp(initialScreen = Screen.Nodes, account = signedOut) },
-            "nodes-signed-in" to { FlyLinkApp(initialScreen = Screen.Nodes, account = signedIn) },
-            "account" to { FlyLinkApp(initialScreen = Screen.Account, account = signedOut) },
-            "account-signed-in" to { FlyLinkApp(initialScreen = Screen.Account, account = signedIn) },
-            "settings" to { FlyLinkApp(initialScreen = Screen.Settings) },
-            "no-plan" to { FlyLinkApp(initialScreen = Screen.NoPlan, shieldArt = shield) },
+            "nodes" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedOut) },
+            "nodes-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedIn) },
+            "account" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedOut) },
+            "account-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedIn) },
+            "settings" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings) },
+            "no-plan" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.NoPlan, shieldArt = shield) },
         )
         for ((name, content) in cases) {
             renderAndAssertNonBlank(name, 1120, 744, shotsDir, content)
@@ -103,11 +103,11 @@ class DesktopRenderTest {
         // Smaller window (user resized / small display): key screens
         // must still draw instead of collapsing or crashing.
         val smallCases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
-            "small-home" to { FlyLinkApp(initialScreen = Screen.Home, atlasArt = atlas) },
-            "small-login" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
-            "small-register" to { FlyLinkApp(initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
-            "small-settings" to { FlyLinkApp(initialScreen = Screen.Settings) },
-            "small-nodes" to { FlyLinkApp(initialScreen = Screen.Nodes, account = signedIn) },
+            "small-home" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, atlasArt = atlas) },
+            "small-login" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
+            "small-register" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
+            "small-settings" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings) },
+            "small-nodes" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedIn) },
         )
         for ((name, content) in smallCases) {
             renderAndAssertNonBlank(name, 960, 640, shotsDir, content)
@@ -124,7 +124,7 @@ class DesktopRenderTest {
                     connectedSeconds = 1116L, connectedNodeId = "fixture-1",
                     account = signedIn,
                     onOpenMain = {}, onOpenNodes = {},
-                    onOpenSettings = {}, onExit = {},
+                    onOpenSettings = {}, onExit = {}, skyArt = sky,
                 )
             },
             "tray-popup-disconnected" to {
@@ -134,7 +134,7 @@ class DesktopRenderTest {
                     connectedSeconds = 0L, connectedNodeId = null,
                     account = signedOut,
                     onOpenMain = {}, onOpenNodes = {},
-                    onOpenSettings = {}, onExit = {},
+                    onOpenSettings = {}, onExit = {}, skyArt = sky,
                 )
             },
             "tray-popup-failed" to {
@@ -144,7 +144,7 @@ class DesktopRenderTest {
                     connectedSeconds = 0L, connectedNodeId = null,
                     account = signedIn,
                     onOpenMain = {}, onOpenNodes = {},
-                    onOpenSettings = {}, onExit = {},
+                    onOpenSettings = {}, onExit = {}, skyArt = sky,
                 )
             },
         )

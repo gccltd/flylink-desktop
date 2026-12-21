@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -266,6 +267,7 @@ fun FlyLinkApp(
     onSettingsChange: (UiSettings) -> Unit = {},
     onOpenExternal: (String) -> Unit = {},
     atlasArt: ImageBitmap? = null,
+    skyArt: ImageBitmap? = null,
     shieldArt: ImageBitmap? = null,
     mailArt: ImageBitmap? = null,
     account: AccountUiState = AccountUiState(),
@@ -284,6 +286,9 @@ fun FlyLinkApp(
     // and reports consumption so the same request is not replayed.
     navRequest: Screen? = null,
     onNavRequestConsumed: () -> Unit = {},
+    // Host-owned window chrome (drag area + min/max/close) rendered
+    // in the sky title strip; null in render tests / non-desktop.
+    titleBarContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
     // Language follows the persisted setting; switching in Settings
     // recomposes every tr() call site.
@@ -356,7 +361,33 @@ fun FlyLinkApp(
                 draft.email = remembered
             }
         }
-        Column(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
+        // Yi 2026-12-21: sky.png is the whole-window background
+        // (title strip + sidebar show it); the main UI sits on a
+        // white panel whose top corners are rounded arcs, so the
+        // sky wraps the panel instead of a flat page gradient.
+        Box(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
+            if (skyArt != null) {
+                Image(
+                    skyArt, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        Column(Modifier.fillMaxSize()) {
+            // Title strip over the sky: logo top-left (Yi red box),
+            // host drag area + window controls on the right.
+            Row(
+                Modifier.fillMaxWidth().height(52.dp)
+                    .padding(start = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LogoRow()
+                if (titleBarContent != null) {
+                    titleBarContent()
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
             // Isolation is never silent: a persistent banner names
             // the isolated backend (or the blocking config error).
             account.backendBanner?.let { banner ->
@@ -392,7 +423,13 @@ fun FlyLinkApp(
                 )
                 else -> Row(Modifier.fillMaxSize()) {
                     SideNav(nav.current, account, navigate, onOpenExternal)
-                    Box(Modifier.weight(1f).fillMaxHeight().background(FlinkColors.PageGradient)) {
+                    // White main panel; rounded top arcs (incl.
+                    // top-right) reveal the sky background.
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                            .background(Color.White),
+                    ) {
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
                                 state, note, buttonLabel, buttonEnabled,
@@ -424,6 +461,7 @@ fun FlyLinkApp(
             }
             }
         }
+        }
       }
     }
 }
@@ -432,28 +470,36 @@ fun FlyLinkApp(
 
 @Composable
 private fun BrandMark(size: Int = 40) {
-    // Concept logo: gradient F mark (light blue -> brand -> deep blue),
-    // soft shadow, generous radius — not a flat blue square.
-    Box(
-        Modifier.size(size.dp)
-            .shadow(6.dp, RoundedCornerShape(12.dp))
-            .clip(RoundedCornerShape(12.dp))
-            .background(FlinkColors.BrandGradient),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            "F", color = Color.White, style = FlinkType.LogoMark,
+    // Reference logo (Yi 2026-12-21): horizontal gradient F glyph
+    // (cyan -> brand blue -> violet), no blue square behind it.
+    Canvas(Modifier.size(size.dp)) {
+        val w = this.size.width; val h = this.size.height
+        val brush = Brush.linearGradient(
+            listOf(Color(0xFF00C2FF), FlinkColors.Brand, Color(0xFF7B2FFF)),
         )
+        // Slanted stem.
+        drawPath(Path().apply {
+            moveTo(w * 0.30f, h * 0.96f); lineTo(w * 0.48f, h * 0.10f)
+            lineTo(w * 0.68f, h * 0.10f); lineTo(w * 0.50f, h * 0.96f); close()
+        }, brush)
+        // Top bar sweeping right.
+        drawPath(Path().apply {
+            moveTo(w * 0.44f, h * 0.10f); lineTo(w * 0.98f, h * 0.10f)
+            lineTo(w * 0.90f, h * 0.34f); lineTo(w * 0.40f, h * 0.34f); close()
+        }, brush)
+        // Middle bar.
+        drawPath(Path().apply {
+            moveTo(w * 0.40f, h * 0.46f); lineTo(w * 0.82f, h * 0.46f)
+            lineTo(w * 0.75f, h * 0.68f); lineTo(w * 0.36f, h * 0.68f); close()
+        }, brush)
     }
 }
 
 @Composable
 private fun LogoRow() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        BrandMark(38); Spacer(Modifier.width(10.dp))
-        // Wordmark fused with the mark: ink "Flink" + brand "VPN".
-        Text("Flink", style = FlinkType.LogoWordmark, color = FlinkColors.Ink)
-        Text("VPN", style = FlinkType.LogoWordmark, color = FlinkColors.Brand)
+        BrandMark(34); Spacer(Modifier.width(8.dp))
+        Text("FlinkVPN", style = FlinkType.LogoWordmark, color = FlinkColors.Brand)
     }
 }
 
@@ -717,8 +763,8 @@ private fun AuthLayout(
 ) {
     Row(Modifier.fillMaxSize()) {
         Box(
-            Modifier.width(548.dp).fillMaxHeight()
-                .background(Brush.verticalGradient(listOf(Color(0xFFFAFCFF), Color(0xFFEAF3FF)))),
+            // Sky shows through the auth left panel.
+            Modifier.width(548.dp).fillMaxHeight(),
         ) {
             // Concept: shield art bleeds to the panel edges (no card,
             // no rounded clip), title centred above it.
@@ -726,9 +772,8 @@ private fun AuthLayout(
                 if (screen == Screen.Register || screen == Screen.VerifyEmail) mailArt ?: shieldArt else shieldArt,
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(380.dp),
             )
-            Column(Modifier.fillMaxSize().padding(36.dp)) {
-                LogoRow()
-                Spacer(Modifier.height(44.dp))
+            Column(Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 24.dp)) {
+                Spacer(Modifier.height(20.dp))
                 Text(
                     buildAnnotatedString {
                         append(tr("安全连接，", "Secure connection, "))
@@ -746,7 +791,12 @@ private fun AuthLayout(
                 )
             }
         }
-        Box(Modifier.weight(1f).fillMaxHeight().background(Color.White), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.weight(1f).fillMaxHeight()
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(Color.White),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(Modifier.width(400.dp).verticalScroll(rememberScrollState())) {
                 // Never a dead end: back to the page the user came from,
                 // with its state (and this form's draft) preserved.
@@ -1086,11 +1136,11 @@ private fun SideNav(
     onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit,
 ) {
     Column(
-        Modifier.width(220.dp).fillMaxHeight().background(Color.White)
-            .border(1.dp, FlinkColors.Divider).padding(horizontal = 16.dp, vertical = 24.dp),
+        // Sky background shows through the sidebar; logo lives in
+        // the title strip above (Yi red-box position).
+        Modifier.width(220.dp).fillMaxHeight()
+            .padding(horizontal = 16.dp, vertical = 18.dp),
     ) {
-        LogoRow()
-        Spacer(Modifier.height(40.dp))
         NavItem(NavIcon.Home, tr("连接首页", "Home"), current == Screen.Home) { onNavigate(Screen.Home) }
         NavItem(NavIcon.Nodes, tr("节点选择", "Nodes"), current == Screen.Nodes) { onNavigate(Screen.Nodes) }
         NavItem(NavIcon.Account, tr("账户中心", "Account"), current == Screen.Account) { onNavigate(Screen.Account) }
@@ -1232,7 +1282,7 @@ private fun HomeScreen(
     connectedNodeId: String? = null,
 ) {
     var syncHint by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
+    Box(Modifier.fillMaxSize()) {
         if (atlasArt != null) {
             Image(
                 atlasArt, contentDescription = null,
@@ -3123,6 +3173,7 @@ fun TrayPopupContent(
     onOpenNodes: () -> Unit,
     onOpenSettings: () -> Unit,
     onExit: () -> Unit,
+    skyArt: ImageBitmap? = null,
 ) {
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -3133,7 +3184,7 @@ fun TrayPopupContent(
             onBackground = FlinkColors.Ink,
             onSurface = FlinkColors.Ink,
         ),
-        typography = systemTypography(),
+        typography = flinkTypography(),
     ) {
         CompositionLocalProvider(LocalTextStyle provides FlinkType.Body) {
             Box(Modifier.fillMaxSize().padding(10.dp)) {
@@ -3142,11 +3193,19 @@ fun TrayPopupContent(
                         .shadow(12.dp, RoundedCornerShape(20.dp))
                         .clip(RoundedCornerShape(20.dp))
                         .background(Color.White)
-                        .border(1.dp, FlinkColors.Divider, RoundedCornerShape(20.dp))
-                        .padding(horizontal = 22.dp, vertical = 18.dp),
+                        .border(1.dp, FlinkColors.Divider, RoundedCornerShape(20.dp)),
                 ) {
+                    // Sky header band behind the logo row; body white.
+                    Box(Modifier.fillMaxWidth().height(74.dp)) {
+                        if (skyArt != null) {
+                            Image(
+                                skyArt, contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        }
                     // Header: brand mark + wordmark, settings, more.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                         BrandMark(30)
                         Spacer(Modifier.width(8.dp))
                         Text("FlinkVPN", style = FlinkType.Section, color = FlinkColors.Brand)
@@ -3202,6 +3261,11 @@ fun TrayPopupContent(
                             }
                         }
                     }
+                    }
+                    Column(
+                        Modifier.fillMaxSize()
+                            .padding(horizontal = 22.dp, vertical = 18.dp),
+                    ) {
                     Spacer(Modifier.height(12.dp))
                     Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.Divider))
                     // Power button: double halo + white ring, colour by
@@ -3512,6 +3576,7 @@ fun TrayPopupContent(
                             Spacer(Modifier.width(7.dp))
                             Text(tr("退出", "Exit"), style = FlinkType.BodyMedium)
                         }
+                    }
                     }
                 }
             }

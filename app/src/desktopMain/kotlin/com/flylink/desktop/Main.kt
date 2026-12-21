@@ -1,16 +1,38 @@
 package com.flylink.desktop
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowDraggableArea
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowScope
+import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.flylink.desktop.account.AccountController
@@ -79,6 +101,35 @@ private fun openExternal(url: String) {
         openExternalOrThrow(url)
     } catch (e: Exception) {
         // No browser available: stay in the client instead of crashing.
+    }
+}
+
+/** One custom title-bar control (min / max-restore / close) drawn
+ * in the sky strip; close gets the Windows red hover. */
+@Composable
+private fun WindowControlButton(
+    label: String,
+    close: Boolean = false,
+    onClick: () -> Unit,
+    glyph: @Composable (Color) -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Box(
+        Modifier.width(46.dp).fillMaxHeight()
+            .background(
+                when {
+                    close && hovered -> Color(0xFFE81123)
+                    hovered -> Color.White.copy(alpha = 0.45f)
+                    else -> Color.Transparent
+                },
+            )
+            .hoverable(interaction)
+            .semantics { contentDescription = label }
+            .clickable(interactionSource = interaction, indication = null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        glyph(if (close && hovered) Color.White else FlinkColors.BodyDark)
     }
 }
 
@@ -216,6 +267,7 @@ fun main() {
     }
 
     val atlasArt = remember { loadArt("/art/atlas.jpg") }
+    val skyArt = remember { loadArt("/art/sky.png") }
     val shieldArt = remember { loadArt("/art/shield.jpg") }
     val mailArt = remember { loadArt("/art/mail.jpg") }
 
@@ -287,20 +339,27 @@ fun main() {
         onRightClick = { hideTrayPopup() },
     )
 
+    val mainWindowState = rememberWindowState(width = 1120.dp, height = 744.dp)
+    fun requestMainClose() {
+        System.err.println(
+            "FlyLink close requested: minimizeToTray=${settings.minimizeToTray} " +
+                "trayAvailable=$trayAvailable",
+        )
+        when (closeAction(settings.minimizeToTray, trayAvailable = trayAvailable)) {
+            CloseAction.HideToTray -> windowVisible = false
+            CloseAction.Exit -> exitApplication()
+        }
+    }
     Window(
-        onCloseRequest = {
-            System.err.println(
-                "FlyLink close requested: minimizeToTray=${settings.minimizeToTray} " +
-                    "trayAvailable=$trayAvailable",
-            )
-            when (closeAction(settings.minimizeToTray, trayAvailable = trayAvailable)) {
-                CloseAction.HideToTray -> windowVisible = false
-                CloseAction.Exit -> exitApplication()
-            }
-        },
+        onCloseRequest = { requestMainClose() },
         title = if (backendConfig.isolated) tr("FlinkVPN（隔离模式）", "FlinkVPN (isolated)") else "FlinkVPN",
-        state = rememberWindowState(width = 1120.dp, height = 744.dp),
+        state = mainWindowState,
         visible = windowVisible,
+        // Yi 2026-12-21: sky.png is the whole-window background,
+        // including the title strip — so the native title bar is
+        // replaced by the in-app sky strip (logo left, drag area,
+        // min/max/close right). Close still honours tray setting.
+        undecorated = true,
     ) {
         FlyLinkApp(
             state = snapshot.state,
@@ -315,6 +374,7 @@ fun main() {
             },
             onOpenExternal = ::openExternal,
             atlasArt = atlasArt,
+            skyArt = skyArt,
             shieldArt = shieldArt,
             mailArt = mailArt,
             account = accountState,
@@ -330,6 +390,48 @@ fun main() {
             onOpenPortal = accountController::openPortal,
             navRequest = navRequest,
             onNavRequestConsumed = { navRequest = null },
+            titleBarContent = {
+                WindowDraggableArea(Modifier.weight(1f).fillMaxHeight()) {
+                    Box(Modifier.fillMaxHeight())
+                }
+                WindowControlButton(tr("最小化", "Minimize"), onClick = {
+                    mainWindowState.isMinimized = true
+                }) { color ->
+                    Canvas(Modifier.size(12.dp)) {
+                        drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 1.6f)
+                    }
+                }
+                WindowControlButton(
+                    if (mainWindowState.placement == WindowPlacement.Maximized) {
+                        tr("还原", "Restore")
+                    } else {
+                        tr("最大化", "Maximize")
+                    },
+                    onClick = {
+                        mainWindowState.placement =
+                            if (mainWindowState.placement == WindowPlacement.Maximized) {
+                                WindowPlacement.Floating
+                            } else {
+                                WindowPlacement.Maximized
+                            }
+                    },
+                ) { color ->
+                    Canvas(Modifier.size(12.dp)) {
+                        if (mainWindowState.placement == WindowPlacement.Maximized) {
+                            drawRect(color, topLeft = Offset(size.width * 0.22f, 0f), size = androidx.compose.ui.geometry.Size(size.width * 0.78f, size.height * 0.78f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
+                            drawRect(color, topLeft = Offset(0f, size.height * 0.22f), size = androidx.compose.ui.geometry.Size(size.width * 0.78f, size.height * 0.78f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
+                        } else {
+                            drawRect(color, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
+                        }
+                    }
+                }
+                WindowControlButton(tr("关闭", "Close"), close = true, onClick = { requestMainClose() }) { color ->
+                    Canvas(Modifier.size(12.dp)) {
+                        drawLine(color, Offset(0f, 0f), Offset(size.width, size.height), strokeWidth = 1.6f)
+                        drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = 1.6f)
+                    }
+                }
+            },
         )
     }
 
@@ -374,6 +476,7 @@ fun main() {
             onOpenNodes = { openMain(Screen.Nodes) },
             onOpenSettings = { openMain(Screen.Settings) },
             onExit = ::exitApplication,
+            skyArt = skyArt,
         )
     }
 }
