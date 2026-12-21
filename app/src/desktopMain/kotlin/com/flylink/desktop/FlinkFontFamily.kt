@@ -1,5 +1,6 @@
 package com.flylink.desktop
 
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -21,6 +22,7 @@ import java.awt.GraphicsEnvironment
  * resort the tray menu keeps — rather than naming a missing
  * family and letting Skia substitute unpredictably.
  */
+@OptIn(ExperimentalTextApi::class) // SystemFont is experimental in CMP 1.11
 actual fun flinkSystemFontFamily(): FontFamily {
     val available = try {
         GraphicsEnvironment.getLocalGraphicsEnvironment()
