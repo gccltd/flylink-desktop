@@ -57,7 +57,10 @@ class NavigationAndSettingsTest {
             val file = File(dir, "nested/settings.properties")
             val store = SettingsStore(file)
             assertEquals(UiSettings(), store.load(), "missing file must give defaults")
-            val changed = UiSettings(autoConnect = true, minimizeToTray = false)
+            val changed = UiSettings(
+                autoConnect = true, minimizeToTray = false,
+                language = UiLanguage.En,
+            )
             store.save(changed)
             assertEquals(changed, SettingsStore(file).load())
         } finally {

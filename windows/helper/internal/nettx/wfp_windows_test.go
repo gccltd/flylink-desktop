@@ -105,7 +105,8 @@ func TestBuildWFPFilterTranslation(t *testing.T) {
 	tun := byName["permit-tun-v6"]
 	if tun.conds[0].FieldKey != condIPLocalInterface ||
 		tun.conds[0].Value.Type != fwpUint64 ||
-		tun.conds[0].Value.Value != tunLUID {
+		// FWP_UINT64 union holds a pointer to the LUID, not the value.
+	tun.conds[0].Value.Value != uint64(uintptr(unsafe.Pointer(&tun.tunLUID))) || tun.tunLUID != tunLUID {
 		t.Fatalf("tun condition = %+v", tun.conds[0])
 	}
 

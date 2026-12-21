@@ -1,0 +1,365 @@
+package com.flylink.desktop
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import java.awt.Color
+import java.awt.Dimension
+import java.awt.Font
+import java.awt.GraphicsEnvironment
+import java.awt.Insets
+import java.awt.Point
+import java.awt.Rectangle
+import java.awt.RenderingHints
+import java.awt.SystemTray
+import java.awt.Toolkit
+import java.awt.TrayIcon
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import java.awt.image.BufferedImage
+import javax.swing.BorderFactory
+import javax.swing.JFrame
+import javax.swing.JMenuItem
+import javax.swing.JPopupMenu
+import javax.swing.JSeparator
+import javax.swing.SwingUtilities
+import javax.swing.UIManager
+import javax.swing.event.PopupMenuEvent
+import javax.swing.event.PopupMenuListener
+
+/**
+ * System-tray icon + right-click menu.
+ *
+ * The menu is a Swing [JPopupMenu], NOT an AWT [java.awt.PopupMenu].
+ * Why: on Windows the AWT tray popup is a native menu whose peer
+ * ignores MenuComponent.setFont — PR #19 set an explicit Microsoft
+ * YaHei font on the popup and every item, YaHei is installed on the
+ * test machine (en-US Windows), and Yi's retest still showed every
+ * Chinese label as tofu boxes while English rendered fine. The
+ * native menu simply never honours the requested font, and its
+ * locale-default font on en-US has no CJK glyphs or fallback.
+ * Swing paints the menu itself, so the explicit system CJK font
+ * below is actually used, whatever the OS locale. The Compose/Skia
+ * main window always showed Chinese fine for the same reason: it
+ * does its own text rendering with font fallback.
+ */
+
+/** CJK-capable families to try, in order, per platform. */
+internal fun trayFontCandidates(osName: String): List<String> = when {
+    osName.contains("win", ignoreCase = true) -> listOf(
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "SimSun",
+        "NSimSun",
+    )
+    osName.contains("mac", ignoreCase = true) -> listOf(
+        "PingFang SC",
+        "Hiragino Sans GB",
+        "STHeiti",
+    )
+    else -> listOf(
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "WenQuanYi Micro Hei",
+        "WenQuanYi Zen Hei",
+    )
+}
+
+/**
+ * First candidate actually installed, or null to keep the logical
+ * default (Font.SANS_SERIF) when none is present.
+ */
+internal fun chooseTrayFontFamily(
+    osName: String,
+    availableFamilies: Set<String>,
+): String? {
+    val byLowerCase = availableFamilies.associateBy { it.lowercase() }
+    return trayFontCandidates(osName)
+        .firstNotNullOfOrNull { byLowerCase[it.lowercase()] }
+}
+
+internal fun trayMenuFont(): Font {
+    val available = try {
+        GraphicsEnvironment.getLocalGraphicsEnvironment()
+            .availableFontFamilyNames.toSet()
+    } catch (e: Exception) {
+        emptySet()
+    }
+    val family = chooseTrayFontFamily(
+        System.getProperty("os.name") ?: "",
+        available,
+    )
+    return Font(family ?: Font.SANS_SERIF, Font.PLAIN, 13)
+}
+
+internal fun systemTraySupported(): Boolean = try {
+    SystemTray.isSupported()
+} catch (e: Exception) {
+    false
+}
+
+/** Everything the tray menu shows, refreshed on every recomposition. */
+internal data class TrayMenuLabels(
+    val status: String,
+    val action: String,
+    val actionEnabled: Boolean,
+    val open: String,
+    val hide: String,
+    val exit: String,
+)
+
+/**
+ * Build the Swing popup fresh for each right-click so labels,
+ * language and enabled state are always current. Styled to match
+ * the app: white surface, light border, system CJK font.
+ */
+internal fun buildTrayPopupMenu(
+    labels: TrayMenuLabels,
+    font: Font,
+    onAction: () -> Unit,
+    onOpen: () -> Unit,
+    onHide: () -> Unit,
+    onExit: () -> Unit,
+): JPopupMenu {
+    val popup = JPopupMenu().apply {
+        background = Color.WHITE
+        border = BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(Color(0xD9, 0xE2, 0xF2)),
+            BorderFactory.createEmptyBorder(4, 0, 4, 0),
+        )
+    }
+    fun item(text: String, enabled: Boolean = true, listener: () -> Unit): JMenuItem =
+        JMenuItem(text).apply {
+            this.font = font
+            isEnabled = enabled
+            isOpaque = true
+            background = Color.WHITE
+            foreground = if (enabled) Color(0x1A, 0x23, 0x33) else Color(0x8A, 0x94, 0xA6)
+            border = BorderFactory.createEmptyBorder(6, 18, 6, 18)
+            addActionListener { listener() }
+        }
+    fun separator(): JSeparator = JSeparator().apply {
+        foreground = Color(0xE3, 0xE9, 0xF5)
+        background = Color.WHITE
+        isOpaque = true
+    }
+    popup.add(item(labels.status, enabled = false) {})
+    popup.add(item(labels.action, enabled = labels.actionEnabled, listener = onAction))
+    popup.add(separator())
+    popup.add(item(labels.open, listener = onOpen))
+    popup.add(item(labels.hide, listener = onHide))
+    popup.add(separator())
+    popup.add(item(labels.exit, listener = onExit))
+    val preferred = popup.preferredSize
+    popup.preferredSize = Dimension(maxOf(preferred.width, 200), preferred.height)
+    return popup
+}
+
+/**
+ * Where to show the popup for a tray click: above the click when
+ * there is not room below (the usual taskbar case), clamped inside
+ * the usable screen area so no item is cut off.
+ */
+internal fun trayPopupLocation(
+    click: Point,
+    popupSize: Dimension,
+    screenBounds: Rectangle,
+    screenInsets: Insets,
+): Point {
+    val usable = Rectangle(
+        screenBounds.x + screenInsets.left,
+        screenBounds.y + screenInsets.top,
+        screenBounds.width - screenInsets.left - screenInsets.right,
+        screenBounds.height - screenInsets.top - screenInsets.bottom,
+    )
+    var x = click.x
+    var y = click.y
+    if (y + popupSize.height > usable.y + usable.height) {
+        y = click.y - popupSize.height
+    }
+    x = x.coerceIn(usable.x, maxOf(usable.x, usable.x + usable.width - popupSize.width))
+    y = y.coerceIn(usable.y, maxOf(usable.y, usable.y + usable.height - popupSize.height))
+    return Point(x, y)
+}
+
+private class TrayHandle(
+    val icon: TrayIcon,
+    val invoker: JFrame,
+) {
+    @Volatile
+    var labels: TrayMenuLabels = TrayMenuLabels("", "", false, "", "", "")
+
+    @Volatile
+    var popup: JPopupMenu? = null
+}
+
+@Composable
+internal fun FlyLinkTray(
+    tooltip: String,
+    statusLabel: String,
+    actionLabel: String,
+    actionEnabled: Boolean,
+    onAction: () -> Unit,
+    onOpen: () -> Unit,
+    onHide: () -> Unit,
+    onExit: () -> Unit,
+) {
+    val currentOnAction by rememberUpdatedState(onAction)
+    val currentOnOpen by rememberUpdatedState(onOpen)
+    val currentOnHide by rememberUpdatedState(onHide)
+    val currentOnExit by rememberUpdatedState(onExit)
+
+    val handle = remember {
+        if (!systemTraySupported()) return@remember null
+        // Native-looking Swing widgets; the explicit item font below
+        // still wins over the look-and-feel default.
+        try {
+            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
+        } catch (e: Exception) {
+            // Keep the default look-and-feel; font is set explicitly.
+        }
+        // Same brand mark as the in-app logo (blue rounded square,
+        // white F) drawn at tray size, so tray/window/taskbar read
+        // as one product instead of a separate shield photo.
+        val image = brandTrayImage()
+        val font = trayMenuFont()
+
+        // JPopupMenu needs a visible invoker window. A 1x1 undecorated
+        // utility frame parked under the popup serves that role and
+        // never shows in the taskbar.
+        val invoker = JFrame().apply {
+            isUndecorated = true
+            type = java.awt.Window.Type.UTILITY
+            isAlwaysOnTop = true
+            setSize(1, 1)
+        }
+
+        val tray = SystemTray.getSystemTray()
+        val size = tray.trayIconSize
+        val scaled = image.getScaledInstance(
+            size.width.coerceAtLeast(16),
+            size.height.coerceAtLeast(16),
+            java.awt.Image.SCALE_SMOOTH,
+        )
+        // No AWT PopupMenu attached: right-click is handled below and
+        // shows the Swing menu instead (see file header).
+        val icon = TrayIcon(scaled, tooltip).apply {
+            isImageAutoSize = true
+            addActionListener { currentOnOpen() }
+        }
+        val trayHandle = TrayHandle(icon, invoker)
+
+        fun showMenu(click: Point) {
+            SwingUtilities.invokeLater {
+                trayHandle.popup?.let { if (it.isVisible) it.isVisible = false }
+                val popup = buildTrayPopupMenu(
+                    labels = trayHandle.labels,
+                    font = font,
+                    onAction = { currentOnAction() },
+                    onOpen = { currentOnOpen() },
+                    onHide = { currentOnHide() },
+                    onExit = { currentOnExit() },
+                )
+                trayHandle.popup = popup
+                val gc = GraphicsEnvironment.getLocalGraphicsEnvironment()
+                    .defaultScreenDevice.defaultConfiguration
+                val location = trayPopupLocation(
+                    click = click,
+                    popupSize = popup.preferredSize,
+                    screenBounds = gc.bounds,
+                    screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(gc),
+                )
+                popup.addPopupMenuListener(object : PopupMenuListener {
+                    override fun popupMenuWillBecomeVisible(e: PopupMenuEvent) {}
+                    override fun popupMenuWillBecomeInvisible(e: PopupMenuEvent) {
+                        SwingUtilities.invokeLater { invoker.isVisible = false }
+                    }
+                    override fun popupMenuCanceled(e: PopupMenuEvent) {}
+                })
+                invoker.location = location
+                invoker.isVisible = true
+                invoker.toFront()
+                invoker.requestFocus()
+                popup.show(invoker, 0, 0)
+            }
+        }
+
+        invoker.addWindowFocusListener(object : WindowAdapter() {
+            override fun windowLostFocus(e: WindowEvent) {
+                trayHandle.popup?.let { if (it.isVisible) it.isVisible = false }
+            }
+        })
+        icon.addMouseListener(object : MouseAdapter() {
+            override fun mouseReleased(e: MouseEvent) {
+                if (e.isPopupTrigger || e.button == MouseEvent.BUTTON3) {
+                    showMenu(Point(e.x, e.y))
+                }
+            }
+
+            override fun mousePressed(e: MouseEvent) {
+                // macOS/Linux report the popup trigger on press.
+                if (e.isPopupTrigger) {
+                    showMenu(Point(e.x, e.y))
+                }
+            }
+        })
+
+        try {
+            tray.add(icon)
+        } catch (e: Exception) {
+            return@remember null
+        }
+        trayHandle
+    }
+
+    if (handle != null) {
+        SideEffect {
+            handle.icon.toolTip = tooltip
+            // Read during composition so a language switch in
+            // Settings relabels the tray menu too.
+            handle.labels = TrayMenuLabels(
+                status = statusLabel,
+                action = actionLabel,
+                actionEnabled = actionEnabled,
+                open = tr("打开 FlinkVPN", "Open FlinkVPN"),
+                hide = tr("隐藏到托盘", "Hide to tray"),
+                exit = tr("退出", "Exit"),
+            )
+        }
+        DisposableEffect(handle) {
+            onDispose {
+                try {
+                    handle.popup?.isVisible = false
+                    handle.invoker.dispose()
+                    SystemTray.getSystemTray().remove(handle.icon)
+                } catch (e: Exception) {
+                    // Tray already gone (shutdown): nothing to clean.
+                }
+            }
+        }
+    }
+}
+
+private fun brandTrayImage(): BufferedImage {
+    val size = 64
+    val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+    val g = image.createGraphics()
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    g.color = Color(0x15, 0x5C, 0xFF)
+    g.fillRoundRect(0, 0, size, size, 16, 16)
+    g.color = Color.WHITE
+    g.font = Font(Font.SANS_SERIF, Font.BOLD, 40)
+    val metrics = g.fontMetrics
+    g.drawString(
+        "F",
+        (size - metrics.stringWidth("F")) / 2,
+        (size - metrics.height) / 2 + metrics.ascent,
+    )
+    g.dispose()
+    return image
+}

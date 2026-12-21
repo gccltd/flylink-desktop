@@ -193,7 +193,15 @@ func buildHelperRuntime(cfg config) (*helperRuntime, string) {
 	if err != nil {
 		return nil, fmt.Sprintf("load epoch floors: %v", err)
 	}
-	logFn := func(s string) { fmt.Println(engine.Redact(s)) }
+	// Manager/process logs must land in service.log too: a
+	// LocalSystem service has no console, so stdout-only lines
+	// (start failure category/detail, teardown residue) were lost
+	// exactly when needed for diagnosis.
+	logFn := func(s string) {
+		s = engine.Redact(s)
+		fmt.Println(s)
+		serviceLog("%s", s)
+	}
 	mgr := engine.NewManager(engine.Deps{
 		Epochs: epochStore,
 		Process: func() engine.Process {
@@ -276,25 +284,25 @@ func buildHelperRuntime(cfg config) (*helperRuntime, string) {
 // routes onto stranded ones; hello/status still answer honestly.
 func startupRecover(cfg config, rt *helperRuntime) {
 	if removed, err := engine.CleanCrashResidue(cfg.stateDir); err != nil {
-		fmt.Printf("startup residue cleanup: %v\n", err)
+		serviceLog("startup residue cleanup: %v", err)
 	} else if len(removed) > 0 {
-		fmt.Printf("startup residue cleaned: %v\n", removed)
+		serviceLog("startup residue cleaned: %v", removed)
 	}
 	journal := nettx.FileJournal{Path: filepath.Join(cfg.stateDir, "nettx-journal.json")}
 	if backend := platformBackend(); backend == nil {
-		fmt.Println("startup nettx recover: skipped (non-Windows build)")
+		serviceLog("startup nettx recover: skipped (non-Windows build)")
 	} else if err := nettx.Recover(context.Background(), backend, journal); err != nil {
-		fmt.Printf("startup nettx recover FAILED: %v (engine.start will refuse)\n", err)
+		serviceLog("startup nettx recover FAILED category=RECOVERY_REQUIRED detail=%v (engine.start will refuse)", err)
 		if rt != nil {
 			rt.manager.SetRecoveryError(err)
 		}
 	} else {
-		fmt.Println("startup nettx recover: clean (no stranded transaction)")
+		serviceLog("startup nettx recover: clean (no stranded transaction)")
 	}
 	if rt != nil {
 		if err := wintun.VerifyDLL(rt.paths.wintunDLL, cfg.wintunSHA256); err == nil {
 			if err := wintun.CleanupStaleAdapter(rt.paths.wintunDLL, engine.DefaultTunName); err != nil {
-				fmt.Printf("startup stale adapter cleanup: %v\n", err)
+				serviceLog("startup stale adapter cleanup: %v", err)
 			}
 		}
 	}

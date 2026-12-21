@@ -24,50 +24,50 @@ import com.flylink.shared.core.account.formatDateUtc
 @Composable
 internal fun SubscriptionSection(subscription: SubscriptionSnapshot?) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("我的订阅", style = MaterialTheme.typography.titleMedium)
+        Text(tr("我的订阅", "My subscription"), style = MaterialTheme.typography.titleMedium)
         if (subscription == null) {
-            Text("正在同步订阅信息…")
+            Text(tr("正在同步订阅信息…", "Syncing subscription…"))
             return@Column
         }
         when (subscription.state) {
             PlanState.NONE ->
-                Text("暂无套餐。购买后点“手动同步”即可看到订阅和节点。")
+                Text(tr("暂无套餐。购买后点“手动同步”即可看到订阅和节点。", "No plan yet. After buying, tap Sync to see subscription and nodes."))
             PlanState.UNKNOWN ->
-                Text("套餐状态暂时无法确认，请稍后手动同步；确认前请勿重复购买。")
+                Text(tr("套餐状态暂时无法确认，请稍后手动同步；确认前请勿重复购买。", "Plan status cannot be confirmed yet. Sync manually later; do not buy again before confirming."))
             else -> {
                 Text(
-                    "${subscription.planLabel ?: "套餐"} · " +
-                        subscription.stateLabel(),
+                    "${subscription.planLabel ?: tr("套餐", "Plan")} · " +
+                        subscription.state.localizedLabel(),
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 if (subscription.unlimited) {
-                    Text("流量：不限量，已用 ${formatBytes(subscription.usedBytes)}")
+                    Text(tr("流量：不限量，已用 ", "Data: unlimited, used ") + formatBytes(subscription.usedBytes))
                 } else {
                     Text(
-                        "总流量 ${formatBytes(subscription.totalBytes)} · " +
-                            "已用 ${formatBytes(subscription.usedBytes)} · " +
-                            "剩余 ${formatBytes(subscription.remainingBytes)}",
+                        tr("总流量 ", "Total ") + formatBytes(subscription.totalBytes) +
+                            tr(" · 已用 ", " · Used ") + formatBytes(subscription.usedBytes) +
+                            tr(" · 剩余 ", " · Remaining ") + formatBytes(subscription.remainingBytes),
                     )
                 }
                 if (subscription.usedBytes == null) {
                     Text(
-                        "用量暂无数据（服务器尚未统计），不代表已用 0。",
+                        tr("用量暂无数据（服务器尚未统计），不代表已用 0。", "No usage data yet (server has not measured); not zero usage."),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 Text(
-                    "有效期：${formatDateUtc(subscription.validFromEpochMs)}" +
-                        " 至 ${formatDateUtc(subscription.validUntilEpochMs)}",
+                    tr("有效期：", "Valid: ") + formatDateUtc(subscription.validFromEpochMs) +
+                        tr(" 至 ", " to ") + formatDateUtc(subscription.validUntilEpochMs),
                 )
                 subscription.usageUpdatedAtEpochMs?.let {
                     Text(
-                        "用量更新：${formatDateUtc(it)}",
+                        tr("用量更新：", "Usage updated: ") + formatDateUtc(it),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 subscription.maxDevices?.let {
                     Text(
-                        "最多设备：$it 台",
+                        tr("最多设备：", "Max devices: ") + it + tr(" 台", ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -79,10 +79,10 @@ internal fun SubscriptionSection(subscription: SubscriptionSnapshot?) {
 @Composable
 internal fun PortalSection(onOpenPortal: (PortalDestination) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Portal 服务", style = MaterialTheme.typography.titleMedium)
+        Text(tr("Portal 服务", "Portal services"), style = MaterialTheme.typography.titleMedium)
         Text(
-            "购买、续费、充值、订单、礼品卡和邀请在 Portal 完成，" +
-                "点下方在浏览器打开。",
+            tr("购买、续费、充值、订单、礼品卡和邀请在 Portal 完成，", "Buy, renew, top up, orders, gift cards and invites are in Portal, ") +
+                tr("点下方在浏览器打开。", "Open below in your browser."),
             style = MaterialTheme.typography.bodySmall,
         )
         val destinations = listOf(
