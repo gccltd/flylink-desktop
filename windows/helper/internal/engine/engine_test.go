@@ -568,11 +568,26 @@ func TestProjectionValidation(t *testing.T) {
 		`{"version":1,"endpoint":"203.0.113.7","tun":{"mtu":100},"engineConfig":"tun:\n device: FlyLinkTun\n auto-route: false"}`,
 		`{"version":1,"endpoint":"203.0.113.7","tun":{},"engineConfig":"tun:\n device: FlyLinkTun\n auto-route: true"}`,
 		`{"version":1,"endpoint":"203.0.113.7","tun":{},"engineConfig":"","extra":1}`,
+		// Split-routing: unknown mode, malformed rules, and a rules
+		// block without MATCH (would fall through to DIRECT).
+		`{"version":1,"endpoint":"203.0.113.7","tun":{},"splitMode":"banana","engineConfig":"tun:\n device: FlyLinkTun\n auto-route: false"}`,
+		`{"version":1,"endpoint":"203.0.113.7","tun":{},"splitMode":"auto","engineConfig":"tun:\n device: FlyLinkTun\n auto-route: false\nmode: rule\nrules:\n  - BANANA,a.com,DIRECT\n  - MATCH,PROXY\n"}`,
+		`{"version":1,"endpoint":"203.0.113.7","tun":{},"splitMode":"auto","engineConfig":"tun:\n device: FlyLinkTun\n auto-route: false\nmode: rule\nrules:\n  - DOMAIN-SUFFIX,cn,DIRECT\n"}`,
 	}
 	for _, b := range bad {
 		if _, err := ParseProjection([]byte(b)); CategoryOf(err) != CatProjectionInvalid {
 			t.Fatalf("projection %s category = %v", b, err)
 		}
+	}
+	// A split-routing projection (auto mode + domestic-direct rules
+	// + MATCH fallback) parses and carries its mode through.
+	good := `{"version":1,"endpoint":"203.0.113.7","tun":{},"splitMode":"auto","engineConfig":"tun:\n device: FlyLinkTun\n auto-route: false\nmode: rule\nrules:\n  - \"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\"\n  - \"DOMAIN-SUFFIX,cn,DIRECT\"\n  - \"MATCH,PROXY\"\n"}`
+	p, err := ParseProjection([]byte(good))
+	if err != nil {
+		t.Fatalf("split projection rejected: %v", err)
+	}
+	if p.SplitMode != "auto" {
+		t.Fatalf("splitMode = %q, want auto", p.SplitMode)
 	}
 }
 
