@@ -4,6 +4,8 @@ import com.flylink.desktop.EngineController
 import com.flylink.desktop.GrantConnectDependencies
 import com.flylink.desktop.UiSnapshot
 import com.flylink.shared.core.ConnectionState
+import com.flylink.shared.core.routing.SplitMode
+import com.flylink.shared.core.routing.SplitSettings
 import com.flylink.shared.core.ipc.EngineIpcClient
 import com.flylink.shared.core.ipc.EngineTransport
 import com.flylink.shared.core.ipc.Envelope
@@ -322,6 +324,65 @@ class EngineControllerGrantTest {
         // grant text never appears in any UI note.
         assertTrue(h.snapshots.dropLast(1).none { it.state == ConnectionState.Connected })
         assertTrue(h.snapshots.none { it.note.contains("grant-secret-text") })
+    }
+
+    @Test
+    fun splitModeEntersGrantRequestHashAndProof() {
+        val split = SplitSettings.default().copy(mode = SplitMode.GLOBAL)
+        val h = Harness(
+            intent = ConnectIntent(
+                "token-1", "node-1", "节点 A",
+                mode = split.mode.wireName, splitSettings = split,
+            ),
+        )
+        h.controller.onButtonClick()
+        assertEquals(ConnectionState.Connected, h.last.state)
+        val req = h.backend.grantRequests.single()
+        assertEquals("global", req.mode)
+        assertEquals(configIntentHash("node-1", "global"), req.configHash)
+        assertTrue(
+            h.deviceKey.verify(
+                grantProofPayload(
+                    req.deviceId, req.challenge, req.configHash, req.nodeId,
+                    req.mode, req.idempotencyKey, req.issuedAtMs,
+                ),
+                base64UrlDecode(req.proofSignature),
+            ),
+        )
+    }
+
+    @Test
+    fun invalidSplitRulesFailBeforeAnyGrantApplication() {
+        // GeoIP rule enabled without staged geo data: projection
+        // refuses, so no registration and no Grant request happen.
+        val base = SplitSettings.default().copy(mode = SplitMode.RULE)
+        val split = base.copy(
+            rules = base.rules.map {
+                if (it.id == "geoip-cn") it.copy(enabled = true) else it
+            },
+        )
+        val h = Harness(
+            intent = ConnectIntent(
+                "token-1", "node-1", "节点 A",
+                mode = split.mode.wireName, splitSettings = split,
+            ),
+        )
+        h.controller.onButtonClick()
+        assertTrue(h.last.state is ConnectionState.Failed)
+        assertEquals(0, h.backend.registerCount)
+        assertTrue(h.backend.grantRequests.isEmpty())
+        assertTrue(h.last.note.contains("分流规则"))
+    }
+
+    @Test
+    fun unknownSplitModeFailsClosedBeforeBackend() {
+        val h = Harness(
+            intent = ConnectIntent("token-1", "node-1", "节点 A", mode = "warp"),
+        )
+        h.controller.onButtonClick()
+        assertTrue(h.last.state is ConnectionState.Failed)
+        assertEquals(0, h.backend.registerCount)
+        assertTrue(h.backend.grantRequests.isEmpty())
     }
 
     @Test

@@ -91,6 +91,29 @@ class DesktopRenderTest {
             },
             "nodes" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedOut) },
             "nodes-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedIn) },
+            "nodes-rule-mode" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes, account = signedIn,
+                    settings = UiSettings(
+                        split = com.flylink.shared.core.routing.SplitSettings
+                            .default().copy(
+                                mode = com.flylink.shared.core.routing.SplitMode.RULE,
+                            ),
+                    ),
+                )
+            },
+            "nodes-global-en" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes, account = signedIn,
+                    settings = UiSettings(
+                        language = UiLanguage.En,
+                        split = com.flylink.shared.core.routing.SplitSettings
+                            .default().copy(
+                                mode = com.flylink.shared.core.routing.SplitMode.GLOBAL,
+                            ),
+                    ),
+                )
+            },
             "account" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedOut) },
             "account-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedIn) },
             "settings" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings) },

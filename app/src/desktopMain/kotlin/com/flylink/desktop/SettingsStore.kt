@@ -1,5 +1,6 @@
 package com.flylink.desktop
 
+import com.flylink.shared.core.routing.SplitSettingsCodec
 import java.io.File
 import java.util.Properties
 
@@ -33,6 +34,12 @@ class SettingsStore(
                 "zh" -> UiLanguage.Zh
                 else -> defaults.language
             },
+            // Split settings are the engine codec's versioned JSON;
+            // a corrupt/unknown value falls back to auto defaults
+            // instead of failing startup or guessing a mode.
+            split = props.getProperty(KEY_SPLIT)?.let { raw ->
+                runCatching { SplitSettingsCodec.decode(raw) }.getOrNull()
+            } ?: defaults.split,
         )
     }
 
@@ -44,6 +51,7 @@ class SettingsStore(
             KEY_LANGUAGE,
             if (settings.language == UiLanguage.En) "en" else "zh",
         )
+        props.setProperty(KEY_SPLIT, SplitSettingsCodec.encode(settings.split))
         try {
             file.parentFile?.mkdirs()
             file.outputStream().use { props.store(it, "FlinkVPN desktop settings") }
@@ -57,6 +65,7 @@ class SettingsStore(
         const val KEY_AUTO_CONNECT = "autoConnect"
         const val KEY_MINIMIZE_TO_TRAY = "minimizeToTray"
         const val KEY_LANGUAGE = "language"
+        const val KEY_SPLIT = "splitSettings"
     }
 }
 

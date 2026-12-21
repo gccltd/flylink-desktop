@@ -1,9 +1,18 @@
 # 分流设置（Split Routing）— 后端规则引擎
 
-状态：**后端引擎已落地，UI 未动、未接线。** 概念图
-`workspace/flinkvpn-split-concept-20261221/`（分流设置页：全局模式 /
-规则模式 / 自动分流 + 规则列表）仍待 Yi 确认；确认前不改任何界面，
-也不改变现有连接行为（`ConnectIntent.mode` 仍为 `"default"`）。
+状态：**引擎 + 节点页 UI + 连接链已接线**（Yi 2026-12-22 确认节点页
+概念图 `workspace/flinkvpn-node-split-concept-20261222/` 并放行实施）。
+节点选择页顶部三选一（全局 / 规则 / 自动分流，自动为推荐默认）+
+当前走向条，规则模式展开规则列表（分组开关 + 兜底行）；选择经
+`UiSettings.split` 持久化（`SplitSettingsCodec` JSON 存
+settings.properties），连接时模式进入 `ConnectIntent.mode`
+（`global|rule|auto`）→ config-intent hash、设备 proof 与后端
+Grant 请求的 `mode` 字段，客户端在申请 Grant 前用本引擎校验 +
+投影（坏规则/未知模式 fail-closed，不发 Grant）。已连接时切换
+下次连接生效，不做热更新。**仍未证**：生产签发未开、正式节点
+暂不可连接，分流真实流量走向未验；后端须按下方契约把规则 +
+`splitMode` 嵌入投影（客户端不能本地改投影，Grant 的
+config_hash 绑定投影字节，本地合并会使校验失败）。
 
 ## 落地了什么
 
@@ -12,6 +21,7 @@
 | 规则引擎 | `shared-core/.../routing/`（Kotlin common） | 模式语义、默认规则集、校验/归一化、首命中评估、Mihomo 投影、设置 JSON 编解码 |
 | 入站校验 | `windows/helper/internal/routing/`（Go） | helper 解析投影时校验 `engineConfig` 的 `rules:` 块与可选 `splitMode` 字段，坏规则在消费 Grant **之前**以 `CONFIG_PROJECTION_INVALID` 拒绝 |
 | 状态回执 | helper `Status.splitMode` | 投影带了模式时回执可见（纯观测，执法靠 rules 本身） |
+| 节点页 UI | `app/.../SplitModeUi.kt` | 三模式卡 + 走向条 + 规则列表分组开关；持久化 + 连接意图接线 |
 
 ## 三种模式语义
 
@@ -65,23 +75,23 @@ MSI 里目前**没有**随包 GeoIP/GeoSite 数据文件。Mihomo 在连接时
 4. 投影 JSON 新增可选字段 `"splitMode":"global|rule|auto"`，
    旧投影不带也合法；带错值拒绝。
 
-## 还没接的线（下一步，需拍板）
+## 还没接的线
 
-1. **规则怎么进投影**：今天 `engineConfig` 由后端
-   （proxy-gateway-minimal）下发，`config_hash` 绑定的是
-   `nodeId|mode` 意图哈希。两条路二选一，需后端契约决策：
-   a) 客户端把模式+规则随 Grant 申请上送、后端投影（规则列表
-      会暴露用户关注的服务，有隐私面）；b) 客户端本地把规则合并
-      进投影、哈希契约改为覆盖规则字节。后端引擎两种都已备好
-      （编解码 + 投影 + 校验），接线等契约与 UI 一起定。
-2. **UI**：概念图确认后按图做分流设置页，读写
-   `SplitSettings`（编解码已备），模式切换即时生效需配合
-   「不断开连接」的引擎热更新设计（Mihomo controller 改规则或
-   重连策略），本轮未做。
-3. **真机验证**：本轮只有单测（shared-core 23 项 + Go 校验
-   测试）与 CI；国内直连/国外代理的真实流量走向、DNS 行为
-   （直连域名用哪台 DNS 解析）须在 lucky 隔离环境实测后才算数，
-   CI 绿 ≠ 真机证明。
+1. **规则怎么进投影**：`engineConfig` 由后端
+   （proxy-gateway-minimal）下发，Grant `config_hash` 是投影字节
+   的 sha256（helper 重算核对），所以客户端**不能**本地把规则
+   合并进投影——那会使 Grant 校验失败。现行接线是模式随 Grant
+   申请上送（`mode` 字段 + 意图哈希 + proof），后端按模式投影
+   规则并带 `splitMode`，helper 入站校验。自定义规则列表本身
+   未上送（隐私面 + 后端契约未定）；规则模式的分组开关目前只
+   在客户端校验/投影预览层生效，后端按模式用默认规则集投影时
+   与客户端分组选择可能不一致——后端契约拍板前如实标注，不
+   冒充已全链生效。
+2. **热更新**：模式切换下次连接生效；「不断开连接」的引擎热
+   更新（Mihomo controller 改规则或重连策略）未做。
+3. **真机验证**：单测 + CI + lucky 实拍只证明界面/持久化/接线；
+   国内直连/国外代理的真实流量走向、DNS 行为须在正式节点开通
+   后实测，CI 绿 ≠ 真机证明。
 
 ## 规则模型速览
 
