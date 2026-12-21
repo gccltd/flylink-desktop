@@ -57,6 +57,13 @@ class DesktopRenderTest {
             nodes = listOf(
                 NodeItem("fixture-1", "日本 · 东京 01", "vless", supported = true, info = false, grantNodeId = "fixture-1"),
                 NodeItem("fixture-2", "新加坡 01", "trojan", supported = true, info = false, grantNodeId = "fixture-2"),
+                // Detailed-flag fixtures: HK bauhinia, KR taegeuk +
+                // trigrams, TW sun rays, US star dots, MO lotus.
+                NodeItem("fixture-hk", "香港 01", "vless", supported = true, info = false, grantNodeId = "fixture-hk"),
+                NodeItem("fixture-kr", "韩国 · 首尔 01", "vless", supported = true, info = false, grantNodeId = "fixture-kr"),
+                NodeItem("fixture-tw", "台湾 · 台北 01", "vless", supported = true, info = false, grantNodeId = "fixture-tw"),
+                NodeItem("fixture-us", "美国 · 洛杉矶 01", "vless", supported = true, info = false, grantNodeId = "fixture-us"),
+                NodeItem("fixture-mo", "澳门 01", "vless", supported = true, info = false, grantNodeId = "fixture-mo"),
                 NodeItem("fixture-3", "渲染夹具通知", "info", supported = false, info = true),
             ),
             nodePrefs = NodePrefs(
