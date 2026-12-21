@@ -82,7 +82,7 @@ class TrayMenuFontTest {
         )
         // Every item must carry the explicit CJK font Swing will paint
         // with — this is what the native AWT menu ignored.
-        assertTrue(items.all { it.font.family == "Microsoft YaHei UI" })
+        assertTrue(items.all { it.font == font })
         assertFalse(items[0].isEnabled, "status row is display-only")
         assertTrue(items[1].isEnabled)
         assertTrue(popup.preferredSize.width >= 200)
@@ -95,7 +95,7 @@ class TrayMenuFontTest {
         val size = Dimension(220, 190)
         // Right-click on a tray icon near the bottom-right corner.
         val location = trayPopupLocation(Point(1850, 1050), size, screen, insets)
-        assertEquals(1050 - 190, location.y, "menu opens above the click")
+        assertEquals(1080 - 48 - 190, location.y, "menu bottom sits on the taskbar top")
         assertTrue(location.x + size.width <= 1920, "clamped inside right edge")
         assertTrue(location.y >= 0)
         // Click with room below opens downward at the click point.
