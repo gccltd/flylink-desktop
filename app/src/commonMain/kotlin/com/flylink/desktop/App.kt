@@ -99,7 +99,7 @@ import kotlinx.coroutines.delay
 /**
  * Windows desktop UI, concept V1.0 confirmed by Yi 2026-12-19
  * (FlinkVPN-Windows-Concept: 15 screens, brand blue #155CFF, white,
- * light-blue gradient, left nav 176dp, window 1120x744, auth form 400dp).
+ * light-blue gradient, left nav 200dp (widened from 176dp, Yi 2026-12-21), window 1120x744, auth form 400dp).
  *
  * Integration of PR #6 (this concept UI) with PR #7 (real account):
  * the concept shell below is wired to the real account surface —
@@ -1164,7 +1164,7 @@ private fun SideNav(
     Column(
         // Sky background shows through the sidebar; logo lives in
         // the title strip above (Yi red-box position).
-        Modifier.width(176.dp).fillMaxHeight()
+        Modifier.width(200.dp).fillMaxHeight()
             .padding(horizontal = 12.dp, vertical = 14.dp),
     ) {
         NavItem(NavIcon.Home, tr("连接首页", "Home"), current == Screen.Home) { onNavigate(Screen.Home) }
@@ -2800,25 +2800,16 @@ private fun ServiceCard(
 private fun SettingsScreen(settings: UiSettings, onSettingsChange: (UiSettings) -> Unit) {
     var updateHint by remember { mutableStateOf("") }
     var themeHint by remember { mutableStateOf("") }
+    // Yi 2026-12-21: single-page partitioned list — section titles
+    // outside the rows, row dividers between rows, no multi-card
+    // stack. Order: 通用 -> 连接 -> 外观与语言 -> 关于. Autostart
+    // and Kill Switch stay honest disabled placeholders.
     Column(
         Modifier.fillMaxSize()
             .padding(horizontal = 44.dp, vertical = 36.dp)
             .verticalScroll(rememberScrollState()),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            PageTitle(tr("系统设置", "Settings"))
-            Spacer(Modifier.weight(1f))
-            Text(
-                tr("关于应用", "About"), style = FlinkType.Body,
-                color = FlinkColors.Secondary,
-                modifier = Modifier.clickable {
-                    updateHint = tr(
-                        "FlinkVPN Windows 版本 $FlinkAppVersion。更新通过安装包发布，请从官网下载最新版。",
-                        "FlinkVPN Windows version $FlinkAppVersion. Updates ship as installers; download the latest from our website.",
-                    )
-                }.padding(vertical = 6.dp),
-            )
-        }
+        PageTitle(tr("系统设置", "Settings"))
         Text(
             tr(
                 "开关修改后自动保存到本机，重启客户端仍然生效。",
@@ -2827,129 +2818,109 @@ private fun SettingsScreen(settings: UiSettings, onSettingsChange: (UiSettings) 
             style = FlinkType.Small, color = FlinkColors.Secondary,
             modifier = Modifier.padding(top = 6.dp),
         )
-        Spacer(Modifier.height(24.dp))
-        Text(tr("启动与托盘", "Startup & tray"), style = FlinkType.SectionSmall)
-        Spacer(Modifier.height(18.dp))
-        Card(
-            Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
-        ) {
-            SettingRow(
-                SettingIcon.Power,
-                tr("开机时启动 FlinkVPN", "Launch FlinkVPN at startup"),
-                tr("当前版本暂不可用", "Not available in this version yet"),
-                checked = false, enabled = false,
-            ) {}
-            RowDivider()
-            SettingRow(
-                SettingIcon.Rocket,
-                tr("启动后自动连接", "Auto-connect at launch"),
-                tr("客户端启动后自动连接", "Connect automatically when the app starts"),
-                checked = settings.autoConnect, enabled = true,
-            ) { onSettingsChange(settings.copy(autoConnect = it)) }
-            RowDivider()
-            SettingDropdownRow(
-                SettingIcon.Tray,
-                tr("关闭窗口时", "When closing the window"),
-                width = 167,
-                value = if (settings.minimizeToTray) {
-                    tr("最小化到托盘", "Minimize to tray")
-                } else {
-                    tr("直接退出", "Exit the app")
-                },
-                options = listOf(
-                    tr("最小化到托盘", "Minimize to tray"),
-                    tr("直接退出", "Exit the app"),
-                ),
-            ) { index ->
-                onSettingsChange(settings.copy(minimizeToTray = index == 0))
-            }
+        Spacer(Modifier.height(28.dp))
+        Text(tr("通用", "General"), style = FlinkType.SectionSmall)
+        Spacer(Modifier.height(6.dp))
+        SettingRow(
+            SettingIcon.Power,
+            tr("开机时启动 FlinkVPN", "Launch FlinkVPN at startup"),
+            tr("当前版本暂不可用", "Not available in this version yet"),
+            checked = false, enabled = false,
+        ) {}
+        RowDivider()
+        SettingRow(
+            SettingIcon.Rocket,
+            tr("启动后自动连接", "Auto-connect at launch"),
+            tr("客户端启动后自动连接", "Connect automatically when the app starts"),
+            checked = settings.autoConnect, enabled = true,
+        ) { onSettingsChange(settings.copy(autoConnect = it)) }
+        RowDivider()
+        SettingDropdownRow(
+            SettingIcon.Tray,
+            tr("关闭窗口时", "When closing the window"),
+            width = 167,
+            value = if (settings.minimizeToTray) {
+                tr("最小化到托盘", "Minimize to tray")
+            } else {
+                tr("直接退出", "Exit the app")
+            },
+            options = listOf(
+                tr("最小化到托盘", "Minimize to tray"),
+                tr("直接退出", "Exit the app"),
+            ),
+        ) { index ->
+            onSettingsChange(settings.copy(minimizeToTray = index == 0))
         }
         Spacer(Modifier.height(28.dp))
-        Text(tr("网络", "Network"), style = FlinkType.SectionSmall)
-        Spacer(Modifier.height(18.dp))
-        Card(
-            Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
-        ) {
-            SettingRow(
-                SettingIcon.Shield,
-                tr("断网保护（Kill Switch）", "Kill Switch"),
-                tr(
-                    "连接意外中断时阻断网络，避免流量裸奔。当前版本暂未开放，保持关闭。",
-                    "Blocks traffic if the connection drops unexpectedly. Not available in this version yet; stays off.",
-                ),
-                checked = false, enabled = false,
-            ) {}
-        }
+        Text(tr("连接", "Connection"), style = FlinkType.SectionSmall)
+        Spacer(Modifier.height(6.dp))
+        SettingRow(
+            SettingIcon.Shield,
+            tr("断网保护（Kill Switch）", "Kill Switch"),
+            tr(
+                "连接意外中断时阻断网络，避免流量裸奔。当前版本暂未开放，保持关闭。",
+                "Blocks traffic if the connection drops unexpectedly. Not available in this version yet; stays off.",
+            ),
+            checked = false, enabled = false,
+        ) {}
         Spacer(Modifier.height(28.dp))
-        Text(tr("语言与外观", "Language & appearance"), style = FlinkType.SectionSmall)
-        Spacer(Modifier.height(18.dp))
-        Card(
-            Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
+        Text(tr("外观与语言", "Appearance & language"), style = FlinkType.SectionSmall)
+        Spacer(Modifier.height(6.dp))
+        SettingDropdownRow(
+            SettingIcon.Palette,
+            tr("应用主题", "App theme"),
+            width = 141,
+            value = tr("浅色", "Light"),
+            options = listOf(tr("浅色", "Light")),
         ) {
-            SettingDropdownRow(
-                SettingIcon.Globe,
-                tr("界面语言", "Interface language"),
-                width = 141,
-                // Language names stay in their own language so the
-                // choice is findable from either UI language.
-                value = if (settings.language == UiLanguage.Zh) "简体中文" else "English",
-                options = listOf("简体中文", "English"),
-            ) { index ->
-                onSettingsChange(
-                    settings.copy(
-                        language = if (index == 0) UiLanguage.Zh else UiLanguage.En,
-                    ),
-                )
-            }
-            RowDivider()
-            SettingDropdownRow(
-                SettingIcon.Palette,
-                tr("应用主题", "App theme"),
-                width = 141,
-                value = tr("浅色", "Light"),
-                options = listOf(tr("浅色", "Light")),
-            ) {
-                themeHint = tr(
-                    "当前版本只有浅色主题。",
-                    "Only the light theme is available in this version.",
-                )
-            }
+            themeHint = tr(
+                "当前版本只有浅色主题。",
+                "Only the light theme is available in this version.",
+            )
+        }
+        RowDivider()
+        SettingDropdownRow(
+            SettingIcon.Globe,
+            tr("界面语言", "Interface language"),
+            width = 141,
+            // Language names stay in their own language so the
+            // choice is findable from either UI language.
+            value = if (settings.language == UiLanguage.Zh) "简体中文" else "English",
+            options = listOf("简体中文", "English"),
+        ) { index ->
+            onSettingsChange(
+                settings.copy(
+                    language = if (index == 0) UiLanguage.Zh else UiLanguage.En,
+                ),
+            )
         }
         HintText(themeHint)
         Spacer(Modifier.height(28.dp))
-        Text(tr("关于应用", "About"), style = FlinkType.SectionSmall)
-        Spacer(Modifier.height(18.dp))
-        Card(
-            Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
+        Text(tr("关于", "About"), style = FlinkType.SectionSmall)
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 64.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SettingIconGlyph(SettingIcon.Info)
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(tr("FlinkVPN Windows", "FlinkVPN Windows"), style = FlinkType.RowTitle)
-                    Text(
-                        tr("版本 $FlinkAppVersion", "Version $FlinkAppVersion"),
-                        style = FlinkType.Caption, color = FlinkColors.Secondary,
-                    )
-                }
+            SettingIconGlyph(SettingIcon.Info)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(tr("FlinkVPN Windows", "FlinkVPN Windows"), style = FlinkType.RowTitle)
                 Text(
-                    tr("检查更新", "Check for updates"),
-                    style = FlinkType.Link, color = FlinkColors.Brand,
-                    modifier = Modifier.clickable {
-                        updateHint = tr(
-                            "更新通过安装包发布，请从官网下载最新版。",
-                            "Updates ship as installers; download the latest from our website.",
-                        )
-                    }.padding(vertical = 6.dp),
+                    tr("版本 $FlinkAppVersion", "Version $FlinkAppVersion"),
+                    style = FlinkType.Caption, color = FlinkColors.Secondary,
                 )
             }
+            Text(
+                tr("检查更新", "Check for updates"),
+                style = FlinkType.Link, color = FlinkColors.Brand,
+                modifier = Modifier.clickable {
+                    updateHint = tr(
+                        "更新通过安装包发布，请从官网下载最新版。",
+                        "Updates ship as installers; download the latest from our website.",
+                    )
+                }.padding(vertical = 6.dp),
+            )
         }
         HintText(updateHint)
     }
