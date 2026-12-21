@@ -1,0 +1,158 @@
+package com.flylink.desktop
+
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+
+/**
+ * One explicit system font family for the whole client (Yi
+ * 2026-12-20: 全包统一系统字体, no bundled third-party font).
+ *
+ * The generic FontFamily.SansSerif is NOT used on desktop: on
+ * Windows it resolves Latin glyphs to Segoe UI and falls back to
+ * Microsoft YaHei for Chinese, so mixed text renders in two
+ * families, and YaHei only ships Regular/Bold — Medium/SemiBold
+ * Chinese was synthesised or mapped unevenly against the Latin.
+ * Instead the desktop actual picks ONE installed system family
+ * from [FlinkFontCandidates] (Windows Microsoft YaHei UI, macOS
+ * PingFang SC, Linux Noto Sans CJK SC) and every token below uses
+ * it for Latin and CJK alike. The Swing tray menu chooses from
+ * the same candidate table (TrayMenu.kt), so the two surfaces
+ * cannot drift to different families again.
+ */
+expect fun flinkSystemFontFamily(): FontFamily
+
+/** CJK-capable system families to try, in order, per platform.
+ * Single source shared by the Compose UI (desktop actual) and
+ * the Swing tray menu. */
+object FlinkFontCandidates {
+    fun forOs(osName: String): List<String> = when {
+        osName.contains("win", ignoreCase = true) -> listOf(
+            "Microsoft YaHei UI",
+            "Microsoft YaHei",
+            "SimSun",
+            "NSimSun",
+        )
+        osName.contains("mac", ignoreCase = true) -> listOf(
+            "PingFang SC",
+            "Hiragino Sans GB",
+            "STHeiti",
+        )
+        else -> listOf(
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "WenQuanYi Micro Hei",
+            "WenQuanYi Zen Hei",
+        )
+    }
+
+    /** First candidate actually installed, or null when none is. */
+    fun choose(osName: String, availableFamilies: Set<String>): String? {
+        val byLowerCase = availableFamilies.associateBy { it.lowercase() }
+        return forOs(osName).firstNotNullOfOrNull { byLowerCase[it.lowercase()] }
+    }
+}
+
+/**
+ * Concept type scale as named tokens — the ONLY place font size,
+ * weight, style or letter spacing may be written (enforced by
+ * FlinkTypeSourceTest). Every Text, input, placeholder, menu item
+ * and Material typography slot resolves to one of these.
+ *
+ * Weights are only 400 (Normal) and 700 (Bold): those are the
+ * two real weights Microsoft YaHei ships, so nothing is
+ * synthesised and Chinese/Latin emphasis matches. Selection and
+ * emphasis are shown with Bold plus colour/fill, never 500/600.
+ *
+ * Sizes sit on one scale (11/12/13/14/15/16/18/26/32/34) plus
+ * named concept display sizes (AvatarInitial 28, AccountEmail
+ * 24, LogoWordmark 22, PlanName 21, Metric 20, StatusTitle 30).
+ * No call-site copy(fontSize=...) overrides.
+ */
+object FlinkType {
+    /** The one system family every token uses. */
+    val family: FontFamily by lazy { flinkSystemFontFamily() }
+
+    private fun style(
+        size: Int,
+        weight: FontWeight,
+        line: Int,
+        fontStyle: FontStyle = FontStyle.Normal,
+    ) = TextStyle(
+        fontFamily = family,
+        fontSize = size.sp,
+        fontWeight = weight,
+        fontStyle = fontStyle,
+        lineHeight = line.sp,
+        letterSpacing = 0.sp,
+        color = FlinkColors.Ink,
+    )
+
+    // Display / page headings.
+    val HeroTitle = style(34, FontWeight.Bold, 42)
+    val AuthTitle = style(32, FontWeight.Bold, 40)
+    /** Home connection status word (concept display size). */
+    val StatusTitle = style(30, FontWeight.Bold, 38)
+    /** Account avatar initial letter (concept display size). */
+    val AvatarInitial = style(28, FontWeight.Bold, 34)
+    /** Every main page title, nodes included — one size. */
+    val PageTitle = style(26, FontWeight.Bold, 34)
+    /** Signed-in account email heading (concept display size). */
+    val AccountEmail = style(24, FontWeight.Bold, 30)
+    /** "FlinkVPN" wordmark next to the F mark. */
+    val LogoWordmark = style(22, FontWeight.Bold, 28)
+    /** Italic F inside the gradient logo mark. YaHei has no true
+     * italic; the platform synthesises the slant, as before. */
+    val LogoMark = style(22, FontWeight.Bold, 28, FontStyle.Italic)
+    /** Plan name / unlimited label (concept display size). */
+    val PlanName = style(21, FontWeight.Bold, 27)
+    /** Usage-ring percentage (concept display size). */
+    val Metric = style(20, FontWeight.Bold, 26)
+
+    // Sections and rows.
+    val Section = style(18, FontWeight.Bold, 24)
+    val SectionSmall = style(16, FontWeight.Bold, 22)
+    val CardTitle = style(16, FontWeight.Bold, 22)
+    val Nav = style(16, FontWeight.Normal, 22)
+    val NavSelected = style(16, FontWeight.Bold, 22)
+    /** Node-list tab labels share the nav scale. */
+    val Tab = Nav
+    val TabSelected = NavSelected
+    val NodeName = style(16, FontWeight.Normal, 22)
+    val NodeNameSelected = style(16, FontWeight.Bold, 22)
+    val Button = style(16, FontWeight.Bold, 22)
+    val RowTitle = style(15, FontWeight.Normal, 21)
+    val RowTitleStrong = style(15, FontWeight.Bold, 21)
+
+    // Body and controls.
+    val Body = style(15, FontWeight.Normal, 22)
+    val BodyStrong = style(15, FontWeight.Bold, 22)
+    val SmallButton = style(15, FontWeight.Bold, 21)
+    val Link = style(15, FontWeight.Normal, 21)
+    val LinkStrong = style(15, FontWeight.Bold, 21)
+    val Label = style(14, FontWeight.Bold, 20)
+    val Footer = style(14, FontWeight.Normal, 20)
+
+    // Small text. The tray menu font size aligns to Small (13).
+    val Small = style(13, FontWeight.Normal, 18)
+    val SmallStrong = style(13, FontWeight.Bold, 18)
+    val Caption = style(13, FontWeight.Normal, 18)
+    val CaptionStrong = style(13, FontWeight.Bold, 18)
+    val Micro = style(12, FontWeight.Normal, 16)
+    /** Flag-fallback country code, normal and compact badge. */
+    val CountryCode = style(13, FontWeight.Bold, 16)
+    val CountryCodeCompact = style(11, FontWeight.Bold, 14)
+
+    /** Every token, for tests and the typography mapping audit. */
+    val all: List<TextStyle> = listOf(
+        HeroTitle, AuthTitle, StatusTitle, AvatarInitial, PageTitle,
+        AccountEmail, LogoWordmark, LogoMark, PlanName, Metric,
+        Section, SectionSmall, CardTitle, Nav, NavSelected,
+        NodeName, NodeNameSelected, Button, RowTitle, RowTitleStrong,
+        Body, BodyStrong, SmallButton, Link, LinkStrong, Label,
+        Footer, Small, SmallStrong, Caption, CaptionStrong, Micro,
+        CountryCode, CountryCodeCompact,
+    )
+}
