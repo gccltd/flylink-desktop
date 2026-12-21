@@ -152,6 +152,10 @@ object FlinkColors {
     /** Placeholder / tertiary text and field icons. */
     val Placeholder = Color(0xFF7F8FA8)
     /** Input / control border. */ val ControlBorder = Color(0xFFCEDBEC)
+    /** Light line wrapping rounded panels/cards (Yi 2026-12-21:
+     *  rounded interfaces are outlined with a light line, shadow
+     *  stays weak — the line defines the edge, not the shadow). */
+    val LineWrap = Color(0xFFCFDEF2)
     /** Selected nav fill / light blue. */ val SelectedBg = Color(0xFFEAF2FF)
     /** Sidebar + card divider. */ val Divider = Color(0xFFD9E4F2)
     /** In-card row divider / progress track. */ val RowDivider = Color(0xFFE2EBF8)
@@ -307,13 +311,13 @@ fun FlyLinkApp(
         ),
         typography = flinkTypography(),
         // Concept radii: small buttons/dropdowns 8, inputs/nav 10,
-        // primary button 12, cards 16.
+        // primary button 12, cards 20 light-line wrapped.
         shapes = Shapes(
             extraSmall = RoundedCornerShape(8.dp),
             small = RoundedCornerShape(10.dp),
             medium = RoundedCornerShape(12.dp),
-            large = RoundedCornerShape(16.dp),
-            extraLarge = RoundedCornerShape(16.dp),
+            large = RoundedCornerShape(20.dp),
+            extraLarge = RoundedCornerShape(20.dp),
         ),
     ) {
       CompositionLocalProvider(
@@ -435,7 +439,8 @@ fun FlyLinkApp(
                     Box(
                         Modifier.weight(1f).fillMaxHeight()
                             .clip(RoundedCornerShape(topStart = 14.dp))
-                            .background(Color.White),
+                            .background(Color.White)
+                            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
                     ) {
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
@@ -513,18 +518,18 @@ private fun LogoRow() {
 @Composable
 private fun Card(
     modifier: Modifier = Modifier,
-    radius: Int = 16,
+    radius: Int = 20,
     contentPadding: PaddingValues = PaddingValues(horizontal = 28.dp, vertical = 22.dp),
     background: Brush? = null,
     content: @Composable () -> Unit,
 ) {
-    // Concept card: white, radius 16, soft blue-tinted shadow.
-    // NodesScreen passes its shipped radius/padding explicitly.
+    // Yi 2026-12-21: rounded card wrapped in a light line,
+    // radius 20, weak shadow — line defines the edge.
     Column(
-        modifier.shadow(2.dp, RoundedCornerShape(radius.dp))
+        modifier.shadow(1.dp, RoundedCornerShape(radius.dp))
             .clip(RoundedCornerShape(radius.dp))
             .background(background ?: Brush.linearGradient(listOf(Color.White, Color.White)))
-            .border(1.dp, FlinkColors.RowDivider, RoundedCornerShape(radius.dp))
+            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(radius.dp))
             .padding(contentPadding),
     ) { content() }
 }
@@ -814,7 +819,8 @@ private fun AuthLayout(
         Box(
             Modifier.weight(1f).fillMaxHeight()
                 .clip(RoundedCornerShape(topStart = 14.dp))
-                .background(Color.White),
+                .background(Color.White)
+                .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Column(Modifier.width(400.dp).verticalScroll(rememberScrollState())) {
@@ -2226,9 +2232,9 @@ private fun NodesScreen(
         // Table card: fixed header, only rows scroll.
         Column(
             Modifier.weight(1f).fillMaxWidth()
-                .shadow(2.dp, RoundedCornerShape(16.dp))
-                .clip(RoundedCornerShape(16.dp)).background(Color.White)
-                .border(1.dp, FlinkColors.Border.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
+                .shadow(1.dp, RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(20.dp)).background(Color.White)
+                .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(20.dp)),
         ) {
             Row(
                 Modifier.fillMaxWidth().height(40.dp)
@@ -3210,10 +3216,10 @@ fun TrayPopupContent(
             Box(Modifier.fillMaxSize().padding(10.dp)) {
                 Column(
                     Modifier.fillMaxSize()
-                        .shadow(3.dp, RoundedCornerShape(20.dp))
+                        .shadow(2.dp, RoundedCornerShape(20.dp))
                         .clip(RoundedCornerShape(20.dp))
                         .background(Color.White)
-                        .border(1.dp, FlinkColors.Divider, RoundedCornerShape(20.dp)),
+                        .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(20.dp)),
                 ) {
                     // Sky header band behind the logo row; body white.
                     Box(Modifier.fillMaxWidth().height(74.dp)) {
