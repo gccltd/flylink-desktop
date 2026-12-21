@@ -275,7 +275,6 @@ fun main() {
         }
     }
 
-    val atlasArt = remember { loadArt("/art/atlas.jpg") }
     val skyArt = remember { loadArt("/art/sky.png") }
     val shieldArt = remember { loadArt("/art/shield.jpg") }
     val mailArt = remember { loadArt("/art/mail.jpg") }
@@ -383,7 +382,6 @@ fun main() {
                 settingsStore.save(it)
             },
             onOpenExternal = ::openExternal,
-            atlasArt = atlasArt,
             skyArt = skyArt,
             shieldArt = shieldArt,
             mailArt = mailArt,
