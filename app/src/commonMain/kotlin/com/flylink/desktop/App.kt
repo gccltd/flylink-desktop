@@ -89,6 +89,8 @@ import com.flylink.shared.core.ConnectionState
 import com.flylink.shared.core.account.PlanState
 import com.flylink.shared.core.account.PortalDestination
 import com.flylink.shared.core.account.filterNodes
+import com.flylink.shared.core.account.nodeDisplayName
+import com.flylink.shared.core.account.nodeRegion
 import com.flylink.shared.core.account.formatBytes
 import com.flylink.shared.core.account.formatDateUtc
 import com.flylink.shared.core.connectionFailureHint
@@ -1310,7 +1312,7 @@ private fun HomeScreen(
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            selectedNode?.name ?: tr("未选择节点", "No node selected"),
+                            selectedNode?.let { nodeLabel(it.name) } ?: tr("未选择节点", "No node selected"),
                             fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
                         )
                         Text(
@@ -1487,116 +1489,135 @@ private fun formatElapsed(totalSeconds: Long): String {
 }
 
 /**
- * Flag chip for the home node card (concept: rounded flag left of the
- * node name). NodeItem carries no country field, so the flag derives
- * from the region words in the real node name; an unrecognised name
- * gets a neutral globe, never a guessed flag.
+ * Flag chip (concept: rounded flag left of the node name). The flag
+ * derives from explicit region metadata in the real node name — flag
+ * emoji, code token, or region word (see nodeRegion). A region with
+ * no drawn flag shows its code letters; no region shows a neutral
+ * dash, never a guessed flag or a globe.
  */
 @Composable
 private fun NodeFlagChip(nodeName: String?, compact: Boolean = false) {
-    val name = nodeName ?: ""
+    val code = nodeName?.let { nodeRegion(it)?.code }
     Box(
         Modifier.size(width = if (compact) 34.dp else 44.dp, height = if (compact) 24.dp else 32.dp)
             .clip(RoundedCornerShape(8.dp)).background(Color.White)
             .border(1.dp, FlinkColors.Border, RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center,
     ) {
+        if (code == null || code !in DRAWN_FLAG_CODES) {
+            Text(
+                code ?: "—", fontSize = if (compact) 11.sp else 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (code == null) FlinkColors.Muted else FlinkColors.Brand,
+            )
+            return@Box
+        }
         Canvas(Modifier.size(width = if (compact) 32.dp else 34.dp, height = if (compact) 22.dp else 24.dp).clip(RoundedCornerShape(4.dp))) {
             val w = size.width; val h = size.height
             fun stripes(colors: List<Color>) {
                 colors.forEachIndexed { i, c ->
-                    drawRect(
-                        c, topLeft = Offset(0f, h * i / colors.size),
-                        size = Size(w, h / colors.size + 1f),
-                    )
+                    drawRect(c, topLeft = Offset(0f, h * i / colors.size),
+                        size = Size(w, h / colors.size + 1f))
                 }
             }
-            when {
-                "日本" in name || "东京" in name || "大阪" in name -> {
-                    drawRect(Color.White)
-                    drawCircle(Color(0xFFBC002D), radius = h * 0.30f, center = center)
+            fun vstrips(colors: List<Color>) {
+                colors.forEachIndexed { i, c ->
+                    drawRect(c, topLeft = Offset(w * i / colors.size, 0f),
+                        size = Size(w / colors.size + 1f, h))
                 }
-                "新加坡" in name -> {
-                    stripes(listOf(Color(0xFFEF3340), Color.White))
-                    drawCircle(Color.White, radius = h * 0.16f, center = Offset(w * 0.28f, h * 0.25f))
+            }
+            fun cross(bg: Color, fg: Color, accent: Color? = null) {
+                drawRect(bg)
+                drawRect(fg, topLeft = Offset(0f, h * 0.38f), size = Size(w, h * 0.24f))
+                drawRect(fg, topLeft = Offset(w * 0.38f, 0f), size = Size(w * 0.24f, h))
+                if (accent != null) {
+                    drawRect(accent, topLeft = Offset(0f, h * 0.44f), size = Size(w, h * 0.12f))
+                    drawRect(accent, topLeft = Offset(w * 0.44f, 0f), size = Size(w * 0.12f, h))
                 }
-                "香港" in name -> {
-                    drawRect(Color(0xFFDE2910))
-                    drawCircle(Color.White, radius = h * 0.22f, center = center)
-                }
-                "台湾" in name || "台北" in name -> {
-                    drawRect(Color(0xFFFE0000))
+            }
+            when (code) {
+                "JP" -> { drawRect(Color.White); drawCircle(Color(0xFFBC002D), h * 0.30f, center) }
+                "SG" -> { stripes(listOf(Color(0xFFEF3340), Color.White))
+                    drawCircle(Color.White, h * 0.16f, Offset(w * 0.28f, h * 0.25f)) }
+                "HK" -> { drawRect(Color(0xFFDE2910)); drawCircle(Color.White, h * 0.22f, center) }
+                "TW" -> { drawRect(Color(0xFFFE0000))
                     drawRect(Color(0xFF000095), size = Size(w * 0.5f, h * 0.5f))
-                    drawCircle(Color.White, radius = h * 0.13f, center = Offset(w * 0.25f, h * 0.25f))
-                }
-                "美国" in name || "洛杉矶" in name || "纽约" in name -> {
-                    stripes(
-                        listOf(
-                            Color(0xFFB22234), Color.White, Color(0xFFB22234), Color.White,
-                            Color(0xFFB22234), Color.White, Color(0xFFB22234),
-                        ),
-                    )
-                    drawRect(Color(0xFF3C3B6E), size = Size(w * 0.45f, h * 0.54f))
-                }
-                "韩国" in name || "首尔" in name -> {
-                    drawRect(Color.White)
-                    drawCircle(Color(0xFFCD2E3A), radius = h * 0.26f, center = center)
-                    drawCircle(Color(0xFF0047A0), radius = h * 0.13f, center = Offset(w / 2, h * 0.62f))
-                }
-                "英国" in name || "伦敦" in name -> {
-                    drawRect(Color(0xFF012169))
-                    drawRect(Color.White, topLeft = Offset(0f, h * 0.38f), size = Size(w, h * 0.24f))
-                    drawRect(Color.White, topLeft = Offset(w * 0.42f, 0f), size = Size(w * 0.16f, h))
-                    drawRect(Color(0xFFC8102E), topLeft = Offset(0f, h * 0.44f), size = Size(w, h * 0.12f))
-                    drawRect(Color(0xFFC8102E), topLeft = Offset(w * 0.46f, 0f), size = Size(w * 0.08f, h))
-                }
-                "德国" in name || "法兰克福" in name ->
-                    stripes(listOf(Color.Black, Color(0xFFDD0000), Color(0xFFFFCC00)))
-                "法国" in name || "巴黎" in name -> {
-                    drawRect(Color(0xFF0055A4), size = Size(w / 3, h))
-                    drawRect(Color.White, topLeft = Offset(w / 3, 0f), size = Size(w / 3, h))
-                    drawRect(Color(0xFFEF4135), topLeft = Offset(2 * w / 3, 0f), size = Size(w / 3 + 1f, h))
-                }
-                "荷兰" in name ->
-                    stripes(listOf(Color(0xFFAE1C28), Color.White, Color(0xFF21468B)))
-                "加拿大" in name -> {
-                    drawRect(Color.White)
+                    drawCircle(Color.White, h * 0.13f, Offset(w * 0.25f, h * 0.25f)) }
+                "US" -> { stripes(listOf(Color(0xFFB22234), Color.White, Color(0xFFB22234),
+                        Color.White, Color(0xFFB22234), Color.White, Color(0xFFB22234)))
+                    drawRect(Color(0xFF3C3B6E), size = Size(w * 0.45f, h * 0.54f)) }
+                "KR" -> { drawRect(Color.White)
+                    drawCircle(Color(0xFFCD2E3A), h * 0.26f, center)
+                    drawCircle(Color(0xFF0047A0), h * 0.13f, Offset(w / 2, h * 0.62f)) }
+                "GB" -> cross(Color(0xFF012169), Color.White, Color(0xFFC8102E))
+                "DE" -> stripes(listOf(Color.Black, Color(0xFFDD0000), Color(0xFFFFCC00)))
+                "FR" -> vstrips(listOf(Color(0xFF0055A4), Color.White, Color(0xFFEF4135)))
+                "NL" -> stripes(listOf(Color(0xFFAE1C28), Color.White, Color(0xFF21468B)))
+                "CA" -> { drawRect(Color.White)
                     drawRect(Color(0xFFFF0000), size = Size(w * 0.25f, h))
                     drawRect(Color(0xFFFF0000), topLeft = Offset(w * 0.75f, 0f), size = Size(w * 0.25f, h))
-                    drawCircle(Color(0xFFFF0000), radius = h * 0.18f, center = center)
-                }
-                "澳大利亚" in name || "澳洲" in name || "悉尼" in name -> {
-                    drawRect(Color(0xFF00247D))
-                    drawCircle(Color.White, radius = h * 0.14f, center = Offset(w * 0.30f, h * 0.70f))
-                    drawCircle(Color.White, radius = h * 0.10f, center = Offset(w * 0.72f, h * 0.35f))
-                }
-                else -> {
-                    drawCircle(FlinkColors.AuxBg, radius = h * 0.42f, center = center)
-                    drawCircle(
-                        FlinkColors.Brand, radius = h * 0.42f, center = center,
-                        style = Stroke(width = 2f),
-                    )
-                    drawLine(
-                        FlinkColors.Brand,
-                        Offset(center.x - h * 0.42f, center.y),
-                        Offset(center.x + h * 0.42f, center.y),
-                        strokeWidth = 2f,
-                    )
-                    drawArc(
-                        FlinkColors.Brand, -90f, 180f, false,
-                        topLeft = Offset(center.x - h * 0.21f, center.y - h * 0.42f),
-                        size = Size(h * 0.42f, h * 0.84f), style = Stroke(width = 2f),
-                    )
-                    drawArc(
-                        FlinkColors.Brand, 90f, 180f, false,
-                        topLeft = Offset(center.x - h * 0.21f, center.y - h * 0.42f),
-                        size = Size(h * 0.42f, h * 0.84f), style = Stroke(width = 2f),
-                    )
-                }
+                    drawCircle(Color(0xFFFF0000), h * 0.18f, center) }
+                "AU", "NZ" -> { drawRect(Color(0xFF00247D))
+                    drawCircle(Color.White, h * 0.14f, Offset(w * 0.30f, h * 0.70f))
+                    drawCircle(Color.White, h * 0.10f, Offset(w * 0.72f, h * 0.35f)) }
+                "CN" -> { drawRect(Color(0xFFDE2910))
+                    drawCircle(Color(0xFFFFDE00), h * 0.16f, Offset(w * 0.26f, h * 0.30f)) }
+                "IN" -> { stripes(listOf(Color(0xFFFF9933), Color.White, Color(0xFF138808)))
+                    drawCircle(Color(0xFF000080), h * 0.11f, center) }
+                "TH" -> stripes(listOf(Color(0xFFA51931), Color.White, Color(0xFF2D2A4A),
+                    Color.White, Color(0xFFA51931)))
+                "VN" -> { drawRect(Color(0xFFDA251D)); drawCircle(Color(0xFFFFFF00), h * 0.18f, center) }
+                "MY" -> { stripes(listOf(Color(0xFFCC0001), Color.White, Color(0xFFCC0001),
+                        Color.White, Color(0xFFCC0001)))
+                    drawRect(Color(0xFF010066), size = Size(w * 0.5f, h * 0.55f)) }
+                "PH" -> { stripes(listOf(Color(0xFF0038A8), Color(0xFFCE1126)))
+                    drawCircle(Color.White, h * 0.16f, Offset(w * 0.22f, h * 0.5f)) }
+                "ID" -> stripes(listOf(Color(0xFFFF0000), Color.White))
+                "RU" -> stripes(listOf(Color.White, Color(0xFF0039A6), Color(0xFFD52B1E)))
+                "TR" -> { drawRect(Color(0xFFE30A17)); drawCircle(Color.White, h * 0.24f, Offset(w * 0.42f, h * 0.5f))
+                    drawCircle(Color(0xFFE30A17), h * 0.19f, Offset(w * 0.48f, h * 0.5f)) }
+                "AE" -> { stripes(listOf(Color(0xFF00732F), Color.White, Color.Black))
+                    drawRect(Color(0xFFFF0000), size = Size(w * 0.30f, h)) }
+                "IT" -> vstrips(listOf(Color(0xFF009246), Color.White, Color(0xFFCE2B37)))
+                "ES" -> stripes(listOf(Color(0xFFAA151B), Color(0xFFF1BF00), Color(0xFFF1BF00), Color(0xFFAA151B)))
+                "CH" -> cross(Color(0xFFDA291C), Color.White)
+                "SE" -> cross(Color(0xFF006AA7), Color(0xFFFECC00))
+                "PL" -> stripes(listOf(Color.White, Color(0xFFDC143C)))
+                "BR" -> { drawRect(Color(0xFF009C3B)); drawCircle(Color(0xFF002776), h * 0.22f, center) }
+                "MX" -> vstrips(listOf(Color(0xFF006847), Color.White, Color(0xFFCE1126)))
+                "IE" -> vstrips(listOf(Color(0xFF169B62), Color.White, Color(0xFFFF883E)))
+                "FI" -> cross(Color.White, Color(0xFF002F6C))
+                "NO" -> cross(Color(0xFFBA0C2F), Color.White, Color(0xFF00205B))
+                "DK" -> cross(Color(0xFFC8102E), Color.White)
+                "AT" -> stripes(listOf(Color(0xFFED2939), Color.White, Color(0xFFED2939)))
+                "PT" -> { drawRect(Color(0xFFDA291C))
+                    drawRect(Color(0xFF046A38), size = Size(w * 0.4f, h)) }
+                "GR" -> { stripes(listOf(Color(0xFF0D5EAF), Color.White, Color(0xFF0D5EAF),
+                        Color.White, Color(0xFF0D5EAF)))
+                    drawRect(Color(0xFF0D5EAF), size = Size(w * 0.42f, h * 0.55f)) }
+                "IL" -> { drawRect(Color.White)
+                    drawRect(Color(0xFF0038B8), topLeft = Offset(0f, h * 0.14f), size = Size(w, h * 0.14f))
+                    drawRect(Color(0xFF0038B8), topLeft = Offset(0f, h * 0.72f), size = Size(w, h * 0.14f)) }
+                "AR" -> stripes(listOf(Color(0xFF74ACDF), Color.White, Color(0xFF74ACDF)))
+                "ZA" -> { stripes(listOf(Color(0xFFE03C31), Color.White, Color(0xFF001489)))
+                    drawRect(Color(0xFF007749), size = Size(w * 0.32f, h)) }
+                "MO" -> { drawRect(Color(0xFF00785E)); drawCircle(Color.White, h * 0.20f, center) }
+                else -> drawRect(FlinkColors.AuxBg)
             }
         }
     }
 }
+
+private val DRAWN_FLAG_CODES = setOf(
+    "JP", "SG", "HK", "TW", "US", "KR", "GB", "DE", "FR", "NL", "CA", "AU",
+    "NZ", "CN", "IN", "TH", "VN", "MY", "PH", "ID", "RU", "TR", "AE", "IT",
+    "ES", "CH", "SE", "PL", "BR", "MX", "IE", "FI", "NO", "DK", "AT", "PT",
+    "GR", "IL", "AR", "ZA", "MO",
+)
+
+/** Node name as shown: flag letters stripped, region name prefixed. */
+private fun nodeLabel(name: String): String =
+    nodeDisplayName(name, chinese = LanguageState.current == UiLanguage.Zh)
 
 @Composable
 private fun PageTitle(title: String) {
@@ -1629,7 +1650,7 @@ private fun NodesScreen(
     var sortOpen by remember { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 42.dp, vertical = 28.dp)
+        Modifier.fillMaxSize().padding(horizontal = 42.dp, vertical = 20.dp)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.isCtrlPressed &&
                     event.key == Key.F
@@ -1695,7 +1716,7 @@ private fun NodesScreen(
         account.notice?.let {
             Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(14.dp))
         // Search: compact, Ctrl+F focuses, clear button, shortcut badge.
         OutlinedTextField(
             query, onQueryChange,
@@ -1752,7 +1773,7 @@ private fun NodesScreen(
             ),
             modifier = Modifier.fillMaxWidth().height(52.dp).focusRequester(searchFocus),
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(12.dp))
         // Category text tabs with underline + local real sorting.
         Row(verticalAlignment = Alignment.CenterVertically) {
             listOf(
@@ -1761,7 +1782,7 @@ private fun NodesScreen(
                 tr("最近使用", "Recent"),
             ).forEachIndexed { i, label ->
                 Column(
-                    Modifier.width(IntrinsicSize.Min)
+                    Modifier.width(IntrinsicSize.Max)
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { onTabChange(i) }
                         .padding(horizontal = 2.dp),
@@ -1792,7 +1813,7 @@ private fun NodesScreen(
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(
-                            label, fontSize = 16.sp,
+                            label, fontSize = 16.sp, maxLines = 1, softWrap = false,
                             color = if (tab == i) FlinkColors.Brand else FlinkColors.Muted,
                             fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal,
                         )
@@ -1861,7 +1882,7 @@ private fun NodesScreen(
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         if (!account.signedIn) {
             Card(Modifier.fillMaxWidth()) {
                 Text(
@@ -1922,6 +1943,32 @@ private fun NodesScreen(
             }
             else -> filtered
         }
+        // A node without a grant-addressable id cannot be staged or
+        // used; when none can, say why once instead of a page of
+        // unexplained grey rows with a checked-but-disabled footer.
+        val anyUsable = account.nodes.any { it.selectable && it.grantNodeId != null }
+        val stagedNode = account.nodes.firstOrNull {
+            it.id == pendingId && it.selectable && it.grantNodeId != null
+        }
+        val savedNode = account.nodes.firstOrNull { it.id == prefs?.selectedNodeId }
+        if (!anyUsable && account.nodes.any { it.selectable }) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFFFF4E0))
+                    .border(1.dp, Color(0xFFF2D8A7), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    tr(
+                        "正式桌面连接尚未开通，当前节点暂不可连接；可以先收藏，开通后可直接使用。",
+                        "Desktop connection is not open yet, so these nodes cannot connect for now. You can favorite them first.",
+                    ),
+                    color = Color(0xFF8A5A00), fontSize = 14.sp,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
         // Table card: fixed header, only rows scroll.
         Column(
             Modifier.weight(1f).fillMaxWidth()
@@ -1951,7 +1998,11 @@ private fun NodesScreen(
                     tr("收藏", "Favorite"), color = FlinkColors.Muted, fontSize = 14.sp,
                     modifier = Modifier.width(64.dp),
                 )
-                Spacer(Modifier.width(48.dp))
+                Text(
+                    tr("选择", "Select"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(48.dp),
+                )
             }
             if (visible.isEmpty()) {
                 Box(
@@ -1979,16 +2030,16 @@ private fun NodesScreen(
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     items(visible, key = { it.id }) { node ->
-                        val pending = pendingId == node.id
+                        val pending = stagedNode?.id == node.id
                         val favorite = prefs != null && node.id in prefs.favoriteIds
                         val usable = node.selectable && node.grantNodeId != null
                         Column {
                             Row(
-                                Modifier.fillMaxWidth().height(56.dp)
+                                Modifier.fillMaxWidth().height(54.dp)
                                     .background(
                                         if (pending) Color(0xFFE8F1FF) else Color.White,
                                     )
-                                    .clickable(enabled = node.selectable) {
+                                    .clickable(enabled = usable) {
                                         pendingId = node.id
                                     }
                                     .padding(horizontal = 27.dp),
@@ -2001,7 +2052,7 @@ private fun NodesScreen(
                                     NodeFlagChip(node.name, compact = true)
                                     Spacer(Modifier.width(16.dp))
                                     Text(
-                                        node.name, fontSize = 16.sp, maxLines = 1,
+                                        nodeLabel(node.name), fontSize = 16.sp, maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         color = when {
                                             pending -> FlinkColors.Brand
@@ -2037,7 +2088,7 @@ private fun NodesScreen(
                                             node.info -> tr("服务通知", "Notice")
                                             !node.supported -> tr("不支持", "Unsupported")
                                             node.grantNodeId == null ->
-                                                tr("不可连接", "Not connectable")
+                                                tr("暂不可连接", "Not yet connectable")
                                             connectedNodeId == node.id &&
                                                 connectionState ==
                                                 ConnectionState.Connected ->
@@ -2058,13 +2109,13 @@ private fun NodesScreen(
                                 ) { StarGlyph(favorite, 20) }
                                 Box(
                                     Modifier.width(48.dp),
-                                    contentAlignment = Alignment.CenterEnd,
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Box(
                                         Modifier.size(21.dp).clip(CircleShape)
                                             .background(
                                                 when {
-                                                    pending && node.selectable ->
+                                                    pending && usable ->
                                                         FlinkColors.Brand
                                                     !node.selectable -> Color(0xFFE3EAF3)
                                                     else -> Color.White
@@ -2072,17 +2123,17 @@ private fun NodesScreen(
                                             )
                                             .border(
                                                 1.5.dp,
-                                                if (pending && node.selectable) {
+                                                if (pending && usable) {
                                                     FlinkColors.Brand
                                                 } else Color(0xFFC7D3E3),
                                                 CircleShape,
                                             )
-                                            .clickable(enabled = node.selectable) {
+                                            .clickable(enabled = usable) {
                                                 pendingId = node.id
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        if (pending && node.selectable) {
+                                        if (pending && usable) {
                                             Canvas(Modifier.size(12.dp)) {
                                                 drawLine(
                                                     Color.White,
@@ -2114,20 +2165,41 @@ private fun NodesScreen(
         // Fixed footer: pending selection + confirm. Confirm persists
         // the selection first (recent + memory), then runs the
         // existing connect/switch chain; row taps alone do neither.
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val pendingNode = account.nodes.firstOrNull { it.id == pendingId }
+            val pendingNode = stagedNode
             Text(
-                tr("已选择", "Selected"), color = FlinkColors.Muted, fontSize = 15.sp,
+                when {
+                    pendingNode != null -> tr("已选择", "Selected")
+                    savedNode != null -> tr("已保存选择", "Saved selection")
+                    else -> tr("已选择", "Selected")
+                },
+                color = FlinkColors.Muted, fontSize = 15.sp,
             )
             Spacer(Modifier.width(16.dp))
-            Text(
-                pendingNode?.name ?: tr("未选择节点", "No node selected"),
-                fontSize = 17.sp, fontWeight = FontWeight.Bold,
-                color = FlinkColors.Ink, maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    (pendingNode ?: savedNode)?.let { nodeLabel(it.name) }
+                        ?: tr("未选择节点", "No node selected"),
+                    fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    color = FlinkColors.Ink, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (pendingNode == null && savedNode != null) {
+                    Text(
+                        tr(
+                            "该节点暂不可连接，开通后可直接使用。",
+                            "This node cannot connect yet; it will be usable once desktop connection opens.",
+                        ),
+                        color = FlinkColors.Muted, fontSize = 12.sp,
+                    )
+                } else if (pendingNode == null && anyUsable) {
+                    Text(
+                        tr("点一个可连接节点选择。", "Tap a connectable node to select it."),
+                        color = FlinkColors.Muted, fontSize = 12.sp,
+                    )
+                }
+            }
             val busy = connectionState == ConnectionState.Connecting ||
                 connectionState == ConnectionState.Disconnecting
             val alreadyUsing = connectionState == ConnectionState.Connected &&

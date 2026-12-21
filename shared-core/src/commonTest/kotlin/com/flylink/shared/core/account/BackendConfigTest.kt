@@ -242,4 +242,43 @@ class BackendConfigTest {
         assertTrue(nodes.all { it.id.startsWith("node-") })
         assertTrue(nodes.none { it.grantNodeId == it.id })
     }
+
+    @Test
+    fun nodeRegionFromFlagEmojiCodeAndWords() {
+        // Real lucky names: flag emoji renders as bare letters in some
+        // fonts; the region must come from the emoji / code token.
+        assertEquals("US", nodeRegion("\uD83C\uDDFA\uD83C\uDDF8 US-专线优化-vless")?.code)
+        assertEquals("HK", nodeRegion("[3P] HK 1 | \uD83C\uDDED\uD83C\uDDF0Hong Kong 03")?.code)
+        assertEquals("HK", nodeRegion("iso-hk-01")?.code)
+        assertEquals("JP", nodeRegion("日本 · 东京 01")?.code)
+        assertEquals("JP", nodeRegion("JP.Tokyo:01")?.code)
+        assertNull(nodeRegion("专线优化 01"))
+        assertNull(nodeRegion("Premium node"))
+    }
+
+    @Test
+    fun nodeDisplayNameStripsFlagLettersAndPrefixesRegion() {
+        assertEquals(
+            "美国 · 专线优化-vless",
+            nodeDisplayName("\uD83C\uDDFA\uD83C\uDDF8 US-专线优化-vless", chinese = true),
+        )
+        assertEquals(
+            "[3P] HK 1 | Hong Kong 03",
+            nodeDisplayName("[3P] HK 1 | \uD83C\uDDED\uD83C\uDDF0Hong Kong 03", chinese = true),
+        )
+        assertEquals("日本 · 东京 01", nodeDisplayName("日本 · 东京 01", chinese = true))
+        assertEquals("香港 · iso-hk-01", nodeDisplayName("iso-hk-01", chinese = true))
+        assertEquals("专线优化 01", nodeDisplayName("专线优化 01", chinese = true))
+    }
+
+    @Test
+    fun filterNodesMatchesRegion() {
+        val nodes = listOf(
+            NodeItem("1", "\uD83C\uDDFA\uD83C\uDDF8 US-专线优化-vless", "vless", true, false),
+            NodeItem("2", "[3P] HK 1 | Hong Kong 03", "vless", true, false),
+        )
+        assertEquals(listOf("1"), filterNodes(nodes, "美国").map { it.id })
+        assertEquals(listOf("2"), filterNodes(nodes, "香港").map { it.id })
+        assertEquals(listOf("2"), filterNodes(nodes, "hk").map { it.id })
+    }
 }
