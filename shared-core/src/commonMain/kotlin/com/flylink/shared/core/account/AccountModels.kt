@@ -490,8 +490,23 @@ fun nodeRegion(name: String): NodeRegion? {
  * grant node_id are untouched.
  */
 fun nodeDisplayName(name: String, chinese: Boolean): String {
-    var cleaned = name.replace(Regex("[\uD83C][\uDDE6-\uDDFF]"), "")
-        .replace("\uFE0F", "").trim()
+    // Strip flag-emoji regional indicators by hand: regex engines
+    // match whole code points, so a surrogate-half character class
+    // would never match and the flag letters would survive.
+    val stripped = StringBuilder()
+    var i = 0
+    while (i < name.length) {
+        if (i + 1 < name.length && name[i] == '\uD83C' &&
+            name[i + 1] in '\uDDE6'..'\uDDFF'
+        ) {
+            i += 2
+        } else if (name[i] == '\uFE0F') {
+            i++
+        } else {
+            stripped.append(name[i]); i++
+        }
+    }
+    var cleaned = stripped.toString().trim()
         .trim('-', '·', '|', ' ', '_')
     val region = nodeRegion(name) ?: return cleaned.ifBlank { name }
     // Drop a leading "US-" / "US " / "us " prefix repeating the region.
