@@ -67,7 +67,7 @@ data class SplitRuleGroup(
  * Order follows first-match order of the default list.
  */
 fun splitRuleGroups(settings: SplitSettings): List<SplitRuleGroup> {
-    fun group(id: String, match: (String) -> Boolean, canTurnOn: Boolean = true):
+    fun group(id: String, canTurnOn: Boolean = true, match: (String) -> Boolean):
         SplitRuleGroup? {
         val rules = settings.rules.filter { match(it.id) }
         if (rules.isEmpty()) return null
@@ -83,7 +83,7 @@ fun splitRuleGroups(settings: SplitSettings): List<SplitRuleGroup> {
         group("domestic") { it.startsWith("builtin-cn-") },
         group("proxy-services") { it.startsWith("proxy-") },
         group("lan") { it.startsWith("builtin-lan-") },
-        group("geoip-cn", { it == "geoip-cn" }, canTurnOn = false),
+        group("geoip-cn", canTurnOn = false) { it == "geoip-cn" },
     )
     val groupedIds = groups.flatMap { it.ruleIds }.toSet()
     val custom = settings.rules.filter { it.id !in groupedIds }
