@@ -1065,7 +1065,7 @@ private fun LoginForm(
 @Composable
 private fun OfficialCapsules(onOpenExternal: (String) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f).height(1.dp).background(FlinkColors.Divider))
@@ -1076,7 +1076,7 @@ private fun OfficialCapsules(onOpenExternal: (String) -> Unit) {
         Box(Modifier.weight(1f).height(1.dp).background(FlinkColors.Divider))
     }
     Row(
-        Modifier.fillMaxWidth().padding(top = 12.dp),
+        Modifier.fillMaxWidth().padding(top = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         CapsuleButton(Modifier.weight(1f), tr("Telegram 联系我们", "Telegram")) { onOpenExternal(FlinkLinks.Telegram) }
@@ -1088,7 +1088,7 @@ private fun OfficialCapsules(onOpenExternal: (String) -> Unit) {
 @Composable
 private fun CapsuleButton(modifier: Modifier, label: String, onClick: () -> Unit) {
     Row(
-        modifier.height(40.dp)
+        modifier.height(38.dp)
             .clip(RoundedCornerShape(50))
             .background(Color.White)
             .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(50))
