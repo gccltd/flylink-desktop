@@ -113,7 +113,7 @@ fun main() {
                 )
             } else {
                 UiSnapshot(
-                    note = "开发版：当前系统引擎接入中；" +
+                    note = "当前系统暂不支持连接；" +
                         "登录后可查看订阅与节点。",
                     buttonEnabled = false,
                 )
