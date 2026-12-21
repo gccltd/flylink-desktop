@@ -131,10 +131,14 @@ fun main() {
             ),
         )
     }
+    // Latest account snapshot for the engine intent, updated
+    // synchronously on emit so select-then-connect in one click
+    // reads the new selection, not the previous composition.
+    val accountRef = remember { mutableStateOf(AccountUiState()) }
     val accountController = remember {
         AccountController.create(
             openUrl = ::openExternalOrThrow,
-            onState = { accountState = it },
+            onState = { accountState = it; accountRef.value = it },
             config = backendConfig,
             configError = backendConfigError,
         )
@@ -147,8 +151,6 @@ fun main() {
     // selected node are current; selecting a node never starts the
     // engine by itself, and only a helper CONNECTED receipt can show
     // 已连接.
-    val accountRef = remember { mutableStateOf(AccountUiState()) }
-    LaunchedEffect(accountState) { accountRef.value = accountState }
     val controller = remember {
         EngineController(
             connectDeps = if (NamedPipeTransport.isWindows() &&
@@ -263,6 +265,7 @@ fun main() {
             onRestore = accountController::restore,
             onSync = accountController::sync,
             onSelectNode = accountController::selectNode,
+            onUseNode = { controller.useSelectedNode() },
             onToggleFavorite = accountController::toggleFavorite,
             onOpenPortal = accountController::openPortal,
         )

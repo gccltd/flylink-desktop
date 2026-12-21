@@ -121,6 +121,22 @@ class EngineController(
         }
     }
 
+    /**
+     * Node-page confirm ("使用此节点"): connect with the currently
+     * selected node, switching when already connected. Switching is
+     * disconnect (only on DISCONNECTED receipt) then a fresh connect
+     * chain (new Challenge + Grant) on the same serial executor —
+     * never a second engine session over the old one, and a failed
+     * disconnect does not proceed to connect.
+     */
+    fun useSelectedNode() {
+        when (state) {
+            ConnectionState.Connected -> disconnectEngine { connectEngine() }
+            ConnectionState.Connecting, ConnectionState.Disconnecting -> Unit
+            else -> connectEngine()
+        }
+    }
+
     private fun connectEngine() {
         state = state.transition(ConnectionEvent.CONNECT_REQUESTED)
         emit(note = "正在联系引擎服务…", enabled = false)
@@ -500,7 +516,7 @@ class EngineController(
         }
     }
 
-    private fun disconnectEngine() {
+    private fun disconnectEngine(onDisconnected: (() -> Unit)? = null) {
         state = state.transition(ConnectionEvent.DISCONNECT_REQUESTED)
         emit(note = "正在断开…", enabled = false)
         executor.execute {
@@ -509,6 +525,7 @@ class EngineController(
                 if (reported == EngineState.DISCONNECTED) {
                     state = state.transition(ConnectionEvent.ENGINE_DISCONNECTED)
                     emit(note = "已断开。登录并选择节点后可再次连接。")
+                    onDisconnected?.invoke()
                 } else {
                     state = state.transition(
                         ConnectionEvent.ENGINE_FAILED,
