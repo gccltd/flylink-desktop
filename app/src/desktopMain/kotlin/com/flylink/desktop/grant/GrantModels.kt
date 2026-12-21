@@ -1,5 +1,6 @@
 package com.flylink.desktop.grant
 
+import com.flylink.desktop.tr
 import java.security.MessageDigest
 import java.util.Base64
 
