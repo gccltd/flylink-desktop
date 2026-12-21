@@ -6,13 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
-import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
 import com.flylink.desktop.account.AccountController
 import com.flylink.desktop.grant.CngDeviceKeyStore
@@ -96,7 +93,6 @@ fun main() {
             (backendConfigError?.let { " CONFIG-ERROR: $it" } ?: ""),
     )
     application {
-    val trayState = rememberTrayState()
     var windowVisible by remember { mutableStateOf(true) }
 
     // Settings: loaded once, persisted on every change.
@@ -210,40 +206,32 @@ fun main() {
         }
     }
 
-    val trayIcon = remember { loadArt("/art/shield.jpg") }
     val atlasArt = remember { loadArt("/art/atlas.jpg") }
     val shieldArt = remember { loadArt("/art/shield.jpg") }
     val mailArt = remember { loadArt("/art/mail.jpg") }
 
-    if (trayIcon != null) Tray(
-        state = trayState,
-        icon = BitmapPainter(trayIcon),
+    // AWT tray with an explicit CJK menu font (see TrayMenu.kt):
+    // Compose Tray cannot set the native popup font, and on a
+    // non-Chinese Windows locale its Chinese labels were tofu.
+    val trayAvailable = remember { systemTraySupported() }
+    if (trayAvailable) FlyLinkTray(
         tooltip = "FlinkVPN${if (backendConfig.isolated) "（隔离模式）" else ""} · ${snapshot.state.label()}",
-        onAction = { windowVisible = true },
-        menu = {
-            // Shortcut panel: real status from the engine receipt and
-            // the same connect/disconnect action as the main window.
-            Item("状态：${snapshot.state.label()}", enabled = false, onClick = {})
-            Item(
-                snapshot.buttonLabel,
-                enabled = snapshot.buttonEnabled,
-                onClick = { controller.onButtonClick() },
-            )
-            Separator()
-            Item("打开 FlinkVPN", onClick = { windowVisible = true })
-            Item("隐藏到托盘", onClick = { windowVisible = false })
-            Separator()
-            Item("退出", onClick = ::exitApplication)
-        },
+        statusLabel = "状态：${snapshot.state.label()}",
+        actionLabel = snapshot.buttonLabel,
+        actionEnabled = snapshot.buttonEnabled,
+        onAction = { controller.onButtonClick() },
+        onOpen = { windowVisible = true },
+        onHide = { windowVisible = false },
+        onExit = ::exitApplication,
     )
 
     Window(
         onCloseRequest = {
             System.err.println(
                 "FlyLink close requested: minimizeToTray=${settings.minimizeToTray} " +
-                    "trayAvailable=${trayIcon != null}",
+                    "trayAvailable=$trayAvailable",
             )
-            when (closeAction(settings.minimizeToTray, trayAvailable = trayIcon != null)) {
+            when (closeAction(settings.minimizeToTray, trayAvailable = trayAvailable)) {
                 CloseAction.HideToTray -> windowVisible = false
                 CloseAction.Exit -> exitApplication()
             }
