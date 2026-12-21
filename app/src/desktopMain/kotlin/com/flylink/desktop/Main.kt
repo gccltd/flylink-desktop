@@ -108,13 +108,14 @@ fun main() {
             } else if (NamedPipeTransport.isWindows()) {
                 UiSnapshot(
                     note = (backendConfig.bannerLabel?.let { "$it。" } ?: "") +
-                        "登录并选择节点后点连接；" +
-                        "只有引擎服务回执确认后才会显示已连接。",
+                        tr("登录并选择节点后点连接。", "Sign in, pick a node, then tap Connect."),
                 )
             } else {
                 UiSnapshot(
-                    note = "当前系统暂不支持连接；" +
-                        "登录后可查看订阅与节点。",
+                    note = tr(
+                        "当前系统暂不支持连接；登录后可查看订阅与节点。",
+                        "Connecting is not supported on this system yet; sign in to view your subscription and nodes.",
+                    ),
                     buttonEnabled = false,
                 )
             },

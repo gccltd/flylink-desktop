@@ -517,7 +517,7 @@ class DpapiSecureStoreTest {
         controller.openPortal(PortalDestination.RECHARGE)
         assertNull(opened)
         assertTrue(
-            controller.currentState().error!!.contains("已阻止打开生产 Portal"),
+            controller.currentState().error!!.contains("已阻止打开生产用户中心"),
         )
     }
 

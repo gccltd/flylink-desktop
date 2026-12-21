@@ -332,7 +332,7 @@ class HttpsCognitoAuthGateway(
             )
             "UserNotConfirmed" in type -> AccountException(
                 AccountErrorKind.EMAIL_NOT_CONFIRMED,
-                "邮箱尚未验证，请先在 Portal 完成注册验证。",
+                "邮箱尚未验证，请先在用户中心完成注册验证。",
             )
             "CodeMismatch" in type || "ExpiredCode" in type -> AccountException(
                 AccountErrorKind.TOTP_FAILED, "动态验证码不正确或已过期，请重试。",

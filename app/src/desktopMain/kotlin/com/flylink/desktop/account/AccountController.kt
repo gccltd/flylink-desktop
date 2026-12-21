@@ -416,7 +416,7 @@ class AccountController(
         if (origin == null) {
             emit {
                 it.copy(
-                    error = "隔离模式未配置隔离 Portal，已阻止打开生产 Portal。" +
+                    error = "隔离模式未配置隔离用户中心，已阻止打开生产用户中心。" +
                         "请设置 FLYLINK_ISOLATED_PORTAL_WEB_ORIGIN 后重启。",
                 )
             }
@@ -560,13 +560,13 @@ class AccountController(
                     error = null,
                     notice = combineNotice(priorNotice, when (planState) {
                         com.flylink.shared.core.account.PlanState.NONE ->
-                            "当前账号暂无套餐，可到 Portal 购买后手动同步。"
+                            "当前账号暂无套餐，可到用户中心购买后手动同步。"
                         com.flylink.shared.core.account.PlanState.UNKNOWN ->
                             "套餐状态暂时无法确认，请稍后手动同步；" +
                                 "确认前请勿重复购买。"
                         else ->
                             "套餐${snapshot.stateLabel()}，节点已不可用。" +
-                                "可到 Portal 处理后手动同步。"
+                                "可到用户中心处理后手动同步。"
                     }),
                 )
             }
@@ -645,7 +645,7 @@ class AccountController(
                             "已失效，当前没有可用节点，可稍后手动同步。"
                     nodes.isEmpty() ->
                         "服务器暂未下发节点，当前没有可用节点，" +
-                            "可稍后手动同步或到 Portal 查看。"
+                            "可稍后手动同步或到用户中心查看。"
                     else -> null
                 }),
             )

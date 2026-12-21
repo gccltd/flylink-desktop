@@ -37,7 +37,7 @@ class DesktopRenderTest {
         val signedOut = AccountUiState(
             phase = AccountPhase.SIGNED_OUT,
             rememberedEmail = "fixture@example.com",
-            secureStoreLabel = "Windows DPAPI（当前用户）",
+            secureStoreLabel = "本机安全存储（仅当前用户）",
             persistentSessionAvailable = true,
         )
         val totp = signedOut.copy(phase = AccountPhase.TOTP_REQUIRED)
@@ -65,7 +65,7 @@ class DesktopRenderTest {
                 favoriteIds = listOf("fixture-2"),
                 recentIds = listOf("fixture-1"),
             ),
-            secureStoreLabel = "Windows DPAPI（当前用户）",
+            secureStoreLabel = "本机安全存储（仅当前用户）",
             persistentSessionAvailable = true,
         )
         val cases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(

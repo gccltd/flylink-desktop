@@ -1,5 +1,6 @@
 package com.flylink.desktop.grant
 
+import com.flylink.desktop.tr
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -23,36 +24,52 @@ import java.util.Base64
  */
 
 /** The three plain-language failure classes the UI must keep apart. */
-enum class ConnectFailureCategory(val plainLabel: String) {
+enum class ConnectFailureCategory(val plainLabel: String, val plainLabelEn: String) {
     /** Engine service/helper not reachable or not started. */
-    SERVICE_NOT_STARTED("引擎服务未启动"),
+    SERVICE_NOT_STARTED("连接服务未启动", "Connection service not running"),
 
     /** Backend refused authorisation (or no session/node to ask with). */
-    AUTHORIZATION_DENIED("授权被拒"),
+    AUTHORIZATION_DENIED("还不能连接", "Cannot connect yet"),
 
     /** Helper/engine/node failed after authorisation was granted. */
-    NODE_FAILURE("节点故障"),
+    NODE_FAILURE("连接失败", "Connection failed"),
 }
 
 /** Why authorisation was refused, in words Yi/users can act on. */
-enum class GrantDenyReason(val plainMessage: String) {
-    EXPIRED("套餐已到期，续费后才能连接。"),
-    EXHAUSTED("本期流量已用完，暂时不能连接。"),
-    DEVICE_LIMIT("已绑定的设备达到套餐上限，请先在 Portal 解绑一台旧设备再试。"),
-    DEVICE_NOT_REGISTERED("这台设备还没有注册，已尝试重新注册，请再点一次连接。"),
-    ACCOUNT_DISABLED("账号已被停用，不能连接，请联系客服。"),
-    SESSION_EXPIRED("登录状态已失效，请重新登录后再连接。"),
-    NOT_SIGNED_IN("请先登录，再点连接。"),
-    NO_NODE_SELECTED("请先选择一个节点，再点连接。"),
+enum class GrantDenyReason(val plainMessage: String, val plainMessageEn: String) {
+    EXPIRED("套餐已到期，续费后才能连接。", "Your plan has expired. Renew it to connect."),
+    EXHAUSTED("本期流量已用完，暂时不能连接。", "You have used up this period's data, so connecting is paused."),
+    DEVICE_LIMIT(
+        "已绑定的设备达到套餐上限，请先在用户中心解绑一台旧设备再试。",
+        "Your plan's device limit is reached. Unbind an old device in the user center, then try again.",
+    ),
+    DEVICE_NOT_REGISTERED(
+        "这台设备还没有完成登记，已自动重试登记，请再点一次连接。",
+        "This device is not registered yet. Registration was retried; tap Connect again.",
+    ),
+    ACCOUNT_DISABLED(
+        "账号已被停用，不能连接，请联系客服。",
+        "Your account is disabled and cannot connect. Please contact support.",
+    ),
+    SESSION_EXPIRED(
+        "登录状态已失效，请重新登录后再连接。",
+        "Your sign-in has expired. Sign in again, then connect.",
+    ),
+    NOT_SIGNED_IN("请先登录，再点连接。", "Sign in first, then tap Connect."),
+    NO_NODE_SELECTED("请先选择一个节点，再点连接。", "Select a node first, then tap Connect."),
     NODE_ID_UNAVAILABLE(
-        "这个节点的名称暂时无法用于连接授权（后端按节点标识匹配，" +
-            "该节点还没有可用的标识），请换一个节点或稍后同步重试。",
+        "这个节点暂时还不能连接，请换一个节点或稍后同步重试。",
+        "This node cannot be used yet. Pick another node or sync and try again later.",
     ),
     NODE_NOT_ENTITLED(
         "这个节点不在当前套餐可用范围内，请换一个节点或手动同步后重试。",
+        "This node is not included in your current plan. Pick another node or sync and try again.",
     ),
-    OFFLINE("连不上授权服务，暂时不能新建连接（已连接的不会被断开）。"),
-    UNKNOWN("授权服务拒绝了这次连接，请稍后再试。"),
+    OFFLINE(
+        "连不上服务器，暂时不能新建连接（已连接的不会被断开）。",
+        "Cannot reach the server, so new connections are paused (existing ones stay up).",
+    ),
+    UNKNOWN("服务器拒绝了这次连接，请稍后再试。", "The server refused this connection. Please try again later."),
 }
 
 /** One connection failure, already classified for the UI. */
@@ -60,29 +77,41 @@ class ConnectFailure(
     val category: ConnectFailureCategory,
     val plainMessage: String,
     val code: String,
+    val plainMessageEn: String = plainMessage,
 ) : Exception("$code: $plainMessage") {
-    /** Full note shown in the UI: class first, then the plain reason. */
-    val uiNote: String get() = "${category.plainLabel}：$plainMessage"
+    /** Full note shown in the UI, in the UI language: class first,
+     * then the plain reason. plainMessage stays the Chinese
+     * canonical reason the failure-hint matching keys on. */
+    val uiNote: String
+        get() = tr(
+            "${category.plainLabel}：$plainMessage",
+            "${category.plainLabelEn}: $plainMessageEn",
+        )
 
     companion object {
         fun serviceNotStarted(code: String = "ENGINE_NOT_RUNNING") = ConnectFailure(
             ConnectFailureCategory.SERVICE_NOT_STARTED,
             // Deliberately no "try another node" advice: the node was
             // never reached, switching nodes cannot fix a dead service.
-            "引擎服务没有响应，请确认 FlyLink 引擎服务已启动后再试。",
+            "本机连接服务没有响应，请重启 FlinkVPN 后再试。",
             code,
+            "The local connection service is not responding. Restart FlinkVPN and try again.",
         )
 
         fun denied(reason: GrantDenyReason, code: String = reason.name) = ConnectFailure(
             ConnectFailureCategory.AUTHORIZATION_DENIED,
             reason.plainMessage,
             code,
+            reason.plainMessageEn,
         )
 
-        fun nodeFailure(plainMessage: String, code: String) = ConnectFailure(
+        fun nodeFailure(
+            plainMessage: String, code: String, plainMessageEn: String = plainMessage,
+        ) = ConnectFailure(
             ConnectFailureCategory.NODE_FAILURE,
             plainMessage,
             code,
+            plainMessageEn,
         )
     }
 }

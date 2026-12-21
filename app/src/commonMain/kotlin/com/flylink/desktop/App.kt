@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,7 +38,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.Switch
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -145,6 +145,60 @@ object FlinkColors {
     val Connected = Color(0xFF0BB07B)
     val Danger = Color(0xFFE5484D)
     val DangerBg = Color(0xFFFDECEC)
+    // Concept-spec tokens (measured 2026-12-21) for every screen
+    // except Nodes, whose shipped spec stays untouched: legacy
+    // Muted/Border/AuxBg above remain the node page's values.
+    /** Secondary text. */ val Secondary = Color(0xFF536985)
+    /** Placeholder / tertiary text and field icons. */
+    val Placeholder = Color(0xFF7F8FA8)
+    /** Input / control border. */ val ControlBorder = Color(0xFFCEDBEC)
+    /** Selected nav fill / light blue. */ val SelectedBg = Color(0xFFEAF2FF)
+    /** Sidebar + card divider. */ val Divider = Color(0xFFD9E4F2)
+    /** In-card row divider / progress track. */ val RowDivider = Color(0xFFE2EBF8)
+    /** Body dark blue-grey (remember-me, dropdown text). */
+    val BodyDark = Color(0xFF263D5E)
+    /** Connected status text / badge. */ val ConnectedText = Color(0xFF00875D)
+    val ConnectedBadgeBg = Color(0xFFE0F6EE)
+    /** Failure status text. */ val DangerText = Color(0xFFCA453F)
+    /** Switch off track. */ val SwitchOff = Color(0xFFCBD6E5)
+    /** Content background gradient (top -> bottom). */
+    val PageGradient: Brush
+        get() = Brush.verticalGradient(listOf(Color(0xFFF9FBFE), Color(0xFFF4F7FC)))
+}
+
+/** App version shown in Settings > About; keep in step with the
+ * packageVersion default in app/build.gradle.kts (MSI 0.1.0). */
+const val FlinkAppVersion = "0.1.0"
+
+/**
+ * Concept type scale as named tokens. Explicit sp at call sites and
+ * Material typography both resolve to these, so the two systems the
+ * audit found cannot drift apart again. System font everywhere.
+ */
+object FlinkType {
+    private fun style(size: Int, weight: FontWeight, line: Int = size + 7) = TextStyle(
+        fontFamily = FontFamily.SansSerif, fontSize = size.sp,
+        fontWeight = weight, lineHeight = line.sp, color = FlinkColors.Ink,
+    )
+    val PageTitle = style(26, FontWeight.Bold, 34)
+    val AuthTitle = style(32, FontWeight.Bold, 40)
+    val HeroTitle = style(34, FontWeight.Bold, 42)
+    val StatusTitle = style(30, FontWeight.Bold, 38)
+    val Section = style(18, FontWeight.Bold, 24)
+    val SectionSmall = style(17, FontWeight.Bold, 23)
+    val CardTitle = style(16, FontWeight.SemiBold, 22)
+    val RowTitle = style(15, FontWeight.Medium, 21)
+    val Nav = style(16, FontWeight.Medium, 22)
+    val NavSelected = style(16, FontWeight.SemiBold, 22)
+    val Label = style(14, FontWeight.SemiBold, 20)
+    val Body = style(15, FontWeight.Normal, 22)
+    val BodyMedium = style(15, FontWeight.Medium, 22)
+    val Button = style(16, FontWeight.SemiBold, 22)
+    val SmallButton = style(15, FontWeight.Medium, 21)
+    val Link = style(15, FontWeight.Medium, 21)
+    val Small = style(13, FontWeight.Normal, 18)
+    val Caption = style(13, FontWeight.Normal, 18)
+    val Footer = style(14, FontWeight.Normal, 20)
 }
 
 /** Real external destinations. Account transactions live in the user
@@ -220,24 +274,24 @@ class AuthDraft {
  * system CJK family explicitly (see TrayMenu.kt).
  */
 private fun systemTypography(): Typography {
-    val base = Typography()
     fun TextStyle.system() = copy(fontFamily = FontFamily.SansSerif)
+    val base = Typography()
     return Typography(
         displayLarge = base.displayLarge.system(),
         displayMedium = base.displayMedium.system(),
         displaySmall = base.displaySmall.system(),
-        headlineLarge = base.headlineLarge.system(),
-        headlineMedium = base.headlineMedium.system(),
-        headlineSmall = base.headlineSmall.system(),
-        titleLarge = base.titleLarge.system(),
-        titleMedium = base.titleMedium.system(),
-        titleSmall = base.titleSmall.system(),
-        bodyLarge = base.bodyLarge.system(),
-        bodyMedium = base.bodyMedium.system(),
-        bodySmall = base.bodySmall.system(),
-        labelLarge = base.labelLarge.system(),
-        labelMedium = base.labelMedium.system(),
-        labelSmall = base.labelSmall.system(),
+        headlineLarge = FlinkType.HeroTitle,
+        headlineMedium = FlinkType.AuthTitle,
+        headlineSmall = FlinkType.PageTitle,
+        titleLarge = FlinkType.Section,
+        titleMedium = FlinkType.CardTitle,
+        titleSmall = FlinkType.Label,
+        bodyLarge = FlinkType.Body,
+        bodyMedium = FlinkType.Body,
+        bodySmall = FlinkType.Small,
+        labelLarge = FlinkType.SmallButton,
+        labelMedium = FlinkType.Label,
+        labelSmall = FlinkType.Caption,
     )
 }
 
@@ -281,17 +335,18 @@ fun FlyLinkApp(
             onSurface = FlinkColors.Ink,
         ),
         typography = systemTypography(),
-        // Concept radii everywhere: buttons/inputs 12-14dp, cards 20dp.
+        // Concept radii: small buttons/dropdowns 8, inputs/nav 10,
+        // primary button 12, cards 16.
         shapes = Shapes(
             extraSmall = RoundedCornerShape(8.dp),
-            small = RoundedCornerShape(12.dp),
-            medium = RoundedCornerShape(14.dp),
-            large = RoundedCornerShape(20.dp),
-            extraLarge = RoundedCornerShape(24.dp),
+            small = RoundedCornerShape(10.dp),
+            medium = RoundedCornerShape(12.dp),
+            large = RoundedCornerShape(16.dp),
+            extraLarge = RoundedCornerShape(16.dp),
         ),
     ) {
       CompositionLocalProvider(
-        LocalTextStyle provides TextStyle(fontFamily = FontFamily.SansSerif),
+        LocalTextStyle provides FlinkType.Body,
       ) {
         var nav by remember { mutableStateOf(NavState(initialScreen)) }
         val draft = remember { AuthDraft() }
@@ -333,7 +388,7 @@ fun FlyLinkApp(
                 draft.email = remembered
             }
         }
-        Column(Modifier.fillMaxSize().background(FlinkColors.PageBg)) {
+        Column(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
             // Isolation is never silent: a persistent banner names
             // the isolated backend (or the blocking config error).
             account.backendBanner?.let { banner ->
@@ -370,7 +425,7 @@ fun FlyLinkApp(
                 )
                 else -> Row(Modifier.fillMaxSize()) {
                     SideNav(nav.current, account, navigate, onOpenExternal)
-                    Box(Modifier.weight(1f).fillMaxHeight().background(FlinkColors.PageBg)) {
+                    Box(Modifier.weight(1f).fillMaxHeight().background(FlinkColors.PageGradient)) {
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
                                 state, note, buttonLabel, buttonEnabled,
@@ -437,12 +492,21 @@ private fun LogoRow() {
 }
 
 @Composable
-private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun Card(
+    modifier: Modifier = Modifier,
+    radius: Int = 16,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 28.dp, vertical = 22.dp),
+    background: Brush? = null,
+    content: @Composable () -> Unit,
+) {
+    // Concept card: white, radius 16, soft blue-tinted shadow.
+    // NodesScreen passes its shipped radius/padding explicitly.
     Column(
-        modifier.shadow(8.dp, RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp)).background(Color.White)
-            .border(1.dp, FlinkColors.Border.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
-            .padding(22.dp),
+        modifier.shadow(6.dp, RoundedCornerShape(radius.dp))
+            .clip(RoundedCornerShape(radius.dp))
+            .background(background ?: Brush.linearGradient(listOf(Color.White, Color.White)))
+            .border(1.dp, FlinkColors.RowDivider, RoundedCornerShape(radius.dp))
+            .padding(contentPadding),
     ) { content() }
 }
 
@@ -450,19 +514,19 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit)
 private fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
         onClick = onClick, enabled = enabled,
-        modifier = Modifier.fillMaxWidth().height(56.dp),
-        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+        shape = RoundedCornerShape(12.dp),
         elevation = ButtonDefaults.buttonElevation(
             defaultElevation = 6.dp, pressedElevation = 2.dp, disabledElevation = 0.dp,
         ),
         colors = ButtonDefaults.buttonColors(containerColor = FlinkColors.Brand),
-    ) { Text(text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(text, style = FlinkType.Button, color = Color.White) }
 }
 
 @Composable
 private fun HintText(text: String) {
     if (text.isNotEmpty()) {
-        Text(text, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+        Text(text, color = FlinkColors.Secondary, style = FlinkType.Small, modifier = Modifier.padding(top = 10.dp))
     }
 }
 
@@ -479,7 +543,7 @@ private fun ErrorBanner(text: String, modifier: Modifier = Modifier) {
             .border(1.dp, FlinkColors.Danger.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
             .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
-        Text(text, color = FlinkColors.Danger, fontSize = 13.sp, lineHeight = 18.sp)
+        Text(text, color = FlinkColors.DangerText, style = FlinkType.Small)
     }
 }
 
@@ -488,17 +552,18 @@ private fun PortalButton(text: String, onClick: () -> Unit) {
     Spacer(Modifier.height(12.dp))
     OutlinedButton(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, FlinkColors.Border),
-    ) { Text(text, fontSize = 15.sp) }
+        modifier = Modifier.fillMaxWidth().height(48.dp),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, FlinkColors.ControlBorder),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = FlinkColors.Brand),
+    ) { Text(text, style = FlinkType.SmallButton, color = FlinkColors.Brand) }
 }
 
 /** Input icons drawn in the same stroke style as the nav glyphs. */
 private enum class FieldIcon { Mail, Lock, Eye, EyeOff, Code, Search, User }
 
 @Composable
-private fun FieldIconGlyph(icon: FieldIcon, color: Color = FlinkColors.Muted) {
+private fun FieldIconGlyph(icon: FieldIcon, color: Color = FlinkColors.Placeholder) {
     Canvas(Modifier.size(20.dp)) {
         val w = size.width; val h = size.height
         val stroke = Stroke(width = 1.8f)
@@ -551,8 +616,8 @@ private fun FieldIconGlyph(icon: FieldIcon, color: Color = FlinkColors.Muted) {
 }
 
 /**
- * One input style everywhere (concept): radius 14, white fill,
- * light border, leading icon, 56dp tall. Passwords add the eye
+ * One input style everywhere (concept): radius 10, white fill,
+ * #CEDBEC border, leading icon, 48dp tall. Passwords add the eye
  * toggle; the value itself is unchanged by showing/hiding.
  */
 @Composable
@@ -565,17 +630,22 @@ private fun FlinkTextField(
 ) {
     OutlinedTextField(
         value, onValueChange,
-        placeholder = { Text(placeholder) }, singleLine = true,
+        placeholder = { Text(placeholder, style = FlinkType.Body, color = FlinkColors.Placeholder) }, singleLine = true,
+        textStyle = FlinkType.Body,
         leadingIcon = { FieldIconGlyph(icon) },
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = FlinkColors.Brand,
-            unfocusedBorderColor = FlinkColors.Border,
+            unfocusedBorderColor = FlinkColors.ControlBorder,
+            focusedTextColor = FlinkColors.Ink,
+            unfocusedTextColor = FlinkColors.Ink,
+            focusedPlaceholderColor = FlinkColors.Placeholder,
+            unfocusedPlaceholderColor = FlinkColors.Placeholder,
             focusedContainerColor = Color.White,
             unfocusedContainerColor = Color.White,
             cursorColor = FlinkColors.Brand,
         ),
-        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp),
+        modifier = modifier.fillMaxWidth().height(48.dp),
     )
 }
 
@@ -588,7 +658,8 @@ private fun FlinkPasswordField(
     var visible by remember { mutableStateOf(false) }
     OutlinedTextField(
         value, onValueChange,
-        placeholder = { Text(placeholder) }, singleLine = true,
+        placeholder = { Text(placeholder, style = FlinkType.Body, color = FlinkColors.Placeholder) }, singleLine = true,
+        textStyle = FlinkType.Body,
         leadingIcon = { FieldIconGlyph(FieldIcon.Lock) },
         trailingIcon = {
             Box(
@@ -597,7 +668,7 @@ private fun FlinkPasswordField(
             ) {
                 FieldIconGlyph(
                     if (visible) FieldIcon.Eye else FieldIcon.EyeOff,
-                    if (visible) FlinkColors.Brand else FlinkColors.Muted,
+                    if (visible) FlinkColors.Brand else FlinkColors.Placeholder,
                 )
             }
         },
@@ -606,15 +677,19 @@ private fun FlinkPasswordField(
         } else {
             PasswordVisualTransformation()
         },
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = FlinkColors.Brand,
-            unfocusedBorderColor = FlinkColors.Border,
+            unfocusedBorderColor = FlinkColors.ControlBorder,
+            focusedTextColor = FlinkColors.Ink,
+            unfocusedTextColor = FlinkColors.Ink,
+            focusedPlaceholderColor = FlinkColors.Placeholder,
+            unfocusedPlaceholderColor = FlinkColors.Placeholder,
             focusedContainerColor = Color.White,
             unfocusedContainerColor = Color.White,
             cursorColor = FlinkColors.Brand,
         ),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        modifier = Modifier.fillMaxWidth().height(48.dp),
     )
 }
 
@@ -676,8 +751,8 @@ private fun AuthLayout(
 ) {
     Row(Modifier.fillMaxSize()) {
         Box(
-            Modifier.weight(1.02f).fillMaxHeight()
-                .background(Brush.verticalGradient(listOf(Color(0xFFF7FAFF), Color(0xFFE7F0FF)))),
+            Modifier.width(548.dp).fillMaxHeight()
+                .background(Brush.verticalGradient(listOf(Color(0xFFFAFCFF), Color(0xFFEAF3FF)))),
         ) {
             // Concept: shield art bleeds to the panel edges (no card,
             // no rounded clip), title centred above it.
@@ -695,18 +770,18 @@ private fun AuthLayout(
                             append(tr("隐私优先。", "privacy first."))
                         }
                     },
-                    fontSize = 34.sp, fontWeight = FontWeight.Bold,
+                    style = FlinkType.HeroTitle,
                     textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
                     tr("登录后即可查看真实套餐、同步并选择节点。", "Sign in to see your real plan, sync and pick a node."),
-                    color = FlinkColors.Muted, textAlign = TextAlign.Center,
+                    style = FlinkType.Body, color = FlinkColors.Secondary, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
                 )
             }
         }
         Box(Modifier.weight(1f).fillMaxHeight().background(Color.White), contentAlignment = Alignment.Center) {
-            Column(Modifier.width(400.dp).padding(horizontal = 12.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.width(400.dp).verticalScroll(rememberScrollState())) {
                 // Never a dead end: back to the page the user came from,
                 // with its state (and this form's draft) preserved.
                 Row(
@@ -735,20 +810,20 @@ private fun AuthLayout(
                     ) {
                         Canvas(Modifier.size(18.dp)) {
                             val r = size.minDimension / 2f
-                            drawCircle(FlinkColors.Muted, radius = r - 1f, style = Stroke(width = 2f))
+                            drawCircle(FlinkColors.Secondary, radius = r - 1f, style = Stroke(width = 2f))
                             drawLine(
-                                FlinkColors.Muted,
+                                FlinkColors.Secondary,
                                 Offset(center.x - r + 1f, center.y),
                                 Offset(center.x + r - 1f, center.y),
                                 strokeWidth = 2f,
                             )
                             drawArc(
-                                FlinkColors.Muted, -90f, 180f, false,
+                                FlinkColors.Secondary, -90f, 180f, false,
                                 topLeft = Offset(center.x - r / 2f, center.y - r + 1f),
                                 size = Size(r, (r - 1f) * 2f), style = Stroke(width = 2f),
                             )
                             drawArc(
-                                FlinkColors.Muted, 90f, 180f, false,
+                                FlinkColors.Secondary, 90f, 180f, false,
                                 topLeft = Offset(center.x - r / 2f, center.y - r + 1f),
                                 size = Size(r, (r - 1f) * 2f), style = Stroke(width = 2f),
                             )
@@ -776,9 +851,9 @@ private fun AuthLayout(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FooterLink(tr("帮助中心", "Help center")) { onOpenExternal(FlinkLinks.Help) }
-                    Text("  |  ", color = FlinkColors.Muted, fontSize = 12.sp)
+                    Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
                     FooterLink(tr("服务条款", "Terms of Service")) { onOpenExternal(FlinkLinks.Terms) }
-                    Text("  |  ", color = FlinkColors.Muted, fontSize = 12.sp)
+                    Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
                     FooterLink(tr("隐私政策", "Privacy Policy")) { onOpenExternal(FlinkLinks.Privacy) }
                 }
             }
@@ -789,14 +864,14 @@ private fun AuthLayout(
 @Composable
 private fun FooterLink(text: String, onClick: () -> Unit) {
     Text(
-        text, color = FlinkColors.Muted, fontSize = 12.sp,
+        text, color = FlinkColors.Secondary, style = FlinkType.Footer,
         modifier = Modifier.clickable { onClick() }.padding(vertical = 4.dp),
     )
 }
 
 @Composable
 private fun FieldLabel(text: String) {
-    Text(text, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
+    Text(text, style = FlinkType.Label, modifier = Modifier.padding(bottom = 8.dp))
 }
 
 @Composable
@@ -814,25 +889,25 @@ private fun LoginForm(
     // Isolated mode signs in with the backend's iso-login test
     // username (not an email, never a production account).
     val isolated = account.isolatedMode
-    Text(tr("欢迎回来", "Welcome back"), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+    Text(tr("欢迎回来", "Welcome back"), style = FlinkType.AuthTitle)
     Text(
         if (isolated) {
             tr("使用隔离测试账号登录（用户名 + 密码，非生产账号）", "Sign in with the isolated test account (username + password, not production)")
         } else {
             tr("使用邮箱和密码登录 FlinkVPN", "Sign in to FlinkVPN with email and password")
         },
-        color = FlinkColors.Muted,
+        style = FlinkType.Body, color = FlinkColors.Secondary,
         modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
     )
     account.error?.let { ErrorBanner(it, Modifier.padding(bottom = 12.dp)) }
     account.notice?.let {
-        Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
+        Text(it, color = FlinkColors.Secondary, style = FlinkType.Small, modifier = Modifier.padding(bottom = 12.dp))
     }
     if (account.phase == AccountPhase.TOTP_REQUIRED) {
         // Real second factor: the code goes to Cognito, never stored.
         Text(
             tr("该账号已开启动态验证码，请输入验证器中的 6 位验证码。", "This account has two-factor authentication. Enter the 6-digit code from your authenticator."),
-            color = FlinkColors.Muted, modifier = Modifier.padding(bottom = 18.dp),
+            style = FlinkType.Body, color = FlinkColors.Secondary, modifier = Modifier.padding(bottom = 18.dp),
         )
         FieldLabel(tr("动态验证码", "Two-factor code"))
         FlinkTextField(
@@ -852,7 +927,7 @@ private fun LoginForm(
     if (account.phase == AccountPhase.RESTORING) {
         Text(
             tr("正在恢复登录状态…", "Restoring sign-in…"),
-            color = FlinkColors.Muted, modifier = Modifier.padding(bottom = 14.dp),
+            style = FlinkType.Body, color = FlinkColors.Secondary, modifier = Modifier.padding(bottom = 14.dp),
         )
     }
     FieldLabel(if (isolated) tr("隔离用户名", "Isolated username") else tr("电子邮箱", "Email"))
@@ -870,22 +945,22 @@ private fun LoginForm(
         Text(
             tr("隔离登录有效期约 1 小时，不保存登录状态；", "Isolated sign-in lasts about 1 hour and is not remembered; ") +
                 tr("重启客户端或到期后需重新登录。不保存密码。", "sign in again after restart or expiry. Password is never saved."),
-            color = FlinkColors.Muted, fontSize = 12.sp,
+            color = FlinkColors.Secondary, style = FlinkType.Small,
             modifier = Modifier.padding(top = 12.dp, bottom = 14.dp),
         )
     } else {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(draft.rememberMe, { draft.rememberMe = it }); Text(tr("记住登录", "Remember me"), fontSize = 14.sp)
+            Checkbox(draft.rememberMe, { draft.rememberMe = it }); Text(tr("记住登录", "Remember me"), style = FlinkType.Body, color = FlinkColors.BodyDark)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { onNavigate(Screen.ResetPassword) }) { Text(tr("忘记密码？", "Forgot password?")) }
         }
         Text(
             if (account.persistentSessionAvailable) {
-                tr("登录状态由", "Sign-in protected by ") + account.secureStoreLabel + tr("保护，不保存密码。", ". Password is never saved.")
+                tr("登录状态已安全保存在本机，仅当前 Windows 用户可读，不保存密码。", "Sign-in is stored securely on this device for the current Windows user only. Password is never saved.")
             } else {
                 tr("重启后需重新登录；不保存密码。", "Sign in again after restart. Password is never saved.")
             },
-            color = FlinkColors.Muted, fontSize = 12.sp,
+            color = FlinkColors.Secondary, style = FlinkType.Small,
             modifier = Modifier.padding(bottom = 14.dp),
         )
     }
@@ -924,8 +999,8 @@ private fun LoginForm(
             onOpenPortal(PortalDestination.LOGIN_HELP)
         }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
-            Text(tr("还没有账户？", "No account yet?"), color = FlinkColors.Muted)
-            Text(tr("  立即注册", "  Register now"), color = FlinkColors.Brand, fontWeight = FontWeight.SemiBold,
+            Text(tr("还没有账户？", "No account yet?"), style = FlinkType.Body, color = FlinkColors.Secondary)
+            Text(tr("  立即注册", "  Register now"), color = FlinkColors.Brand, style = FlinkType.Link.copy(fontWeight = FontWeight.SemiBold),
                 modifier = Modifier.clickable { onNavigate(Screen.Register) })
         }
     }
@@ -937,8 +1012,8 @@ private fun RegisterForm(
     onOpenExternal: (String) -> Unit, onOpenPortal: (PortalDestination) -> Unit,
 ) {
     var hint by remember { mutableStateOf("") }
-    Text(tr("创建账户", "Create account"), fontSize = 32.sp, fontWeight = FontWeight.Bold)
-    Text(tr("填写信息 → 验证邮箱 → 注册完成", "Details → Verify email → Done"), color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
+    Text(tr("创建账户", "Create account"), style = FlinkType.AuthTitle)
+    Text(tr("填写信息 → 验证邮箱 → 注册完成", "Details → Verify email → Done"), style = FlinkType.Body, color = FlinkColors.Secondary, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
     FieldLabel(tr("电子邮箱", "Email"))
     FlinkTextField(draft.email, { draft.email = it }, tr("请输入邮箱地址", "Enter email address"), FieldIcon.Mail)
     Spacer(Modifier.height(18.dp))
@@ -949,11 +1024,11 @@ private fun RegisterForm(
     FlinkPasswordField(draft.confirmPassword, { draft.confirmPassword = it }, tr("请再次输入密码", "Enter password again"))
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(draft.agreeTerms, { draft.agreeTerms = it })
-        Text(tr("我已阅读并同意", "I have read and agree to "), fontSize = 13.sp)
-        Text(tr("《服务条款》", "Terms of Service"), color = FlinkColors.Brand, fontSize = 13.sp,
+        Text(tr("我已阅读并同意", "I have read and agree to "), style = FlinkType.Small)
+        Text(tr("《服务条款》", "Terms of Service"), color = FlinkColors.Brand, style = FlinkType.Small,
             modifier = Modifier.clickable { onOpenExternal(FlinkLinks.Terms) })
-        Text(tr("和", " and "), fontSize = 13.sp)
-        Text(tr("《隐私政策》", "Privacy Policy"), color = FlinkColors.Brand, fontSize = 13.sp,
+        Text(tr("和", " and "), style = FlinkType.Small)
+        Text(tr("《隐私政策》", "Privacy Policy"), color = FlinkColors.Brand, style = FlinkType.Small,
             modifier = Modifier.clickable { onOpenExternal(FlinkLinks.Privacy) })
     }
     PrimaryButton(tr("注册  →", "Register  →"), enabled = draft.agreeTerms) {
@@ -967,8 +1042,8 @@ private fun RegisterForm(
     HintText(hint)
     PortalButton(tr("在用户中心注册", "Register in the user center")) { onOpenPortal(PortalDestination.REGISTER) }
     Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
-        Text(tr("已有账户？", "Already have an account?"), color = FlinkColors.Muted)
-        Text(tr("  直接登录", "  Sign in"), color = FlinkColors.Brand, fontWeight = FontWeight.SemiBold,
+        Text(tr("已有账户？", "Already have an account?"), style = FlinkType.Body, color = FlinkColors.Secondary)
+        Text(tr("  直接登录", "  Sign in"), color = FlinkColors.Brand, style = FlinkType.Link.copy(fontWeight = FontWeight.SemiBold),
             modifier = Modifier.clickable { onNavigate(Screen.Login) })
     }
 }
@@ -979,11 +1054,11 @@ private fun VerifyForm(
     onOpenPortal: (PortalDestination) -> Unit,
 ) {
     var hint by remember { mutableStateOf("") }
-    Text(tr("验证邮箱", "Verify email"), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+    Text(tr("验证邮箱", "Verify email"), style = FlinkType.AuthTitle)
     // Honest: no code has been sent by this build, so do not claim one was.
     Text(
         tr("邮箱验证在用户中心注册时完成，客户端不发送也不校验验证码。", "Email verification happens during user-center registration; this client neither sends nor checks codes."),
-        color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
+        color = FlinkColors.Secondary, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
     )
     FieldLabel(tr("验证码", "Verification code"))
     FlinkTextField(
@@ -1016,18 +1091,18 @@ private fun ResetForm(
     onOpenPortal: (PortalDestination) -> Unit,
 ) {
     var hint by remember { mutableStateOf("") }
-    Text(tr("重置密码", "Reset password"), fontSize = 32.sp, fontWeight = FontWeight.Bold)
-    Text(tr("输入注册邮箱，我们发送重置链接", "Enter your registered email for a reset link"), color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
+    Text(tr("重置密码", "Reset password"), style = FlinkType.AuthTitle)
+    Text(tr("重置密码在用户中心完成，这里带你过去。", "Password reset happens in the user center; we will take you there."), style = FlinkType.Body, color = FlinkColors.Secondary, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
     FieldLabel(tr("电子邮箱", "Email"))
     FlinkTextField(draft.email, { draft.email = it }, tr("请输入邮箱地址", "Enter email address"), FieldIcon.Mail)
     Spacer(Modifier.height(20.dp))
-    PrimaryButton(tr("发送重置链接", "Send reset link")) {
+    PrimaryButton(tr("去用户中心重置密码", "Reset password in the user center")) {
         // Only a real backend result may claim success; reset runs
         // in the user center, so say so and stay on this page.
         hint = if (!emailLooksValid(draft.email)) {
             tr("请先填写正确的邮箱地址。", "Enter a valid email address first.")
         } else {
-            tr("客户端不会发送重置链接，密码也没有被重置。请在用户中心重置密码后登录。", "This client sends no reset link and your password was not reset. Reset it in the user center, then sign in.")
+            tr("密码还没有被重置。请点下方按钮，在用户中心重置密码后登录。", "Your password has not been reset yet. Use the button below to reset it in the user center, then sign in.")
         }
     }
     HintText(hint)
@@ -1046,22 +1121,22 @@ private fun SideNav(
 ) {
     Column(
         Modifier.width(220.dp).fillMaxHeight().background(Color.White)
-            .border(1.dp, FlinkColors.Border).padding(20.dp),
+            .border(1.dp, FlinkColors.Divider).padding(horizontal = 16.dp, vertical = 24.dp),
     ) {
         LogoRow()
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(40.dp))
         NavItem(NavIcon.Home, tr("连接首页", "Home"), current == Screen.Home) { onNavigate(Screen.Home) }
         NavItem(NavIcon.Nodes, tr("节点选择", "Nodes"), current == Screen.Nodes) { onNavigate(Screen.Nodes) }
         NavItem(NavIcon.Account, tr("账户中心", "Account"), current == Screen.Account) { onNavigate(Screen.Account) }
         NavItem(NavIcon.Settings, tr("系统设置", "Settings"), current == Screen.Settings) { onNavigate(Screen.Settings) }
         Spacer(Modifier.weight(1f))
         Text(
-            tr("帮助中心", "Help center"), color = FlinkColors.Muted, fontSize = 14.sp,
+            tr("帮助中心", "Help center"), color = FlinkColors.Secondary, style = FlinkType.Footer,
             modifier = Modifier.clickable { onOpenExternal(FlinkLinks.Help) }
                 .padding(vertical = 6.dp),
         )
         Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.Border))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.Divider))
         Spacer(Modifier.height(16.dp))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -1071,7 +1146,7 @@ private fun SideNav(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(38.dp).clip(CircleShape).background(FlinkColors.AuxBg),
+                Modifier.size(39.dp).clip(CircleShape).background(FlinkColors.SelectedBg),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1080,7 +1155,7 @@ private fun SideNav(
                     } else {
                         "F"
                     },
-                    color = FlinkColors.Brand, fontWeight = FontWeight.Bold,
+                    color = FlinkColors.Brand, style = FlinkType.CardTitle,
                 )
             }
             Spacer(Modifier.width(10.dp))
@@ -1091,12 +1166,12 @@ private fun SideNav(
                         account.phase == AccountPhase.RESTORING -> tr("正在恢复登录…", "Restoring sign-in…")
                         else -> tr("未登录", "Not signed in")
                     },
-                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                    style = FlinkType.Small.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     if (account.signedIn) tr("个人账户", "Personal account") else tr("点击登录 · 个人账户", "Sign in · Personal account"),
-                    color = FlinkColors.Muted, fontSize = 12.sp,
+                    color = FlinkColors.Secondary, style = FlinkType.Small,
                 )
             }
         }
@@ -1110,7 +1185,7 @@ private enum class NavIcon { Home, Nodes, Account, Settings }
 
 @Composable
 private fun NavIconGlyph(icon: NavIcon, color: Color) {
-    Canvas(Modifier.size(22.dp)) {
+    Canvas(Modifier.size(20.dp)) {
         val w = size.width; val h = size.height
         val stroke = Stroke(width = 2f)
         when (icon) {
@@ -1162,22 +1237,22 @@ private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: ()
     // over a light-blue fill; unselected items keep the same layout
     // (transparent bar) so nothing shifts when selection moves.
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 6.dp).height(50.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) FlinkColors.AuxBg else Color.Transparent)
+        Modifier.fillMaxWidth().padding(bottom = 13.dp).height(48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) FlinkColors.SelectedBg else Color.Transparent)
             .clickable { onClick() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.width(4.dp).fillMaxHeight()
-                .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+            Modifier.width(3.5.dp).height(21.dp)
+                .clip(RoundedCornerShape(2.dp))
                 .background(if (selected) FlinkColors.Brand else Color.Transparent),
         )
-        Spacer(Modifier.width(14.dp))
-        NavIconGlyph(icon, if (selected) FlinkColors.Brand else FlinkColors.Muted)
-        Spacer(Modifier.width(12.dp))
-        Text(label, color = if (selected) FlinkColors.Brand else FlinkColors.Ink,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, fontSize = 16.sp)
+        Spacer(Modifier.width(14.5.dp))
+        NavIconGlyph(icon, if (selected) FlinkColors.Brand else FlinkColors.BodyDark)
+        Spacer(Modifier.width(18.dp))
+        Text(label, color = if (selected) FlinkColors.Brand else FlinkColors.BodyDark,
+            style = if (selected) FlinkType.NavSelected else FlinkType.Nav)
     }
 }
 
@@ -1191,7 +1266,7 @@ private fun HomeScreen(
     connectedNodeId: String? = null,
 ) {
     var syncHint by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFF7FAFF), FlinkColors.PageBg)))) {
+    Box(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
         if (atlasArt != null) {
             Image(
                 atlasArt, contentDescription = null,
@@ -1199,14 +1274,14 @@ private fun HomeScreen(
                 contentScale = ContentScale.Crop,
             )
         }
-        Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("连接首页", "Home"), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text(tr("连接首页", "Home"), style = FlinkType.PageTitle)
                 Spacer(Modifier.weight(1f))
                 // Real sync when signed in; honest explanation otherwise.
                 Text(
                     if (account.syncing) tr("同步中…", "Syncing…") else tr("同步订阅", "Sync subscription"),
-                    color = FlinkColors.Muted,
+                    style = FlinkType.Body, color = FlinkColors.Secondary,
                     modifier = Modifier.clickable(enabled = !account.syncing) {
                         if (account.signedIn) {
                             syncHint = ""
@@ -1219,7 +1294,7 @@ private fun HomeScreen(
             }
             if (syncHint.isNotEmpty()) {
                 Text(
-                    syncHint, color = FlinkColors.Muted, fontSize = 13.sp,
+                    syncHint, color = FlinkColors.Secondary, style = FlinkType.Small,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     textAlign = TextAlign.End,
                 )
@@ -1227,21 +1302,22 @@ private fun HomeScreen(
             account.error?.let { ErrorBanner(it, Modifier.padding(top = 6.dp)) }
             account.notice?.let {
                 Text(
-                    it, color = FlinkColors.Muted, fontSize = 13.sp,
+                    it, color = FlinkColors.Secondary, style = FlinkType.Small,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 )
             }
-            Spacer(Modifier.height(26.dp))
-            Text(state.localizedLabel(), fontSize = 32.sp, fontWeight = FontWeight.Bold, color = stateColor(state), maxLines = 1)
+            Spacer(Modifier.height(22.dp))
+            Text(state.localizedLabel(), style = FlinkType.StatusTitle, color = stateColor(state), maxLines = 1)
             Text(
                 when (state) {
                     ConnectionState.Connected -> tr("本次连接 ", "Connected for ") + formatElapsed(connectedSeconds)
                     ConnectionState.Connecting -> tr("正在连接，请稍候", "Connecting, please wait")
                     ConnectionState.Disconnecting -> tr("正在断开，恢复网络", "Disconnecting, restoring network")
-                    is ConnectionState.Failed -> connectionFailureHint(state.reason)
+                    is ConnectionState.Failed -> localizedFailureHint(state.reason)
                     ConnectionState.Disconnected -> tr("点击电源按钮开始连接", "Tap the power button to connect")
                 },
-                color = FlinkColors.Muted, fontSize = 13.sp, lineHeight = 18.sp,
+                style = FlinkType.Body,
+                color = if (state is ConnectionState.Failed) FlinkColors.DangerText else FlinkColors.Secondary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp).width(560.dp),
             )
@@ -1252,31 +1328,37 @@ private fun HomeScreen(
             // accessibility description.
             val halo = when (state) {
                 ConnectionState.Connected -> Color(0xFFC9F2E2)
-                is ConnectionState.Failed -> Color(0xFFFAD2D3)
+                is ConnectionState.Failed -> Color(0xFFDCEBFF)
                 else -> Color(0xFFDCEBFF)
             }
             Box(
-                Modifier.size(220.dp).clip(CircleShape)
-                    .border(2.dp, halo, CircleShape)
-                    .background(halo.copy(alpha = 0.45f)),
+                Modifier.size(226.dp).clip(CircleShape)
+                    .background(halo.copy(alpha = 0.35f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(198.dp).clip(CircleShape).background(halo),
+                    Modifier.size(193.dp).clip(CircleShape).background(halo),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
-                        Modifier.size(180.dp).clip(CircleShape).background(Color.White),
+                        Modifier.size(165.dp).clip(CircleShape).background(Color.White),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
-                            Modifier.size(168.dp).clip(CircleShape)
+                            Modifier.size(154.dp).clip(CircleShape)
                                 .background(
                                     Brush.verticalGradient(
                                         when (state) {
-                                            ConnectionState.Connected -> listOf(Color(0xFF18C98B), FlinkColors.Connected)
-                                            is ConnectionState.Failed -> listOf(Color(0xFFF26D6D), FlinkColors.Danger)
-                                            else -> listOf(Color(0xFF4D84FF), FlinkColors.Brand)
+                                            ConnectionState.Connected -> listOf(
+                                                Color(0xFF38DEB9), Color(0xFF10B89C), Color(0xFF02A288),
+                                            )
+                                            ConnectionState.Connecting,
+                                            ConnectionState.Disconnecting -> listOf(
+                                                Color(0xFFDBE9FB), Color(0xFFA1BFEA), Color(0xFF84A9DE),
+                                            )
+                                            else -> listOf(
+                                                Color(0xFF68BAFE), Color(0xFF1A6CFE), Color(0xFF1050EC),
+                                            )
                                         },
                                     ),
                                 )
@@ -1284,16 +1366,16 @@ private fun HomeScreen(
                                 .clickable(enabled = buttonEnabled) { onButtonClick() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Canvas(Modifier.size(64.dp)) {
+                            Canvas(Modifier.size(56.dp)) {
                                 drawArc(
                                     Color.White, startAngle = -55f, sweepAngle = 290f,
-                                    useCenter = false, style = Stroke(width = 8f),
+                                    useCenter = false, style = Stroke(width = 6f),
                                 )
                                 drawLine(
                                     Color.White,
                                     start = Offset(size.width / 2, 2f),
                                     end = Offset(size.width / 2, size.height * 0.45f),
-                                    strokeWidth = 8f,
+                                    strokeWidth = 6f,
                                 )
                             }
                         }
@@ -1301,9 +1383,9 @@ private fun HomeScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Text(note, color = FlinkColors.Muted, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.width(560.dp))
+            Text(note, style = FlinkType.Small, color = FlinkColors.Secondary, textAlign = TextAlign.Center, modifier = Modifier.width(560.dp))
             Spacer(Modifier.weight(1f))
-            Card(Modifier.width(520.dp)) {
+            Card(Modifier.width(423.dp), contentPadding = PaddingValues(horizontal = 25.dp, vertical = 15.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val selectedNode = account.nodes.firstOrNull {
                         it.id == account.nodePrefs?.selectedNodeId
@@ -1313,7 +1395,7 @@ private fun HomeScreen(
                     Column(Modifier.weight(1f)) {
                         Text(
                             selectedNode?.let { nodeLabel(it.name) } ?: tr("未选择节点", "No node selected"),
-                            fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                            style = FlinkType.CardTitle,
                         )
                         Text(
                             when {
@@ -1327,21 +1409,21 @@ private fun HomeScreen(
                                 account.signedIn -> tr("在节点页选择节点", "Pick a node on the Nodes page")
                                 else -> tr("登录并同步订阅后选择节点", "Sign in and sync to pick a node")
                             },
-                            color = FlinkColors.Muted, fontSize = 12.sp,
+                            color = FlinkColors.Secondary, style = FlinkType.Small,
                         )
                     }
-                    Text(tr("切换节点  ›", "Switch node  ›"), color = FlinkColors.Brand,
+                    Text(tr("切换节点  ›", "Switch node  ›"), style = FlinkType.Link, color = FlinkColors.Brand,
                         modifier = Modifier.clickable { onNavigate(Screen.Nodes) }.padding(vertical = 6.dp))
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 25.dp, vertical = 20.dp)) {
                 val subscription = account.subscription
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Segment 1: plan icon + name + expiry.
                     Box(
-                        Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
-                            .background(FlinkColors.AuxBg),
+                        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                            .background(FlinkColors.SelectedBg),
                         contentAlignment = Alignment.Center,
                     ) {
                         Canvas(Modifier.size(26.dp)) {
@@ -1379,7 +1461,7 @@ private fun HomeScreen(
                             } else {
                                 tr("套餐", "Plan")
                             },
-                            fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1,
+                            style = FlinkType.CardTitle, maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
@@ -1394,10 +1476,10 @@ private fun HomeScreen(
                                         tr(" 到期", " expiry")
                                 else -> subscription.state.localizedLabel()
                             },
-                            color = FlinkColors.Muted, fontSize = 12.sp, maxLines = 1,
+                            color = FlinkColors.Secondary, style = FlinkType.Small, maxLines = 1,
                         )
                     }
-                    Box(Modifier.width(1.dp).height(52.dp).background(FlinkColors.Border))
+                    Box(Modifier.width(1.dp).height(52.dp).background(FlinkColors.RowDivider))
                     Spacer(Modifier.width(20.dp))
                     // Segment 2: remaining / total + progress bar, or the
                     // honest empty state (never fake figures).
@@ -1409,21 +1491,20 @@ private fun HomeScreen(
                             (subscription.unlimited || remaining != null)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(tr("剩余 ", "Remaining "), fontSize = 14.sp)
+                                Text(tr("剩余 ", "Remaining "), style = FlinkType.Body)
                                 Text(
                                     if (subscription.unlimited) {
                                         tr("不限量", "Unlimited")
                                     } else {
                                         formatBytes(remaining)
                                     },
-                                    color = FlinkColors.Brand, fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
+                                    color = FlinkColors.Brand, style = FlinkType.CardTitle.copy(fontWeight = FontWeight.Bold),
                                 )
                                 Spacer(Modifier.weight(1f))
                                 if (!subscription.unlimited && total != null) {
                                     Text(
                                         tr("共 ", "of ") + formatBytes(total),
-                                        color = FlinkColors.Muted, fontSize = 13.sp,
+                                        color = FlinkColors.Secondary, style = FlinkType.Small,
                                     )
                                 }
                             }
@@ -1437,14 +1518,14 @@ private fun HomeScreen(
                             Box(
                                 Modifier.fillMaxWidth().height(8.dp)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(FlinkColors.AuxBg),
+                                    .background(FlinkColors.RowDivider),
                             ) {
                                 Box(
                                     Modifier.fillMaxWidth(fraction).height(8.dp)
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(
                                             Brush.horizontalGradient(
-                                                listOf(FlinkColors.Brand, Color(0xFF4D84FF)),
+                                                listOf(FlinkColors.Brand, Color(0xFF459EFF)),
                                             ),
                                         ),
                                 )
@@ -1460,14 +1541,20 @@ private fun HomeScreen(
                                         tr("暂无套餐，在用户中心开通后同步", "No plan yet. Get one in the user center, then sync")
                                     else -> tr("用量尚未计量", "Usage not measured yet")
                                 },
-                                color = FlinkColors.Muted, fontSize = 12.sp,
+                                color = FlinkColors.Secondary, style = FlinkType.Small,
                             )
                         }
                     }
                     Spacer(Modifier.width(20.dp))
                     // Segment 3: manage entry.
-                    OutlinedButton(onClick = { onNavigate(Screen.Account) }) {
-                        Text(tr("管理套餐  ›", "Manage plan  ›"))
+                    OutlinedButton(
+                        onClick = { onNavigate(Screen.Account) },
+                        modifier = Modifier.height(43.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, FlinkColors.ControlBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = FlinkColors.Brand),
+                    ) {
+                        Text(tr("管理套餐  ↗", "Manage plan  ↗"), style = FlinkType.SmallButton, color = FlinkColors.Brand)
                     }
                 }
             }
@@ -1476,8 +1563,9 @@ private fun HomeScreen(
 }
 
 private fun stateColor(state: ConnectionState): Color = when (state) {
-    ConnectionState.Connected -> FlinkColors.Connected
-    is ConnectionState.Failed -> FlinkColors.Danger
+    ConnectionState.Connected -> FlinkColors.ConnectedText
+    is ConnectionState.Failed -> FlinkColors.DangerText
+    ConnectionState.Connecting, ConnectionState.Disconnecting -> FlinkColors.Brand
     else -> FlinkColors.Ink
 }
 
@@ -1501,14 +1589,14 @@ private fun NodeFlagChip(nodeName: String?, compact: Boolean = false) {
     Box(
         Modifier.size(width = if (compact) 34.dp else 44.dp, height = if (compact) 24.dp else 32.dp)
             .clip(RoundedCornerShape(8.dp)).background(Color.White)
-            .border(1.dp, FlinkColors.Border, RoundedCornerShape(8.dp)),
+            .border(1.dp, FlinkColors.ControlBorder, RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center,
     ) {
         if (code == null || code !in DRAWN_FLAG_CODES) {
             Text(
                 code ?: "—", fontSize = if (compact) 11.sp else 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (code == null) FlinkColors.Muted else FlinkColors.Brand,
+                color = if (code == null) FlinkColors.Secondary else FlinkColors.Brand,
             )
             return@Box
         }
@@ -1621,7 +1709,7 @@ private fun nodeLabel(name: String): String =
 
 @Composable
 private fun PageTitle(title: String) {
-    Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+    Text(title, style = FlinkType.PageTitle)
 }
 
 @Composable
@@ -1884,7 +1972,7 @@ private fun NodesScreen(
         }
         Spacer(Modifier.height(10.dp))
         if (!account.signedIn) {
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth(), radius = 20, contentPadding = PaddingValues(22.dp)) {
                 Text(
                     if (account.phase == AccountPhase.RESTORING) {
                         tr("正在恢复登录状态…", "Restoring sign-in…")
@@ -1906,7 +1994,7 @@ private fun NodesScreen(
             return@Column
         }
         if (account.nodes.isEmpty()) {
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth(), radius = 20, contentPadding = PaddingValues(22.dp)) {
                 Text(tr("暂无节点", "No nodes"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                 Text(
                     if (account.syncing) tr("正在同步节点…", "Syncing nodes…")
@@ -2274,45 +2362,122 @@ private fun AccountScreen(
     onLogout: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().padding(32.dp).verticalScroll(rememberScrollState())) {
-        PageTitle(tr("账户中心", "Account"))
+    Column(
+        Modifier.fillMaxSize()
+            .padding(horizontal = 44.dp, vertical = 36.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PageTitle(tr("账户中心", "Account"))
+            Spacer(Modifier.weight(1f))
+            if (account.signedIn) {
+                Text(
+                    tr("退出登录", "Sign out"), style = FlinkType.Body,
+                    color = FlinkColors.Secondary,
+                    modifier = Modifier.clickable { onLogout() }.padding(vertical = 6.dp),
+                )
+            }
+        }
         account.error?.let { ErrorBanner(it, Modifier.padding(top = 10.dp)) }
         account.notice?.let {
-            Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+            Text(it, style = FlinkType.Small, color = FlinkColors.Secondary, modifier = Modifier.padding(top = 10.dp))
         }
         Spacer(Modifier.height(20.dp))
         if (account.signedIn) {
-            Card(Modifier.fillMaxWidth()) {
-                Text(account.email ?: tr("已登录", "Signed in"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                Text(
-                    if (account.persistentSessionAvailable) {
-                        tr("登录状态由", "Sign-in protected by ") + account.secureStoreLabel + tr("保护，不保存密码。", ". Password is never saved.")
-                    } else {
-                        tr("当前为仅本次运行登录，重启后需重新登录。", "Signed in for this run only; sign in again after restart.")
-                    },
-                    color = FlinkColors.Muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                account.lastSyncEpochMs?.let {
-                    Text(
-                        tr("上次同步：", "Last sync: ") + formatDateUtc(it),
-                        color = FlinkColors.Muted, fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = onSync, enabled = !account.syncing) {
-                        Text(if (account.syncing) tr("同步中…", "Syncing…") else tr("手动同步", "Sync now"))
+            // Concept account banner: avatar, email, personal-account
+            // caption, white user-center button on light-blue gradient.
+            Card(
+                Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 24.dp),
+                background = Brush.linearGradient(
+                    listOf(Color(0xFFEDF5FF), FlinkColors.SelectedBg),
+                ),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(70.dp).clip(CircleShape).background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            account.email?.firstOrNull()?.uppercase() ?: "F",
+                            color = FlinkColors.Brand,
+                            style = FlinkType.AuthTitle.copy(fontSize = 28.sp),
+                        )
                     }
-                    OutlinedButton(onClick = onLogout) { Text(tr("退出登录", "Sign out")) }
+                    Spacer(Modifier.width(24.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            account.email ?: tr("已登录", "Signed in"),
+                            style = FlinkType.PageTitle.copy(fontSize = 24.sp, lineHeight = 30.sp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            tr("FlinkVPN 个人账户", "FlinkVPN personal account"),
+                            style = FlinkType.Footer, color = FlinkColors.Secondary,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenPortal(PortalDestination.LOGIN_HELP) },
+                        modifier = Modifier.width(176.dp).height(48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FlinkColors.ControlBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.White, contentColor = FlinkColors.Brand,
+                        ),
+                    ) {
+                        Text(
+                            tr("打开用户中心  ↗", "Open user center  ↗"),
+                            style = FlinkType.SmallButton, color = FlinkColors.Brand,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (account.persistentSessionAvailable) {
+                                tr(
+                                    "登录状态已安全保存在本机，仅当前 Windows 用户可读，不保存密码。",
+                                    "Sign-in is stored securely on this device for the current Windows user only. Password is never saved.",
+                                )
+                            } else {
+                                tr(
+                                    "当前为仅本次运行登录，重启后需重新登录。",
+                                    "Signed in for this run only; sign in again after restart.",
+                                )
+                            },
+                            style = FlinkType.Small, color = FlinkColors.Secondary,
+                        )
+                        account.lastSyncEpochMs?.let {
+                            Text(
+                                tr("上次同步：", "Last sync: ") + formatDateUtc(it),
+                                style = FlinkType.Caption, color = FlinkColors.Secondary,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onSync, enabled = !account.syncing,
+                        modifier = Modifier.height(37.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, FlinkColors.ControlBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.White, contentColor = FlinkColors.Brand,
+                        ),
+                    ) {
+                        Text(
+                            if (account.syncing) tr("同步中…", "Syncing…") else tr("手动同步", "Sync now"),
+                            style = FlinkType.SmallButton, color = FlinkColors.Brand,
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(24.dp))
             Card(Modifier.fillMaxWidth()) {
-                SubscriptionSection(account.subscription)
+                SubscriptionSection(account.subscription, onOpenPortal)
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(24.dp))
             Card(Modifier.fillMaxWidth()) {
                 PortalSection(onOpenPortal)
             }
@@ -2324,37 +2489,137 @@ private fun AccountScreen(
                     } else {
                         tr("未登录", "Not signed in")
                     },
-                    fontWeight = FontWeight.SemiBold, fontSize = 18.sp,
+                    style = FlinkType.Section,
                 )
                 Text(
-                    tr("登录后显示账户信息、当前套餐、剩余流量与到期日期。套餐购买、Coins 充值、订单与账户安全在用户中心完成。", "Sign in to see account info, current plan, remaining data and expiry. Purchases, Coins top-up, orders and account security are in the user center."),
-                    color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                    tr(
+                        "登录后显示账户信息、当前套餐、剩余流量与到期日期。套餐购买、Coins 充值、订单与账户安全在用户中心完成。",
+                        "Sign in to see account info, current plan, remaining data and expiry. Purchases, Coins top-up, orders and account security are in the user center.",
+                    ),
+                    style = FlinkType.Small, color = FlinkColors.Secondary,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
                 )
-                Box(Modifier.width(260.dp)) { PrimaryButton(tr("登录", "Sign in")) { onNavigate(Screen.Login) } }
+                Box(Modifier.width(260.dp)) {
+                    PrimaryButton(tr("登录", "Sign in")) { onNavigate(Screen.Login) }
+                }
                 if (account.logoutCleanupPending) {
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(onClick = onLogout) {
-                        Text(tr("重试退出（清除本机登录状态）", "Retry sign-out (clear local sign-in)"))
+                    OutlinedButton(
+                        onClick = onLogout,
+                        modifier = Modifier.height(43.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, FlinkColors.ControlBorder),
+                    ) {
+                        Text(
+                            tr("重试退出（清除本机登录状态）", "Retry sign-out (clear local sign-in)"),
+                            style = FlinkType.SmallButton,
+                        )
                     }
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(30.dp))
+        Text(tr("常用服务", "Common services"), style = FlinkType.Section)
+        Spacer(Modifier.height(18.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             // Bound entries: these open the real user center, where
             // wallet/orders/security actually live today.
-            Card(Modifier.weight(1f).clickable { onOpenPortal(PortalDestination.RECHARGE) }) {
-                Text(tr("Coins 钱包", "Coins wallet"), fontWeight = FontWeight.SemiBold)
-                Text(tr("在用户中心打开", "Open in user center"), color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            ServiceCard(
+                Modifier.weight(1f), ServiceIcon.Wallet,
+                tr("Coins 钱包", "Coins wallet"),
+                tr("在用户中心打开", "Open in user center"),
+            ) { onOpenPortal(PortalDestination.RECHARGE) }
+            ServiceCard(
+                Modifier.weight(1f), ServiceIcon.Receipt,
+                tr("我的订单", "My orders"),
+                tr("在用户中心打开", "Open in user center"),
+            ) { onOpenPortal(PortalDestination.ORDERS) }
+            ServiceCard(
+                Modifier.weight(1f), ServiceIcon.Shield,
+                tr("账户安全", "Account security"),
+                tr("在用户中心打开", "Open in user center"),
+            ) { onOpenPortal(PortalDestination.LOGIN_HELP) }
+        }
+    }
+}
+
+private enum class ServiceIcon { Wallet, Receipt, Shield }
+
+@Composable
+private fun ServiceCard(
+    modifier: Modifier, icon: ServiceIcon, title: String, subtitle: String,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier.height(109.dp).clickable { onClick() },
+        radius = 14,
+        contentPadding = PaddingValues(20.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                    .background(FlinkColors.SelectedBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(22.dp)) {
+                    val w = size.width; val h = size.height
+                    val stroke = Stroke(width = 2f)
+                    when (icon) {
+                        ServiceIcon.Wallet -> {
+                            drawRect(
+                                FlinkColors.Brand,
+                                topLeft = Offset(w * 0.08f, h * 0.22f),
+                                size = Size(w * 0.84f, h * 0.56f), style = stroke,
+                            )
+                            drawCircle(FlinkColors.Brand, w * 0.07f, Offset(w * 0.74f, h * 0.5f))
+                        }
+                        ServiceIcon.Receipt -> {
+                            drawRect(
+                                FlinkColors.Brand,
+                                topLeft = Offset(w * 0.2f, h * 0.08f),
+                                size = Size(w * 0.6f, h * 0.84f), style = stroke,
+                            )
+                            listOf(0.34f, 0.52f, 0.7f).forEach { y ->
+                                drawLine(
+                                    FlinkColors.Brand,
+                                    Offset(w * 0.34f, h * y), Offset(w * 0.66f, h * y),
+                                    strokeWidth = 2f,
+                                )
+                            }
+                        }
+                        ServiceIcon.Shield -> {
+                            val shield = Path().apply {
+                                moveTo(w * 0.5f, h * 0.06f)
+                                lineTo(w * 0.86f, h * 0.2f)
+                                cubicTo(w * 0.86f, h * 0.58f, w * 0.7f, h * 0.84f, w * 0.5f, h * 0.95f)
+                                cubicTo(w * 0.3f, h * 0.84f, w * 0.14f, h * 0.58f, w * 0.14f, h * 0.2f)
+                                close()
+                            }
+                            drawPath(shield, FlinkColors.Brand, style = stroke)
+                            drawLine(
+                                FlinkColors.Brand,
+                                Offset(w * 0.36f, h * 0.5f), Offset(w * 0.47f, h * 0.62f),
+                                strokeWidth = 2f,
+                            )
+                            drawLine(
+                                FlinkColors.Brand,
+                                Offset(w * 0.47f, h * 0.62f), Offset(w * 0.66f, h * 0.36f),
+                                strokeWidth = 2f,
+                            )
+                        }
+                    }
+                }
             }
-            Card(Modifier.weight(1f).clickable { onOpenPortal(PortalDestination.ORDERS) }) {
-                Text(tr("我的订单", "My orders"), fontWeight = FontWeight.SemiBold)
-                Text(tr("在用户中心打开", "Open in user center"), color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = FlinkType.CardTitle, maxLines = 1)
+                Text(
+                    subtitle, style = FlinkType.Caption,
+                    color = FlinkColors.Secondary,
+                    modifier = Modifier.padding(top = 6.dp), maxLines = 1,
+                )
             }
-            Card(Modifier.weight(1f).clickable { onOpenPortal(PortalDestination.LOGIN_HELP) }) {
-                Text(tr("账户安全", "Account security"), fontWeight = FontWeight.SemiBold)
-                Text(tr("在用户中心打开", "Open in user center"), color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-            }
+            Text("↗", style = FlinkType.Body, color = FlinkColors.Placeholder)
         }
     }
 }
@@ -2362,89 +2627,336 @@ private fun AccountScreen(
 @Composable
 private fun SettingsScreen(settings: UiSettings, onSettingsChange: (UiSettings) -> Unit) {
     var updateHint by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(32.dp).verticalScroll(rememberScrollState())) {
-        PageTitle(tr("系统设置", "Settings"))
+    var themeHint by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxSize()
+            .padding(horizontal = 44.dp, vertical = 36.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PageTitle(tr("系统设置", "Settings"))
+            Spacer(Modifier.weight(1f))
+            Text(
+                tr("关于应用", "About"), style = FlinkType.Body,
+                color = FlinkColors.Secondary,
+                modifier = Modifier.clickable {
+                    updateHint = tr(
+                        "FlinkVPN Windows 版本 $FlinkAppVersion。更新通过安装包发布，请从官网下载最新版。",
+                        "FlinkVPN Windows version $FlinkAppVersion. Updates ship as installers; download the latest from our website.",
+                    )
+                }.padding(vertical = 6.dp),
+            )
+        }
         Text(
-            tr("开关修改后自动保存到本机，重启客户端仍然生效。", "Changes save automatically on this device and survive restarts."),
-            color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+            tr(
+                "开关修改后自动保存到本机，重启客户端仍然生效。",
+                "Changes save automatically on this device and survive restarts.",
+            ),
+            style = FlinkType.Small, color = FlinkColors.Secondary,
+            modifier = Modifier.padding(top = 6.dp),
         )
-        Spacer(Modifier.height(20.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Text(tr("启动与托盘", "Startup & tray"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            DisabledSettingRow(tr("开机启动", "Launch at startup"), tr("当前版本暂不可用", "Not available in this version yet"))
+        Spacer(Modifier.height(24.dp))
+        Text(tr("启动与托盘", "Startup & tray"), style = FlinkType.SectionSmall)
+        Spacer(Modifier.height(18.dp))
+        Card(
+            Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
+        ) {
             SettingRow(
-                tr("启动后自动连接", "Auto-connect at launch"), tr("客户端启动后自动连接", "Connect automatically when the app starts"),
-                settings.autoConnect,
+                SettingIcon.Power,
+                tr("开机时启动 FlinkVPN", "Launch FlinkVPN at startup"),
+                tr("当前版本暂不可用", "Not available in this version yet"),
+                checked = false, enabled = false,
+            ) {}
+            RowDivider()
+            SettingRow(
+                SettingIcon.Rocket,
+                tr("启动后自动连接", "Auto-connect at launch"),
+                tr("客户端启动后自动连接", "Connect automatically when the app starts"),
+                checked = settings.autoConnect, enabled = true,
             ) { onSettingsChange(settings.copy(autoConnect = it)) }
+            RowDivider()
+            SettingDropdownRow(
+                SettingIcon.Tray,
+                tr("关闭窗口时", "When closing the window"),
+                width = 167,
+                value = if (settings.minimizeToTray) {
+                    tr("最小化到托盘", "Minimize to tray")
+                } else {
+                    tr("直接退出", "Exit the app")
+                },
+                options = listOf(
+                    tr("最小化到托盘", "Minimize to tray"),
+                    tr("直接退出", "Exit the app"),
+                ),
+            ) { index ->
+                onSettingsChange(settings.copy(minimizeToTray = index == 0))
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+        Text(tr("网络", "Network"), style = FlinkType.SectionSmall)
+        Spacer(Modifier.height(18.dp))
+        Card(
+            Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
+        ) {
             SettingRow(
-                tr("关闭窗口时最小化到托盘", "Minimize to tray on close"), tr("关闭后保留在托盘，连接状态不丢失；关掉则关闭窗口直接退出", "Keeps running in the tray with connection intact; off means close exits"),
-                settings.minimizeToTray,
-            ) { onSettingsChange(settings.copy(minimizeToTray = it)) }
+                SettingIcon.Shield,
+                tr("断网保护（Kill Switch）", "Kill Switch"),
+                tr(
+                    "连接意外中断时阻断网络，避免流量裸奔。当前版本暂未开放，保持关闭。",
+                    "Blocks traffic if the connection drops unexpectedly. Not available in this version yet; stays off.",
+                ),
+                checked = false, enabled = false,
+            ) {}
         }
-        Spacer(Modifier.height(14.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Text(tr("网络", "Network"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            DisabledSettingRow(tr("断网保护（Kill Switch）", "Kill Switch"), tr("当前版本暂未开放，保持关闭", "Not available in this version yet; stays off"))
-        }
-        Spacer(Modifier.height(14.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Text(tr("语言与外观", "Language & appearance"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Row(
-                Modifier.fillMaxWidth().padding(top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(tr("语言", "Language"), modifier = Modifier.weight(1f))
+        Spacer(Modifier.height(28.dp))
+        Text(tr("语言与外观", "Language & appearance"), style = FlinkType.SectionSmall)
+        Spacer(Modifier.height(18.dp))
+        Card(
+            Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
+        ) {
+            SettingDropdownRow(
+                SettingIcon.Globe,
+                tr("界面语言", "Interface language"),
+                width = 141,
                 // Language names stay in their own language so the
                 // choice is findable from either UI language.
-                if (settings.language == UiLanguage.Zh) {
-                    Button(onClick = {}) { Text("中文") }
-                    OutlinedButton(
-                        onClick = { onSettingsChange(settings.copy(language = UiLanguage.En)) },
-                    ) { Text("English") }
-                } else {
-                    OutlinedButton(
-                        onClick = { onSettingsChange(settings.copy(language = UiLanguage.Zh)) },
-                    ) { Text("中文") }
-                    Button(onClick = {}) { Text("English") }
+                value = if (settings.language == UiLanguage.Zh) "简体中文" else "English",
+                options = listOf("简体中文", "English"),
+            ) { index ->
+                onSettingsChange(
+                    settings.copy(
+                        language = if (index == 0) UiLanguage.Zh else UiLanguage.En,
+                    ),
+                )
+            }
+            RowDivider()
+            SettingDropdownRow(
+                SettingIcon.Palette,
+                tr("应用主题", "App theme"),
+                width = 141,
+                value = tr("浅色", "Light"),
+                options = listOf(tr("浅色", "Light")),
+            ) {
+                themeHint = tr(
+                    "当前版本只有浅色主题。",
+                    "Only the light theme is available in this version.",
+                )
+            }
+        }
+        HintText(themeHint)
+        Spacer(Modifier.height(28.dp))
+        Text(tr("关于应用", "About"), style = FlinkType.SectionSmall)
+        Spacer(Modifier.height(18.dp))
+        Card(
+            Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SettingIconGlyph(SettingIcon.Info)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(tr("FlinkVPN Windows", "FlinkVPN Windows"), style = FlinkType.RowTitle)
+                    Text(
+                        tr("版本 $FlinkAppVersion", "Version $FlinkAppVersion"),
+                        style = FlinkType.Caption, color = FlinkColors.Secondary,
+                    )
+                }
+                Text(
+                    tr("检查更新", "Check for updates"),
+                    style = FlinkType.Link, color = FlinkColors.Brand,
+                    modifier = Modifier.clickable {
+                        updateHint = tr(
+                            "更新通过安装包发布，请从官网下载最新版。",
+                            "Updates ship as installers; download the latest from our website.",
+                        )
+                    }.padding(vertical = 6.dp),
+                )
+            }
+        }
+        HintText(updateHint)
+    }
+}
+
+@Composable
+private fun RowDivider() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.RowDivider))
+}
+
+private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info }
+
+@Composable
+private fun SettingIconGlyph(icon: SettingIcon) {
+    Canvas(Modifier.size(22.dp)) {
+        val w = size.width; val h = size.height
+        val color = FlinkColors.Secondary
+        val stroke = Stroke(width = 2f)
+        when (icon) {
+            SettingIcon.Power -> {
+                drawArc(color, -55f, 290f, false, style = stroke)
+                drawLine(color, Offset(w / 2, h * 0.04f), Offset(w / 2, h * 0.46f), strokeWidth = 2f)
+            }
+            SettingIcon.Rocket -> {
+                drawLine(color, Offset(w * 0.18f, h * 0.82f), Offset(w * 0.82f, h * 0.18f), strokeWidth = 2f)
+                drawLine(color, Offset(w * 0.82f, h * 0.18f), Offset(w * 0.52f, h * 0.2f), strokeWidth = 2f)
+                drawLine(color, Offset(w * 0.82f, h * 0.18f), Offset(w * 0.8f, h * 0.48f), strokeWidth = 2f)
+                drawCircle(color, w * 0.08f, Offset(w * 0.3f, h * 0.7f), style = stroke)
+            }
+            SettingIcon.Tray -> {
+                drawRect(
+                    color, topLeft = Offset(w * 0.1f, h * 0.14f),
+                    size = Size(w * 0.8f, h * 0.56f), style = stroke,
+                )
+                drawLine(color, Offset(w * 0.1f, h * 0.86f), Offset(w * 0.9f, h * 0.86f), strokeWidth = 2f)
+            }
+            SettingIcon.Shield -> {
+                val shield = Path().apply {
+                    moveTo(w * 0.5f, h * 0.06f)
+                    lineTo(w * 0.86f, h * 0.2f)
+                    cubicTo(w * 0.86f, h * 0.58f, w * 0.7f, h * 0.84f, w * 0.5f, h * 0.95f)
+                    cubicTo(w * 0.3f, h * 0.84f, w * 0.14f, h * 0.58f, w * 0.14f, h * 0.2f)
+                    close()
+                }
+                drawPath(shield, color, style = stroke)
+            }
+            SettingIcon.Globe -> {
+                drawCircle(color, w * 0.42f, style = stroke)
+                drawLine(color, Offset(w * 0.08f, h / 2), Offset(w * 0.92f, h / 2), strokeWidth = 2f)
+                drawArc(
+                    color, -90f, 180f, false,
+                    topLeft = Offset(w * 0.29f, h * 0.08f),
+                    size = Size(w * 0.42f, h * 0.84f), style = stroke,
+                )
+                drawArc(
+                    color, 90f, 180f, false,
+                    topLeft = Offset(w * 0.29f, h * 0.08f),
+                    size = Size(w * 0.42f, h * 0.84f), style = stroke,
+                )
+            }
+            SettingIcon.Palette -> {
+                drawCircle(color, w * 0.42f, style = stroke)
+                listOf(0.36f to 0.34f, 0.62f to 0.3f, 0.68f to 0.56f).forEach { (x, y) ->
+                    drawCircle(color, w * 0.07f, Offset(w * x, h * y))
                 }
             }
-            Text(tr("简体中文 / English · 浅色", "Simplified Chinese / English · Light theme"), color = FlinkColors.Muted,
-                fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-            Spacer(Modifier.height(14.dp))
-            Text(tr("关于应用", "About"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("FlinkVPN Windows", "FlinkVPN Windows"), color = FlinkColors.Muted, fontSize = 13.sp,
-                    modifier = Modifier.weight(1f))
-                Text(tr("检查更新", "Check for updates"), color = FlinkColors.Brand, fontSize = 13.sp,
-                    modifier = Modifier.clickable {
-                        updateHint = tr("更新通过安装包发布，请从官网下载最新版。", "Updates ship as installers; download the latest from our website.")
-                    }.padding(vertical = 6.dp))
+            SettingIcon.Info -> {
+                drawCircle(color, w * 0.42f, style = stroke)
+                drawCircle(color, w * 0.06f, Offset(w / 2, h * 0.32f))
+                drawLine(color, Offset(w / 2, h * 0.46f), Offset(w / 2, h * 0.72f), strokeWidth = 2f)
             }
-            HintText(updateHint)
         }
     }
 }
 
 @Composable
-private fun SettingRow(label: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun SettingRow(
+    icon: SettingIcon, label: String, description: String,
+    checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingIconGlyph(icon)
+        Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(label)
-            Text(description, color = FlinkColors.Muted, fontSize = 12.sp)
+            Text(
+                label, style = FlinkType.RowTitle,
+                color = if (enabled) FlinkColors.Ink else FlinkColors.Secondary,
+            )
+            Text(description, style = FlinkType.Caption, color = FlinkColors.Secondary)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Spacer(Modifier.width(16.dp))
+        FlinkSwitch(checked = checked, enabled = enabled, onChange = onChange)
     }
 }
 
 @Composable
-private fun DisabledSettingRow(label: String, description: String) {
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label, color = FlinkColors.Muted)
-            Text(description, color = FlinkColors.Muted, fontSize = 12.sp)
+private fun SettingDropdownRow(
+    icon: SettingIcon, label: String, width: Int, value: String,
+    options: List<String>, onSelect: (Int) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingIconGlyph(icon)
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = FlinkType.RowTitle, modifier = Modifier.weight(1f))
+        FlinkDropdown(width = width, value = value, options = options, onSelect = onSelect)
+    }
+}
+
+/** Concept switch: 42x24 capsule, 20dp white thumb. */
+@Composable
+private fun FlinkSwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Box(
+        Modifier.size(width = 42.dp, height = 24.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                when {
+                    checked -> FlinkColors.Brand
+                    enabled -> FlinkColors.SwitchOff
+                    else -> FlinkColors.SwitchOff.copy(alpha = 0.55f)
+                },
+            )
+            .clickable(enabled = enabled) { onChange(!checked) }
+            .padding(2.dp),
+        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Box(Modifier.size(20.dp).clip(CircleShape).background(Color.White))
+    }
+}
+
+/** Concept dropdown: 37dp tall, radius 8, 14sp dark text, chevron. */
+@Composable
+private fun FlinkDropdown(
+    width: Int, value: String, options: List<String>, onSelect: (Int) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.width(width.dp).height(37.dp)
+                .clip(RoundedCornerShape(8.dp)).background(Color.White)
+                .border(1.dp, FlinkColors.ControlBorder, RoundedCornerShape(8.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                value, style = FlinkType.Footer, color = FlinkColors.BodyDark,
+                modifier = Modifier.weight(1f), maxLines = 1,
+            )
+            Canvas(Modifier.size(16.dp)) {
+                val w = size.width; val h = size.height
+                drawLine(
+                    FlinkColors.Secondary,
+                    Offset(w * 0.22f, h * 0.38f), Offset(w * 0.5f, h * 0.64f),
+                    strokeWidth = 2f,
+                )
+                drawLine(
+                    FlinkColors.Secondary,
+                    Offset(w * 0.5f, h * 0.64f), Offset(w * 0.78f, h * 0.38f),
+                    strokeWidth = 2f,
+                )
+            }
         }
-        Switch(checked = false, onCheckedChange = null, enabled = false)
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEachIndexed { index, option ->
+                DropdownMenuItem(
+                    text = { Text(option, style = FlinkType.Footer, color = FlinkColors.BodyDark) },
+                    onClick = {
+                        expanded = false
+                        onSelect(index)
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -2455,20 +2967,28 @@ private fun NoPlanScreen(
     onOpenPortal: (PortalDestination) -> Unit,
 ) {
     Column(
-        Modifier.fillMaxSize().padding(32.dp),
+        Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        ArtOrFallback(shieldArt, Modifier.size(220.dp).clip(RoundedCornerShape(18.dp)))
+        ArtOrFallback(shieldArt, Modifier.size(220.dp).clip(RoundedCornerShape(16.dp)))
         Spacer(Modifier.height(22.dp))
-        Text(tr("尚未开通套餐", "No plan yet"), fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text(tr("开通套餐后即可同步节点并连接。购买在用户中心完成。", "Get a plan to sync nodes and connect. Purchase in the user center."),
-            color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 22.dp))
+        Text(tr("尚未开通套餐", "No plan yet"), style = FlinkType.PageTitle)
+        Text(
+            tr(
+                "开通套餐后即可同步节点并连接。购买在用户中心完成。",
+                "Get a plan to sync nodes and connect. Purchase in the user center.",
+            ),
+            style = FlinkType.Body, color = FlinkColors.Secondary,
+            modifier = Modifier.padding(top = 8.dp, bottom = 22.dp),
+        )
         Box(Modifier.width(280.dp)) {
             PrimaryButton(tr("去用户中心开通套餐", "Get a plan in the user center")) {
                 onOpenPortal(PortalDestination.PURCHASE_OR_RENEW)
             }
         }
-        TextButton(onClick = { onNavigate(Screen.Home) }) { Text(tr("先看看客户端", "Look around first")) }
+        TextButton(onClick = { onNavigate(Screen.Home) }) {
+            Text(tr("先看看客户端", "Look around first"), style = FlinkType.Link)
+        }
     }
 }

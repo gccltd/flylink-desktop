@@ -29,7 +29,7 @@ class DpapiSecureSessionStore(
 ) : SecureSessionStore {
 
     override val persistentAvailable: Boolean = true
-    override val protectionLabel: String = "Windows DPAPI（当前用户）"
+    override val protectionLabel: String = "本机安全存储（仅当前用户）"
 
     private val sessionFile get() = File(dir, "session.dpapi")
     private val prefsFile get() = File(dir, "node-prefs.dpapi")

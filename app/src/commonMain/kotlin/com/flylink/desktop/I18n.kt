@@ -49,3 +49,32 @@ fun PlanState.localizedLabel(): String = when (this) {
     PlanState.NOT_YET_ACTIVE -> tr("尚未生效", "Not yet active")
     PlanState.UNKNOWN -> tr("状态未知", "Status unknown")
 }
+
+/**
+ * Home failure subtitle in the UI language and in user words (no
+ * engine/grant internals). Cause classes mirror the shared-core
+ * hint: service problems never suggest switching nodes.
+ */
+fun localizedFailureHint(reason: String): String = when {
+    reason.contains("连接服务未启动") || reason.contains("连接服务没有响应") ||
+        reason.contains("引擎服务未运行") || reason.contains("引擎服务未就绪") ||
+        reason.contains("ENGINE_NOT_RUNNING") || reason.contains("ENGINE_NOT_READY") ->
+        tr(
+            "本机连接服务未启动，请重启 FlinkVPN 后再连接",
+            "The local connection service is not running. Restart FlinkVPN, then connect",
+        )
+    reason.contains("版本过旧") || reason.contains("身份校验") ||
+        reason.contains("版本不兼容") ->
+        tr("客户端版本过旧，请更新后再试", "This app version is too old. Please update and try again")
+    reason.contains("尚未就绪") || reason.contains("还没有准备好") ->
+        tr("连接服务尚未就绪，请稍后再试", "The connection service is not ready yet. Please try again later")
+    reason.contains("TUN") ->
+        tr(
+            "请先关闭其他代理软件的 TUN 模式",
+            "Turn off the other proxy app's TUN mode first",
+        )
+    reason.contains("验证没有通过") || reason.contains("授权") ||
+        reason.contains("GRANT", ignoreCase = true) ->
+        tr("暂时无法连接，请查看下方说明", "Cannot connect right now. See the note below")
+    else -> tr("暂时无法连接，请重试或切换节点", "Cannot connect right now. Retry or switch nodes")
+}
