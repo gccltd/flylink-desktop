@@ -400,12 +400,128 @@ fun reconcileNodePrefs(prefs: NodePrefs, nodes: List<NodeItem>): NodeReconcileRe
     )
 }
 
+
+/** Region carried explicitly by a node name (flag emoji, code token, or region word). */
+data class NodeRegion(val code: String, val zhName: String, val enName: String)
+
+private val NODE_REGIONS: Map<String, NodeRegion> = listOf(
+    Triple("HK", "香港", "Hong Kong"), Triple("TW", "台湾", "Taiwan"),
+    Triple("JP", "日本", "Japan"), Triple("SG", "新加坡", "Singapore"),
+    Triple("KR", "韩国", "South Korea"), Triple("US", "美国", "United States"),
+    Triple("GB", "英国", "United Kingdom"), Triple("DE", "德国", "Germany"),
+    Triple("FR", "法国", "France"), Triple("NL", "荷兰", "Netherlands"),
+    Triple("CA", "加拿大", "Canada"), Triple("AU", "澳大利亚", "Australia"),
+    Triple("CN", "中国", "China"), Triple("IN", "印度", "India"),
+    Triple("TH", "泰国", "Thailand"), Triple("VN", "越南", "Vietnam"),
+    Triple("MY", "马来西亚", "Malaysia"), Triple("PH", "菲律宾", "Philippines"),
+    Triple("ID", "印度尼西亚", "Indonesia"), Triple("RU", "俄罗斯", "Russia"),
+    Triple("TR", "土耳其", "Turkey"), Triple("AE", "阿联酋", "UAE"),
+    Triple("IT", "意大利", "Italy"), Triple("ES", "西班牙", "Spain"),
+    Triple("CH", "瑞士", "Switzerland"), Triple("SE", "瑞典", "Sweden"),
+    Triple("PL", "波兰", "Poland"), Triple("BR", "巴西", "Brazil"),
+    Triple("MX", "墨西哥", "Mexico"), Triple("NZ", "新西兰", "New Zealand"),
+    Triple("IE", "爱尔兰", "Ireland"), Triple("FI", "芬兰", "Finland"),
+    Triple("NO", "挪威", "Norway"), Triple("DK", "丹麦", "Denmark"),
+    Triple("AT", "奥地利", "Austria"), Triple("PT", "葡萄牙", "Portugal"),
+    Triple("GR", "希腊", "Greece"), Triple("IL", "以色列", "Israel"),
+    Triple("AR", "阿根廷", "Argentina"), Triple("ZA", "南非", "South Africa"),
+    Triple("MO", "澳门", "Macau"),
+).associate { (code, zh, en) -> code to NodeRegion(code, zh, en) }
+
+/** Explicit region words (Chinese city/region or English region name) -> code. */
+private val NODE_REGION_WORDS: List<Pair<String, String>> = listOf(
+    "香港" to "HK", "Hong Kong" to "HK", "台湾" to "TW", "台北" to "TW", "Taipei" to "TW",
+    "日本" to "JP", "东京" to "JP", "大阪" to "JP", "Tokyo" to "JP", "Osaka" to "JP",
+    "新加坡" to "SG", "Singapore" to "SG", "韩国" to "KR", "首尔" to "KR", "Seoul" to "KR",
+    "美国" to "US", "洛杉矶" to "US", "纽约" to "US", "Los Angeles" to "US",
+    "英国" to "GB", "伦敦" to "GB", "London" to "GB", "德国" to "DE", "法兰克福" to "DE",
+    "法国" to "FR", "巴黎" to "FR", "荷兰" to "NL", "加拿大" to "CA",
+    "澳大利亚" to "AU", "澳洲" to "AU", "悉尼" to "AU", "Sydney" to "AU",
+    "印度" to "IN", "泰国" to "TH", "曼谷" to "TH", "越南" to "VN",
+    "马来西亚" to "MY", "菲律宾" to "PH", "印度尼西亚" to "ID", "俄罗斯" to "RU",
+    "土耳其" to "TR", "阿联酋" to "AE", "迪拜" to "AE", "意大利" to "IT",
+    "西班牙" to "ES", "瑞士" to "CH", "瑞典" to "SE", "波兰" to "PL",
+    "巴西" to "BR", "墨西哥" to "MX", "新西兰" to "NZ", "澳门" to "MO",
+)
+
+/**
+ * Region of a node from explicit metadata in its real name only:
+ * a flag emoji (regional-indicator pair), a standalone uppercase
+ * code token (US / HK / JP.Tokyo / [3P] HK 1), a code token inside an
+ * id-shaped name (iso-hk-01), or an explicit region word. Returns
+ * null when the name carries no region — never a guessed flag.
+ */
+fun nodeRegion(name: String): NodeRegion? {
+    // Flag emoji: two regional indicators U+1F1E6..U+1F1FF.
+    var i = 0
+    while (i + 3 < name.length) {
+        val a = name[i]; val b = name[i + 1]; val c = name[i + 2]; val d = name[i + 3]
+        if (a == '\uD83C' && c == '\uD83C' &&
+            b in '\uDDE6'..'\uDDFF' && d in '\uDDE6'..'\uDDFF'
+        ) {
+            val code = "${'A' + (b - '\uDDE6')}${'A' + (d - '\uDDE6')}"
+            NODE_REGIONS[code]?.let { return it }
+            return NodeRegion(code, code, code)
+        }
+        i++
+    }
+    val tokens = name.split(Regex("[^A-Za-z]+")).filter { it.isNotEmpty() }
+    for (token in tokens) {
+        if (token.length == 2 && token.all { it in 'A'..'Z' }) {
+            NODE_REGIONS[token]?.let { return it }
+        }
+    }
+    if (GRANT_NODE_ID_SHAPE.matches(name)) {
+        for (token in tokens) {
+            if (token.length == 2) NODE_REGIONS[token.uppercase()]?.let { return it }
+        }
+    }
+    for ((word, code) in NODE_REGION_WORDS) {
+        if (word in name) return NODE_REGIONS[code]
+    }
+    return null
+}
+
+/**
+ * Display name for a node: flag emoji (which some fonts render as
+ * bare "us"/"HK" letters) stripped, a leading code prefix that only
+ * repeats the region dropped, and the region name prefixed when the
+ * remaining name does not already say it. The stored name, id and
+ * grant node_id are untouched.
+ */
+fun nodeDisplayName(name: String, chinese: Boolean): String {
+    var cleaned = name.replace(Regex("[\uD83C][\uDDE6-\uDDFF]"), "")
+        .replace("\uFE0F", "").trim()
+        .trim('-', '·', '|', ' ', '_')
+    val region = nodeRegion(name) ?: return cleaned.ifBlank { name }
+    // Drop a leading "US-" / "US " / "us " prefix repeating the region.
+    val prefix = Regex(
+        "^" + region.code + "(?=[\\s\\-·|_])", RegexOption.IGNORE_CASE,
+    )
+    repeat(2) {
+        if (prefix.containsMatchIn(cleaned)) {
+            cleaned = cleaned.replaceFirst(prefix, "").trim('-', '·', '|', ' ', '_')
+        }
+    }
+    if (cleaned.isBlank()) return if (chinese) region.zhName else region.enName
+    val regionLabel = if (chinese) region.zhName else region.enName
+    val alreadySaysRegion = region.zhName in cleaned ||
+        cleaned.contains(region.enName, ignoreCase = true)
+    return if (alreadySaysRegion) cleaned else "$regionLabel · $cleaned"
+}
+
 /** Search over the real list; info notices stay visible but unselectable. */
 fun filterNodes(nodes: List<NodeItem>, query: String): List<NodeItem> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return nodes
-    return nodes.filter {
-        it.name.lowercase().contains(q) || it.protocol.lowercase().contains(q)
+    return nodes.filter { node ->
+        val region = nodeRegion(node.name)
+        node.name.lowercase().contains(q) ||
+            nodeDisplayName(node.name, chinese = true).lowercase().contains(q) ||
+            node.protocol.lowercase().contains(q) ||
+            region?.code?.lowercase() == q ||
+            region?.zhName?.contains(q) == true ||
+            region?.enName?.lowercase()?.contains(q) == true
     }
 }
 
