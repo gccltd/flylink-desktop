@@ -99,7 +99,7 @@ import kotlinx.coroutines.delay
 /**
  * Windows desktop UI, concept V1.0 confirmed by Yi 2026-12-19
  * (FlinkVPN-Windows-Concept: 15 screens, brand blue #155CFF, white,
- * light-blue gradient, left nav 220dp, window 1120x744, auth form 400dp).
+ * light-blue gradient, left nav 176dp, window 1120x744, auth form 400dp).
  *
  * Integration of PR #6 (this concept UI) with PR #7 (real account):
  * the concept shell below is wired to the real account surface —
@@ -366,7 +366,7 @@ fun FlyLinkApp(
         }
         // Yi 2026-12-21: sky.png is the whole-window background
         // (title strip + sidebar show it); the main UI sits on a
-        // white panel whose top corners are rounded arcs, so the
+        // white panel with only a small top-left arc, so the
         // sky wraps the panel instead of a flat page gradient.
         Box(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
             if (skyArt != null) {
@@ -384,8 +384,8 @@ fun FlyLinkApp(
             // Title strip over the sky: logo top-left (Yi red box),
             // host drag area + window controls on the right.
             Row(
-                Modifier.fillMaxWidth().height(52.dp)
-                    .padding(start = 20.dp),
+                Modifier.fillMaxWidth().height(40.dp)
+                    .padding(start = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LogoRow()
@@ -430,11 +430,11 @@ fun FlyLinkApp(
                 )
                 else -> Row(Modifier.fillMaxSize()) {
                     SideNav(nav.current, account, navigate, onOpenExternal)
-                    // White main panel; rounded top arcs (incl.
-                    // top-right) reveal the sky background.
+                    // White main panel; only the top-left small arc
+                    // (14dp, Yi 2026-12-21) reveals the sky background.
                     Box(
                         Modifier.weight(1f).fillMaxHeight()
-                            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                            .clip(RoundedCornerShape(topStart = 14.dp))
                             .background(Color.White),
                     ) {
                         when (nav.current) {
@@ -505,7 +505,7 @@ private fun BrandMark(size: Int = 40) {
 @Composable
 private fun LogoRow() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        BrandMark(34); Spacer(Modifier.width(8.dp))
+        BrandMark(28); Spacer(Modifier.width(7.dp))
         Text("FlinkVPN", style = FlinkType.LogoWordmark, color = FlinkColors.Brand)
     }
 }
@@ -521,7 +521,7 @@ private fun Card(
     // Concept card: white, radius 16, soft blue-tinted shadow.
     // NodesScreen passes its shipped radius/padding explicitly.
     Column(
-        modifier.shadow(6.dp, RoundedCornerShape(radius.dp))
+        modifier.shadow(2.dp, RoundedCornerShape(radius.dp))
             .clip(RoundedCornerShape(radius.dp))
             .background(background ?: Brush.linearGradient(listOf(Color.White, Color.White)))
             .border(1.dp, FlinkColors.RowDivider, RoundedCornerShape(radius.dp))
@@ -536,7 +536,7 @@ private fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> 
         modifier = Modifier.fillMaxWidth().height(52.dp),
         shape = RoundedCornerShape(12.dp),
         elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = 6.dp, pressedElevation = 2.dp, disabledElevation = 0.dp,
+            defaultElevation = 2.dp, pressedElevation = 1.dp, disabledElevation = 0.dp,
         ),
         colors = ButtonDefaults.buttonColors(containerColor = FlinkColors.Brand),
     ) { Text(text, style = FlinkType.Button, color = Color.White) }
@@ -813,7 +813,7 @@ private fun AuthLayout(
         }
         Box(
             Modifier.weight(1f).fillMaxHeight()
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .clip(RoundedCornerShape(topStart = 14.dp))
                 .background(Color.White),
             contentAlignment = Alignment.Center,
         ) {
@@ -1158,8 +1158,8 @@ private fun SideNav(
     Column(
         // Sky background shows through the sidebar; logo lives in
         // the title strip above (Yi red-box position).
-        Modifier.width(220.dp).fillMaxHeight()
-            .padding(horizontal = 16.dp, vertical = 18.dp),
+        Modifier.width(176.dp).fillMaxHeight()
+            .padding(horizontal = 12.dp, vertical = 14.dp),
     ) {
         NavItem(NavIcon.Home, tr("连接首页", "Home"), current == Screen.Home) { onNavigate(Screen.Home) }
         NavItem(NavIcon.Nodes, tr("节点选择", "Nodes"), current == Screen.Nodes) { onNavigate(Screen.Nodes) }
@@ -1284,9 +1284,9 @@ private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: ()
                 .clip(RoundedCornerShape(2.dp))
                 .background(if (selected) FlinkColors.Brand else Color.Transparent),
         )
-        Spacer(Modifier.width(14.5.dp))
+        Spacer(Modifier.width(10.dp))
         NavIconGlyph(icon, if (selected) FlinkColors.Brand else FlinkColors.BodyDark)
-        Spacer(Modifier.width(18.dp))
+        Spacer(Modifier.width(12.dp))
         Text(label, color = if (selected) FlinkColors.Brand else FlinkColors.BodyDark,
             style = if (selected) FlinkType.NavSelected else FlinkType.Nav)
     }
@@ -2226,7 +2226,7 @@ private fun NodesScreen(
         // Table card: fixed header, only rows scroll.
         Column(
             Modifier.weight(1f).fillMaxWidth()
-                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .shadow(2.dp, RoundedCornerShape(16.dp))
                 .clip(RoundedCornerShape(16.dp)).background(Color.White)
                 .border(1.dp, FlinkColors.Border.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
         ) {
@@ -2473,7 +2473,7 @@ private fun NodesScreen(
                 modifier = Modifier.width(172.dp).height(48.dp),
                 shape = RoundedCornerShape(12.dp),
                 elevation = ButtonDefaults.buttonElevation(
-                    defaultElevation = 6.dp, pressedElevation = 2.dp,
+                    defaultElevation = 2.dp, pressedElevation = 1.dp,
                     disabledElevation = 0.dp,
                 ),
                 colors = ButtonDefaults.buttonColors(
@@ -3210,7 +3210,7 @@ fun TrayPopupContent(
             Box(Modifier.fillMaxSize().padding(10.dp)) {
                 Column(
                     Modifier.fillMaxSize()
-                        .shadow(12.dp, RoundedCornerShape(20.dp))
+                        .shadow(3.dp, RoundedCornerShape(20.dp))
                         .clip(RoundedCornerShape(20.dp))
                         .background(Color.White)
                         .border(1.dp, FlinkColors.Divider, RoundedCornerShape(20.dp)),
