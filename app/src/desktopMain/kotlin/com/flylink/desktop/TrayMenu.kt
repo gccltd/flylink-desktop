@@ -160,10 +160,23 @@ internal fun buildTrayPopupMenu(
     return popup
 }
 
+/** Gap kept between the popup and the screen edge / tray icon. */
+internal const val TRAY_POPUP_MARGIN = 8
+
 /**
- * Where to show the popup for a tray click: above the click when
- * there is not room below (the usual taskbar case), clamped inside
- * the usable screen area so no item is cut off.
+ * Where to show the popup for a tray click.
+ *
+ * Anchored to the tray icon, not the raw click corner: the menu's
+ * right edge aligns just past the click point (tray icons sit at
+ * the right end of the taskbar, so the menu grows leftwards from
+ * the icon like native tray menus) and it opens above the icon
+ * with a small gap when there is not room below (the usual
+ * taskbar case). The result is clamped inside the usable screen
+ * area with [TRAY_POPUP_MARGIN] to spare on every side, so the
+ * menu never sits flush against — or past — the right/bottom
+ * screen edge. (Yi's screenshot: the old left-edge-at-click
+ * placement plus right-edge clamping left the menu jammed into
+ * the bottom-right corner,贴边溢出.)
  */
 internal fun trayPopupLocation(
     click: Point,
@@ -177,13 +190,38 @@ internal fun trayPopupLocation(
         screenBounds.width - screenInsets.left - screenInsets.right,
         screenBounds.height - screenInsets.top - screenInsets.bottom,
     )
-    var x = click.x
-    var y = click.y
-    if (y + popupSize.height > usable.y + usable.height) {
-        y = click.y - popupSize.height
+    // Right edge just past the click (half a tray icon), so the
+    // menu body sits above/left of the icon instead of extending
+    // rightwards off the taskbar corner.
+    var x = click.x + 16 - popupSize.width
+    var y = if (click.y + TRAY_POPUP_MARGIN + popupSize.height >
+        usable.y + usable.height - TRAY_POPUP_MARGIN
+    ) {
+        // No room below: open above the icon. Bottom edge a gap
+        // above the click, and never below the usable area's
+        // bottom (the taskbar top) — the click itself is inside
+        // the taskbar, so click-relative alone still overlaps it.
+        minOf(
+            click.y - TRAY_POPUP_MARGIN,
+            usable.y + usable.height - TRAY_POPUP_MARGIN,
+        ) - popupSize.height
+    } else {
+        click.y + TRAY_POPUP_MARGIN
     }
-    x = x.coerceIn(usable.x, maxOf(usable.x, usable.x + usable.width - popupSize.width))
-    y = y.coerceIn(usable.y, maxOf(usable.y, usable.y + usable.height - popupSize.height))
+    x = x.coerceIn(
+        usable.x + TRAY_POPUP_MARGIN,
+        maxOf(
+            usable.x + TRAY_POPUP_MARGIN,
+            usable.x + usable.width - TRAY_POPUP_MARGIN - popupSize.width,
+        ),
+    )
+    y = y.coerceIn(
+        usable.y + TRAY_POPUP_MARGIN,
+        maxOf(
+            usable.y + TRAY_POPUP_MARGIN,
+            usable.y + usable.height - TRAY_POPUP_MARGIN - popupSize.height,
+        ),
+    )
     return Point(x, y)
 }
 
@@ -266,13 +304,35 @@ internal fun FlyLinkTray(
                     onExit = { currentOnExit() },
                 )
                 trayHandle.popup = popup
-                val gc = GraphicsEnvironment.getLocalGraphicsEnvironment()
-                    .defaultScreenDevice.defaultConfiguration
+                // The screen the click actually happened on, not
+                // always the default one (multi-monitor taskbars).
+                val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
+                val gc = ge.screenDevices
+                    .map { it.defaultConfiguration }
+                    .firstOrNull { it.bounds.contains(click) }
+                    ?: ge.defaultScreenDevice.defaultConfiguration
+                val screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(gc)
+                // Realise the popup first so its size is the size
+                // it will actually paint at. preferredSize alone
+                // under-measures under the Windows look-and-feel /
+                // HiDPI scaling, which is how the menu ended up
+                // flush past the right/bottom edge even though the
+                // clamp math looked right.
+                try {
+                    popup.pack()
+                } catch (e: Exception) {
+                    // Fall back to preferredSize below.
+                }
+                val measured = if (popup.width > 0 && popup.height > 0) {
+                    popup.size
+                } else {
+                    popup.preferredSize
+                }
                 val location = trayPopupLocation(
                     click = click,
-                    popupSize = popup.preferredSize,
+                    popupSize = measured,
                     screenBounds = gc.bounds,
-                    screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(gc),
+                    screenInsets = screenInsets,
                 )
                 popup.addPopupMenuListener(object : PopupMenuListener {
                     override fun popupMenuWillBecomeVisible(e: PopupMenuEvent) {}
@@ -286,6 +346,22 @@ internal fun FlyLinkTray(
                 invoker.toFront()
                 invoker.requestFocus()
                 popup.show(invoker, 0, 0)
+                // Final correction with the on-screen size Swing
+                // really gave the popup: if it still crosses the
+                // usable area, shift it back inside with margin.
+                SwingUtilities.invokeLater {
+                    if (popup.isVisible) {
+                        val corrected = trayPopupLocation(
+                            click = click,
+                            popupSize = popup.size,
+                            screenBounds = gc.bounds,
+                            screenInsets = screenInsets,
+                        )
+                        if (popup.locationOnScreen != corrected) {
+                            popup.setLocation(corrected.x, corrected.y)
+                        }
+                    }
+                }
             }
         }
 

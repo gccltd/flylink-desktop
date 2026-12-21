@@ -95,11 +95,44 @@ class TrayMenuFontTest {
         val size = Dimension(220, 190)
         // Right-click on a tray icon near the bottom-right corner.
         val location = trayPopupLocation(Point(1850, 1050), size, screen, insets)
-        assertEquals(1080 - 48 - 190, location.y, "menu bottom sits on the taskbar top")
-        assertTrue(location.x + size.width <= 1920, "clamped inside right edge")
-        assertTrue(location.y >= 0)
-        // Click with room below opens downward at the click point.
-        val down = trayPopupLocation(Point(100, 100), size, screen, insets)
-        assertEquals(Point(100, 100), down)
+        // Above the icon, bottom a margin above the taskbar top
+        // (usable bottom 1080-48), not merely above the click
+        // point inside the taskbar.
+        assertEquals(1080 - 48 - TRAY_POPUP_MARGIN - 190, location.y)
+        assertTrue(location.y + size.height <= 1080 - 48, "bottom above taskbar")
+        // Right edge aligned just past the icon, body to its left,
+        // never flush with or past the right screen edge.
+        assertEquals(1850 + 16, location.x + size.width)
+        assertTrue(location.x + size.width <= 1920 - TRAY_POPUP_MARGIN)
+        assertTrue(location.y >= TRAY_POPUP_MARGIN)
+    }
+
+    @Test
+    fun popupAtExtremeCornerKeepsMarginOnEverySide() {
+        // Yi's screenshot: menu jammed into the bottom-right
+        // corner, flush with both edges. Even a click at the very
+        // corner (and no taskbar inset reported) must keep margin.
+        val screen = Rectangle(0, 0, 1920, 1080)
+        val size = Dimension(280, 280)
+        val location = trayPopupLocation(
+            Point(1919, 1079), size, screen, Insets(0, 0, 0, 0),
+        )
+        assertTrue(location.x >= TRAY_POPUP_MARGIN)
+        assertTrue(location.y >= TRAY_POPUP_MARGIN)
+        assertTrue(location.x + size.width <= 1920 - TRAY_POPUP_MARGIN)
+        assertTrue(location.y + size.height <= 1080 - TRAY_POPUP_MARGIN)
+    }
+
+    @Test
+    fun popupWithRoomBelowOpensBelowIcon() {
+        val screen = Rectangle(0, 0, 1920, 1080)
+        val insets = Insets(0, 0, 48, 0)
+        val size = Dimension(220, 190)
+        val down = trayPopupLocation(Point(1850, 100), size, screen, insets)
+        assertEquals(100 + TRAY_POPUP_MARGIN, down.y)
+        assertEquals(1850 + 16, down.x + size.width)
+        // Left-edge click still clamps inside with margin.
+        val left = trayPopupLocation(Point(4, 1050), size, screen, insets)
+        assertEquals(TRAY_POPUP_MARGIN, left.x)
     }
 }
