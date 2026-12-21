@@ -55,13 +55,13 @@ class DesktopRenderTest {
                 maxDevices = 5,
             ),
             nodes = listOf(
-                NodeItem("fixture-1", "渲染夹具节点 A", "vless", supported = true, info = false),
-                NodeItem("fixture-2", "渲染夹具节点 B", "trojan", supported = true, info = false),
+                NodeItem("fixture-1", "日本 · 东京 01", "vless", supported = true, info = false, grantNodeId = "fixture-1"),
+                NodeItem("fixture-2", "新加坡 01", "trojan", supported = true, info = false, grantNodeId = "fixture-2"),
                 NodeItem("fixture-3", "渲染夹具通知", "info", supported = false, info = true),
             ),
             nodePrefs = NodePrefs(
                 accountId = "fixture", selectedNodeId = "fixture-1",
-                selectedNodeName = "渲染夹具节点 A",
+                selectedNodeName = "日本 · 东京 01",
                 favoriteIds = listOf("fixture-2"),
                 recentIds = listOf("fixture-1"),
             ),
@@ -100,6 +100,7 @@ class DesktopRenderTest {
             "small-login" to { FlyLinkApp(initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
             "small-register" to { FlyLinkApp(initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
             "small-settings" to { FlyLinkApp(initialScreen = Screen.Settings) },
+            "small-nodes" to { FlyLinkApp(initialScreen = Screen.Nodes, account = signedIn) },
         )
         for ((name, content) in smallCases) {
             renderAndAssertNonBlank(name, 960, 640, shotsDir, content)

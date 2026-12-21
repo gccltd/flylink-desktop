@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +28,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +50,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -249,6 +261,7 @@ fun FlyLinkApp(
     onSync: () -> Unit = {},
     onSelectNode: (String) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
+    onUseNode: () -> Unit = onButtonClick,
     onOpenPortal: (PortalDestination) -> Unit = {},
 ) {
     // Language follows the persisted setting; switching in Settings
@@ -290,6 +303,15 @@ fun FlyLinkApp(
                     connectedSeconds += 1
                 }
             }
+        }
+        // Which node the engine receipt actually connected, captured
+        // when Connected arrives. Selecting another node afterwards
+        // must not relabel it as the connected node.
+        var connectedNodeId by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(state) {
+            connectedNodeId = if (state == ConnectionState.Connected) {
+                account.nodePrefs?.selectedNodeId
+            } else null
         }
         // Node search/tab survive leaving and returning to the page.
         var nodeQuery by remember { mutableStateOf("") }
@@ -350,13 +372,17 @@ fun FlyLinkApp(
                                 state, note, buttonLabel, buttonEnabled,
                                 onButtonClick, atlasArt, account, onSync, navigate,
                                 connectedSeconds = connectedSeconds,
+                                connectedNodeId = connectedNodeId,
                             )
                             Screen.Nodes -> NodesScreen(
                                 query = nodeQuery, onQueryChange = { nodeQuery = it },
                                 tab = nodeTab, onTabChange = { nodeTab = it },
-                                account = account, onNavigate = navigate,
+                                account = account, connectionState = state,
+                                connectedNodeId = connectedNodeId,
+                                onNavigate = navigate,
                                 onSync = onSync, onSelectNode = onSelectNode,
                                 onToggleFavorite = onToggleFavorite,
+                                onUseNode = onUseNode,
                             )
                             Screen.Account -> AccountScreen(
                                 account = account, onNavigate = navigate,
@@ -1158,6 +1184,7 @@ private fun HomeScreen(
     atlasArt: ImageBitmap?, account: AccountUiState,
     onSync: () -> Unit, onNavigate: (Screen) -> Unit,
     connectedSeconds: Long = 0L,
+    connectedNodeId: String? = null,
 ) {
     var syncHint by remember { mutableStateOf("") }
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFF7FAFF), FlinkColors.PageBg)))) {
@@ -1286,8 +1313,11 @@ private fun HomeScreen(
                         )
                         Text(
                             when {
-                                selectedNode != null && state == ConnectionState.Connected ->
+                                selectedNode != null && state == ConnectionState.Connected &&
+                                    selectedNode.id == connectedNodeId ->
                                     tr("已连接节点", "Connected node")
+                                selectedNode != null && state == ConnectionState.Connected ->
+                                    tr("已选择 · 切换后生效", "Selected · applies on switch")
                                 selectedNode != null ->
                                     selectedNode.protocol + tr(" · 已选择", " · Selected")
                                 account.signedIn -> tr("在节点页选择节点", "Pick a node on the Nodes page")
@@ -1461,15 +1491,15 @@ private fun formatElapsed(totalSeconds: Long): String {
  * gets a neutral globe, never a guessed flag.
  */
 @Composable
-private fun NodeFlagChip(nodeName: String?) {
+private fun NodeFlagChip(nodeName: String?, compact: Boolean = false) {
     val name = nodeName ?: ""
     Box(
-        Modifier.size(width = 44.dp, height = 32.dp)
+        Modifier.size(width = if (compact) 34.dp else 44.dp, height = if (compact) 24.dp else 32.dp)
             .clip(RoundedCornerShape(8.dp)).background(Color.White)
             .border(1.dp, FlinkColors.Border, RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(width = 34.dp, height = 24.dp).clip(RoundedCornerShape(4.dp))) {
+        Canvas(Modifier.size(width = if (compact) 32.dp else 34.dp, height = if (compact) 22.dp else 24.dp).clip(RoundedCornerShape(4.dp))) {
             val w = size.width; val h = size.height
             fun stripes(colors: List<Color>) {
                 colors.forEachIndexed { i, c ->
@@ -1576,68 +1606,278 @@ private fun NodesScreen(
     query: String, onQueryChange: (String) -> Unit,
     tab: Int, onTabChange: (Int) -> Unit,
     account: AccountUiState,
+    connectionState: ConnectionState,
+    connectedNodeId: String?,
     onNavigate: (Screen) -> Unit,
     onSync: () -> Unit,
     onSelectNode: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
+    onUseNode: () -> Unit,
 ) {
     var syncHint by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(32.dp)) {
+    // Pending (draft) selection: tapping a row only stages the node;
+    // nothing is persisted and no connection starts until the footer
+    // confirm. It re-syncs when the persisted selection changes
+    // underneath (sync reconcile, account switch).
+    var pendingId by remember { mutableStateOf(account.nodePrefs?.selectedNodeId) }
+    LaunchedEffect(account.nodePrefs?.selectedNodeId) {
+        pendingId = account.nodePrefs?.selectedNodeId
+    }
+    var sortMode by remember { mutableStateOf(0) }
+    var sortOpen by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 42.dp, vertical = 28.dp)
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.isCtrlPressed &&
+                    event.key == Key.F
+                ) {
+                    searchFocus.requestFocus(); true
+                } else false
+            },
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            PageTitle(tr("节点选择", "Nodes"))
+            Text(
+                tr("节点选择", "Nodes"), fontSize = 30.sp,
+                fontWeight = FontWeight.Bold, color = FlinkColors.Ink,
+            )
             if (account.signedIn) {
                 Spacer(Modifier.width(12.dp))
-                Text(tr("共 ", "") + account.nodes.size + tr(" 个", " nodes"), color = FlinkColors.Muted, fontSize = 13.sp)
+                Text(
+                    tr("共 ", "") + account.nodes.size + tr(" 个", " nodes"),
+                    color = FlinkColors.Muted, fontSize = 13.sp,
+                )
             }
             Spacer(Modifier.weight(1f))
-            Text(
-                if (account.syncing) tr("同步中…", "Syncing…") else tr("同步订阅", "Sync subscription"),
-                color = FlinkColors.Muted,
-                modifier = Modifier.clickable(enabled = !account.syncing) {
-                    if (account.signedIn) {
-                        syncHint = ""
-                        onSync()
-                    } else {
-                        syncHint = tr("请先登录，登录后可同步真实订阅与节点。", "Sign in first to sync your real subscription and nodes.")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !account.syncing) {
+                        if (account.signedIn) {
+                            syncHint = ""; onSync()
+                        } else {
+                            syncHint = tr(
+                                "请先登录，登录后可同步真实订阅与节点。",
+                                "Sign in first to sync your real subscription and nodes.",
+                            )
+                        }
+                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                Canvas(Modifier.size(17.dp)) {
+                    val c = if (account.syncing) FlinkColors.Border else FlinkColors.Muted
+                    drawArc(
+                        c, -40f, 280f, false,
+                        topLeft = Offset(size.width * 0.12f, size.height * 0.12f),
+                        size = Size(size.width * 0.76f, size.height * 0.76f),
+                        style = Stroke(width = 1.8f),
+                    )
+                    val p = Path().apply {
+                        moveTo(size.width * 0.88f, size.height * 0.08f)
+                        lineTo(size.width * 0.92f, size.height * 0.34f)
+                        lineTo(size.width * 0.66f, size.height * 0.30f)
+                        close()
                     }
-                }.padding(vertical = 6.dp),
-            )
+                    drawPath(p, c)
+                }
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    if (account.syncing) tr("同步中…", "Syncing…")
+                    else tr("同步订阅", "Sync subscription"),
+                    color = if (account.syncing) FlinkColors.Border else FlinkColors.Muted,
+                    fontSize = 15.sp,
+                )
+            }
         }
         HintText(syncHint)
         account.error?.let { ErrorBanner(it, Modifier.padding(top = 8.dp)) }
         account.notice?.let {
             Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         }
-        Spacer(Modifier.height(20.dp))
-        FlinkTextField(query, onQueryChange, tr("搜索节点或地区", "Search nodes or regions"), FieldIcon.Search)
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(tr("全部节点", "All nodes"), tr("我的收藏", "Favorites"), tr("最近使用", "Recent")).forEachIndexed { i, label ->
-                Box(
-                    Modifier.clip(RoundedCornerShape(9.dp))
-                        .background(if (tab == i) FlinkColors.Brand else FlinkColors.AuxBg)
-                        .clickable { onTabChange(i) }.padding(horizontal = 18.dp, vertical = 10.dp),
-                ) { Text(label, color = if (tab == i) Color.White else FlinkColors.Ink, fontSize = 14.sp) }
+        Spacer(Modifier.height(22.dp))
+        // Search: compact, Ctrl+F focuses, clear button, shortcut badge.
+        OutlinedTextField(
+            query, onQueryChange,
+            placeholder = {
+                Text(
+                    tr("搜索节点名称或地区", "Search node name or region"),
+                    color = Color(0xFF7B8A9F), fontSize = 15.sp,
+                )
+            },
+            singleLine = true,
+            leadingIcon = { FieldIconGlyph(FieldIcon.Search) },
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (query.isNotEmpty()) {
+                        Box(
+                            Modifier.clip(CircleShape)
+                                .clickable { onQueryChange("") }.padding(6.dp),
+                        ) {
+                            Canvas(Modifier.size(14.dp)) {
+                                drawLine(
+                                    FlinkColors.Muted,
+                                    Offset(size.width * 0.2f, size.height * 0.2f),
+                                    Offset(size.width * 0.8f, size.height * 0.8f),
+                                    strokeWidth = 1.8f,
+                                )
+                                drawLine(
+                                    FlinkColors.Muted,
+                                    Offset(size.width * 0.8f, size.height * 0.2f),
+                                    Offset(size.width * 0.2f, size.height * 0.8f),
+                                    strokeWidth = 1.8f,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Box(
+                        Modifier.clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFF5F8FD))
+                            .border(1.dp, FlinkColors.Border, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text("Ctrl F", color = FlinkColors.Muted, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                }
+            },
+            shape = RoundedCornerShape(13.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = FlinkColors.Brand,
+                unfocusedBorderColor = Color(0xFFDCE6F2),
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                cursorColor = FlinkColors.Brand,
+            ),
+            modifier = Modifier.fillMaxWidth().height(52.dp).focusRequester(searchFocus),
+        )
+        Spacer(Modifier.height(18.dp))
+        // Category text tabs with underline + local real sorting.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            listOf(
+                tr("全部节点", "All nodes"),
+                tr("我的收藏", "Favorites"),
+                tr("最近使用", "Recent"),
+            ).forEachIndexed { i, label ->
+                Column(
+                    Modifier.clip(RoundedCornerShape(6.dp))
+                        .clickable { onTabChange(i) }
+                        .padding(horizontal = 2.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    ) {
+                        if (i == 1) {
+                            StarGlyph(false, 16)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        if (i == 2) {
+                            Canvas(Modifier.size(16.dp)) {
+                                val c = if (tab == i) FlinkColors.Brand else FlinkColors.Muted
+                                drawCircle(c, radius = size.width * 0.42f, style = Stroke(1.6f))
+                                drawLine(
+                                    c, center,
+                                    Offset(center.x, center.y - size.height * 0.26f),
+                                    strokeWidth = 1.6f,
+                                )
+                                drawLine(
+                                    c, center,
+                                    Offset(center.x + size.width * 0.2f, center.y),
+                                    strokeWidth = 1.6f,
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            label, fontSize = 16.sp,
+                            color = if (tab == i) FlinkColors.Brand else FlinkColors.Muted,
+                            fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (tab == i) FlinkColors.Brand else Color.Transparent),
+                    )
+                }
+                Spacer(Modifier.width(42.dp))
             }
             Spacer(Modifier.weight(1f))
-            Text(tr("默认排序", "Default order"), color = FlinkColors.Muted, fontSize = 14.sp)
+            Box {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable { sortOpen = true }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                ) {
+                    Canvas(Modifier.size(15.dp)) {
+                        val c = FlinkColors.Muted
+                        drawLine(c, Offset(size.width * 0.35f, size.height * 0.15f),
+                            Offset(size.width * 0.35f, size.height * 0.85f), strokeWidth = 1.6f)
+                        drawLine(c, Offset(size.width * 0.18f, size.height * 0.32f),
+                            Offset(size.width * 0.35f, size.height * 0.13f), strokeWidth = 1.6f)
+                        drawLine(c, Offset(size.width * 0.52f, size.height * 0.32f),
+                            Offset(size.width * 0.35f, size.height * 0.13f), strokeWidth = 1.6f)
+                        drawLine(c, Offset(size.width * 0.68f, size.height * 0.15f),
+                            Offset(size.width * 0.68f, size.height * 0.85f), strokeWidth = 1.6f)
+                        drawLine(c, Offset(size.width * 0.51f, size.height * 0.68f),
+                            Offset(size.width * 0.68f, size.height * 0.87f), strokeWidth = 1.6f)
+                        drawLine(c, Offset(size.width * 0.85f, size.height * 0.68f),
+                            Offset(size.width * 0.68f, size.height * 0.87f), strokeWidth = 1.6f)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        listOf(
+                            tr("默认排序", "Default order"),
+                            tr("名称排序", "By name"),
+                            tr("协议排序", "By protocol"),
+                            tr("收藏优先", "Favorites first"),
+                        )[sortMode],
+                        color = FlinkColors.Muted, fontSize = 15.sp,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Canvas(Modifier.size(12.dp)) {
+                        drawLine(FlinkColors.Muted, Offset(size.width * 0.2f, size.height * 0.35f),
+                            Offset(size.width * 0.5f, size.height * 0.65f), strokeWidth = 1.6f)
+                        drawLine(FlinkColors.Muted, Offset(size.width * 0.8f, size.height * 0.35f),
+                            Offset(size.width * 0.5f, size.height * 0.65f), strokeWidth = 1.6f)
+                    }
+                }
+                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                    listOf(
+                        tr("默认排序", "Default order"),
+                        tr("名称排序", "By name"),
+                        tr("协议排序", "By protocol"),
+                        tr("收藏优先", "Favorites first"),
+                    ).forEachIndexed { i, label ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = { sortMode = i; sortOpen = false },
+                        )
+                    }
+                }
+            }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(14.dp))
         if (!account.signedIn) {
             Card(Modifier.fillMaxWidth()) {
                 Text(
                     if (account.phase == AccountPhase.RESTORING) {
                         tr("正在恢复登录状态…", "Restoring sign-in…")
-                    } else {
-                        tr("暂无节点", "No nodes")
-                    },
+                    } else tr("暂无节点", "No nodes"),
                     fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
                 )
                 Text(
-                    tr("登录并同步订阅后，这里显示你的真实节点、协议与可用状态。选择节点后用「选择」确认。", "After signing in and syncing, your real nodes, protocols and availability appear here. Confirm with Select."),
-                    color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                    tr(
+                        "登录并同步订阅后，这里显示你的真实节点、协议与状态。",
+                        "After signing in and syncing, your real nodes, protocols and status appear here.",
+                    ),
+                    color = FlinkColors.Muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
                 )
-                OutlinedButton(onClick = { onNavigate(Screen.Login) }) { Text(tr("去登录", "Sign in")) }
+                OutlinedButton(onClick = { onNavigate(Screen.Login) }) {
+                    Text(tr("去登录", "Sign in"))
+                }
             }
             return@Column
         }
@@ -1645,16 +1885,19 @@ private fun NodesScreen(
             Card(Modifier.fillMaxWidth()) {
                 Text(tr("暂无节点", "No nodes"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                 Text(
-                    if (account.syncing) {
-                        tr("正在同步节点…", "Syncing nodes…")
-                    } else {
-                        tr("确认已有生效套餐后点「同步订阅」；仍为空请到用户中心查看订阅状态。", "If you have an active plan, tap Sync subscription; if still empty, check your subscription in the user center.")
-                    },
+                    if (account.syncing) tr("正在同步节点…", "Syncing nodes…")
+                    else tr(
+                        "确认已有生效套餐后点「同步订阅」；仍为空请到用户中心查看订阅状态。",
+                        "If you have an active plan, tap Sync subscription; if still empty, check your subscription in the user center.",
+                    ),
                     color = FlinkColors.Muted, fontSize = 13.sp,
                     modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
                 )
                 OutlinedButton(onClick = onSync, enabled = !account.syncing) {
-                    Text(if (account.syncing) tr("同步中…", "Syncing…") else tr("同步节点", "Sync nodes"))
+                    Text(
+                        if (account.syncing) tr("同步中…", "Syncing…")
+                        else tr("同步节点", "Sync nodes"),
+                    )
                 }
             }
             return@Column
@@ -1667,57 +1910,283 @@ private fun NodesScreen(
                 ?: emptyList()
             else -> account.nodes
         }
-        val visible = filterNodes(tabNodes, query)
+        val filtered = filterNodes(tabNodes, query)
+        val visible = when (sortMode) {
+            1 -> filtered.sortedBy { it.name.lowercase() }
+            2 -> filtered.sortedWith(compareBy({ it.protocol }, { it.name.lowercase() }))
+            3 -> filtered.sortedByDescending {
+                prefs != null && it.id in prefs.favoriteIds
+            }
+            else -> filtered
+        }
+        // Table card: fixed header, only rows scroll.
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.weight(1f).fillMaxWidth()
+                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(16.dp)).background(Color.White)
+                .border(1.dp, FlinkColors.Border.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
         ) {
+            Row(
+                Modifier.fillMaxWidth().height(40.dp)
+                    .background(Color(0xFFEEF3FB))
+                    .padding(horizontal = 27.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    tr("节点名称", "Node"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    modifier = Modifier.weight(2.35f),
+                )
+                Text(
+                    tr("协议", "Protocol"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    tr("状态", "Status"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    tr("收藏", "Favorite"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    modifier = Modifier.width(64.dp),
+                )
+                Spacer(Modifier.width(48.dp))
+            }
             if (visible.isEmpty()) {
-                Card(Modifier.fillMaxWidth()) {
+                Box(
+                    Modifier.fillMaxWidth().weight(1f).padding(27.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
                         when {
-                            query.isNotBlank() -> tr("没有匹配「", "No nodes match \"") + query + tr("」的节点。", "\".")
-                            tab == 1 -> tr("暂无收藏节点。点节点旁的 ☆ 收藏。", "No favorite nodes yet. Tap ☆ next to a node.")
-                            tab == 2 -> tr("暂无最近使用节点。选择节点后会记在这里。", "No recently used nodes yet.")
+                            query.isNotBlank() ->
+                                tr("没有匹配「", "No nodes match \"") + query +
+                                    tr("」的节点。", "\".")
+                            tab == 1 -> tr(
+                                "暂无收藏节点。点节点旁的星标收藏。",
+                                "No favorite nodes yet. Tap the star next to a node.",
+                            )
+                            tab == 2 -> tr(
+                                "暂无最近使用节点。使用节点后会记在这里。",
+                                "No recently used nodes yet.",
+                            )
                             else -> tr("暂无节点。", "No nodes.")
                         },
-                        color = FlinkColors.Muted, fontSize = 13.sp,
+                        color = FlinkColors.Muted, fontSize = 14.sp,
                     )
                 }
-            }
-            visible.forEach { node ->
-                val selected = prefs?.selectedNodeId == node.id
-                val favorite = prefs != null && node.id in prefs.favoriteIds
-                Card(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                (if (selected) "● " else "") + node.name,
-                                fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                            )
-                            Text(
-                                when {
-                                    node.info -> tr("服务通知，不可选择", "Service notice, not selectable")
-                                    !node.supported -> node.protocol + tr(" · 当前版本不支持", " · Not supported in this version")
-                                    selected -> node.protocol + tr(" · 已选择", " · Selected")
-                                    else -> node.protocol
-                                },
-                                color = FlinkColors.Muted, fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 3.dp),
+            } else {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                    items(visible, key = { it.id }) { node ->
+                        val pending = pendingId == node.id
+                        val favorite = prefs != null && node.id in prefs.favoriteIds
+                        val usable = node.selectable && node.grantNodeId != null
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth().height(56.dp)
+                                    .background(
+                                        if (pending) Color(0xFFE8F1FF) else Color.White,
+                                    )
+                                    .clickable(enabled = node.selectable) {
+                                        pendingId = node.id
+                                    }
+                                    .padding(horizontal = 27.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    Modifier.weight(2.35f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    NodeFlagChip(node.name, compact = true)
+                                    Spacer(Modifier.width(16.dp))
+                                    Text(
+                                        node.name, fontSize = 16.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = when {
+                                            pending -> FlinkColors.Brand
+                                            !node.selectable -> Color(0xFF8A9BB0)
+                                            else -> FlinkColors.Ink
+                                        },
+                                        fontWeight = if (pending) {
+                                            FontWeight.Bold
+                                        } else FontWeight.Medium,
+                                    )
+                                }
+                                Text(
+                                    node.protocol.uppercase(), fontSize = 14.sp,
+                                    color = if (node.selectable) {
+                                        FlinkColors.Muted
+                                    } else Color(0xFF8A9BB0),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Row(
+                                    Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier.size(8.dp).clip(CircleShape)
+                                            .background(
+                                                if (usable) Color(0xFF13B184)
+                                                else Color(0xFFB9C4D4),
+                                            ),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        when {
+                                            node.info -> tr("服务通知", "Notice")
+                                            !node.supported -> tr("不支持", "Unsupported")
+                                            node.grantNodeId == null ->
+                                                tr("不可连接", "Not connectable")
+                                            connectedNodeId == node.id &&
+                                                connectionState ==
+                                                ConnectionState.Connected ->
+                                                tr("已连接", "Connected")
+                                            else -> tr("可连接", "Connectable")
+                                        },
+                                        fontSize = 15.sp,
+                                        color = if (usable) {
+                                            FlinkColors.Ink
+                                        } else Color(0xFF8A9BB0),
+                                    )
+                                }
+                                Box(
+                                    Modifier.width(64.dp).clip(CircleShape)
+                                        .clickable(enabled = node.selectable) {
+                                            onToggleFavorite(node.id)
+                                        }.padding(vertical = 10.dp),
+                                ) { StarGlyph(favorite, 20) }
+                                Box(
+                                    Modifier.width(48.dp),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    Box(
+                                        Modifier.size(21.dp).clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    pending && node.selectable ->
+                                                        FlinkColors.Brand
+                                                    !node.selectable -> Color(0xFFE3EAF3)
+                                                    else -> Color.White
+                                                },
+                                            )
+                                            .border(
+                                                1.5.dp,
+                                                if (pending && node.selectable) {
+                                                    FlinkColors.Brand
+                                                } else Color(0xFFC7D3E3),
+                                                CircleShape,
+                                            )
+                                            .clickable(enabled = node.selectable) {
+                                                pendingId = node.id
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (pending && node.selectable) {
+                                            Canvas(Modifier.size(12.dp)) {
+                                                drawLine(
+                                                    Color.White,
+                                                    Offset(size.width * 0.15f, size.height * 0.55f),
+                                                    Offset(size.width * 0.42f, size.height * 0.8f),
+                                                    strokeWidth = 2.2f,
+                                                )
+                                                drawLine(
+                                                    Color.White,
+                                                    Offset(size.width * 0.42f, size.height * 0.8f),
+                                                    Offset(size.width * 0.88f, size.height * 0.22f),
+                                                    strokeWidth = 2.2f,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 27.dp).height(1.dp)
+                                    .background(Color(0xFFE6EDF5)),
                             )
                         }
-                        TextButton(
-                            onClick = { onToggleFavorite(node.id) },
-                            enabled = node.selectable,
-                        ) { Text(if (favorite) "★" else "☆", fontSize = 17.sp) }
-                        OutlinedButton(
-                            onClick = { onSelectNode(node.id) },
-                            enabled = node.selectable && !selected,
-                        ) { Text(if (selected) tr("已选择", "Selected") else tr("选择", "Select")) }
                     }
                 }
             }
         }
+        // Fixed footer: pending selection + confirm. Confirm persists
+        // the selection first (recent + memory), then runs the
+        // existing connect/switch chain; row taps alone do neither.
+        Spacer(Modifier.height(22.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val pendingNode = account.nodes.firstOrNull { it.id == pendingId }
+            Text(
+                tr("已选择", "Selected"), color = FlinkColors.Muted, fontSize = 15.sp,
+            )
+            Spacer(Modifier.width(16.dp))
+            Text(
+                pendingNode?.name ?: tr("未选择节点", "No node selected"),
+                fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                color = FlinkColors.Ink, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            val busy = connectionState == ConnectionState.Connecting ||
+                connectionState == ConnectionState.Disconnecting
+            val alreadyUsing = connectionState == ConnectionState.Connected &&
+                pendingNode != null && pendingNode.id == connectedNodeId
+            val canUse = pendingNode != null && pendingNode.selectable &&
+                pendingNode.grantNodeId != null && !busy && !alreadyUsing
+            Button(
+                onClick = {
+                    if (pendingNode != null) {
+                        if (pendingNode.id != prefs?.selectedNodeId) {
+                            onSelectNode(pendingNode.id)
+                        }
+                        onUseNode()
+                    }
+                },
+                enabled = canUse,
+                modifier = Modifier.width(172.dp).height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 6.dp, pressedElevation = 2.dp,
+                    disabledElevation = 0.dp,
+                ),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = FlinkColors.Brand,
+                    disabledContainerColor = Color(0xFFC7D3E3),
+                ),
+            ) {
+                Text(
+                    when {
+                        busy -> tr("处理中…", "Working…")
+                        alreadyUsing -> tr("正在使用", "In use")
+                        else -> tr("使用此节点  →", "Use this node  →")
+                    },
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        if (connectionState is ConnectionState.Failed) {
+            ErrorBanner(
+                connectionFailureHint(connectionState.reason),
+                Modifier.padding(top = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StarGlyph(filled: Boolean, sizeDp: Int) {
+    Canvas(Modifier.size(sizeDp.dp)) {
+        val cx = size.width / 2; val cy = size.height / 2
+        val outer = size.width * 0.48f; val inner = size.width * 0.20f
+        val star = Path()
+        for (i in 0 until 10) {
+            val r = if (i % 2 == 0) outer else inner
+            val a = -Math.PI / 2 + i * Math.PI / 5
+            val x = cx + (r * kotlin.math.cos(a)).toFloat()
+            val y = cy + (r * kotlin.math.sin(a)).toFloat()
+            if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+        }
+        star.close()
+        if (filled) drawPath(star, Color(0xFFFFB737))
+        else drawPath(star, Color(0xFF8A9BB0), style = Stroke(width = 1.6f))
     }
 }
 
