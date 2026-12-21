@@ -1665,7 +1665,7 @@ private fun NodeFlagChip(nodeName: String?, compact: Boolean = false) {
                         star(
                             w * 0.37f + (h * 0.115f * kotlin.math.cos(a)).toFloat(),
                             h * 0.25f + (h * 0.115f * kotlin.math.sin(a)).toFloat(),
-                            h * 0.052f, Color.White,
+                            h * 0.062f, Color.White,
                         )
                     } }
                 "HK" -> { drawRect(Color(0xFFDE2910))
@@ -1800,10 +1800,10 @@ private fun NodeFlagChip(nodeName: String?, compact: Boolean = false) {
                 "MO" -> { drawRect(Color(0xFF00785E))
                     // White lotus: three petals over a bridge arc, five
                     // small stars arcing above.
-                    val bx = w * 0.5f; val by = h * 0.72f
-                    petal(bx, by, h * 0.34f, h * 0.11f, -Math.PI / 2 - 0.85, Color.White)
-                    petal(bx, by, h * 0.34f, h * 0.11f, -Math.PI / 2 + 0.85, Color.White)
-                    petal(bx, by, h * 0.42f, h * 0.13f, -Math.PI / 2, Color.White)
+                    val bx = w * 0.5f; val by = h * 0.76f
+                    petal(bx, by, h * 0.40f, h * 0.13f, -Math.PI / 2 - 1.0, Color.White)
+                    petal(bx, by, h * 0.40f, h * 0.13f, -Math.PI / 2 + 1.0, Color.White)
+                    petal(bx, by, h * 0.48f, h * 0.15f, -Math.PI / 2, Color.White)
                     drawArc(
                         Color.White, 15f, 150f, false,
                         topLeft = Offset(w * 0.30f, h * 0.52f),
