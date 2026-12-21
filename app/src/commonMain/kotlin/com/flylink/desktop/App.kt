@@ -62,6 +62,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -371,6 +374,10 @@ fun FlyLinkApp(
                     skyArt, contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
+                    // Bias right so the blue sphere/wave shows in
+                    // the title strip and behind the sidebar instead
+                    // of only the pale left edge of sky.png.
+                    alignment = androidx.compose.ui.BiasAlignment(0.65f, 0f),
                 )
             }
         Column(Modifier.fillMaxSize()) {
@@ -770,7 +777,20 @@ private fun AuthLayout(
             // no rounded clip), title centred above it.
             ArtOrFallback(
                 if (screen == Screen.Register || screen == Screen.VerifyEmail) mailArt ?: shieldArt else shieldArt,
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(380.dp),
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(380.dp)
+                    // Fade the art's top edge into the sky so no
+                    // rectangular seam crosses the left panel.
+                    .graphicsLayer(alpha = 0.99f)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.22f to Color.Black,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
             )
             Column(Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 24.dp)) {
                 Spacer(Modifier.height(20.dp))
