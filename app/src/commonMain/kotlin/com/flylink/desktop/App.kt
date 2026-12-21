@@ -128,7 +128,7 @@ import kotlinx.coroutines.delay
  *   drive window/tray behaviour. Anything not implemented yet
  *   (autostart, kill switch) is a disabled switch with the reason.
  *
- * Concept illustrations (atlas/shield/mail) are loaded by the desktop
+ * Concept illustrations (shield/mail) are loaded by the desktop
  * host from bundled resources and passed in as bitmaps; null falls back
  * to drawn placeholders (render tests, non-desktop hosts).
  */
@@ -281,7 +281,6 @@ fun FlyLinkApp(
     settings: UiSettings = UiSettings(),
     onSettingsChange: (UiSettings) -> Unit = {},
     onOpenExternal: (String) -> Unit = {},
-    atlasArt: ImageBitmap? = null,
     skyArt: ImageBitmap? = null,
     shieldArt: ImageBitmap? = null,
     mailArt: ImageBitmap? = null,
@@ -453,7 +452,7 @@ fun FlyLinkApp(
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
                                 state, note, buttonLabel, buttonEnabled,
-                                onButtonClick, atlasArt, account, onSync, navigate,
+                                onButtonClick, account, onSync, navigate,
                                 connectedSeconds = connectedSeconds,
                                 connectedNodeId = connectedNodeId,
                             )
@@ -1421,20 +1420,16 @@ private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: ()
 private fun HomeScreen(
     state: ConnectionState, note: String, buttonLabel: String,
     buttonEnabled: Boolean, onButtonClick: () -> Unit,
-    atlasArt: ImageBitmap?, account: AccountUiState,
+    account: AccountUiState,
     onSync: () -> Unit, onNavigate: (Screen) -> Unit,
     connectedSeconds: Long = 0L,
     connectedNodeId: String? = null,
 ) {
     var syncHint by remember { mutableStateOf("") }
     Box(Modifier.fillMaxSize()) {
-        if (atlasArt != null) {
-            Image(
-                atlasArt, contentDescription = null,
-                modifier = Modifier.fillMaxWidth().height(430.dp).align(Alignment.Center),
-                contentScale = ContentScale.Crop,
-            )
-        }
+        // Code-drawn animated background (dot map / orbits /
+        // meteors / waves); replaces the static atlas.jpg strip.
+        HomeAtlasBackground(Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("连接首页", "Home"), style = FlinkType.PageTitle)
