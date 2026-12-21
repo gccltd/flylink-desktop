@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,6 +62,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,7 +99,7 @@ import kotlinx.coroutines.delay
 /**
  * Windows desktop UI, concept V1.0 confirmed by Yi 2026-12-19
  * (FlinkVPN-Windows-Concept: 15 screens, brand blue #155CFF, white,
- * light-blue gradient, left nav 220dp, window 1120x744, auth form 400dp).
+ * light-blue gradient, left nav 176dp, window 1120x744, auth form 400dp).
  *
  * Integration of PR #6 (this concept UI) with PR #7 (real account):
  * the concept shell below is wired to the real account surface —
@@ -266,6 +270,7 @@ fun FlyLinkApp(
     onSettingsChange: (UiSettings) -> Unit = {},
     onOpenExternal: (String) -> Unit = {},
     atlasArt: ImageBitmap? = null,
+    skyArt: ImageBitmap? = null,
     shieldArt: ImageBitmap? = null,
     mailArt: ImageBitmap? = null,
     account: AccountUiState = AccountUiState(),
@@ -280,6 +285,13 @@ fun FlyLinkApp(
     onToggleFavorite: (String) -> Unit = {},
     onUseNode: () -> Unit = onButtonClick,
     onOpenPortal: (PortalDestination) -> Unit = {},
+    // Tray popup deep link: host sets a screen, app navigates there
+    // and reports consumption so the same request is not replayed.
+    navRequest: Screen? = null,
+    onNavRequestConsumed: () -> Unit = {},
+    // Host-owned window chrome (drag area + min/max/close) rendered
+    // in the sky title strip; null in render tests / non-desktop.
+    titleBarContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
     // Language follows the persisted setting; switching in Settings
     // recomposes every tr() call site.
@@ -335,6 +347,11 @@ fun FlyLinkApp(
         var nodeQuery by remember { mutableStateOf("") }
         var nodeTab by remember { mutableStateOf(0) }
         val navigate: (Screen) -> Unit = { nav = nav.navigate(it) }
+        LaunchedEffect(navRequest) {
+            val target = navRequest ?: return@LaunchedEffect
+            nav = nav.navigate(target)
+            onNavRequestConsumed()
+        }
         // Real login success leaves the auth screens for the page the
         // user came from; the draft (email) survives either way.
         LaunchedEffect(account.signedIn) {
@@ -347,7 +364,37 @@ fun FlyLinkApp(
                 draft.email = remembered
             }
         }
-        Column(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
+        // Yi 2026-12-21: sky.png is the whole-window background
+        // (title strip + sidebar show it); the main UI sits on a
+        // white panel with only a small top-left arc, so the
+        // sky wraps the panel instead of a flat page gradient.
+        Box(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
+            if (skyArt != null) {
+                Image(
+                    skyArt, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    // Bias right so the blue sphere/wave shows in
+                    // the title strip and behind the sidebar instead
+                    // of only the pale left edge of sky.png.
+                    alignment = androidx.compose.ui.BiasAlignment(0.65f, 0f),
+                )
+            }
+        Column(Modifier.fillMaxSize()) {
+            // Title strip over the sky: logo top-left (Yi red box),
+            // host drag area + window controls on the right.
+            Row(
+                Modifier.fillMaxWidth().height(40.dp)
+                    .padding(start = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LogoRow()
+                if (titleBarContent != null) {
+                    titleBarContent()
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
             // Isolation is never silent: a persistent banner names
             // the isolated backend (or the blocking config error).
             account.backendBanner?.let { banner ->
@@ -383,7 +430,13 @@ fun FlyLinkApp(
                 )
                 else -> Row(Modifier.fillMaxSize()) {
                     SideNav(nav.current, account, navigate, onOpenExternal)
-                    Box(Modifier.weight(1f).fillMaxHeight().background(FlinkColors.PageGradient)) {
+                    // White main panel; only the top-left small arc
+                    // (14dp, Yi 2026-12-21) reveals the sky background.
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .clip(RoundedCornerShape(topStart = 14.dp))
+                            .background(Color.White),
+                    ) {
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
                                 state, note, buttonLabel, buttonEnabled,
@@ -415,6 +468,7 @@ fun FlyLinkApp(
             }
             }
         }
+        }
       }
     }
 }
@@ -423,28 +477,36 @@ fun FlyLinkApp(
 
 @Composable
 private fun BrandMark(size: Int = 40) {
-    // Concept logo: gradient F mark (light blue -> brand -> deep blue),
-    // soft shadow, generous radius — not a flat blue square.
-    Box(
-        Modifier.size(size.dp)
-            .shadow(6.dp, RoundedCornerShape(12.dp))
-            .clip(RoundedCornerShape(12.dp))
-            .background(FlinkColors.BrandGradient),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            "F", color = Color.White, style = FlinkType.LogoMark,
+    // Reference logo (Yi 2026-12-21): horizontal gradient F glyph
+    // (cyan -> brand blue -> violet), no blue square behind it.
+    Canvas(Modifier.size(size.dp)) {
+        val w = this.size.width; val h = this.size.height
+        val brush = Brush.linearGradient(
+            listOf(Color(0xFF00C2FF), FlinkColors.Brand, Color(0xFF7B2FFF)),
         )
+        // Slanted stem.
+        drawPath(Path().apply {
+            moveTo(w * 0.30f, h * 0.96f); lineTo(w * 0.48f, h * 0.10f)
+            lineTo(w * 0.68f, h * 0.10f); lineTo(w * 0.50f, h * 0.96f); close()
+        }, brush)
+        // Top bar sweeping right.
+        drawPath(Path().apply {
+            moveTo(w * 0.44f, h * 0.10f); lineTo(w * 0.98f, h * 0.10f)
+            lineTo(w * 0.90f, h * 0.34f); lineTo(w * 0.40f, h * 0.34f); close()
+        }, brush)
+        // Middle bar.
+        drawPath(Path().apply {
+            moveTo(w * 0.40f, h * 0.46f); lineTo(w * 0.82f, h * 0.46f)
+            lineTo(w * 0.75f, h * 0.68f); lineTo(w * 0.36f, h * 0.68f); close()
+        }, brush)
     }
 }
 
 @Composable
 private fun LogoRow() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        BrandMark(38); Spacer(Modifier.width(10.dp))
-        // Wordmark fused with the mark: ink "Flink" + brand "VPN".
-        Text("Flink", style = FlinkType.LogoWordmark, color = FlinkColors.Ink)
-        Text("VPN", style = FlinkType.LogoWordmark, color = FlinkColors.Brand)
+        BrandMark(28); Spacer(Modifier.width(7.dp))
+        Text("FlinkVPN", style = FlinkType.LogoWordmark, color = FlinkColors.Brand)
     }
 }
 
@@ -459,7 +521,7 @@ private fun Card(
     // Concept card: white, radius 16, soft blue-tinted shadow.
     // NodesScreen passes its shipped radius/padding explicitly.
     Column(
-        modifier.shadow(6.dp, RoundedCornerShape(radius.dp))
+        modifier.shadow(2.dp, RoundedCornerShape(radius.dp))
             .clip(RoundedCornerShape(radius.dp))
             .background(background ?: Brush.linearGradient(listOf(Color.White, Color.White)))
             .border(1.dp, FlinkColors.RowDivider, RoundedCornerShape(radius.dp))
@@ -474,7 +536,7 @@ private fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> 
         modifier = Modifier.fillMaxWidth().height(52.dp),
         shape = RoundedCornerShape(12.dp),
         elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = 6.dp, pressedElevation = 2.dp, disabledElevation = 0.dp,
+            defaultElevation = 2.dp, pressedElevation = 1.dp, disabledElevation = 0.dp,
         ),
         colors = ButtonDefaults.buttonColors(containerColor = FlinkColors.Brand),
     ) { Text(text, style = FlinkType.Button, color = Color.White) }
@@ -708,18 +770,30 @@ private fun AuthLayout(
 ) {
     Row(Modifier.fillMaxSize()) {
         Box(
-            Modifier.width(548.dp).fillMaxHeight()
-                .background(Brush.verticalGradient(listOf(Color(0xFFFAFCFF), Color(0xFFEAF3FF)))),
+            // Sky shows through the auth left panel.
+            Modifier.width(548.dp).fillMaxHeight(),
         ) {
             // Concept: shield art bleeds to the panel edges (no card,
             // no rounded clip), title centred above it.
             ArtOrFallback(
                 if (screen == Screen.Register || screen == Screen.VerifyEmail) mailArt ?: shieldArt else shieldArt,
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(380.dp),
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(380.dp)
+                    // Fade the art's top edge into the sky so no
+                    // rectangular seam crosses the left panel.
+                    .graphicsLayer(alpha = 0.99f)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.22f to Color.Black,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
             )
-            Column(Modifier.fillMaxSize().padding(36.dp)) {
-                LogoRow()
-                Spacer(Modifier.height(44.dp))
+            Column(Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 24.dp)) {
+                Spacer(Modifier.height(20.dp))
                 Text(
                     buildAnnotatedString {
                         append(tr("安全连接，", "Secure connection, "))
@@ -737,7 +811,12 @@ private fun AuthLayout(
                 )
             }
         }
-        Box(Modifier.weight(1f).fillMaxHeight().background(Color.White), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.weight(1f).fillMaxHeight()
+                .clip(RoundedCornerShape(topStart = 14.dp))
+                .background(Color.White),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(Modifier.width(400.dp).verticalScroll(rememberScrollState())) {
                 // Never a dead end: back to the page the user came from,
                 // with its state (and this form's draft) preserved.
@@ -1077,11 +1156,11 @@ private fun SideNav(
     onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit,
 ) {
     Column(
-        Modifier.width(220.dp).fillMaxHeight().background(Color.White)
-            .border(1.dp, FlinkColors.Divider).padding(horizontal = 16.dp, vertical = 24.dp),
+        // Sky background shows through the sidebar; logo lives in
+        // the title strip above (Yi red-box position).
+        Modifier.width(176.dp).fillMaxHeight()
+            .padding(horizontal = 12.dp, vertical = 14.dp),
     ) {
-        LogoRow()
-        Spacer(Modifier.height(40.dp))
         NavItem(NavIcon.Home, tr("连接首页", "Home"), current == Screen.Home) { onNavigate(Screen.Home) }
         NavItem(NavIcon.Nodes, tr("节点选择", "Nodes"), current == Screen.Nodes) { onNavigate(Screen.Nodes) }
         NavItem(NavIcon.Account, tr("账户中心", "Account"), current == Screen.Account) { onNavigate(Screen.Account) }
@@ -1205,9 +1284,9 @@ private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: ()
                 .clip(RoundedCornerShape(2.dp))
                 .background(if (selected) FlinkColors.Brand else Color.Transparent),
         )
-        Spacer(Modifier.width(14.5.dp))
+        Spacer(Modifier.width(10.dp))
         NavIconGlyph(icon, if (selected) FlinkColors.Brand else FlinkColors.BodyDark)
-        Spacer(Modifier.width(18.dp))
+        Spacer(Modifier.width(12.dp))
         Text(label, color = if (selected) FlinkColors.Brand else FlinkColors.BodyDark,
             style = if (selected) FlinkType.NavSelected else FlinkType.Nav)
     }
@@ -1223,7 +1302,7 @@ private fun HomeScreen(
     connectedNodeId: String? = null,
 ) {
     var syncHint by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
+    Box(Modifier.fillMaxSize()) {
         if (atlasArt != null) {
             Image(
                 atlasArt, contentDescription = null,
@@ -2147,7 +2226,7 @@ private fun NodesScreen(
         // Table card: fixed header, only rows scroll.
         Column(
             Modifier.weight(1f).fillMaxWidth()
-                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .shadow(2.dp, RoundedCornerShape(16.dp))
                 .clip(RoundedCornerShape(16.dp)).background(Color.White)
                 .border(1.dp, FlinkColors.Border.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
         ) {
@@ -2394,7 +2473,7 @@ private fun NodesScreen(
                 modifier = Modifier.width(172.dp).height(48.dp),
                 shape = RoundedCornerShape(12.dp),
                 elevation = ButtonDefaults.buttonElevation(
-                    defaultElevation = 6.dp, pressedElevation = 2.dp,
+                    defaultElevation = 2.dp, pressedElevation = 1.dp,
                     disabledElevation = 0.dp,
                 ),
                 colors = ButtonDefaults.buttonColors(
@@ -3076,6 +3155,451 @@ private fun NoPlanScreen(
         }
         TextButton(onClick = { onNavigate(Screen.Home) }) {
             Text(tr("先看看客户端", "Look around first"), style = FlinkType.Link)
+        }
+    }
+}
+
+/** Remaining-data fraction for the tray popup progress bar; null
+ * when there is no honest figure (unlimited / unknown / no total). */
+internal fun trayPopupUsageFraction(
+    remainingBytes: Long?,
+    totalBytes: Long?,
+    unlimited: Boolean,
+): Float? = when {
+    unlimited -> null
+    remainingBytes == null || totalBytes == null || totalBytes <= 0L -> null
+    else -> (remainingBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+}
+
+/**
+ * Tray left-click popup (Yi concept reference 2026-12-21): a compact
+ * card over the taskbar — logo, power button coloured by the real
+ * engine receipt, status + real session timer, selected node with
+ * its real flag, real remaining data, open-main / exit. Every value
+ * is live state or an honest empty state; the concept image's sample
+ * figures (Japan node, 67.4 GB, 00:18:36) are never shown as data.
+ * All text uses FlinkType tokens, same as every other screen.
+ */
+@Composable
+fun TrayPopupContent(
+    state: ConnectionState,
+    buttonLabel: String,
+    buttonEnabled: Boolean,
+    onPowerClick: () -> Unit,
+    connectedSeconds: Long,
+    connectedNodeId: String?,
+    account: AccountUiState,
+    onOpenMain: () -> Unit,
+    onOpenNodes: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onExit: () -> Unit,
+    skyArt: ImageBitmap? = null,
+) {
+    MaterialTheme(
+        colorScheme = lightColorScheme(
+            primary = FlinkColors.Brand,
+            onPrimary = Color.White,
+            background = Color.White,
+            surface = Color.White,
+            onBackground = FlinkColors.Ink,
+            onSurface = FlinkColors.Ink,
+        ),
+        typography = flinkTypography(),
+    ) {
+        CompositionLocalProvider(LocalTextStyle provides FlinkType.Body) {
+            Box(Modifier.fillMaxSize().padding(10.dp)) {
+                Column(
+                    Modifier.fillMaxSize()
+                        .shadow(3.dp, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White)
+                        .border(1.dp, FlinkColors.Divider, RoundedCornerShape(20.dp)),
+                ) {
+                    // Sky header band behind the logo row; body white.
+                    Box(Modifier.fillMaxWidth().height(74.dp)) {
+                        if (skyArt != null) {
+                            Image(
+                                skyArt, contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        }
+                    // Header: brand mark + wordmark, settings, more.
+                    Row(Modifier.fillMaxSize().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BrandMark(30)
+                        Spacer(Modifier.width(8.dp))
+                        Text("FlinkVPN", style = FlinkType.Section, color = FlinkColors.Brand)
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape)
+                                .semantics {
+                                    contentDescription = tr("系统设置", "Settings")
+                                }
+                                .clickable { onOpenSettings() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(Modifier.size(20.dp)) {
+                                val c = center
+                                for (i in 0 until 8) {
+                                    val a = i * Math.PI / 4
+                                    drawLine(
+                                        FlinkColors.Secondary,
+                                        Offset(
+                                            c.x + (size.minDimension * 0.30f * kotlin.math.cos(a)).toFloat(),
+                                            c.y + (size.minDimension * 0.30f * kotlin.math.sin(a)).toFloat(),
+                                        ),
+                                        Offset(
+                                            c.x + (size.minDimension * 0.46f * kotlin.math.cos(a)).toFloat(),
+                                            c.y + (size.minDimension * 0.46f * kotlin.math.sin(a)).toFloat(),
+                                        ),
+                                        strokeWidth = 2.4f,
+                                    )
+                                }
+                                drawCircle(
+                                    FlinkColors.Secondary,
+                                    size.minDimension * 0.30f, c,
+                                    style = Stroke(width = 2.4f),
+                                )
+                                drawCircle(FlinkColors.Secondary, size.minDimension * 0.10f, c)
+                            }
+                        }
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape)
+                                .semantics {
+                                    contentDescription = tr("打开主窗口", "Open main window")
+                                }
+                                .clickable { onOpenMain() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(Modifier.size(20.dp)) {
+                                for (i in -1..1) {
+                                    drawCircle(
+                                        FlinkColors.Secondary, 2.2f,
+                                        Offset(center.x + i * size.width * 0.30f, center.y),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    }
+                    Column(
+                        Modifier.fillMaxSize()
+                            .padding(horizontal = 22.dp, vertical = 18.dp),
+                    ) {
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.Divider))
+                    // Power button: double halo + white ring, colour by
+                    // engine receipt only (same language as Home).
+                    Spacer(Modifier.height(16.dp))
+                    val halo = when (state) {
+                        ConnectionState.Connected -> Color(0xFFC9F2E2)
+                        is ConnectionState.Failed -> Color(0xFFFBD9D9)
+                        else -> Color(0xFFDCEBFF)
+                    }
+                    Box(
+                        Modifier.size(150.dp).align(Alignment.CenterHorizontally)
+                            .clip(CircleShape).background(halo.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.size(128.dp).clip(CircleShape).background(halo),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier.size(110.dp).clip(CircleShape).background(Color.White),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    Modifier.size(100.dp).clip(CircleShape)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                when (state) {
+                                                    ConnectionState.Connected -> listOf(
+                                                        Color(0xFF38DEB9), Color(0xFF10B89C),
+                                                        Color(0xFF02A288),
+                                                    )
+                                                    is ConnectionState.Failed -> listOf(
+                                                        Color(0xFFF08A8A), Color(0xFFE5484D),
+                                                        Color(0xFFCA453F),
+                                                    )
+                                                    ConnectionState.Connecting,
+                                                    ConnectionState.Disconnecting -> listOf(
+                                                        Color(0xFFDBE9FB), Color(0xFFA1BFEA),
+                                                        Color(0xFF84A9DE),
+                                                    )
+                                                    else -> listOf(
+                                                        Color(0xFF68BAFE), Color(0xFF1A6CFE),
+                                                        Color(0xFF1050EC),
+                                                    )
+                                                },
+                                            ),
+                                        )
+                                        .semantics { contentDescription = buttonLabel }
+                                        .clickable(enabled = buttonEnabled) { onPowerClick() },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Canvas(Modifier.size(38.dp)) {
+                                        drawArc(
+                                            Color.White, startAngle = -55f, sweepAngle = 290f,
+                                            useCenter = false, style = Stroke(width = 5f),
+                                        )
+                                        drawLine(
+                                            Color.White,
+                                            start = Offset(size.width / 2, 2f),
+                                            end = Offset(size.width / 2, size.height * 0.45f),
+                                            strokeWidth = 5f,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier.align(Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (state == ConnectionState.Connected) {
+                            Canvas(Modifier.size(22.dp)) {
+                                val w = size.width; val h = size.height
+                                val shield = Path().apply {
+                                    moveTo(w * 0.5f, h * 0.06f)
+                                    lineTo(w * 0.86f, h * 0.20f)
+                                    lineTo(w * 0.86f, h * 0.52f)
+                                    quadraticTo(w * 0.86f, h * 0.82f, w * 0.5f, h * 0.96f)
+                                    quadraticTo(w * 0.14f, h * 0.82f, w * 0.14f, h * 0.52f)
+                                    lineTo(w * 0.14f, h * 0.20f)
+                                    close()
+                                }
+                                drawPath(
+                                    shield, FlinkColors.ConnectedText,
+                                    style = Stroke(width = 2.4f),
+                                )
+                                drawLine(
+                                    FlinkColors.ConnectedText,
+                                    Offset(w * 0.34f, h * 0.52f),
+                                    Offset(w * 0.46f, h * 0.64f),
+                                    strokeWidth = 2.6f,
+                                )
+                                drawLine(
+                                    FlinkColors.ConnectedText,
+                                    Offset(w * 0.46f, h * 0.64f),
+                                    Offset(w * 0.68f, h * 0.38f),
+                                    strokeWidth = 2.6f,
+                                )
+                            }
+                            Spacer(Modifier.width(7.dp))
+                        }
+                        Text(
+                            state.localizedLabel(), style = FlinkType.PageTitle,
+                            color = stateColor(state), maxLines = 1,
+                        )
+                    }
+                    Text(
+                        when (state) {
+                            ConnectionState.Connected -> formatElapsed(connectedSeconds)
+                            ConnectionState.Connecting ->
+                                tr("正在连接，请稍候", "Connecting, please wait")
+                            ConnectionState.Disconnecting ->
+                                tr("正在断开，恢复网络", "Disconnecting, restoring network")
+                            is ConnectionState.Failed -> localizedFailureHint(state.reason)
+                            ConnectionState.Disconnected ->
+                                tr("点击电源按钮开始连接", "Tap the power button to connect")
+                        },
+                        style = FlinkType.Body,
+                        color = if (state is ConnectionState.Failed) {
+                            FlinkColors.DangerText
+                        } else {
+                            FlinkColors.Secondary
+                        },
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                            .padding(top = 4.dp),
+                    )
+                    // Selected node card -> main window Nodes page.
+                    Spacer(Modifier.height(16.dp))
+                    val selectedNode = account.nodes.firstOrNull {
+                        it.id == account.nodePrefs?.selectedNodeId
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFF7FAFF))
+                            .border(1.dp, FlinkColors.ControlBorder, RoundedCornerShape(14.dp))
+                            .clickable { onOpenNodes() }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NodeFlagChip(selectedNode?.name)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                selectedNode?.let { nodeLabel(it.name) }
+                                    ?: tr("未选择节点", "No node selected"),
+                                style = FlinkType.CardTitle, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                when {
+                                    selectedNode != null &&
+                                        state == ConnectionState.Connected &&
+                                        selectedNode.id == connectedNodeId ->
+                                        tr("已连接节点", "Connected node")
+                                    selectedNode != null &&
+                                        state == ConnectionState.Connected ->
+                                        tr("已选择 · 切换后生效", "Selected · applies on switch")
+                                    selectedNode != null ->
+                                        selectedNode.protocol + tr(" · 已选择", " · Selected")
+                                    account.signedIn ->
+                                        tr("在节点页选择节点", "Pick a node on the Nodes page")
+                                    else ->
+                                        tr("登录并同步订阅后选择节点", "Sign in and sync to pick a node")
+                                },
+                                color = FlinkColors.Secondary, style = FlinkType.Small,
+                                maxLines = 1,
+                            )
+                        }
+                        Text("›", style = FlinkType.Section, color = FlinkColors.Secondary)
+                    }
+                    // Remaining data: real figures or honest empty state.
+                    Spacer(Modifier.height(16.dp))
+                    val subscription = account.subscription
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            tr("剩余流量", "Remaining data"),
+                            style = FlinkType.Body, color = FlinkColors.Secondary,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            when {
+                                !account.signedIn ->
+                                    tr("登录后显示", "Sign in to see")
+                                subscription == null ->
+                                    tr("同步中…", "Syncing…")
+                                subscription.state == PlanState.NONE ->
+                                    tr("暂无套餐", "No plan")
+                                subscription.unlimited ->
+                                    tr("不限量", "Unlimited")
+                                subscription.remainingBytes != null &&
+                                    subscription.totalBytes != null ->
+                                    formatBytes(subscription.remainingBytes) + " / " +
+                                        formatBytes(subscription.totalBytes)
+                                subscription.remainingBytes != null ->
+                                    formatBytes(subscription.remainingBytes)
+                                else -> tr("暂无数据", "No data")
+                            },
+                            style = FlinkType.BodyStrong,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    val fraction = if (account.signedIn && subscription != null &&
+                        subscription.state != PlanState.NONE
+                    ) {
+                        trayPopupUsageFraction(
+                            subscription.remainingBytes,
+                            subscription.totalBytes,
+                            subscription.unlimited,
+                        )
+                    } else {
+                        null
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().height(7.dp).clip(CircleShape)
+                            .background(FlinkColors.RowDivider),
+                    ) {
+                        val fill = when {
+                            subscription?.unlimited == true && account.signedIn -> 1f
+                            else -> fraction ?: 0f
+                        }
+                        if (fill > 0f) {
+                            Box(
+                                Modifier.fillMaxWidth(fill).height(7.dp)
+                                    .clip(CircleShape).background(FlinkColors.Brand),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.Divider))
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(8.dp))
+                                .clickable { onOpenMain() }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Canvas(Modifier.size(18.dp)) {
+                                val w = size.width; val h = size.height
+                                drawRect(
+                                    FlinkColors.BodyDark,
+                                    topLeft = Offset(w * 0.08f, h * 0.14f),
+                                    size = Size(w * 0.84f, h * 0.72f),
+                                    style = Stroke(width = 2.2f),
+                                )
+                                drawLine(
+                                    FlinkColors.BodyDark,
+                                    Offset(w * 0.08f, h * 0.36f),
+                                    Offset(w * 0.92f, h * 0.36f),
+                                    strokeWidth = 2.2f,
+                                )
+                            }
+                            Spacer(Modifier.width(7.dp))
+                            Text(tr("打开主窗口", "Open main window"), style = FlinkType.BodyStrong)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Row(
+                            Modifier.clip(RoundedCornerShape(8.dp))
+                                .clickable { onExit() }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Canvas(Modifier.size(18.dp)) {
+                                val w = size.width; val h = size.height
+                                drawLine(
+                                    FlinkColors.BodyDark,
+                                    Offset(w * 0.42f, h * 0.12f),
+                                    Offset(w * 0.14f, h * 0.12f),
+                                    strokeWidth = 2.2f,
+                                )
+                                drawLine(
+                                    FlinkColors.BodyDark,
+                                    Offset(w * 0.14f, h * 0.12f),
+                                    Offset(w * 0.14f, h * 0.88f),
+                                    strokeWidth = 2.2f,
+                                )
+                                drawLine(
+                                    FlinkColors.BodyDark,
+                                    Offset(w * 0.14f, h * 0.88f),
+                                    Offset(w * 0.42f, h * 0.88f),
+                                    strokeWidth = 2.2f,
+                                )
+                                drawLine(
+                                    FlinkColors.BodyDark,
+                                    Offset(w * 0.34f, h * 0.5f),
+                                    Offset(w * 0.88f, h * 0.5f),
+                                    strokeWidth = 2.2f,
+                                )
+                                drawLine(
+                                    FlinkColors.BodyDark,
+                                    Offset(w * 0.68f, h * 0.30f),
+                                    Offset(w * 0.88f, h * 0.5f),
+                                    strokeWidth = 2.2f,
+                                )
+                                drawLine(
+                                    FlinkColors.BodyDark,
+                                    Offset(w * 0.88f, h * 0.5f),
+                                    Offset(w * 0.68f, h * 0.70f),
+                                    strokeWidth = 2.2f,
+                                )
+                            }
+                            Spacer(Modifier.width(7.dp))
+                            Text(tr("退出", "Exit"), style = FlinkType.BodyStrong)
+                        }
+                    }
+                    }
+                }
+            }
         }
     }
 }
