@@ -210,8 +210,8 @@ fun main() {
     val shieldArt = remember { loadArt("/art/shield.jpg") }
     val mailArt = remember { loadArt("/art/mail.jpg") }
 
-    // AWT tray with an explicit CJK menu font (see TrayMenu.kt):
-    // Compose Tray cannot set the native popup font, and on a
+    // Swing tray menu with an explicit CJK font (see TrayMenu.kt):
+    // the Windows native AWT tray menu ignores setFont, so on a
     // non-Chinese Windows locale its Chinese labels were tofu.
     val trayAvailable = remember { systemTraySupported() }
     if (trayAvailable) FlyLinkTray(
