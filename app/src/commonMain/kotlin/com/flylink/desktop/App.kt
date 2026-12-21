@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1759,7 +1761,8 @@ private fun NodesScreen(
                 tr("最近使用", "Recent"),
             ).forEachIndexed { i, label ->
                 Column(
-                    Modifier.clip(RoundedCornerShape(6.dp))
+                    Modifier.width(IntrinsicSize.Min)
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable { onTabChange(i) }
                         .padding(horizontal = 2.dp),
                 ) {
