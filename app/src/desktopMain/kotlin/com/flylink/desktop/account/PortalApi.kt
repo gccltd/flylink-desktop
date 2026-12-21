@@ -165,7 +165,7 @@ class HttpPortalApi(
         if (response.statusCode() == 401 || response.statusCode() == 403) {
             throw AccountException(
                 AccountErrorKind.UNAVAILABLE,
-                "订阅链接已失效，请手动同步重试或到 Portal 处理。",
+                "订阅链接已失效，请手动同步重试或到用户中心处理。",
             )
         }
         if (response.statusCode() !in 200..299) throw AccountException.unavailable()

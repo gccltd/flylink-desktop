@@ -35,7 +35,7 @@ import java.util.concurrent.Executors
 /** Immutable UI snapshot fed to [FlyLinkApp]. */
 data class UiSnapshot(
     val state: ConnectionState = ConnectionState.Disconnected,
-    val note: String = "登录并选择节点后点连接；只有引擎服务回执确认后才会显示已连接。",
+    val note: String = tr("登录并选择节点后点连接。", "Sign in, pick a node, then tap Connect."),
     val buttonLabel: String = "连接",
     val buttonEnabled: Boolean = true,
     /** Set on failure so the UI/tests can tell the three classes apart. */
@@ -139,25 +139,26 @@ class EngineController(
 
     private fun connectEngine() {
         state = state.transition(ConnectionEvent.CONNECT_REQUESTED)
-        emit(note = "正在联系引擎服务…", enabled = false)
+        emit(note = tr("正在准备连接…", "Preparing to connect…"), enabled = false)
         executor.execute {
             var stagedRef: String? = null
             var issued: GrantIssued? = null
             try {
                 val c = clientFactory()
                 client = c
-                val hello = c.connect()
+                c.connect()
                 when (c.status()) {
                     EngineState.CONNECTED -> {
                         state = state.transition(ConnectionEvent.ENGINE_CONNECTED)
                         emit(
-                            note = "引擎服务已确认连接（服务进程 ${hello.servicePid ?: "?"}）。",
+                            note = tr("已连接。", "Connected."),
                             label = "断开",
                         )
                         return@execute
                     }
                     EngineState.BUSY -> throw ConnectFailure.nodeFailure(
-                        "引擎服务正被其他会话占用，当前未连接。", "ENGINE_BUSY",
+                        "连接服务正被其他窗口占用，当前未连接。", "ENGINE_BUSY",
+                        "The connection service is busy in another window. Not connected.",
                     )
                     else -> Unit
                 }
@@ -167,7 +168,7 @@ class EngineController(
                     // disconnected, helper answered, nothing faked.
                     state = ConnectionState.Disconnected
                     emit(
-                        note = "引擎服务已响应（进程 ${hello.servicePid ?: "?"}），当前未连接。",
+                        note = tr("当前未连接。", "Not connected."),
                     )
                     closeClient()
                     return@execute
@@ -190,15 +191,15 @@ class EngineController(
                         },
                     )
 
-                emit(note = "正在向授权服务申请连接授权…", enabled = false)
+                emit(note = tr("正在验证账号与套餐…", "Checking your account and plan…"), enabled = false)
                 val applied = applyForGrant(c, deps, token, intent, nodeId)
                 issued = applied.issued
 
-                emit(note = "授权通过，正在把配置递给引擎服务…", enabled = false)
+                emit(note = tr("验证通过，正在准备连接…", "Verified. Preparing the connection…"), enabled = false)
                 stagedRef = stageConfig(c, issued.configProjection)
                 localConfigCopy = issued.configProjection
 
-                emit(note = "正在启动连接，等引擎服务确认…", enabled = false)
+                emit(note = tr("正在连接所选节点…", "Connecting to the selected node…"), enabled = false)
                 val startResp = c.request(
                     "engine.start",
                     mapOf(
@@ -214,13 +215,14 @@ class EngineController(
                     // not a connection. Roll back and say so.
                     runCatching { c.stopEngine() }
                     throw ConnectFailure.nodeFailure(
-                        "引擎服务没有确认连接成功，当前未连接。", "START_NOT_CONNECTED",
+                        "连接没有成功，当前未连接，请稍后再试。", "START_NOT_CONNECTED",
+                        "The connection did not succeed. Not connected; please try again later.",
                     )
                 }
                 state = state.transition(ConnectionEvent.ENGINE_CONNECTED)
                 emit(
-                    note = "已连接${intent.nodeName?.let { "：$it" } ?: ""}" +
-                        "（引擎服务已回执确认）。",
+                    note = tr("已连接", "Connected") +
+                        (intent.nodeName?.let { tr("：$it", ": $it") } ?: "") + tr("。", "."),
                     label = "断开",
                 )
             } catch (e: ConnectFailure) {
@@ -239,7 +241,7 @@ class EngineController(
                     e.message ?: "未知错误",
                 )
                 emit(
-                    note = "节点故障：连接失败，请稍后再试。",
+                    note = tr("连接失败，请稍后再试。", "Connection failed. Please try again later."),
                     failureCategory = ConnectFailureCategory.NODE_FAILURE,
                 )
             } finally {
@@ -391,13 +393,15 @@ class EngineController(
                 )
                 "IPC_UNKNOWN_TYPE" -> ConnectFailure(
                     ConnectFailureCategory.SERVICE_NOT_STARTED,
-                    "引擎服务版本过旧（不支持授权配置下发），请更新或重启引擎服务后再试。",
+                    "客户端版本过旧，请更新 FlinkVPN 后再试。",
                     "PROVISION_UNSUPPORTED_HELPER",
+                    "This app version is too old. Update FlinkVPN and try again.",
                 )
                 else -> ConnectFailure(
                     ConnectFailureCategory.SERVICE_NOT_STARTED,
-                    "引擎服务还没有完成授权配置，请稍后再试。",
+                    "连接服务还没有准备好，请稍后再试。",
                     e.code,
+                    "The connection service is not ready yet. Please try again later.",
                 )
             }
         }
@@ -446,8 +450,9 @@ class EngineController(
         if (nonceBytes == null || nonceBytes.size < 32) {
             throw ConnectFailure(
                 ConnectFailureCategory.SERVICE_NOT_STARTED,
-                "引擎服务版本过旧（授权挑战不合规），请更新或重启引擎服务后再试。",
+                "客户端版本过旧，请更新 FlinkVPN 后再试。",
                 "CHALLENGE_WEAK_NONCE",
+                "This app version is too old. Update FlinkVPN and try again.",
             )
         }
         // Backend isUuid-validates both IDs; a ch-/sess- style ID
@@ -455,8 +460,9 @@ class EngineController(
         if (!UUID_SHAPE.matches(sessionId) || !UUID_SHAPE.matches(challengeId)) {
             throw ConnectFailure(
                 ConnectFailureCategory.SERVICE_NOT_STARTED,
-                "引擎服务版本过旧（授权挑战不合规），请更新或重启引擎服务后再试。",
+                "客户端版本过旧，请更新 FlinkVPN 后再试。",
                 "CHALLENGE_WEAK_ID",
+                "This app version is too old. Update FlinkVPN and try again.",
             )
         }
         val expiresAtMs = (p["expires_at_ms"] as? Number)?.toLong()
@@ -471,7 +477,8 @@ class EngineController(
     private fun stageConfig(c: EngineIpcClient, projection: ByteArray): String {
         if (projection.isEmpty() || projection.size > EngineIpc.MAX_CONFIG_BYTES) {
             throw ConnectFailure.nodeFailure(
-                "授权服务下发的配置不合规，当前未连接。", "CONFIG_PROJECTION_SIZE",
+                "服务器返回的连接信息不完整，当前未连接，请稍后再试。", "CONFIG_PROJECTION_SIZE",
+            "The server returned incomplete connection details. Not connected; please try again later.",
             )
         }
         val begin = c.request(
@@ -483,7 +490,8 @@ class EngineController(
         )
         val stagingId = (begin.payload["stagingId"] as? String)
             ?: throw ConnectFailure.nodeFailure(
-                "引擎服务没有接受配置递交，当前未连接。", "CONFIG_BEGIN_NO_ID",
+                "连接准备失败，当前未连接，请稍后再试。", "CONFIG_BEGIN_NO_ID",
+            "Connection setup failed. Not connected; please try again later.",
             )
         try {
             var offset = 0
@@ -518,21 +526,21 @@ class EngineController(
 
     private fun disconnectEngine(onDisconnected: (() -> Unit)? = null) {
         state = state.transition(ConnectionEvent.DISCONNECT_REQUESTED)
-        emit(note = "正在断开…", enabled = false)
+        emit(note = tr("正在断开…", "Disconnecting…"), enabled = false)
         executor.execute {
             try {
                 val reported = client?.stopEngine()
                 if (reported == EngineState.DISCONNECTED) {
                     state = state.transition(ConnectionEvent.ENGINE_DISCONNECTED)
-                    emit(note = "已断开。登录并选择节点后可再次连接。")
+                    emit(note = tr("已断开。选择节点后可再次连接。", "Disconnected. Pick a node to connect again."))
                     onDisconnected?.invoke()
                 } else {
                     state = state.transition(
                         ConnectionEvent.ENGINE_FAILED,
-                        "引擎服务未确认断开",
+                        "断开未确认",
                     )
                     emit(
-                        note = "节点故障：引擎服务没有确认断开，请稍后再试或重启引擎服务。",
+                        note = tr("断开没有完成，请稍后再试或重启 FlinkVPN。", "Disconnect did not finish. Try again or restart FlinkVPN."),
                         failureCategory = ConnectFailureCategory.NODE_FAILURE,
                     )
                 }
@@ -543,7 +551,7 @@ class EngineController(
                     failure?.plainMessage ?: (e.message ?: "未知错误"),
                 )
                 emit(
-                    note = failure?.uiNote ?: "断开失败，请稍后再试。",
+                    note = failure?.uiNote ?: tr("断开失败，请稍后再试。", "Disconnect failed. Please try again later."),
                     failureCategory = failure?.category
                         ?: ConnectFailureCategory.NODE_FAILURE,
                 )
@@ -602,25 +610,30 @@ class EngineController(
         "CHALLENGE_INVALID", "CHALLENGE_EXPIRED", "DEVICE_NOT_REGISTERED",
         -> ConnectFailure(
             ConnectFailureCategory.AUTHORIZATION_DENIED,
-            "连接授权没有通过引擎服务校验，请重新点连接（会重新申请授权）。",
+            "这次连接验证没有通过，请重新点连接。",
             e.code,
+            "Connection verification did not pass. Tap Connect again.",
         )
         "OTHER_TUN_ACTIVE" -> ConnectFailure.nodeFailure(
-            "检测到其他 TUN 代理（如 Clash）接管了网络，请先关闭它的 TUN 模式再连接。",
+            "检测到其他代理软件（如 Clash）接管了网络，请先关闭它的 TUN 模式再连接。",
             e.code,
+            "Another proxy app (such as Clash) is handling your network. Turn off its TUN mode, then connect.",
         )
         "ENGINE_NOT_READY" -> ConnectFailure.nodeFailure(
-            "引擎服务已响应，但连接引擎尚未就绪，当前未连接。",
+            "连接服务尚未就绪，当前未连接，请稍后再试。",
             e.code,
+            "The connection service is not ready yet. Not connected; please try again later.",
         )
         "CONFIG_INVALID", "CONFIG_UPLOAD_INVALID", "CONFIG_DIGEST_MISMATCH",
         -> ConnectFailure.nodeFailure(
-            "配置递交没有通过引擎服务校验，当前未连接。",
+            "连接准备没有通过检查，当前未连接，请重新点连接。",
             e.code,
+            "Connection setup did not pass its checks. Not connected; tap Connect again.",
         )
         else -> ConnectFailure.nodeFailure(
             "连接失败，当前未连接，请稍后再试。",
             e.code,
+            "Connection failed. Not connected; please try again later.",
         )
     }
 

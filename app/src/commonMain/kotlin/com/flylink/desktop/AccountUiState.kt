@@ -31,7 +31,7 @@ data class AccountUiState(
     val error: String? = null,
     /** Plain-language notice (logout, vanished node, expiry…). */
     val notice: String? = null,
-    /** e.g. "Windows DPAPI（当前用户）" or the honest memory-only label. */
+    /** Plain-language secure-store label shown to the user. */
     val secureStoreLabel: String = "",
     val persistentSessionAvailable: Boolean = false,
     /**

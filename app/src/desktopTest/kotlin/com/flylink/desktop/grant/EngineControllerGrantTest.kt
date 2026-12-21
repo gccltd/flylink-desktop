@@ -412,7 +412,7 @@ class EngineControllerGrantTest {
         assertEquals(
             ConnectFailureCategory.SERVICE_NOT_STARTED, h.last.failureCategory,
         )
-        assertTrue(h.last.note.contains("引擎服务"))
+        assertTrue(h.last.note.contains("连接服务"))
         assertFalse(h.last.note.contains("换"))
         assertEquals(0, h.backend.grantRequests.size)
     }
@@ -444,7 +444,7 @@ class EngineControllerGrantTest {
             ConnectFailureCategory.AUTHORIZATION_DENIED,
             h.last.failureCategory,
         )
-        assertTrue(h.last.note.contains("连不上授权服务"))
+        assertTrue(h.last.note.contains("连不上服务器"))
         assertFalse("grant.challenge" in h.transport.types())
         assertEquals(0, h.backend.grantRequests.size)
     }
@@ -482,7 +482,7 @@ class EngineControllerGrantTest {
     @Test
     fun offlineRefusalIsFailClosed() {
         val h = refusal(GrantDenyReason.OFFLINE, "GRANT_SERVICE_UNREACHABLE")
-        assertTrue(h.last.note.contains("连不上授权服务"))
+        assertTrue(h.last.note.contains("连不上服务器"))
         assertTrue(h.snapshots.none { it.state == ConnectionState.Connected })
     }
 
@@ -559,7 +559,7 @@ class EngineControllerGrantTest {
         assertTrue(reason(403, "TRAFFIC_EXHAUSTED").contains("流量"))
         assertTrue(reason(409, "DEVICE_LIMIT_EXCEEDED").contains("解绑"))
         assertTrue(reason(401, "WHATEVER").contains("重新登录"))
-        assertTrue(reason(503, "WHATEVER").contains("连不上授权服务"))
+        assertTrue(reason(503, "WHATEVER").contains("连不上服务器"))
         assertEquals(
             "SOME_NEW_CODE",
             mapGrantError(
