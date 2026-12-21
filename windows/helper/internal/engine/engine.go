@@ -48,6 +48,7 @@ const (
 	CatTunFailed         = "TUN_FAILED"
 	CatTunMode           = "TUN_MODE_UNSUPPORTED"
 	CatGateway           = "GATEWAY_DISCOVERY_FAILED"
+	CatOtherTun          = "OTHER_TUN_ACTIVE"
 	CatNetTx             = "NETTX_FAILED"
 	CatKillSwitchGate    = "KILL_SWITCH_NOT_ENABLED"
 	CatRecoveryRequired  = "RECOVERY_REQUIRED"
@@ -473,6 +474,13 @@ func (m *Manager) bringUpLocked(ctx context.Context) error {
 	if err != nil {
 		return failf(CatGateway, "%v", err)
 	}
+	if IsOtherTunGateway(gw.Addr) {
+		// Another TUN proxy (e.g. Clash/mihomo 198.18.0.0/15) owns the
+		// default route: pinning the bypass into it breaks the session
+		// and leaves residue. Refuse before touching anything.
+		return failf(CatOtherTun,
+			"gateway %s is another TUN proxy; close its TUN mode first", gw.Addr)
+	}
 	m.gateway = gw
 
 	m.proc = m.procFn()
@@ -746,4 +754,12 @@ func (m *Manager) HandleWake(ctx context.Context) error {
 		return failf(CatTunFailed, "tun interface gone after wake; session torn down")
 	}
 	return m.HandleNetworkChange(ctx)
+}
+
+// IsOtherTunGateway reports whether addr is in 198.18.0.0/15, the
+// benchmarking range mihomo/Clash TUN interfaces use for their
+// gateway (198.18.0.1/30). A best route via such a gateway means
+// another TUN proxy owns the default route.
+func IsOtherTunGateway(addr netip.Addr) bool {
+	return netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18, 0, 0}), 15).Contains(addr)
 }

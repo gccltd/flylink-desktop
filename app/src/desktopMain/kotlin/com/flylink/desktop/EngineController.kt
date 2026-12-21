@@ -588,6 +588,10 @@ class EngineController(
             "连接授权没有通过引擎服务校验，请重新点连接（会重新申请授权）。",
             e.code,
         )
+        "OTHER_TUN_ACTIVE" -> ConnectFailure.nodeFailure(
+            "检测到其他 TUN 代理（如 Clash）接管了网络，请先关闭它的 TUN 模式再连接。",
+            e.code,
+        )
         "ENGINE_NOT_READY" -> ConnectFailure.nodeFailure(
             "引擎服务已响应，但连接引擎尚未就绪，当前未连接。",
             e.code,
