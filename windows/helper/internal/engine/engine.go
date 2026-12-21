@@ -261,8 +261,11 @@ type DiscoverGateway func(ctx context.Context, endpoint netip.Addr) (Gateway, er
 
 // Status is the honest session state.
 type Status struct {
-	State       string `json:"state"`
-	Category    string `json:"category,omitempty"`
+	State    string `json:"state"`
+	Category string `json:"category,omitempty"`
+	// Source is "grant" (account channel) or "subscription"
+	// (engine.startLocal); empty when disconnected.
+	Source      string `json:"source,omitempty"`
 	GrantID     string `json:"grantId,omitempty"`
 	Endpoint    string `json:"endpoint,omitempty"`
 	SplitMode   string `json:"splitMode,omitempty"`
@@ -301,6 +304,7 @@ type Manager struct {
 
 	state       string
 	category    string
+	source      string
 	claims      grant.Claims
 	projection  *Projection
 	proc        Process
@@ -393,7 +397,7 @@ func (m *Manager) Challenge() (grant.Challenge, error) {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := Status{State: m.state, Category: m.category, Restarts: m.restarts}
+	st := Status{State: m.state, Category: m.category, Source: m.source, Restarts: m.restarts}
 	if m.state == StateConnected || m.state == StateConnecting {
 		st.GrantID = m.claims.GrantID
 		if m.projection != nil {
@@ -423,6 +427,20 @@ func (m *Manager) Status() Status {
 // wipes the in-memory config. A fresh Challenge+Grant is required to
 // retry; the consumed Grant is never reusable.
 func (m *Manager) Start(ctx context.Context, grantToken string, staged []byte) (Status, error) {
+	return m.start(ctx, grantToken, staged, false)
+}
+
+// StartLocal is the subscription-link channel: no Grant, but the
+// projection must pass ValidateLocalProjection (single whitelisted
+// proxy pinned to the endpoint, GLOBAL group, MATCH rule). The
+// account channel above still requires a Grant; neither channel
+// relaxes the other. CONNECTED is reported only after the same
+// bring-up transaction as the Grant path.
+func (m *Manager) StartLocal(ctx context.Context, staged []byte) (Status, error) {
+	return m.start(ctx, "", staged, true)
+}
+
+func (m *Manager) start(ctx context.Context, grantToken string, staged []byte, local bool) (Status, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.state == StateConnected || m.state == StateConnecting {
@@ -432,7 +450,11 @@ func (m *Manager) Start(ctx context.Context, grantToken string, staged []byte) (
 		m.logf("engine start refused category=%s detail=%v", CatRecoveryRequired, m.recoveryErr)
 		return m.statusLocked(), failf(CatRecoveryRequired, "%v", m.recoveryErr)
 	}
-	if m.verifier == nil || m.procFn == nil || m.tunFn == nil || m.backend == nil || m.discover == nil {
+	if m.procFn == nil || m.tunFn == nil || m.backend == nil || m.discover == nil ||
+		(!local && m.verifier == nil) {
+		if local {
+			return m.statusLocked(), failf(CatEngineNotConfigured, "engine session not configured on this helper")
+		}
 		return m.statusLocked(), failf(CatNotConfigured, "engine session not configured on this helper")
 	}
 	proj, err := ParseProjection(staged)
@@ -443,22 +465,37 @@ func (m *Manager) Start(ctx context.Context, grantToken string, staged []byte) (
 		return m.statusLocked(), failf(CatKillSwitchGate,
 			"projection requests kill switch but helper gate is closed (not yet real-machine verified)")
 	}
-	claims, err := m.verifier.VerifyAndConsume(grantToken, staged)
-	if err != nil {
-		m.category = CategoryOf(err)
-		m.logf("engine start refused category=%s detail=%v", m.category, err)
-		return m.statusLocked(), err
-	}
-	if m.epochs != nil {
-		if err := m.epochs.Save(m.verifier.Epochs()); err != nil {
-			// Epoch floors not persisted: refuse rather than risk a
-			// revocation rollback after restart.
-			m.category = CatRecoveryRequired
-			return m.statusLocked(), failf(CatRecoveryRequired, "persist epoch floors: %v", err)
+	var claims grant.Claims
+	if local {
+		if err := ValidateLocalProjection(proj); err != nil {
+			m.category = CategoryOf(err)
+			m.logf("engine startLocal refused category=%s detail=%v", m.category, err)
+			return m.statusLocked(), err
+		}
+	} else {
+		var err error
+		claims, err = m.verifier.VerifyAndConsume(grantToken, staged)
+		if err != nil {
+			m.category = CategoryOf(err)
+			m.logf("engine start refused category=%s detail=%v", m.category, err)
+			return m.statusLocked(), err
+		}
+		if m.epochs != nil {
+			if err := m.epochs.Save(m.verifier.Epochs()); err != nil {
+				// Epoch floors not persisted: refuse rather than risk a
+				// revocation rollback after restart.
+				m.category = CatRecoveryRequired
+				return m.statusLocked(), failf(CatRecoveryRequired, "persist epoch floors: %v", err)
+			}
 		}
 	}
 	m.state = StateConnecting
 	m.category = ""
+	if local {
+		m.source = "subscription"
+	} else {
+		m.source = "grant"
+	}
 	m.claims = claims
 	m.restarts = 0
 	m.stopping = false
@@ -479,8 +516,8 @@ func (m *Manager) Start(ctx context.Context, grantToken string, staged []byte) (
 	m.connectedAt = time.Now()
 	m.watchDone = make(chan struct{})
 	go m.watch(m.proc, m.watchDone)
-	m.logf("engine connected grant=%s endpoint=%s tunIf=%d pid=%d",
-		claims.GrantID, proj.Endpoint, m.tun.IfIndex(), m.proc.PID())
+	m.logf("engine connected source=%s grant=%s endpoint=%s tunIf=%d pid=%d",
+		m.source, claims.GrantID, proj.Endpoint, m.tun.IfIndex(), m.proc.PID())
 	return m.statusLocked(), nil
 }
 
@@ -600,13 +637,14 @@ func (m *Manager) Stop(ctx context.Context, reason string) error {
 	err := m.teardownLocked(ctx, reason)
 	m.state = StateDisconnected
 	m.category = ""
+	m.source = ""
 	m.claims = grant.Claims{}
 	m.logf("engine stopped reason=%s from=%s", reason, prev)
 	return err
 }
 
 func (m *Manager) statusLocked() Status {
-	st := Status{State: m.state, Category: m.category, Restarts: m.restarts}
+	st := Status{State: m.state, Category: m.category, Source: m.source, Restarts: m.restarts}
 	if m.state == StateConnected || m.state == StateConnecting {
 		st.GrantID = m.claims.GrantID
 		if m.projection != nil {
@@ -694,6 +732,7 @@ func (m *Manager) watch(proc Process, done chan struct{}) {
 	_ = m.teardownLocked(ctx, "engine-crash")
 	m.state = StateFailed
 	m.category = CatStartFailed
+	m.source = ""
 	m.claims = grant.Claims{}
 }
 

@@ -13,9 +13,21 @@ enum class AccountPhase {
     SIGNED_IN,
 }
 
+/** Where the current nodes come from. */
+enum class NodeSource {
+    /** FlinkVPN account (Cognito + Grant connect channel). */
+    ACCOUNT,
+
+    /** User-pasted subscription link (local connect channel). */
+    SUBSCRIPTION_LINK,
+}
+
 /**
  * Immutable account snapshot fed to the UI. Subscription/nodes are
  * always real server data or honest empty states — never examples.
+ * In subscription-link mode [phase] is SIGNED_IN with [email] and
+ * [subscription] null: the identity is the imported link, which is
+ * never shown back.
  */
 data class AccountUiState(
     val phase: AccountPhase = AccountPhase.RESTORING,
@@ -53,9 +65,20 @@ data class AccountUiState(
      * misconfigured (login blocked, banner explains).
      */
     val isolatedMode: Boolean = false,
+    /** Node source of the current identity. */
+    val source: NodeSource = NodeSource.ACCOUNT,
+    /** A subscription link is stored on this device (DPAPI). */
+    val hasSubLink: Boolean = false,
+    /** Importing a pasted link right now. */
+    val subLinkImporting: Boolean = false,
+    /** Local HH:mm of the last sync, for the source bar. */
+    val lastSyncLabel: String? = null,
 ) {
     val signedIn: Boolean get() = phase == AccountPhase.SIGNED_IN
+    val subLinkMode: Boolean
+        get() = source == NodeSource.SUBSCRIPTION_LINK && signedIn
     val busy: Boolean
-        get() = syncing || phase == AccountPhase.SIGNING_IN ||
+        get() = syncing || subLinkImporting ||
+            phase == AccountPhase.SIGNING_IN ||
             phase == AccountPhase.RESTORING
 }

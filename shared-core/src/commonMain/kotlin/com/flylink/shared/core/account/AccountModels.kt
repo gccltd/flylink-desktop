@@ -113,6 +113,44 @@ class StoredSession(
 }
 
 /**
+ * A user-pasted subscription link, persisted only inside the
+ * platform secure store (DPAPI sub-link.dpapi on Windows), never in
+ * plaintext, never logged, never shown back in the UI. [active]
+ * records that subscription-link mode was the last identity used,
+ * so launch restores (and re-syncs) it instead of the account
+ * session; account sign-in flips it off without deleting the link.
+ */
+class StoredSubLink(
+    val url: String,
+    val savedAtEpochMs: Long,
+    val active: Boolean,
+) {
+    override fun toString(): String = "StoredSubLink(url=[REDACTED], active=$active)"
+
+    fun encode(): String = Json.encode(
+        mapOf(
+            "v" to 1L,
+            "url" to url,
+            "savedAtEpochMs" to savedAtEpochMs,
+            "active" to active,
+        ),
+    )
+
+    companion object {
+        fun decode(text: String): StoredSubLink? {
+            val root = runCatching { Json.parse(text) }.getOrNull() as? Map<*, *> ?: return null
+            val url = root["url"] as? String ?: return null
+            if (url.isBlank()) return null
+            return StoredSubLink(
+                url = url,
+                savedAtEpochMs = (root["savedAtEpochMs"] as? Number)?.toLong() ?: 0L,
+                active = root["active"] as? Boolean ?: false,
+            )
+        }
+    }
+}
+
+/**
  * Platform secure storage for the session + node preferences.
  * Implementations must fail closed: when no platform protection is
  * available they report [persistentAvailable] = false and keep data in
@@ -131,6 +169,21 @@ interface SecureSessionStore {
     fun loadNodePrefs(): NodePrefs?
     fun saveNodePrefs(prefs: NodePrefs)
     fun clearNodePrefs()
+
+    /**
+     * Subscription-link mode storage, fully independent of the
+     * account session above: importing/clearing a link never touches
+     * the account session or its node prefs, and account logout
+     * never touches the stored link or its prefs. Defaults keep
+     * older test doubles working (no link persistence).
+     */
+    fun loadSubLink(): StoredSubLink? = null
+    fun saveSubLink(link: StoredSubLink) {}
+    fun clearSubLink() {}
+    fun hasStoredSubLink(): Boolean = loadSubLink() != null
+    fun loadSubLinkNodePrefs(): NodePrefs? = null
+    fun saveSubLinkNodePrefs(prefs: NodePrefs) {}
+    fun clearSubLinkNodePrefs() {}
 
     /**
      * Presence, distinct from readability: a stored session that
@@ -164,6 +217,8 @@ class MemorySecureSessionStore(
     override val persistentAvailable: Boolean = false
     private var session: StoredSession? = null
     private var prefs: NodePrefs? = null
+    private var subLink: StoredSubLink? = null
+    private var subLinkPrefs: NodePrefs? = null
     private var loggedOut: Boolean = false
     override fun loadSession(): StoredSession? = session
     override fun saveSession(session: StoredSession) {
@@ -174,6 +229,13 @@ class MemorySecureSessionStore(
     override fun loadNodePrefs(): NodePrefs? = prefs
     override fun saveNodePrefs(prefs: NodePrefs) { this.prefs = prefs }
     override fun clearNodePrefs() { prefs = null }
+    override fun loadSubLink(): StoredSubLink? = subLink
+    override fun saveSubLink(link: StoredSubLink) { subLink = link }
+    override fun clearSubLink() { subLink = null }
+    override fun hasStoredSubLink(): Boolean = subLink != null
+    override fun loadSubLinkNodePrefs(): NodePrefs? = subLinkPrefs
+    override fun saveSubLinkNodePrefs(prefs: NodePrefs) { subLinkPrefs = prefs }
+    override fun clearSubLinkNodePrefs() { subLinkPrefs = null }
     override fun hasStoredSession(): Boolean = session != null
     override fun hasStoredNodePrefs(): Boolean = prefs != null
     override fun markLoggedOut() { loggedOut = true }
@@ -284,8 +346,18 @@ data class NodeItem(
     val supported: Boolean,
     val info: Boolean,
     val grantNodeId: String? = null,
+    /**
+     * Subscription-link nodes only: a complete whitelisted proxy
+     * config is held in memory (never in this display model), so
+     * the node can connect through the helper's local channel
+     * without a Grant. Account nodes always leave this false and
+     * connect only via [grantNodeId].
+     */
+    val localConnectable: Boolean = false,
 ) {
     val selectable: Boolean get() = supported && !info
+    /** Can actually be staged/used right now, either channel. */
+    val usable: Boolean get() = selectable && (grantNodeId != null || localConnectable)
 }
 
 /** Backend #1157 isId shape for node_id (desktop-grant-routes). */

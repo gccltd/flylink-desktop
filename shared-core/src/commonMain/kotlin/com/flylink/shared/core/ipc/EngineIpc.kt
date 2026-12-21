@@ -25,6 +25,9 @@ object EngineIpc {
     val WHITELIST: Set<String> = setOf(
         "ipc.hello", "config.begin", "config.chunk", "config.commit",
         "config.abort", "grant.challenge", "engine.start", "engine.stop",
+        // Subscription-link mode: locally generated single-node
+        // projection, no Grant; helper whitelist-validates it.
+        "engine.startLocal",
         "engine.status", "engine.subscribe", "engine.diagnostics",
         // BE-GRANT provisioning: device proof only; issuer/keys/paths
         // never cross IPC (helper fetches grant-keys itself).
@@ -41,6 +44,7 @@ object EngineIpc {
         "config.commit" to 10_000,
         "config.abort" to 10_000,
         "engine.start" to 60_000,
+        "engine.startLocal" to 60_000,
         "engine.stop" to 60_000,
         "engine.diagnostics" to 10_000,
         "grant.challenge" to 10_000,
