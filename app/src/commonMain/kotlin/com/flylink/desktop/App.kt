@@ -178,7 +178,7 @@ class AuthDraft {
  * default local text style use the platform sans-serif — Segoe UI /
  * Microsoft YaHei UI on Windows, PingFang on macOS — with the
  * platform's own CJK fallback, instead of per-widget defaults
- * drifting between families. The AWT tray menu sets the same
+ * drifting between families. The Swing tray menu sets the same
  * system CJK family explicitly (see TrayMenu.kt).
  */
 private fun systemTypography(): Typography {
