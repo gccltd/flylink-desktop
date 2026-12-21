@@ -639,7 +639,10 @@ class AccountController(
      * when the selected node cannot connect right now; the caller
      * surfaces it as a node failure, never a fake connection.
      */
-    fun localConnectIntent(): LocalConnectIntent? {
+    fun localConnectIntent(
+        split: com.flylink.shared.core.routing.SplitSettings =
+            com.flylink.shared.core.routing.SplitSettings.default(),
+    ): LocalConnectIntent? {
         if (!state.subLinkMode) return null
         val selectedId = state.nodePrefs?.selectedNodeId
             ?: throw IllegalStateException("请先选择一个节点，再点连接。")
@@ -653,10 +656,16 @@ class AccountController(
             ?: throw IllegalStateException(
                 "连不上所选节点（地址解析失败），请换一个节点或稍后重试。",
             )
+        val projection = try {
+            buildSubLinkProjection(raw, endpoint, split)
+        } catch (e: com.flylink.shared.core.routing.SplitRoutingException) {
+            throw IllegalStateException(
+                "分流规则有问题，当前未连接，请到节点页检查分流设置后重试。",
+            )
+        }
         return LocalConnectIntent(
             nodeName = node.name,
-            projection = buildSubLinkProjection(raw, endpoint)
-                .toByteArray(Charsets.UTF_8),
+            projection = projection.toByteArray(Charsets.UTF_8),
         )
     }
 

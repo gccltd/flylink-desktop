@@ -70,6 +70,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -95,6 +97,7 @@ import com.flylink.shared.core.account.nodeRegion
 import com.flylink.shared.core.account.formatBytes
 import com.flylink.shared.core.account.formatDateUtc
 import com.flylink.shared.core.connectionFailureHint
+import com.flylink.shared.core.routing.SplitSettings
 import kotlinx.coroutines.delay
 
 /**
@@ -126,7 +129,7 @@ import kotlinx.coroutines.delay
  *   drive window/tray behaviour. Anything not implemented yet
  *   (autostart, kill switch) is a disabled switch with the reason.
  *
- * Concept illustrations (atlas/shield/mail) are loaded by the desktop
+ * Concept illustrations (shield/mail) are loaded by the desktop
  * host from bundled resources and passed in as bitmaps; null falls back
  * to drawn placeholders (render tests, non-desktop hosts).
  */
@@ -185,6 +188,9 @@ object FlinkLinks {
     const val Help = "https://flinkvpn.com"
     const val Terms = "https://flinkvpn.com/terms"
     const val Privacy = "https://flinkvpn.com/privacy"
+    const val Telegram = "https://t.me/flyline_vpn_bot"
+    const val Website = "https://flinkvpn.com"
+    const val GitHub = "https://github.com/gccltd/flylink-desktop"
 }
 
 enum class Screen { Login, Register, VerifyEmail, ResetPassword, Home, Nodes, Account, Settings, NoPlan }
@@ -215,14 +221,16 @@ data class NavState(val current: Screen, val returnTo: Screen = Screen.Home) {
 
 /**
  * User settings that are actually implemented and persisted by the
- * host. Autostart and kill switch are deliberately absent: they are
- * not implemented yet and render as disabled switches with reasons,
+ * host, split-routing choice included. Autostart and kill switch
+ * are deliberately absent: they are not implemented yet and render as disabled switches with reasons,
  * never as page-only state pretending to work.
  */
 data class UiSettings(
     val autoConnect: Boolean = false,
     val minimizeToTray: Boolean = true,
     val language: UiLanguage = UiLanguage.Zh,
+    /** Split-routing mode + rules (node page); auto by default. */
+    val split: SplitSettings = SplitSettings.default(),
 )
 
 /** Auth form draft, hoisted so switching login/register/reset and
@@ -280,7 +288,6 @@ fun FlyLinkApp(
     settings: UiSettings = UiSettings(),
     onSettingsChange: (UiSettings) -> Unit = {},
     onOpenExternal: (String) -> Unit = {},
-    atlasArt: ImageBitmap? = null,
     skyArt: ImageBitmap? = null,
     shieldArt: ImageBitmap? = null,
     mailArt: ImageBitmap? = null,
@@ -489,11 +496,15 @@ fun FlyLinkApp(
                                     note
                                 },
                                 buttonLabel, buttonEnabled,
-                                onButtonClick, atlasArt, account, onSync, navigate,
+                                onButtonClick, account, onSync, navigate,
                                 connectedSeconds = connectedSeconds,
                                 connectedNodeId = connectedNodeId,
                             )
                             Screen.Nodes -> NodesScreen(
+                                split = settings.split,
+                                onSplitChange = {
+                                    onSettingsChange(settings.copy(split = it))
+                                },
                                 query = nodeQuery, onQueryChange = { nodeQuery = it },
                                 tab = nodeTab, onTabChange = { nodeTab = it },
                                 account = account, connectionState = state,
@@ -954,7 +965,7 @@ private fun AuthLayout(
                 when (screen) {
                     Screen.Login -> LoginForm(
                         draft, account, onNavigate, onLogin, onSubmitTotp,
-                        onCancelTotp, onRestore, onOpenPortal,
+                        onCancelTotp, onRestore, onOpenPortal, onOpenExternal,
                     )
                     Screen.Register -> RegisterForm(draft, onNavigate, onOpenExternal, onOpenPortal)
                     Screen.VerifyEmail -> VerifyForm(draft, onNavigate, onOpenPortal)
@@ -1157,6 +1168,7 @@ private fun LoginLayout(
                         LoginForm(
                             draft, account, onNavigate, onLogin,
                             onSubmitTotp, onCancelTotp, onRestore, onOpenPortal,
+                            onOpenExternal,
                             compact = true,
                         )
                     }
@@ -1397,6 +1409,7 @@ private fun LoginForm(
     onCancelTotp: () -> Unit,
     onRestore: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
+    onOpenExternal: (String) -> Unit = {},
     compact: Boolean = false,
 ) {
     var hint by remember { mutableStateOf("") }
@@ -1519,6 +1532,112 @@ private fun LoginForm(
             Text(tr("  立即注册", "  Register now"), color = FlinkColors.Brand, style = FlinkType.LinkStrong,
                 modifier = Modifier.clickable { onNavigate(Screen.Register) })
         }
+        OfficialCapsules(onOpenExternal)
+    }
+}
+
+@Composable
+private fun OfficialCapsules(onOpenExternal: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f).height(1.dp).background(FlinkColors.Divider))
+        Text(
+            tr("官方入口", "Official channels"), style = FlinkType.Small,
+            color = FlinkColors.Secondary, modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        Box(Modifier.weight(1f).height(1.dp).background(FlinkColors.Divider))
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        CapsuleButton(Modifier.weight(1f), tr("Telegram 联系我们", "Telegram")) { onOpenExternal(FlinkLinks.Telegram) }
+        CapsuleButton(Modifier.weight(1f), tr("官方网站", "Website")) { onOpenExternal(FlinkLinks.Website) }
+        CapsuleButton(Modifier.weight(1f), tr("GitHub 源码", "GitHub")) { onOpenExternal(FlinkLinks.GitHub) }
+    }
+}
+
+@Composable
+private fun CapsuleButton(modifier: Modifier, label: String, onClick: () -> Unit) {
+    Row(
+        modifier.height(38.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color.White)
+            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(50))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        when {
+            label.startsWith("Telegram") -> TelegramIcon()
+            label.startsWith("GitHub") -> GitHubIcon()
+            else -> FlinkFIcon()
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = FlinkType.Small, color = FlinkColors.BodyDark, maxLines = 1)
+    }
+}
+
+@Composable
+private fun TelegramIcon() {
+    Canvas(Modifier.size(20.dp)) {
+        drawCircle(
+            brush = Brush.linearGradient(listOf(Color(0xFF37AEE2), Color(0xFF1E96C8))),
+            radius = size.minDimension / 2f,
+        )
+        val w = size.width; val h = size.height
+        val plane = Path().apply {
+            moveTo(w * 0.78f, h * 0.24f)
+            lineTo(w * 0.22f, h * 0.47f)
+            lineTo(w * 0.40f, h * 0.56f)
+            lineTo(w * 0.47f, h * 0.78f)
+            lineTo(w * 0.57f, h * 0.62f)
+            lineTo(w * 0.70f, h * 0.72f)
+            close()
+        }
+        drawPath(plane, Color.White)
+    }
+}
+
+@Composable
+private fun GitHubIcon() {
+    val path = remember {
+        PathParser().parsePathString(
+            "M12 .297c-6.63 0-12 5.373-12 12c0 5.303 3.438 9.8 8.205 11.385c.6.113.82-.258.82-.577c0-.285-.01-1.04-.015-2.04c-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729c1.205.084 1.838 1.236 1.838 1.236c1.07 1.835 2.809 1.305 3.495.998c.108-.776.417-1.305.76-1.605c-2.665-.3-5.466-1.332-5.466-5.93c0-1.31.465-2.38 1.235-3.22c-.135-.303-.54-1.523.105-3.176c0 0 1.005-.322 3.3 1.23c.96-.267 1.98-.399 3-.405c1.02.006 2.04.138 3 .405c2.28-1.552 3.285-1.23 3.285-1.23c.645 1.653.24 2.873.12 3.176c.765.84 1.23 1.91 1.23 3.22c0 4.61-2.805 5.625-5.475 5.92c.42.36.81 1.096.81 2.22c0 1.606-.015 2.896-.015 3.286c0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+        ).toPath()
+    }
+    Canvas(Modifier.size(20.dp)) {
+        scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
+            drawPath(path, Color(0xFF181717))
+        }
+    }
+}
+
+@Composable
+private fun FlinkFIcon() {
+    Canvas(Modifier.size(20.dp)) {
+        val w = size.width; val h = size.height
+        drawRoundRect(
+            brush = Brush.linearGradient(listOf(FlinkColors.BrandLight, FlinkColors.BrandDeep)),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.28f, w * 0.28f),
+        )
+        val f = Path().apply {
+            moveTo(w * 0.34f, h * 0.78f)
+            lineTo(w * 0.44f, h * 0.22f)
+            lineTo(w * 0.76f, h * 0.22f)
+            lineTo(w * 0.72f, h * 0.36f)
+            lineTo(w * 0.54f, h * 0.36f)
+            lineTo(w * 0.50f, h * 0.48f)
+            lineTo(w * 0.68f, h * 0.48f)
+            lineTo(w * 0.65f, h * 0.61f)
+            lineTo(w * 0.47f, h * 0.61f)
+            lineTo(w * 0.43f, h * 0.78f)
+            close()
+        }
+        drawPath(f, Color.White)
     }
 }
 
@@ -1782,20 +1901,16 @@ private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: ()
 private fun HomeScreen(
     state: ConnectionState, note: String, buttonLabel: String,
     buttonEnabled: Boolean, onButtonClick: () -> Unit,
-    atlasArt: ImageBitmap?, account: AccountUiState,
+    account: AccountUiState,
     onSync: () -> Unit, onNavigate: (Screen) -> Unit,
     connectedSeconds: Long = 0L,
     connectedNodeId: String? = null,
 ) {
     var syncHint by remember { mutableStateOf("") }
     Box(Modifier.fillMaxSize()) {
-        if (atlasArt != null) {
-            Image(
-                atlasArt, contentDescription = null,
-                modifier = Modifier.fillMaxWidth().height(430.dp).align(Alignment.Center),
-                contentScale = ContentScale.Crop,
-            )
-        }
+        // Code-drawn animated background (dot map / orbits /
+        // meteors / waves); replaces the static atlas.jpg strip.
+        HomeAtlasBackground(Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("连接首页", "Home"), style = FlinkType.PageTitle)
@@ -2387,6 +2502,8 @@ private fun PageTitle(title: String) {
 
 @Composable
 private fun NodesScreen(
+    split: SplitSettings,
+    onSplitChange: (SplitSettings) -> Unit,
     query: String, onQueryChange: (String) -> Unit,
     tab: Int, onTabChange: (Int) -> Unit,
     account: AccountUiState,
@@ -2512,6 +2629,15 @@ private fun NodesScreen(
                 )
             }
         }
+        Spacer(Modifier.height(14.dp))
+        // Split mode (concept 2026-12-22) sits between the title and
+        // the search box; the node table below is unchanged.
+        SplitModeSection(
+            settings = split,
+            connected = connectionState == ConnectionState.Connected ||
+                connectionState == ConnectionState.Connecting,
+            onChange = onSplitChange,
+        )
         Spacer(Modifier.height(14.dp))
         // Search: compact, Ctrl+F focuses, clear button, shortcut badge.
         OutlinedTextField(
@@ -3774,7 +3900,7 @@ private fun SettingDropdownRow(
 
 /** Concept switch: 42x24 capsule, 20dp white thumb. */
 @Composable
-private fun FlinkSwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+internal fun FlinkSwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Box(
         Modifier.size(width = 42.dp, height = 24.dp)
             .clip(RoundedCornerShape(12.dp))

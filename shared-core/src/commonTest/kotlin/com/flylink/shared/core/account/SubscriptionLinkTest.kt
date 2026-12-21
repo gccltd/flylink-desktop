@@ -113,7 +113,9 @@ class SubscriptionLinkTest {
         assertTrue(proj.contains("sni: 'tj.example.com'"))
         assertFalse(proj.contains("external-controller"))
         assertFalse(proj.contains("香港 Trojan"))
-        assertTrue(proj.contains("MATCH,GLOBAL"))
+        assertTrue(proj.contains("MATCH,PROXY"))
+        assertTrue(proj.contains("mode: rule"))
+        assertTrue(proj.contains("\"splitMode\":\"auto\""))
         assertTrue(proj.contains("auto-route: false"))
         assertTrue(proj.contains("\\\"allowLan\\\":false") || proj.contains("\"allowLan\":false"))
     }

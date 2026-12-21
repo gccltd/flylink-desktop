@@ -25,6 +25,7 @@ import (
 
 	"flylink/windows-helper/internal/grant"
 	"flylink/windows-helper/internal/nettx"
+	"flylink/windows-helper/internal/routing"
 )
 
 // Session states reported to the client. Only CONNECTED means traffic
@@ -104,13 +105,19 @@ type TunConfig struct {
 // crash residue in the state directory is cleaned at startup. The
 // config_hash in the Grant covers the exact staged bytes of this JSON.
 type Projection struct {
-	Version      int       `json:"version"`
-	Endpoint     string    `json:"endpoint"` // IP literal, resolved before the transaction
-	DNS          []string  `json:"dns,omitempty"`
-	Tun          TunConfig `json:"tun"`
-	KillSwitch   bool      `json:"killSwitch,omitempty"`
-	AllowLAN     bool      `json:"allowLan,omitempty"`
-	EngineConfig string    `json:"engineConfig"` // Mihomo YAML, memory only
+	Version    int       `json:"version"`
+	Endpoint   string    `json:"endpoint"` // IP literal, resolved before the transaction
+	DNS        []string  `json:"dns,omitempty"`
+	Tun        TunConfig `json:"tun"`
+	KillSwitch bool      `json:"killSwitch,omitempty"`
+	AllowLAN   bool      `json:"allowLan,omitempty"`
+	// SplitMode is the split-routing mode the backend projected
+	// into EngineConfig's rules (global/rule/auto; empty on
+	// pre-split-routing projections). It is observability only:
+	// the rules block itself is what Mihomo enforces, and it is
+	// validated below either way. See docs/SPLIT-ROUTING.md.
+	SplitMode    string `json:"splitMode,omitempty"`
+	EngineConfig string `json:"engineConfig"` // Mihomo YAML, memory only
 }
 
 const (
@@ -170,6 +177,15 @@ func ParseProjection(staged []byte) (Projection, error) {
 	}
 	if strings.TrimSpace(p.EngineConfig) == "" {
 		return p, failf(CatProjectionInvalid, "engineConfig empty")
+	}
+	if !routing.ValidSplitMode(p.SplitMode) {
+		return p, failf(CatProjectionInvalid, "splitMode %q", p.SplitMode)
+	}
+	// Split-routing rules are validated here, before the Grant is
+	// consumed: a malformed rules block must fail categorized, not
+	// as an opaque Mihomo start error after the Challenge burned.
+	if err := routing.ValidateEngineRules(p.EngineConfig); err != nil {
+		return p, failf(CatProjectionInvalid, "engineConfig %v", err)
 	}
 	if p.Tun.Mode == "engine" {
 		// The helper owns routes/DNS/kill switch; Mihomo must not also
@@ -252,6 +268,7 @@ type Status struct {
 	Source      string `json:"source,omitempty"`
 	GrantID     string `json:"grantId,omitempty"`
 	Endpoint    string `json:"endpoint,omitempty"`
+	SplitMode   string `json:"splitMode,omitempty"`
 	TunIfIndex  int    `json:"tunIfIndex,omitempty"`
 	EnginePID   int    `json:"enginePid,omitempty"`
 	EngineVer   string `json:"engineVersion,omitempty"`
@@ -385,6 +402,7 @@ func (m *Manager) Status() Status {
 		st.GrantID = m.claims.GrantID
 		if m.projection != nil {
 			st.Endpoint = m.projection.Endpoint
+			st.SplitMode = m.projection.SplitMode
 		}
 		if m.tun != nil {
 			st.TunIfIndex = m.tun.IfIndex()
@@ -631,6 +649,7 @@ func (m *Manager) statusLocked() Status {
 		st.GrantID = m.claims.GrantID
 		if m.projection != nil {
 			st.Endpoint = m.projection.Endpoint
+			st.SplitMode = m.projection.SplitMode
 		}
 		if m.tun != nil {
 			st.TunIfIndex = m.tun.IfIndex()

@@ -28,7 +28,7 @@ class DesktopRenderTest {
         fun art(path: String) = javaClass.getResourceAsStream(path)?.use {
             org.jetbrains.skia.Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap()
         }
-        val atlas = art("/art/atlas.jpg"); val shield = art("/art/shield.jpg"); val mail = art("/art/mail.jpg"); val sky = art("/art/sky.png")
+        val shield = art("/art/shield.jpg"); val mail = art("/art/mail.jpg"); val sky = art("/art/sky.png")
         // Integration fixtures (test-only, labelled as fixtures in the
         // rendered text itself): prove the concept shell draws the
         // real account states — signed out, TOTP, signed in with
@@ -99,22 +99,45 @@ class DesktopRenderTest {
             "login" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
             "login-totp" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = totp) },
             "login-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, initialLoginTab = 1, shieldArt = shield, mailArt = mail, account = signedOut.copy(hasSubLink = true)) },
-            "home-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, atlasArt = atlas, account = subLink) },
+            "home-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, account = subLink) },
             "nodes-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = subLink) },
             "account-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = subLink) },
             "register" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
             "verify" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.VerifyEmail) },
             "reset" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.ResetPassword) },
-            "home" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, atlasArt = atlas, account = signedOut) },
-            "home-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, atlasArt = atlas, account = signedIn) },
+            "home" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, account = signedOut) },
+            "home-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, account = signedIn) },
             "home-connected" to {
-                FlyLinkApp(skyArt = sky, state = ConnectionState.Connected, buttonLabel = "断开", initialScreen = Screen.Home, atlasArt = atlas)
+                FlyLinkApp(skyArt = sky, state = ConnectionState.Connected, buttonLabel = "断开", initialScreen = Screen.Home)
             },
             "home-failed" to {
-                FlyLinkApp(skyArt = sky, state = ConnectionState.Failed("engine"), initialScreen = Screen.Home, atlasArt = atlas)
+                FlyLinkApp(skyArt = sky, state = ConnectionState.Failed("engine"), initialScreen = Screen.Home)
             },
             "nodes" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedOut) },
             "nodes-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedIn) },
+            "nodes-rule-mode" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes, account = signedIn,
+                    settings = UiSettings(
+                        split = com.flylink.shared.core.routing.SplitSettings
+                            .default().copy(
+                                mode = com.flylink.shared.core.routing.SplitMode.RULE,
+                            ),
+                    ),
+                )
+            },
+            "nodes-global-en" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes, account = signedIn,
+                    settings = UiSettings(
+                        language = UiLanguage.En,
+                        split = com.flylink.shared.core.routing.SplitSettings
+                            .default().copy(
+                                mode = com.flylink.shared.core.routing.SplitMode.GLOBAL,
+                            ),
+                    ),
+                )
+            },
             "account" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedOut) },
             "account-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedIn) },
             "settings" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings) },
@@ -127,7 +150,7 @@ class DesktopRenderTest {
         // Smaller window (user resized / small display): key screens
         // must still draw instead of collapsing or crashing.
         val smallCases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
-            "small-home" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, atlasArt = atlas) },
+            "small-home" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home) },
             "small-login" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
             "small-register" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
             "small-settings" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings) },

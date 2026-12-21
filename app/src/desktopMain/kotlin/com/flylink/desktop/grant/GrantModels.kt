@@ -1,6 +1,7 @@
 package com.flylink.desktop.grant
 
 import com.flylink.desktop.tr
+import com.flylink.shared.core.routing.SplitSettings
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -121,8 +122,21 @@ data class ConnectIntent(
     val accessToken: String?,
     val nodeId: String?,
     val nodeName: String?,
-    /** Routing mode; part of the config-intent hash. */
+    /**
+     * Routing (split) mode wire name: global / rule / auto.
+     * Part of the config-intent hash and the device proof, and sent
+     * to the backend so the projection it issues carries the rules
+     * for this mode. The legacy "default" reads as auto.
+     */
     val mode: String = "default",
+    /**
+     * The user's full split settings behind [mode]. The client
+     * validates + projects them before applying for a Grant so a
+     * bad rule list fails here in plain words, never mid-connect;
+     * the rules themselves are not uploaded by this client build
+     * (backend contract, docs/SPLIT-ROUTING.md).
+     */
+    val splitSettings: SplitSettings? = null,
 ) {
     // Never print the token.
     override fun toString(): String =

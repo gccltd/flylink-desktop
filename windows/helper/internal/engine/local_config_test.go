@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-const validLocalYAML = `mode: global
+const validLocalYAML = `mode: rule
 log-level: warning
 ipv6: false
 tun:
@@ -38,12 +38,14 @@ proxies:
     sni: 'tj.example.com'
     udp: true
 proxy-groups:
-  - name: 'GLOBAL'
+  - name: 'PROXY'
     type: 'select'
     proxies:
       - 'FlyLinkSubNode'
 rules:
-  - 'MATCH,GLOBAL'
+  - "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve"
+  - "DOMAIN-SUFFIX,example.cn,DIRECT"
+  - "MATCH,PROXY"
 `
 
 func validLocalProjection() Projection {
@@ -103,13 +105,25 @@ func TestValidateLocalProjectionRejectsAbuseSurface(t *testing.T) {
 			p.EngineConfig = strings.Replace(p.EngineConfig,
 				"type: 'trojan'", "type: 'socks5'", 1)
 		},
-		"non-global group": func(p *Projection) {
+		"non-proxy group": func(p *Projection) {
 			p.EngineConfig = strings.Replace(p.EngineConfig,
-				"name: 'GLOBAL'", "name: 'PROXY'", 1)
+				"name: 'PROXY'", "name: 'GLOBAL'", 1)
 		},
-		"rule bypass": func(p *Projection) {
+		"native global mode": func(p *Projection) {
 			p.EngineConfig = strings.Replace(p.EngineConfig,
-				"'MATCH,GLOBAL'", "'MATCH,DIRECT'", 1)
+				"mode: rule", "mode: global", 1)
+		},
+		"rule target other group": func(p *Projection) {
+			p.EngineConfig = strings.Replace(p.EngineConfig,
+				`"MATCH,PROXY"`, `"MATCH,OTHER"`, 1)
+		},
+		"match not last": func(p *Projection) {
+			p.EngineConfig = strings.Replace(p.EngineConfig,
+				`"DOMAIN-SUFFIX,example.cn,DIRECT"`, `"MATCH,PROXY"`, 1)
+		},
+		"no match fallback": func(p *Projection) {
+			p.EngineConfig = strings.Replace(p.EngineConfig,
+				`"MATCH,PROXY"`, `"DOMAIN-SUFFIX,example.com,PROXY"`, 1)
 		},
 		"auto-route true": func(p *Projection) {
 			p.EngineConfig = strings.Replace(p.EngineConfig,

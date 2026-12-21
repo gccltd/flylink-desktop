@@ -1,6 +1,8 @@
 package com.flylink.shared.core.account
 
 import com.flylink.shared.core.ipc.Json
+import com.flylink.shared.core.routing.SplitSettings
+import com.flylink.shared.core.routing.projectToMihomo
 
 /**
  * Subscription-link mode (user-pasted Clash / generic subscription).
@@ -952,7 +954,16 @@ private fun emitYaml(
  * can appear. The helper re-validates every part of this shape on
  * the engine.startLocal channel.
  */
-fun buildSubLinkProjection(raw: RawSubProxy, endpointIp: String): String {
+fun buildSubLinkProjection(
+    raw: RawSubProxy,
+    endpointIp: String,
+    split: SplitSettings = SplitSettings.default(),
+): String {
+    // Split routing applies exactly as in account mode: mode: rule
+    // with explicit rules (global = MATCH,PROXY), never Mihomo's
+    // native global selector. Throws SplitRoutingException on bad
+    // rules, before anything reaches the helper.
+    val splitProjection = projectToMihomo(split)
     val fields = LinkedHashMap<String, SubYaml>()
     val originalServer = raw.server
     val serverIsIp = isIpLiteral(originalServer)
@@ -996,7 +1007,10 @@ fun buildSubLinkProjection(raw: RawSubProxy, endpointIp: String): String {
         }
     }
     val yaml = StringBuilder()
-    yaml.append("mode: global\n")
+    yaml.append("mode: rule\n")
+    if (splitProjection.requiresProcessLookup) {
+        yaml.append("find-process-mode: always\n")
+    }
     yaml.append("log-level: warning\n")
     yaml.append("ipv6: false\n")
     yaml.append("tun:\n")
@@ -1028,11 +1042,13 @@ fun buildSubLinkProjection(raw: RawSubProxy, endpointIp: String): String {
         }
     }
     yaml.append("proxy-groups:\n")
-    yaml.append("  - name: GLOBAL\n")
+    yaml.append("  - name: PROXY\n")
     yaml.append("    type: select\n")
     yaml.append("    proxies: ['FlyLinkSubNode']\n")
     yaml.append("rules:\n")
-    yaml.append("  - 'MATCH,GLOBAL'\n")
+    for (rule in splitProjection.rules) {
+        yaml.append("  - \"").append(rule).append("\"\n")
+    }
     return Json.encode(
         mapOf(
             "version" to 1L,
@@ -1046,6 +1062,7 @@ fun buildSubLinkProjection(raw: RawSubProxy, endpointIp: String): String {
             ),
             "killSwitch" to false,
             "allowLan" to false,
+            "splitMode" to split.mode.wireName,
             "engineConfig" to yaml.toString(),
         ),
     )

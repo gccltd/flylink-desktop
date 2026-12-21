@@ -12,8 +12,10 @@ import (
 // That content is third-party input entering a SYSTEM helper, so
 // this validator is the security boundary: top-level engineConfig
 // keys are whitelist-only, exactly one proxy of a whitelisted type
-// whose server is pinned to the projection endpoint, one GLOBAL
-// group and one MATCH rule. Anything else — external-controller,
+// whose server is pinned to the projection endpoint, one PROXY
+// group, and split-routing rules whose targets are only
+// PROXY/DIRECT/REJECT ending in MATCH (same rule validation as the
+// account channel, routing.ValidateEngineRules). Anything else — external-controller,
 // allow-lan, script, providers, listeners, extra proxies, unknown
 // types — is refused whole. The account channel (engine.start,
 // Grant mandatory) is untouched by this path.
@@ -28,6 +30,7 @@ const CatEngineNotConfigured = "ENGINE_NOT_CONFIGURED"
 var localTopKeys = map[string]bool{
 	"mode": true, "log-level": true, "ipv6": true, "tun": true,
 	"dns": true, "proxies": true, "proxy-groups": true, "rules": true,
+	"find-process-mode": true,
 }
 
 var localProxyTypes = map[string]bool{
@@ -508,8 +511,14 @@ func ValidateLocalProjection(p Projection) error {
 			return localFail("top-level key %q not allowed", key)
 		}
 	}
-	if mode, _ := scalarOf(root, "mode"); mode != "global" {
-		return localFail("mode must be global")
+	// Split routing contract: mode: rule always (global is
+	// MATCH,PROXY); Mihomo native global would route through the
+	// GLOBAL selector whose default can be DIRECT.
+	if mode, _ := scalarOf(root, "mode"); mode != "rule" {
+		return localFail("mode must be rule")
+	}
+	if v, ok := scalarOf(root, "find-process-mode"); ok && v != "always" {
+		return localFail("find-process-mode %q not allowed", v)
 	}
 	if level, ok := scalarOf(root, "log-level"); ok {
 		switch level {
@@ -596,7 +605,7 @@ func ValidateLocalProjection(p Projection) error {
 	if err != nil || port < 1 || port > 65535 {
 		return localFail("proxy port invalid")
 	}
-	// proxy-groups: exactly the GLOBAL select group for that proxy.
+	// proxy-groups: exactly the PROXY select group for that proxy.
 	groups := root.fields["proxy-groups"]
 	if groups == nil || !groups.isSeq || len(groups.items) != 1 {
 		return localFail("exactly one proxy group is required")
@@ -612,8 +621,8 @@ func ValidateLocalProjection(p Projection) error {
 			return localFail("proxy-group key %q not allowed", key)
 		}
 	}
-	if v, _ := scalarOf(group, "name"); v != "GLOBAL" {
-		return localFail("proxy group must be GLOBAL")
+	if v, _ := scalarOf(group, "name"); v != "PROXY" {
+		return localFail("proxy group must be PROXY")
 	}
 	if v, _ := scalarOf(group, "type"); v != "select" {
 		return localFail("proxy group type must be select")
@@ -623,11 +632,38 @@ func ValidateLocalProjection(p Projection) error {
 		members.items[0].scalar != proxyName {
 		return localFail("proxy group must contain exactly the proxy")
 	}
-	// rules: exactly MATCH,GLOBAL.
+	// rules: split-routing lines, targets only PROXY/DIRECT/REJECT,
+	// MATCH last. Shape validation is shared with the account
+	// channel (routing.ValidateEngineRules, run in ParseProjection);
+	// here we additionally pin the target set so a subscription can
+	// never route to an undefined group or DIRECT-by-typo.
 	rules := root.fields["rules"]
-	if rules == nil || !rules.isSeq || len(rules.items) != 1 ||
-		rules.items[0].scalar != "MATCH,GLOBAL" {
-		return localFail("rules must be exactly MATCH,GLOBAL")
+	if rules == nil || !rules.isSeq || len(rules.items) == 0 ||
+		len(rules.items) > 512 {
+		return localFail("rules must be a non-empty list")
+	}
+	for i, item := range rules.items {
+		line := strings.TrimSpace(item.scalar)
+		parts := strings.Split(line, ",")
+		if len(parts) < 2 {
+			return localFail("rule %d malformed", i)
+		}
+		target := parts[len(parts)-1]
+		if target == "no-resolve" && len(parts) >= 3 {
+			target = parts[len(parts)-2]
+		}
+		switch target {
+		case "PROXY", "DIRECT", "REJECT":
+		default:
+			return localFail("rule %d target not allowed", i)
+		}
+		isMatch := parts[0] == "MATCH"
+		if isMatch && i != len(rules.items)-1 {
+			return localFail("MATCH must be the last rule")
+		}
+		if !isMatch && i == len(rules.items)-1 {
+			return localFail("last rule must be MATCH")
+		}
 	}
 	return nil
 }
