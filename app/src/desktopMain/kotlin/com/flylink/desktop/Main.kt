@@ -1,5 +1,6 @@
 package com.flylink.desktop
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +10,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.flylink.desktop.account.AccountController
@@ -20,8 +22,12 @@ import com.flylink.shared.core.account.BackendConfigResult
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.parseBackendConfig
 import java.awt.Desktop
+import java.awt.Dimension
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import java.io.File
 import java.net.URI
+import kotlinx.coroutines.delay
 import org.jetbrains.skia.Image
 
 /**
@@ -216,6 +222,47 @@ fun main() {
     // Swing tray menu with an explicit CJK font (see TrayMenu.kt):
     // the Windows native AWT tray menu ignores setFont, so on a
     // non-Chinese Windows locale its Chinese labels were tofu.
+    // Tray left-click popup card state. Focus-loss hides it; the
+    // hide timestamp stops the same tray click that caused the
+    // focus loss from immediately reopening it (toggle race).
+    var trayPopupVisible by remember { mutableStateOf(false) }
+    var trayPopupHiddenAtMs by remember { mutableStateOf(0L) }
+    val trayPopupState = rememberWindowState(width = 380.dp, height = 580.dp)
+    var navRequest by remember { mutableStateOf<Screen?>(null) }
+    // Real session timer + connected-node capture for the popup,
+    // same semantics as the home screen: count only while the
+    // engine receipt says Connected, capture the node at that flip.
+    var popupConnectedSeconds by remember { mutableStateOf(0L) }
+    LaunchedEffect(snapshot.state) {
+        popupConnectedSeconds = 0L
+        if (snapshot.state == com.flylink.shared.core.ConnectionState.Connected) {
+            while (true) {
+                delay(1000L)
+                popupConnectedSeconds += 1
+            }
+        }
+    }
+    var popupConnectedNodeId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(snapshot.state) {
+        popupConnectedNodeId =
+            if (snapshot.state == com.flylink.shared.core.ConnectionState.Connected) {
+                accountRef.value.nodePrefs?.selectedNodeId
+            } else {
+                null
+            }
+    }
+    fun hideTrayPopup() {
+        if (trayPopupVisible) {
+            trayPopupVisible = false
+            trayPopupHiddenAtMs = System.currentTimeMillis()
+        }
+    }
+    fun openMain(screen: Screen? = null) {
+        hideTrayPopup()
+        if (screen != null) navRequest = screen
+        windowVisible = true
+    }
+
     val trayAvailable = remember { systemTraySupported() }
     if (trayAvailable) FlyLinkTray(
         tooltip = "FlinkVPN${if (backendConfig.isolated) tr("（隔离模式）", " (isolated)") else ""} · ${snapshot.state.localizedLabel()}",
@@ -223,9 +270,21 @@ fun main() {
         actionLabel = localizedButtonLabel(snapshot.buttonLabel),
         actionEnabled = snapshot.buttonEnabled,
         onAction = { controller.onButtonClick() },
-        onOpen = { windowVisible = true },
-        onHide = { windowVisible = false },
+        onOpen = { openMain() },
+        onHide = { hideTrayPopup(); windowVisible = false },
         onExit = ::exitApplication,
+        onLeftClick = { click ->
+            if (trayPopupVisible) {
+                hideTrayPopup()
+            } else if (System.currentTimeMillis() - trayPopupHiddenAtMs > 350L) {
+                val location = trayPopupWindowLocation(click, Dimension(380, 580))
+                trayPopupState.position =
+                    WindowPosition.Absolute(location.x.dp, location.y.dp)
+                trayPopupVisible = true
+            }
+        },
+        onDoubleClick = { openMain() },
+        onRightClick = { hideTrayPopup() },
     )
 
     Window(
@@ -269,6 +328,52 @@ fun main() {
             onUseNode = { controller.useSelectedNode() },
             onToggleFavorite = accountController::toggleFavorite,
             onOpenPortal = accountController::openPortal,
+            navRequest = navRequest,
+            onNavRequestConsumed = { navRequest = null },
+        )
+    }
+
+    // Tray popup card: undecorated transparent always-on-top window
+    // anchored above the tray icon (DPI-corrected logical click,
+    // same placement math as the right-click menu). Clicking away
+    // hides it; it never takes over the main window's composition.
+    if (trayAvailable) Window(
+        onCloseRequest = { hideTrayPopup() },
+        title = "FlinkVPN",
+        state = trayPopupState,
+        visible = trayPopupVisible,
+        undecorated = true,
+        transparent = true,
+        alwaysOnTop = true,
+        resizable = false,
+    ) {
+        DisposableEffect(window) {
+            val listener = object : WindowAdapter() {
+                override fun windowLostFocus(e: WindowEvent) {
+                    hideTrayPopup()
+                }
+            }
+            window.addWindowFocusListener(listener)
+            onDispose { window.removeWindowFocusListener(listener) }
+        }
+        LaunchedEffect(trayPopupVisible) {
+            if (trayPopupVisible) {
+                window.toFront()
+                window.requestFocus()
+            }
+        }
+        TrayPopupContent(
+            state = snapshot.state,
+            buttonLabel = localizedButtonLabel(snapshot.buttonLabel),
+            buttonEnabled = snapshot.buttonEnabled,
+            onPowerClick = { controller.onButtonClick() },
+            connectedSeconds = popupConnectedSeconds,
+            connectedNodeId = popupConnectedNodeId,
+            account = accountState,
+            onOpenMain = { openMain() },
+            onOpenNodes = { openMain(Screen.Nodes) },
+            onOpenSettings = { openMain(Screen.Settings) },
+            onExit = ::exitApplication,
         )
     }
 }
