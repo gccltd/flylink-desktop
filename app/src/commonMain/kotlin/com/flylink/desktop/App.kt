@@ -94,6 +94,7 @@ import com.flylink.shared.core.account.nodeRegion
 import com.flylink.shared.core.account.formatBytes
 import com.flylink.shared.core.account.formatDateUtc
 import com.flylink.shared.core.connectionFailureHint
+import com.flylink.shared.core.routing.SplitSettings
 import kotlinx.coroutines.delay
 
 /**
@@ -214,14 +215,16 @@ data class NavState(val current: Screen, val returnTo: Screen = Screen.Home) {
 
 /**
  * User settings that are actually implemented and persisted by the
- * host. Autostart and kill switch are deliberately absent: they are
- * not implemented yet and render as disabled switches with reasons,
+ * host, split-routing choice included. Autostart and kill switch
+ * are deliberately absent: they are not implemented yet and render as disabled switches with reasons,
  * never as page-only state pretending to work.
  */
 data class UiSettings(
     val autoConnect: Boolean = false,
     val minimizeToTray: Boolean = true,
     val language: UiLanguage = UiLanguage.Zh,
+    /** Split-routing mode + rules (node page); auto by default. */
+    val split: SplitSettings = SplitSettings.default(),
 )
 
 /** Auth form draft, hoisted so switching login/register/reset and
@@ -450,6 +453,10 @@ fun FlyLinkApp(
                                 connectedNodeId = connectedNodeId,
                             )
                             Screen.Nodes -> NodesScreen(
+                                split = settings.split,
+                                onSplitChange = {
+                                    onSettingsChange(settings.copy(split = it))
+                                },
                                 query = nodeQuery, onQueryChange = { nodeQuery = it },
                                 tab = nodeTab, onTabChange = { nodeTab = it },
                                 account = account, connectionState = state,
@@ -1884,6 +1891,8 @@ private fun PageTitle(title: String) {
 
 @Composable
 private fun NodesScreen(
+    split: SplitSettings,
+    onSplitChange: (SplitSettings) -> Unit,
     query: String, onQueryChange: (String) -> Unit,
     tab: Int, onTabChange: (Int) -> Unit,
     account: AccountUiState,
@@ -1974,6 +1983,15 @@ private fun NodesScreen(
         account.notice?.let {
             Text(it, color = FlinkColors.Muted, style = FlinkType.Small, modifier = Modifier.padding(top = 8.dp))
         }
+        Spacer(Modifier.height(14.dp))
+        // Split mode (concept 2026-12-22) sits between the title and
+        // the search box; the node table below is unchanged.
+        SplitModeSection(
+            settings = split,
+            connected = connectionState == ConnectionState.Connected ||
+                connectionState == ConnectionState.Connecting,
+            onChange = onSplitChange,
+        )
         Spacer(Modifier.height(14.dp))
         // Search: compact, Ctrl+F focuses, clear button, shortcut badge.
         OutlinedTextField(
@@ -3037,7 +3055,7 @@ private fun SettingDropdownRow(
 
 /** Concept switch: 42x24 capsule, 20dp white thumb. */
 @Composable
-private fun FlinkSwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+internal fun FlinkSwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Box(
         Modifier.size(width = 42.dp, height = 24.dp)
             .clip(RoundedCornerShape(12.dp))
