@@ -3467,7 +3467,7 @@ fun TrayPopupContent(
                                     formatBytes(subscription.remainingBytes)
                                 else -> tr("暂无数据", "No data")
                             },
-                            style = FlinkType.BodyMedium,
+                            style = FlinkType.BodyStrong,
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -3525,7 +3525,7 @@ fun TrayPopupContent(
                                 )
                             }
                             Spacer(Modifier.width(7.dp))
-                            Text(tr("打开主窗口", "Open main window"), style = FlinkType.BodyMedium)
+                            Text(tr("打开主窗口", "Open main window"), style = FlinkType.BodyStrong)
                         }
                         Spacer(Modifier.weight(1f))
                         Row(
@@ -3574,7 +3574,7 @@ fun TrayPopupContent(
                                 )
                             }
                             Spacer(Modifier.width(7.dp))
-                            Text(tr("退出", "Exit"), style = FlinkType.BodyMedium)
+                            Text(tr("退出", "Exit"), style = FlinkType.BodyStrong)
                         }
                     }
                     }
