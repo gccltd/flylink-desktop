@@ -1614,6 +1614,37 @@ private fun NodeFlagChip(nodeName: String?, compact: Boolean = false) {
                         size = Size(w / colors.size + 1f, h))
                 }
             }
+            // Five-point star centred at (cx, cy) with outer radius r.
+            fun star(cx: Float, cy: Float, r: Float, color: Color) {
+                val p = Path()
+                for (i in 0 until 10) {
+                    val rad = if (i % 2 == 0) r else r * 0.45f
+                    val a = -Math.PI / 2 + i * Math.PI / 5
+                    val x = cx + (rad * kotlin.math.cos(a)).toFloat()
+                    val y = cy + (rad * kotlin.math.sin(a)).toFloat()
+                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                }
+                p.close(); drawPath(p, color)
+            }
+            // Teardrop petal from (cx, cy) pointing along angle (radians).
+            fun petal(cx: Float, cy: Float, len: Float, wid: Float, angle: Double, color: Color) {
+                val dx = kotlin.math.cos(angle).toFloat(); val dy = kotlin.math.sin(angle).toFloat()
+                val px = -dy; val py = dx
+                val tipX = cx + dx * len; val tipY = cy + dy * len
+                val p = Path().apply {
+                    moveTo(cx, cy)
+                    quadraticTo(
+                        cx + dx * len * 0.45f + px * wid, cy + dy * len * 0.45f + py * wid,
+                        tipX, tipY,
+                    )
+                    quadraticTo(
+                        cx + dx * len * 0.45f - px * wid, cy + dy * len * 0.45f - py * wid,
+                        cx, cy,
+                    )
+                    close()
+                }
+                drawPath(p, color)
+            }
             fun cross(bg: Color, fg: Color, accent: Color? = null) {
                 drawRect(bg)
                 drawRect(fg, topLeft = Offset(0f, h * 0.38f), size = Size(w, h * 0.24f))
@@ -1626,17 +1657,94 @@ private fun NodeFlagChip(nodeName: String?, compact: Boolean = false) {
             when (code) {
                 "JP" -> { drawRect(Color.White); drawCircle(Color(0xFFBC002D), h * 0.30f, center) }
                 "SG" -> { stripes(listOf(Color(0xFFEF3340), Color.White))
-                    drawCircle(Color.White, h * 0.16f, Offset(w * 0.28f, h * 0.25f)) }
-                "HK" -> { drawRect(Color(0xFFDE2910)); drawCircle(Color.White, h * 0.22f, center) }
+                    // White crescent (cut by the red field) + five stars.
+                    drawCircle(Color.White, h * 0.17f, Offset(w * 0.17f, h * 0.25f))
+                    drawCircle(Color(0xFFEF3340), h * 0.145f, Offset(w * 0.17f + h * 0.09f, h * 0.25f))
+                    for (i in 0 until 5) {
+                        val a = -Math.PI / 2 + i * 2 * Math.PI / 5
+                        star(
+                            w * 0.37f + (h * 0.115f * kotlin.math.cos(a)).toFloat(),
+                            h * 0.25f + (h * 0.115f * kotlin.math.sin(a)).toFloat(),
+                            h * 0.062f, Color.White,
+                        )
+                    } }
+                "HK" -> { drawRect(Color(0xFFDE2910))
+                    // White five-petal bauhinia, one petal pointing up.
+                    for (i in 0 until 5) {
+                        val a = -Math.PI / 2 + i * 2 * Math.PI / 5
+                        petal(center.x, center.y, h * 0.42f, h * 0.21f, a, Color.White)
+                        drawCircle(
+                            Color(0xFFDE2910), h * 0.035f,
+                            Offset(
+                                center.x + (h * 0.30f * kotlin.math.cos(a)).toFloat(),
+                                center.y + (h * 0.30f * kotlin.math.sin(a)).toFloat(),
+                            ),
+                        )
+                    } }
                 "TW" -> { drawRect(Color(0xFFFE0000))
                     drawRect(Color(0xFF000095), size = Size(w * 0.5f, h * 0.5f))
-                    drawCircle(Color.White, h * 0.13f, Offset(w * 0.25f, h * 0.25f)) }
-                "US" -> { stripes(listOf(Color(0xFFB22234), Color.White, Color(0xFFB22234),
-                        Color.White, Color(0xFFB22234), Color.White, Color(0xFFB22234)))
-                    drawRect(Color(0xFF3C3B6E), size = Size(w * 0.45f, h * 0.54f)) }
+                    // White sun: twelve triangular rays around the disc.
+                    val sx = w * 0.25f; val sy = h * 0.25f
+                    for (i in 0 until 12) {
+                        val a = i * Math.PI / 6
+                        val dx = kotlin.math.cos(a).toFloat(); val dy = kotlin.math.sin(a).toFloat()
+                        val ray = Path().apply {
+                            moveTo(sx + dx * h * 0.215f, sy + dy * h * 0.215f)
+                            lineTo(sx + dx * h * 0.10f - dy * h * 0.045f, sy + dy * h * 0.10f + dx * h * 0.045f)
+                            lineTo(sx + dx * h * 0.10f + dy * h * 0.045f, sy + dy * h * 0.10f - dx * h * 0.045f)
+                            close()
+                        }
+                        drawPath(ray, Color.White)
+                    }
+                    drawCircle(Color(0xFF000095), h * 0.115f, Offset(sx, sy))
+                    drawCircle(Color.White, h * 0.095f, Offset(sx, sy)) }
+                "US" -> { // Thirteen stripes, blue canton with star dots.
+                    for (i in 0 until 13) {
+                        drawRect(
+                            if (i % 2 == 0) Color(0xFFB22234) else Color.White,
+                            topLeft = Offset(0f, h * i / 13f),
+                            size = Size(w, h / 13f + 1f),
+                        )
+                    }
+                    drawRect(Color(0xFF3C3B6E), size = Size(w * 0.42f, h * 7f / 13f))
+                    for (row in 0 until 5) {
+                        val cols = if (row % 2 == 0) 6 else 5
+                        for (col in 0 until cols) {
+                            val fx = if (cols == 6) (col + 0.5f) / 6f else (col + 1f) / 6f
+                            drawCircle(
+                                Color.White, h * 0.030f,
+                                Offset(w * 0.42f * fx, h * 7f / 13f * (row + 0.5f) / 5f),
+                            )
+                        }
+                    } }
                 "KR" -> { drawRect(Color.White)
-                    drawCircle(Color(0xFFCD2E3A), h * 0.26f, center)
-                    drawCircle(Color(0xFF0047A0), h * 0.13f, Offset(w / 2, h * 0.62f)) }
+                    // Taegeuk: red over blue with the S-curve bulges.
+                    val tr = h * 0.27f
+                    drawCircle(Color(0xFFCD2E3A), tr, center)
+                    drawArc(
+                        Color(0xFF0047A0), 0f, 180f, true,
+                        topLeft = Offset(center.x - tr, center.y - tr),
+                        size = Size(tr * 2, tr * 2),
+                    )
+                    drawCircle(Color(0xFF0047A0), tr / 2, Offset(center.x - tr / 2, center.y))
+                    drawCircle(Color(0xFFCD2E3A), tr / 2, Offset(center.x + tr / 2, center.y))
+                    // Four trigrams: TL all solid, TR broken-solid-broken,
+                    // BL solid-broken-solid, BR all broken.
+                    fun trigram(cx: Float, top: Float, broken: List<Boolean>) {
+                        broken.forEachIndexed { i, isBroken ->
+                            val y = top + i * h * 0.085f
+                            if (isBroken) {
+                                drawRect(Color.Black, Offset(cx - w * 0.085f, y), Size(w * 0.07f, h * 0.045f))
+                                drawRect(Color.Black, Offset(cx + w * 0.015f, y), Size(w * 0.07f, h * 0.045f))
+                            } else {
+                                drawRect(Color.Black, Offset(cx - w * 0.085f, y), Size(w * 0.17f, h * 0.045f))
+                            }
+                        }
+                    }
+                    trigram(w * 0.15f, h * 0.10f, listOf(false, false, false))
+                    trigram(w * 0.85f, h * 0.10f, listOf(true, false, true))
+                    trigram(w * 0.15f, h * 0.68f, listOf(false, true, false))
+                    trigram(w * 0.85f, h * 0.68f, listOf(true, true, true)) }
                 "GB" -> cross(Color(0xFF012169), Color.White, Color(0xFFC8102E))
                 "DE" -> stripes(listOf(Color.Black, Color(0xFFDD0000), Color(0xFFFFCC00)))
                 "FR" -> vstrips(listOf(Color(0xFF0055A4), Color.White, Color(0xFFEF4135)))
@@ -1689,7 +1797,27 @@ private fun NodeFlagChip(nodeName: String?, compact: Boolean = false) {
                 "AR" -> stripes(listOf(Color(0xFF74ACDF), Color.White, Color(0xFF74ACDF)))
                 "ZA" -> { stripes(listOf(Color(0xFFE03C31), Color.White, Color(0xFF001489)))
                     drawRect(Color(0xFF007749), size = Size(w * 0.32f, h)) }
-                "MO" -> { drawRect(Color(0xFF00785E)); drawCircle(Color.White, h * 0.20f, center) }
+                "MO" -> { drawRect(Color(0xFF00785E))
+                    // White lotus: three petals over a bridge arc, five
+                    // small stars arcing above.
+                    val bx = w * 0.5f; val by = h * 0.76f
+                    petal(bx, by, h * 0.40f, h * 0.13f, -Math.PI / 2 - 1.0, Color.White)
+                    petal(bx, by, h * 0.40f, h * 0.13f, -Math.PI / 2 + 1.0, Color.White)
+                    petal(bx, by, h * 0.48f, h * 0.15f, -Math.PI / 2, Color.White)
+                    drawArc(
+                        Color.White, 15f, 150f, false,
+                        topLeft = Offset(w * 0.30f, h * 0.52f),
+                        size = Size(w * 0.40f, h * 0.44f),
+                        style = Stroke(width = h * 0.05f),
+                    )
+                    for (i in 0 until 5) {
+                        val a = Math.PI * (0.78 - i * 0.14)
+                        star(
+                            bx + (w * 0.30f * kotlin.math.cos(a)).toFloat(),
+                            h * 0.34f - (h * 0.20f * kotlin.math.sin(a)).toFloat(),
+                            if (i == 2) h * 0.060f else h * 0.045f, Color.White,
+                        )
+                    } }
                 else -> drawRect(FlinkColors.AuxBg)
             }
         }
