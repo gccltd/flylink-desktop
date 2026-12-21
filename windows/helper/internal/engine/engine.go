@@ -410,6 +410,7 @@ func (m *Manager) Start(ctx context.Context, grantToken string, staged []byte) (
 		return m.statusLocked(), failf(CatAlreadyConnected, "state %s", m.state)
 	}
 	if m.recoveryErr != nil {
+		m.logf("engine start refused category=%s detail=%v", CatRecoveryRequired, m.recoveryErr)
 		return m.statusLocked(), failf(CatRecoveryRequired, "%v", m.recoveryErr)
 	}
 	if m.verifier == nil || m.procFn == nil || m.tunFn == nil || m.backend == nil || m.discover == nil {
@@ -426,6 +427,7 @@ func (m *Manager) Start(ctx context.Context, grantToken string, staged []byte) (
 	claims, err := m.verifier.VerifyAndConsume(grantToken, staged)
 	if err != nil {
 		m.category = CategoryOf(err)
+		m.logf("engine start refused category=%s detail=%v", m.category, err)
 		return m.statusLocked(), err
 	}
 	if m.epochs != nil {
@@ -451,7 +453,7 @@ func (m *Manager) Start(ctx context.Context, grantToken string, staged []byte) (
 		if m.category == "" {
 			m.category = CatStartFailed
 		}
-		m.logf("engine start failed category=%s", m.category)
+		m.logf("engine start failed category=%s detail=%v", m.category, err)
 		return m.statusLocked(), err
 	}
 	m.state = StateConnected

@@ -438,6 +438,12 @@ type wfpFilterBuild struct {
 	v4     []*fwpV4AddrAndMask
 	v6     []*fwpV6AddrAndMask
 	name   *uint16
+	// tunLUID backs the FWP_UINT64 condition value: the union holds
+	// a *pointer* to the LUID, not the LUID itself (fwpmtypes.h
+	// FWP_CONDITION_VALUE0.uint64 is UINT64*). Storing the value
+	// made BFE dereference the LUID as an address and crash the
+	// engine process (0xc0000005 in FwpmFilterAdd0).
+	tunLUID uint64
 }
 
 func buildWFPFilter(rule KillSwitchRule, tunLUID uint64) (*wfpFilterBuild, error) {
@@ -445,7 +451,7 @@ func buildWFPFilter(rule KillSwitchRule, tunLUID uint64) (*wfpFilterBuild, error
 	if err != nil {
 		return nil, err
 	}
-	b := &wfpFilterBuild{name: name}
+	b := &wfpFilterBuild{name: name, tunLUID: tunLUID}
 	layer := layerALEAuthConnectV4
 	if rule.IPv6 {
 		layer = layerALEAuthConnectV6
@@ -492,7 +498,8 @@ func buildWFPFilter(rule KillSwitchRule, tunLUID uint64) (*wfpFilterBuild, error
 			}
 		case CondTunInterface:
 			cond.FieldKey = condIPLocalInterface
-			cond.Value = fwpValue{Type: fwpUint64, Value: tunLUID}
+			cond.Value = fwpValue{Type: fwpUint64,
+				Value: uint64(uintptr(unsafe.Pointer(&b.tunLUID)))}
 		case CondProtocol:
 			cond.FieldKey = condIPProtocol
 			cond.Value = fwpValue{Type: fwpUint8, Value: uint64(c.Protocol)}
