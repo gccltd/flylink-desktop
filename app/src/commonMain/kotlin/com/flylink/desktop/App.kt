@@ -76,15 +76,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.flylink.shared.core.ConnectionState
 import com.flylink.shared.core.account.PlanState
 import com.flylink.shared.core.account.PortalDestination
@@ -170,37 +166,6 @@ object FlinkColors {
  * packageVersion default in app/build.gradle.kts (MSI 0.1.0). */
 const val FlinkAppVersion = "0.1.0"
 
-/**
- * Concept type scale as named tokens. Explicit sp at call sites and
- * Material typography both resolve to these, so the two systems the
- * audit found cannot drift apart again. System font everywhere.
- */
-object FlinkType {
-    private fun style(size: Int, weight: FontWeight, line: Int = size + 7) = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontSize = size.sp,
-        fontWeight = weight, lineHeight = line.sp, color = FlinkColors.Ink,
-    )
-    val PageTitle = style(26, FontWeight.Bold, 34)
-    val AuthTitle = style(32, FontWeight.Bold, 40)
-    val HeroTitle = style(34, FontWeight.Bold, 42)
-    val StatusTitle = style(30, FontWeight.Bold, 38)
-    val Section = style(18, FontWeight.Bold, 24)
-    val SectionSmall = style(17, FontWeight.Bold, 23)
-    val CardTitle = style(16, FontWeight.SemiBold, 22)
-    val RowTitle = style(15, FontWeight.Medium, 21)
-    val Nav = style(16, FontWeight.Medium, 22)
-    val NavSelected = style(16, FontWeight.SemiBold, 22)
-    val Label = style(14, FontWeight.SemiBold, 20)
-    val Body = style(15, FontWeight.Normal, 22)
-    val BodyMedium = style(15, FontWeight.Medium, 22)
-    val Button = style(16, FontWeight.SemiBold, 22)
-    val SmallButton = style(15, FontWeight.Medium, 21)
-    val Link = style(15, FontWeight.Medium, 21)
-    val Small = style(13, FontWeight.Normal, 18)
-    val Caption = style(13, FontWeight.Normal, 18)
-    val Footer = style(14, FontWeight.Normal, 20)
-}
-
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
 object FlinkLinks {
@@ -265,35 +230,29 @@ class AuthDraft {
 }
 
 /**
- * One system font for the whole client (Yi 2026-12-20: the package
- * showed many different fonts). Every Material text style and the
- * default local text style use the platform sans-serif — Segoe UI /
- * Microsoft YaHei UI on Windows, PingFang on macOS — with the
- * platform's own CJK fallback, instead of per-widget defaults
- * drifting between families. The Swing tray menu sets the same
- * system CJK family explicitly (see TrayMenu.kt).
+ * Material typography mapped slot-for-slot onto FlinkType tokens
+ * (display slots included) so no Material default size, weight or
+ * letter spacing can leak into a widget that reads the theme.
+ * Every token already carries the one explicit system family
+ * (see FlinkType.kt); LocalTextStyle below is FlinkType.Body.
  */
-private fun systemTypography(): Typography {
-    fun TextStyle.system() = copy(fontFamily = FontFamily.SansSerif)
-    val base = Typography()
-    return Typography(
-        displayLarge = base.displayLarge.system(),
-        displayMedium = base.displayMedium.system(),
-        displaySmall = base.displaySmall.system(),
-        headlineLarge = FlinkType.HeroTitle,
-        headlineMedium = FlinkType.AuthTitle,
-        headlineSmall = FlinkType.PageTitle,
-        titleLarge = FlinkType.Section,
-        titleMedium = FlinkType.CardTitle,
-        titleSmall = FlinkType.Label,
-        bodyLarge = FlinkType.Body,
-        bodyMedium = FlinkType.Body,
-        bodySmall = FlinkType.Small,
-        labelLarge = FlinkType.SmallButton,
-        labelMedium = FlinkType.Label,
-        labelSmall = FlinkType.Caption,
-    )
-}
+private fun flinkTypography(): Typography = Typography(
+    displayLarge = FlinkType.HeroTitle,
+    displayMedium = FlinkType.AuthTitle,
+    displaySmall = FlinkType.PageTitle,
+    headlineLarge = FlinkType.HeroTitle,
+    headlineMedium = FlinkType.AuthTitle,
+    headlineSmall = FlinkType.PageTitle,
+    titleLarge = FlinkType.Section,
+    titleMedium = FlinkType.CardTitle,
+    titleSmall = FlinkType.Label,
+    bodyLarge = FlinkType.Body,
+    bodyMedium = FlinkType.Body,
+    bodySmall = FlinkType.Small,
+    labelLarge = FlinkType.SmallButton,
+    labelMedium = FlinkType.Label,
+    labelSmall = FlinkType.Caption,
+)
 
 @Composable
 fun FlyLinkApp(
@@ -338,7 +297,7 @@ fun FlyLinkApp(
             onBackground = FlinkColors.Ink,
             onSurface = FlinkColors.Ink,
         ),
-        typography = systemTypography(),
+        typography = flinkTypography(),
         // Concept radii: small buttons/dropdowns 8, inputs/nav 10,
         // primary button 12, cards 16.
         shapes = Shapes(
@@ -408,8 +367,7 @@ fun FlyLinkApp(
                     Text(
                         banner,
                         color = Color(0xFF664D03),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = FlinkType.SmallStrong,
                     )
                 }
             }
@@ -484,8 +442,7 @@ private fun BrandMark(size: Int = 40) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            "F", color = Color.White, fontSize = (size * 0.58).sp,
-            fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic,
+            "F", color = Color.White, style = FlinkType.LogoMark,
         )
     }
 }
@@ -495,8 +452,8 @@ private fun LogoRow() {
     Row(verticalAlignment = Alignment.CenterVertically) {
         BrandMark(38); Spacer(Modifier.width(10.dp))
         // Wordmark fused with the mark: ink "Flink" + brand "VPN".
-        Text("Flink", fontWeight = FontWeight.ExtraBold, fontSize = 23.sp, color = FlinkColors.Ink)
-        Text("VPN", fontWeight = FontWeight.ExtraBold, fontSize = 23.sp, color = FlinkColors.Brand)
+        Text("Flink", style = FlinkType.LogoWordmark, color = FlinkColors.Ink)
+        Text("VPN", style = FlinkType.LogoWordmark, color = FlinkColors.Brand)
     }
 }
 
@@ -798,7 +755,7 @@ private fun AuthLayout(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = onBack) {
-                        Text(tr("‹ 返回上一页", "‹ Back"), fontSize = 15.sp)
+                        Text(tr("‹ 返回上一页", "‹ Back"), style = FlinkType.Link, color = FlinkColors.Brand)
                     }
                     Spacer(Modifier.weight(1f))
                     // Concept EN switch (globe + EN), wired to the same
@@ -840,7 +797,7 @@ private fun AuthLayout(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             if (settings.language == UiLanguage.En) "中文" else "EN",
-                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            style = FlinkType.BodyStrong,
                             color = FlinkColors.Ink,
                         )
                     }
@@ -930,7 +887,7 @@ private fun LoginForm(
             draft.totpCode = ""
             onSubmitTotp(submitted)
         }
-        TextButton(onClick = onCancelTotp) { Text(tr("取消，返回登录", "Cancel, back to sign in")) }
+        TextButton(onClick = onCancelTotp) { Text(tr("取消，返回登录", "Cancel, back to sign in"), style = FlinkType.Link, color = FlinkColors.Brand) }
         return
     }
     if (account.phase == AccountPhase.RESTORING) {
@@ -961,7 +918,7 @@ private fun LoginForm(
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(draft.rememberMe, { draft.rememberMe = it }); Text(tr("记住登录", "Remember me"), style = FlinkType.Body, color = FlinkColors.BodyDark)
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { onNavigate(Screen.ResetPassword) }) { Text(tr("忘记密码？", "Forgot password?")) }
+            TextButton(onClick = { onNavigate(Screen.ResetPassword) }) { Text(tr("忘记密码？", "Forgot password?"), style = FlinkType.Link, color = FlinkColors.Brand) }
         }
         Text(
             if (account.persistentSessionAvailable) {
@@ -1002,14 +959,14 @@ private fun LoginForm(
         if (account.rememberedEmail != null &&
             account.phase == AccountPhase.SIGNED_OUT
         ) {
-            TextButton(onClick = onRestore) { Text(tr("恢复登录", "Restore sign-in")) }
+            TextButton(onClick = onRestore) { Text(tr("恢复登录", "Restore sign-in"), style = FlinkType.Link, color = FlinkColors.Brand) }
         }
         PortalButton(tr("在用户中心登录", "Sign in in the user center")) {
             onOpenPortal(PortalDestination.LOGIN_HELP)
         }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
             Text(tr("还没有账户？", "No account yet?"), style = FlinkType.Body, color = FlinkColors.Secondary)
-            Text(tr("  立即注册", "  Register now"), color = FlinkColors.Brand, style = FlinkType.Link.copy(fontWeight = FontWeight.SemiBold),
+            Text(tr("  立即注册", "  Register now"), color = FlinkColors.Brand, style = FlinkType.LinkStrong,
                 modifier = Modifier.clickable { onNavigate(Screen.Register) })
         }
     }
@@ -1052,7 +1009,7 @@ private fun RegisterForm(
     PortalButton(tr("在用户中心注册", "Register in the user center")) { onOpenPortal(PortalDestination.REGISTER) }
     Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
         Text(tr("已有账户？", "Already have an account?"), style = FlinkType.Body, color = FlinkColors.Secondary)
-        Text(tr("  直接登录", "  Sign in"), color = FlinkColors.Brand, style = FlinkType.Link.copy(fontWeight = FontWeight.SemiBold),
+        Text(tr("  直接登录", "  Sign in"), color = FlinkColors.Brand, style = FlinkType.LinkStrong,
             modifier = Modifier.clickable { onNavigate(Screen.Login) })
     }
 }
@@ -1067,7 +1024,7 @@ private fun VerifyForm(
     // Honest: no code has been sent by this build, so do not claim one was.
     Text(
         tr("邮箱验证在用户中心注册时完成，客户端不发送也不校验验证码。", "Email verification happens during user-center registration; this client neither sends nor checks codes."),
-        color = FlinkColors.Secondary, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
+        color = FlinkColors.Secondary, style = FlinkType.Body, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
     )
     FieldLabel(tr("验证码", "Verification code"))
     FlinkTextField(
@@ -1088,9 +1045,9 @@ private fun VerifyForm(
     Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
         TextButton(onClick = {
             hint = tr("客户端不会发送验证码。请在用户中心注册。", "This client sends no code. Please register in the user center.")
-        }) { Text(tr("重新发送验证码", "Resend code")) }
+        }) { Text(tr("重新发送验证码", "Resend code"), style = FlinkType.Link, color = FlinkColors.Brand) }
         Spacer(Modifier.weight(1f))
-        TextButton(onClick = { onNavigate(Screen.Register) }) { Text(tr("返回修改邮箱", "Back to edit email")) }
+        TextButton(onClick = { onNavigate(Screen.Register) }) { Text(tr("返回修改邮箱", "Back to edit email"), style = FlinkType.Link, color = FlinkColors.Brand) }
     }
 }
 
@@ -1117,7 +1074,7 @@ private fun ResetForm(
     HintText(hint)
     PortalButton(tr("在用户中心重置密码", "Reset password in the user center")) { onOpenPortal(PortalDestination.LOGIN_HELP) }
     TextButton(onClick = { onNavigate(Screen.Login) }) {
-        Text(tr("返回登录", "Back to sign in"))
+        Text(tr("返回登录", "Back to sign in"), style = FlinkType.Link, color = FlinkColors.Brand)
     }
 }
 
@@ -1175,7 +1132,7 @@ private fun SideNav(
                         account.phase == AccountPhase.RESTORING -> tr("正在恢复登录…", "Restoring sign-in…")
                         else -> tr("未登录", "Not signed in")
                     },
-                    style = FlinkType.Small.copy(fontWeight = FontWeight.SemiBold),
+                    style = FlinkType.SmallStrong,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -1507,7 +1464,7 @@ private fun HomeScreen(
                                     } else {
                                         formatBytes(remaining)
                                     },
-                                    color = FlinkColors.Brand, style = FlinkType.CardTitle.copy(fontWeight = FontWeight.Bold),
+                                    color = FlinkColors.Brand, style = FlinkType.CardTitle,
                                 )
                                 Spacer(Modifier.weight(1f))
                                 if (!subscription.unlimited && total != null) {
@@ -1603,8 +1560,8 @@ private fun NodeFlagChip(nodeName: String?, compact: Boolean = false) {
     ) {
         if (code == null || code !in DRAWN_FLAG_CODES) {
             Text(
-                code ?: "—", fontSize = if (compact) 11.sp else 13.sp,
-                fontWeight = FontWeight.Bold,
+                code ?: "—",
+                style = if (compact) FlinkType.CountryCodeCompact else FlinkType.CountryCode,
                 color = if (code == null) FlinkColors.Secondary else FlinkColors.Brand,
             )
             return@Box
@@ -1886,14 +1843,14 @@ private fun NodesScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                tr("节点选择", "Nodes"), fontSize = 30.sp,
-                fontWeight = FontWeight.Bold, color = FlinkColors.Ink,
+                tr("节点选择", "Nodes"), style = FlinkType.PageTitle,
+                color = FlinkColors.Ink,
             )
             if (account.signedIn) {
                 Spacer(Modifier.width(12.dp))
                 Text(
                     tr("共 ", "") + account.nodes.size + tr(" 个", " nodes"),
-                    color = FlinkColors.Muted, fontSize = 13.sp,
+                    color = FlinkColors.Muted, style = FlinkType.Small,
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -1932,14 +1889,14 @@ private fun NodesScreen(
                     if (account.syncing) tr("同步中…", "Syncing…")
                     else tr("同步订阅", "Sync subscription"),
                     color = if (account.syncing) FlinkColors.Border else FlinkColors.Muted,
-                    fontSize = 15.sp,
+                    style = FlinkType.Body,
                 )
             }
         }
         HintText(syncHint)
         account.error?.let { ErrorBanner(it, Modifier.padding(top = 8.dp)) }
         account.notice?.let {
-            Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            Text(it, color = FlinkColors.Muted, style = FlinkType.Small, modifier = Modifier.padding(top = 8.dp))
         }
         Spacer(Modifier.height(14.dp))
         // Search: compact, Ctrl+F focuses, clear button, shortcut badge.
@@ -1948,10 +1905,11 @@ private fun NodesScreen(
             placeholder = {
                 Text(
                     tr("搜索节点名称或地区", "Search node name or region"),
-                    color = Color(0xFF7B8A9F), fontSize = 15.sp,
+                    color = Color(0xFF7B8A9F), style = FlinkType.Body,
                 )
             },
             singleLine = true,
+            textStyle = FlinkType.Body,
             leadingIcon = { FieldIconGlyph(FieldIcon.Search) },
             trailingIcon = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1983,7 +1941,7 @@ private fun NodesScreen(
                             .border(1.dp, FlinkColors.Border, RoundedCornerShape(8.dp))
                             .padding(horizontal = 9.dp, vertical = 4.dp),
                     ) {
-                        Text("Ctrl F", color = FlinkColors.Muted, fontSize = 12.sp)
+                        Text("Ctrl F", color = FlinkColors.Muted, style = FlinkType.Micro)
                     }
                     Spacer(Modifier.width(10.dp))
                 }
@@ -2038,9 +1996,9 @@ private fun NodesScreen(
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(
-                            label, fontSize = 16.sp, maxLines = 1, softWrap = false,
+                            label, maxLines = 1, softWrap = false,
                             color = if (tab == i) FlinkColors.Brand else FlinkColors.Muted,
-                            fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal,
+                            style = if (tab == i) FlinkType.TabSelected else FlinkType.Tab,
                         )
                     }
                     Box(
@@ -2082,7 +2040,7 @@ private fun NodesScreen(
                             tr("协议排序", "By protocol"),
                             tr("收藏优先", "Favorites first"),
                         )[sortMode],
-                        color = FlinkColors.Muted, fontSize = 15.sp,
+                        color = FlinkColors.Muted, style = FlinkType.Body,
                     )
                     Spacer(Modifier.width(4.dp))
                     Canvas(Modifier.size(12.dp)) {
@@ -2100,7 +2058,7 @@ private fun NodesScreen(
                         tr("收藏优先", "Favorites first"),
                     ).forEachIndexed { i, label ->
                         DropdownMenuItem(
-                            text = { Text(label) },
+                            text = { Text(label, style = FlinkType.Body) },
                             onClick = { sortMode = i; sortOpen = false },
                         )
                     }
@@ -2114,38 +2072,39 @@ private fun NodesScreen(
                     if (account.phase == AccountPhase.RESTORING) {
                         tr("正在恢复登录状态…", "Restoring sign-in…")
                     } else tr("暂无节点", "No nodes"),
-                    fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                    style = FlinkType.Section,
                 )
                 Text(
                     tr(
                         "登录并同步订阅后，这里显示你的真实节点、协议与状态。",
                         "After signing in and syncing, your real nodes, protocols and status appear here.",
                     ),
-                    color = FlinkColors.Muted, fontSize = 13.sp,
+                    color = FlinkColors.Muted, style = FlinkType.Small,
                     modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
                 )
                 OutlinedButton(onClick = { onNavigate(Screen.Login) }) {
-                    Text(tr("去登录", "Sign in"))
+                    Text(tr("去登录", "Sign in"), style = FlinkType.SmallButton)
                 }
             }
             return@Column
         }
         if (account.nodes.isEmpty()) {
             Card(Modifier.fillMaxWidth(), radius = 20, contentPadding = PaddingValues(22.dp)) {
-                Text(tr("暂无节点", "No nodes"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Text(tr("暂无节点", "No nodes"), style = FlinkType.Section)
                 Text(
                     if (account.syncing) tr("正在同步节点…", "Syncing nodes…")
                     else tr(
                         "确认已有生效套餐后点「同步订阅」；仍为空请到用户中心查看订阅状态。",
                         "If you have an active plan, tap Sync subscription; if still empty, check your subscription in the user center.",
                     ),
-                    color = FlinkColors.Muted, fontSize = 13.sp,
+                    color = FlinkColors.Muted, style = FlinkType.Small,
                     modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
                 )
                 OutlinedButton(onClick = onSync, enabled = !account.syncing) {
                     Text(
                         if (account.syncing) tr("同步中…", "Syncing…")
                         else tr("同步节点", "Sync nodes"),
+                        style = FlinkType.SmallButton,
                     )
                 }
             }
@@ -2189,7 +2148,7 @@ private fun NodesScreen(
                         "正式桌面连接尚未开通，当前节点暂不可连接；可以先收藏，开通后可直接使用。",
                         "Desktop connection is not open yet, so these nodes cannot connect for now. You can favorite them first.",
                     ),
-                    color = Color(0xFF8A5A00), fontSize = 14.sp,
+                    color = Color(0xFF8A5A00), style = FlinkType.Footer,
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -2208,23 +2167,23 @@ private fun NodesScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    tr("节点名称", "Node"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    tr("节点名称", "Node"), color = FlinkColors.Muted, style = FlinkType.Footer,
                     modifier = Modifier.weight(2.35f),
                 )
                 Text(
-                    tr("协议", "Protocol"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    tr("协议", "Protocol"), color = FlinkColors.Muted, style = FlinkType.Footer,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    tr("状态", "Status"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    tr("状态", "Status"), color = FlinkColors.Muted, style = FlinkType.Footer,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    tr("收藏", "Favorite"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    tr("收藏", "Favorite"), color = FlinkColors.Muted, style = FlinkType.Footer,
                     modifier = Modifier.width(64.dp),
                 )
                 Text(
-                    tr("选择", "Select"), color = FlinkColors.Muted, fontSize = 14.sp,
+                    tr("选择", "Select"), color = FlinkColors.Muted, style = FlinkType.Footer,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.width(48.dp),
                 )
@@ -2249,7 +2208,7 @@ private fun NodesScreen(
                             )
                             else -> tr("暂无节点。", "No nodes.")
                         },
-                        color = FlinkColors.Muted, fontSize = 14.sp,
+                        color = FlinkColors.Muted, style = FlinkType.Footer,
                     )
                 }
             } else {
@@ -2277,20 +2236,20 @@ private fun NodesScreen(
                                     NodeFlagChip(node.name, compact = true)
                                     Spacer(Modifier.width(16.dp))
                                     Text(
-                                        nodeLabel(node.name), fontSize = 16.sp, maxLines = 1,
+                                        nodeLabel(node.name), maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         color = when {
                                             pending -> FlinkColors.Brand
                                             !node.selectable -> Color(0xFF8A9BB0)
                                             else -> FlinkColors.Ink
                                         },
-                                        fontWeight = if (pending) {
-                                            FontWeight.Bold
-                                        } else FontWeight.Medium,
+                                        style = if (pending) {
+                                            FlinkType.NodeNameSelected
+                                        } else FlinkType.NodeName,
                                     )
                                 }
                                 Text(
-                                    node.protocol.uppercase(), fontSize = 14.sp,
+                                    node.protocol.uppercase(), style = FlinkType.Footer,
                                     color = if (node.selectable) {
                                         FlinkColors.Muted
                                     } else Color(0xFF8A9BB0),
@@ -2320,7 +2279,7 @@ private fun NodesScreen(
                                                 tr("已连接", "Connected")
                                             else -> tr("可连接", "Connectable")
                                         },
-                                        fontSize = 15.sp,
+                                        style = FlinkType.Body,
                                         color = if (usable) {
                                             FlinkColors.Ink
                                         } else Color(0xFF8A9BB0),
@@ -2399,14 +2358,14 @@ private fun NodesScreen(
                     savedNode != null -> tr("已保存选择", "Saved selection")
                     else -> tr("已选择", "Selected")
                 },
-                color = FlinkColors.Muted, fontSize = 15.sp,
+                color = FlinkColors.Muted, style = FlinkType.Body,
             )
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     (pendingNode ?: savedNode)?.let { nodeLabel(it.name) }
                         ?: tr("未选择节点", "No node selected"),
-                    fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    style = FlinkType.Section,
                     color = FlinkColors.Ink, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2416,12 +2375,12 @@ private fun NodesScreen(
                             "该节点暂不可连接，开通后可直接使用。",
                             "This node cannot connect yet; it will be usable once desktop connection opens.",
                         ),
-                        color = FlinkColors.Muted, fontSize = 12.sp,
+                        color = FlinkColors.Muted, style = FlinkType.Micro,
                     )
                 } else if (pendingNode == null && anyUsable) {
                     Text(
                         tr("点一个可连接节点选择。", "Tap a connectable node to select it."),
-                        color = FlinkColors.Muted, fontSize = 12.sp,
+                        color = FlinkColors.Muted, style = FlinkType.Micro,
                     )
                 }
             }
@@ -2458,7 +2417,7 @@ private fun NodesScreen(
                         alreadyUsing -> tr("正在使用", "In use")
                         else -> tr("使用此节点  →", "Use this node  →")
                     },
-                    fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    style = FlinkType.Button,
                 )
             }
         }
@@ -2538,14 +2497,14 @@ private fun AccountScreen(
                         Text(
                             account.email?.firstOrNull()?.uppercase() ?: "F",
                             color = FlinkColors.Brand,
-                            style = FlinkType.AuthTitle.copy(fontSize = 28.sp),
+                            style = FlinkType.AvatarInitial,
                         )
                     }
                     Spacer(Modifier.width(24.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             account.email ?: tr("已登录", "Signed in"),
-                            style = FlinkType.PageTitle.copy(fontSize = 24.sp, lineHeight = 30.sp),
+                            style = FlinkType.AccountEmail,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         Text(

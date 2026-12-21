@@ -33,9 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.flylink.shared.core.account.PlanState
 import com.flylink.shared.core.account.PortalDestination
 import com.flylink.shared.core.account.SubscriptionSnapshot
@@ -99,7 +97,7 @@ private fun PlanDetails(subscription: SubscriptionSnapshot) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     subscription.planLabel ?: tr("套餐", "Plan"),
-                    style = FlinkType.Section.copy(fontSize = 21.sp, lineHeight = 27.sp),
+                    style = FlinkType.PlanName,
                 )
                 Spacer(Modifier.width(14.dp))
                 val active = subscription.state == PlanState.ACTIVE
@@ -119,7 +117,7 @@ private fun PlanDetails(subscription: SubscriptionSnapshot) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         subscription.state.localizedLabel(),
-                        style = FlinkType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                        style = FlinkType.CaptionStrong,
                         color = if (active) FlinkColors.ConnectedText else FlinkColors.Secondary,
                     )
                 }
@@ -164,7 +162,7 @@ private fun PlanDetails(subscription: SubscriptionSnapshot) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     tr("不限量", "Unlimited"),
-                    style = FlinkType.Section.copy(fontSize = 21.sp),
+                    style = FlinkType.PlanName,
                     color = FlinkColors.Brand,
                 )
                 Text(
@@ -193,7 +191,7 @@ private fun PlanDetails(subscription: SubscriptionSnapshot) {
                 }
                 Text(
                     (kotlin.math.round(fraction * 1000) / 10).toString() + "%",
-                    style = FlinkType.Section.copy(fontSize = 20.sp),
+                    style = FlinkType.Metric,
                 )
             }
             Spacer(Modifier.width(36.dp))
@@ -222,7 +220,7 @@ private fun LegendRow(dot: Color, label: String, value: String, emphasize: Boole
         Spacer(Modifier.weight(1f))
         Text(
             value,
-            style = FlinkType.SectionSmall.copy(fontSize = 17.sp),
+            style = FlinkType.CardTitle,
             color = if (emphasize) FlinkColors.Brand else FlinkColors.Ink,
         )
     }

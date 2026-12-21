@@ -49,26 +49,13 @@ import javax.swing.event.PopupMenuListener
  * does its own text rendering with font fallback.
  */
 
-/** CJK-capable families to try, in order, per platform. */
-internal fun trayFontCandidates(osName: String): List<String> = when {
-    osName.contains("win", ignoreCase = true) -> listOf(
-        "Microsoft YaHei UI",
-        "Microsoft YaHei",
-        "SimSun",
-        "NSimSun",
-    )
-    osName.contains("mac", ignoreCase = true) -> listOf(
-        "PingFang SC",
-        "Hiragino Sans GB",
-        "STHeiti",
-    )
-    else -> listOf(
-        "Noto Sans CJK SC",
-        "Noto Sans SC",
-        "WenQuanYi Micro Hei",
-        "WenQuanYi Zen Hei",
-    )
-}
+/**
+ * CJK-capable families to try, in order, per platform — the same
+ * shared candidate table the Compose UI uses (FlinkType.kt), so
+ * tray and window always pick the same system family.
+ */
+internal fun trayFontCandidates(osName: String): List<String> =
+    FlinkFontCandidates.forOs(osName)
 
 /**
  * First candidate actually installed, or null to keep the logical
@@ -77,11 +64,7 @@ internal fun trayFontCandidates(osName: String): List<String> = when {
 internal fun chooseTrayFontFamily(
     osName: String,
     availableFamilies: Set<String>,
-): String? {
-    val byLowerCase = availableFamilies.associateBy { it.lowercase() }
-    return trayFontCandidates(osName)
-        .firstNotNullOfOrNull { byLowerCase[it.lowercase()] }
-}
+): String? = FlinkFontCandidates.choose(osName, availableFamilies)
 
 internal fun trayMenuFont(): Font {
     val available = try {
@@ -94,7 +77,11 @@ internal fun trayMenuFont(): Font {
         System.getProperty("os.name") ?: "",
         available,
     )
-    return Font(family ?: Font.SANS_SERIF, Font.PLAIN, 13)
+    // Size aligned to the FlinkType.Small token (13) so tray text
+    // matches the app's small text. AWT Font construction is the
+    // one place outside FlinkType.kt allowed to name a size —
+    // Swing cannot consume a Compose TextStyle.
+    return Font(family ?: Font.SANS_SERIF, Font.PLAIN, FlinkType.Small.fontSize.value.toInt())
 }
 
 internal fun systemTraySupported(): Boolean = try {
