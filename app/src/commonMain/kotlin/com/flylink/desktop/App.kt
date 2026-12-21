@@ -70,6 +70,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -185,6 +187,9 @@ object FlinkLinks {
     const val Help = "https://flinkvpn.com"
     const val Terms = "https://flinkvpn.com/terms"
     const val Privacy = "https://flinkvpn.com/privacy"
+    const val Telegram = "https://t.me/flyline_vpn_bot"
+    const val Website = "https://flinkvpn.com"
+    const val GitHub = "https://github.com/gccltd/flylink-desktop"
 }
 
 enum class Screen { Login, Register, VerifyEmail, ResetPassword, Home, Nodes, Account, Settings, NoPlan }
@@ -888,7 +893,7 @@ private fun AuthLayout(
                 when (screen) {
                     Screen.Login -> LoginForm(
                         draft, account, onNavigate, onLogin, onSubmitTotp,
-                        onCancelTotp, onRestore, onOpenPortal,
+                        onCancelTotp, onRestore, onOpenPortal, onOpenExternal,
                     )
                     Screen.Register -> RegisterForm(draft, onNavigate, onOpenExternal, onOpenPortal)
                     Screen.VerifyEmail -> VerifyForm(draft, onNavigate, onOpenPortal)
@@ -933,6 +938,7 @@ private fun LoginForm(
     onCancelTotp: () -> Unit,
     onRestore: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
+    onOpenExternal: (String) -> Unit = {},
 ) {
     var hint by remember { mutableStateOf("") }
     // Isolated mode signs in with the backend's iso-login test
@@ -1052,6 +1058,112 @@ private fun LoginForm(
             Text(tr("  立即注册", "  Register now"), color = FlinkColors.Brand, style = FlinkType.LinkStrong,
                 modifier = Modifier.clickable { onNavigate(Screen.Register) })
         }
+        OfficialCapsules(onOpenExternal)
+    }
+}
+
+@Composable
+private fun OfficialCapsules(onOpenExternal: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f).height(1.dp).background(FlinkColors.Divider))
+        Text(
+            tr("官方入口", "Official channels"), style = FlinkType.Small,
+            color = FlinkColors.Secondary, modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        Box(Modifier.weight(1f).height(1.dp).background(FlinkColors.Divider))
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        CapsuleButton(Modifier.weight(1f), tr("Telegram 联系我们", "Telegram")) { onOpenExternal(FlinkLinks.Telegram) }
+        CapsuleButton(Modifier.weight(1f), tr("官方网站", "Website")) { onOpenExternal(FlinkLinks.Website) }
+        CapsuleButton(Modifier.weight(1f), tr("GitHub 源码", "GitHub")) { onOpenExternal(FlinkLinks.GitHub) }
+    }
+}
+
+@Composable
+private fun CapsuleButton(modifier: Modifier, label: String, onClick: () -> Unit) {
+    Row(
+        modifier.height(40.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color.White)
+            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(50))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        when {
+            label.startsWith("Telegram") -> TelegramIcon()
+            label.startsWith("GitHub") -> GitHubIcon()
+            else -> FlinkFIcon()
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = FlinkType.Small, color = FlinkColors.BodyDark, maxLines = 1)
+    }
+}
+
+@Composable
+private fun TelegramIcon() {
+    Canvas(Modifier.size(20.dp)) {
+        drawCircle(
+            brush = Brush.linearGradient(listOf(Color(0xFF37AEE2), Color(0xFF1E96C8))),
+            radius = size.minDimension / 2f,
+        )
+        val w = size.width; val h = size.height
+        val plane = Path().apply {
+            moveTo(w * 0.78f, h * 0.24f)
+            lineTo(w * 0.22f, h * 0.47f)
+            lineTo(w * 0.40f, h * 0.56f)
+            lineTo(w * 0.47f, h * 0.78f)
+            lineTo(w * 0.57f, h * 0.62f)
+            lineTo(w * 0.70f, h * 0.72f)
+            close()
+        }
+        drawPath(plane, Color.White)
+    }
+}
+
+@Composable
+private fun GitHubIcon() {
+    val path = remember {
+        PathParser().parsePathString(
+            "M12 .297c-6.63 0-12 5.373-12 12c0 5.303 3.438 9.8 8.205 11.385c.6.113.82-.258.82-.577c0-.285-.01-1.04-.015-2.04c-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729c1.205.084 1.838 1.236 1.838 1.236c1.07 1.835 2.809 1.305 3.495.998c.108-.776.417-1.305.76-1.605c-2.665-.3-5.466-1.332-5.466-5.93c0-1.31.465-2.38 1.235-3.22c-.135-.303-.54-1.523.105-3.176c0 0 1.005-.322 3.3 1.23c.96-.267 1.98-.399 3-.405c1.02.006 2.04.138 3 .405c2.28-1.552 3.285-1.23 3.285-1.23c.645 1.653.24 2.873.12 3.176c.765.84 1.23 1.91 1.23 3.22c0 4.61-2.805 5.625-5.475 5.92c.42.36.81 1.096.81 2.22c0 1.606-.015 2.896-.015 3.286c0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+        ).toPath()
+    }
+    Canvas(Modifier.size(20.dp)) {
+        scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
+            drawPath(path, Color(0xFF181717))
+        }
+    }
+}
+
+@Composable
+private fun FlinkFIcon() {
+    Canvas(Modifier.size(20.dp)) {
+        val w = size.width; val h = size.height
+        drawRoundRect(
+            brush = Brush.linearGradient(listOf(FlinkColors.BrandLight, FlinkColors.BrandDeep)),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.28f, w * 0.28f),
+        )
+        val f = Path().apply {
+            moveTo(w * 0.34f, h * 0.78f)
+            lineTo(w * 0.44f, h * 0.22f)
+            lineTo(w * 0.76f, h * 0.22f)
+            lineTo(w * 0.72f, h * 0.36f)
+            lineTo(w * 0.54f, h * 0.36f)
+            lineTo(w * 0.50f, h * 0.48f)
+            lineTo(w * 0.68f, h * 0.48f)
+            lineTo(w * 0.65f, h * 0.61f)
+            lineTo(w * 0.47f, h * 0.61f)
+            lineTo(w * 0.43f, h * 0.78f)
+            close()
+        }
+        drawPath(f, Color.White)
     }
 }
 
