@@ -197,9 +197,14 @@ internal fun trayPopupLocation(
     var y = if (click.y + TRAY_POPUP_MARGIN + popupSize.height >
         usable.y + usable.height - TRAY_POPUP_MARGIN
     ) {
-        // No room below: open above the icon, bottom edge a gap
-        // above the click (and therefore above the taskbar).
-        click.y - TRAY_POPUP_MARGIN - popupSize.height
+        // No room below: open above the icon. Bottom edge a gap
+        // above the click, and never below the usable area's
+        // bottom (the taskbar top) — the click itself is inside
+        // the taskbar, so click-relative alone still overlaps it.
+        minOf(
+            click.y - TRAY_POPUP_MARGIN,
+            usable.y + usable.height - TRAY_POPUP_MARGIN,
+        ) - popupSize.height
     } else {
         click.y + TRAY_POPUP_MARGIN
     }

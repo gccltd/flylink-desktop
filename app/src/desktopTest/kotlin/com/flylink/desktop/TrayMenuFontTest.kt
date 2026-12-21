@@ -95,8 +95,10 @@ class TrayMenuFontTest {
         val size = Dimension(220, 190)
         // Right-click on a tray icon near the bottom-right corner.
         val location = trayPopupLocation(Point(1850, 1050), size, screen, insets)
-        // Above the icon with a gap, bottom clear of the taskbar.
-        assertEquals(1050 - TRAY_POPUP_MARGIN - 190, location.y)
+        // Above the icon, bottom a margin above the taskbar top
+        // (usable bottom 1080-48), not merely above the click
+        // point inside the taskbar.
+        assertEquals(1080 - 48 - TRAY_POPUP_MARGIN - 190, location.y)
         assertTrue(location.y + size.height <= 1080 - 48, "bottom above taskbar")
         // Right edge aligned just past the icon, body to its left,
         // never flush with or past the right screen edge.
