@@ -28,7 +28,7 @@ fun ConnectionState.localizedLabel(): String = when (this) {
     ConnectionState.Connecting -> tr("连接中…", "Connecting…")
     ConnectionState.Connected -> tr("已连接", "Connected")
     ConnectionState.Disconnecting -> tr("断开中…", "Disconnecting…")
-    is ConnectionState.Failed -> tr("连接失败：$reason", "Connection failed: $reason")
+    is ConnectionState.Failed -> tr("连接失败", "Connection failed")
 }
 
 /** Engine button labels are emitted in Chinese; map the known set. */

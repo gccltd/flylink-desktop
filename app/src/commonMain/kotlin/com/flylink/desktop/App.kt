@@ -106,6 +106,7 @@ object FlinkColors {
     val Border = Color(0xFFD8E4F5)
     val Connected = Color(0xFF0BB07B)
     val Danger = Color(0xFFE5484D)
+    val DangerBg = Color(0xFFFDECEC)
 }
 
 /** Real external destinations. Account transactions live in the user
@@ -372,6 +373,23 @@ private fun HintText(text: String) {
     }
 }
 
+/**
+ * One error style everywhere: small text on a light-red rounded
+ * banner, full width, wraps inside its own box — never large red
+ * text overlapping page titles (Yi 2026-12-20 screenshot).
+ */
+@Composable
+private fun ErrorBanner(text: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(FlinkColors.DangerBg)
+            .border(1.dp, FlinkColors.Danger.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Text(text, color = FlinkColors.Danger, fontSize = 13.sp, lineHeight = 18.sp)
+    }
+}
+
 @Composable
 private fun PortalButton(text: String, onClick: () -> Unit) {
     Spacer(Modifier.height(12.dp))
@@ -527,9 +545,7 @@ private fun LoginForm(
         color = FlinkColors.Muted,
         modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
     )
-    account.error?.let {
-        Text(it, color = FlinkColors.Danger, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
-    }
+    account.error?.let { ErrorBanner(it, Modifier.padding(bottom = 12.dp)) }
     account.notice?.let {
         Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
     }
@@ -631,7 +647,7 @@ private fun LoginForm(
         ) {
             TextButton(onClick = onRestore) { Text(tr("恢复登录", "Restore sign-in")) }
         }
-        PortalButton(tr("在用户中心登录  ↗", "Sign in in the user center  ↗")) {
+        PortalButton(tr("在用户中心登录", "Sign in in the user center")) {
             onOpenPortal(PortalDestination.LOGIN_HELP)
         }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
@@ -682,7 +698,7 @@ private fun RegisterForm(
         }
     }
     HintText(hint)
-    PortalButton(tr("在用户中心注册  ↗", "Register in the user center  ↗")) { onOpenPortal(PortalDestination.REGISTER) }
+    PortalButton(tr("在用户中心注册", "Register in the user center")) { onOpenPortal(PortalDestination.REGISTER) }
     Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
         Text(tr("已有账户？", "Already have an account?"), color = FlinkColors.Muted)
         Text(tr("  直接登录", "  Sign in"), color = FlinkColors.Brand, fontWeight = FontWeight.SemiBold,
@@ -716,7 +732,7 @@ private fun VerifyForm(
         }
     }
     HintText(hint)
-    PortalButton(tr("在用户中心注册  ↗", "Register in the user center  ↗")) { onOpenPortal(PortalDestination.REGISTER) }
+    PortalButton(tr("在用户中心注册", "Register in the user center")) { onOpenPortal(PortalDestination.REGISTER) }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
         TextButton(onClick = {
             hint = tr("客户端不会发送验证码。请在用户中心注册。", "This client sends no code. Please register in the user center.")
@@ -747,7 +763,7 @@ private fun ResetForm(
         }
     }
     HintText(hint)
-    PortalButton(tr("在用户中心重置密码  ↗", "Reset password in the user center  ↗")) { onOpenPortal(PortalDestination.LOGIN_HELP) }
+    PortalButton(tr("在用户中心重置密码", "Reset password in the user center")) { onOpenPortal(PortalDestination.LOGIN_HELP) }
     TextButton(onClick = { onNavigate(Screen.Login) }) {
         Text(tr("返回登录", "Back to sign in"))
     }
@@ -766,13 +782,13 @@ private fun SideNav(
     ) {
         LogoRow()
         Spacer(Modifier.height(36.dp))
-        NavItem("⌂", tr("连接首页", "Home"), current == Screen.Home) { onNavigate(Screen.Home) }
-        NavItem("◎", tr("节点选择", "Nodes"), current == Screen.Nodes) { onNavigate(Screen.Nodes) }
-        NavItem("○", tr("账户中心", "Account"), current == Screen.Account) { onNavigate(Screen.Account) }
-        NavItem("⚙", tr("系统设置", "Settings"), current == Screen.Settings) { onNavigate(Screen.Settings) }
+        NavItem(NavIcon.Home, tr("连接首页", "Home"), current == Screen.Home) { onNavigate(Screen.Home) }
+        NavItem(NavIcon.Nodes, tr("节点选择", "Nodes"), current == Screen.Nodes) { onNavigate(Screen.Nodes) }
+        NavItem(NavIcon.Account, tr("账户中心", "Account"), current == Screen.Account) { onNavigate(Screen.Account) }
+        NavItem(NavIcon.Settings, tr("系统设置", "Settings"), current == Screen.Settings) { onNavigate(Screen.Settings) }
         Spacer(Modifier.weight(1f))
         Text(
-            tr("？  帮助中心  ↗", "?  Help center  ↗"), color = FlinkColors.Muted, fontSize = 14.sp,
+            tr("帮助中心", "Help center"), color = FlinkColors.Muted, fontSize = 14.sp,
             modifier = Modifier.clickable { onOpenExternal(FlinkLinks.Help) }
                 .padding(vertical = 6.dp),
         )
@@ -819,15 +835,68 @@ private fun SideNav(
     }
 }
 
+/** Navigation icons drawn in one stroke style (20dp, 2dp stroke,
+ * brand/muted) instead of mixed unicode glyphs from different
+ * fonts — same visual language as the power-button glyph. */
+private enum class NavIcon { Home, Nodes, Account, Settings }
+
 @Composable
-private fun NavItem(icon: String, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun NavIconGlyph(icon: NavIcon, color: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val w = size.width; val h = size.height
+        val stroke = Stroke(width = 2f)
+        when (icon) {
+            NavIcon.Home -> {
+                val roof = Path().apply {
+                    moveTo(w * 0.12f, h * 0.48f); lineTo(w * 0.5f, h * 0.14f)
+                    lineTo(w * 0.88f, h * 0.48f)
+                }
+                drawPath(roof, color, style = stroke)
+                drawRect(color, topLeft = androidx.compose.ui.geometry.Offset(w * 0.24f, h * 0.46f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.52f, h * 0.4f), style = stroke)
+            }
+            NavIcon.Nodes -> {
+                drawCircle(color, radius = w * 0.36f, style = stroke)
+                drawCircle(color, radius = w * 0.07f)
+                drawLine(color, androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.14f),
+                    androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.86f), strokeWidth = 2f)
+                drawLine(color, androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.5f),
+                    androidx.compose.ui.geometry.Offset(w * 0.86f, h * 0.5f), strokeWidth = 2f)
+            }
+            NavIcon.Account -> {
+                drawCircle(color, radius = w * 0.17f,
+                    center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.34f), style = stroke)
+                drawArc(color, startAngle = 200f, sweepAngle = 140f, useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(w * 0.16f, h * 0.52f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.68f, h * 0.62f), style = stroke)
+            }
+            NavIcon.Settings -> {
+                drawCircle(color, radius = w * 0.16f, style = stroke)
+                for (i in 0 until 6) {
+                    val a = i * Math.PI / 3
+                    drawLine(color,
+                        androidx.compose.ui.geometry.Offset(
+                            w * 0.5f + (w * 0.26f * kotlin.math.cos(a)).toFloat(),
+                            h * 0.5f + (h * 0.26f * kotlin.math.sin(a)).toFloat()),
+                        androidx.compose.ui.geometry.Offset(
+                            w * 0.5f + (w * 0.4f * kotlin.math.cos(a)).toFloat(),
+                            h * 0.5f + (h * 0.4f * kotlin.math.sin(a)).toFloat()),
+                        strokeWidth = 2f)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp))
             .background(if (selected) FlinkColors.AuxBg else Color.Transparent)
             .clickable { onClick() }.padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(icon, color = if (selected) FlinkColors.Brand else FlinkColors.Muted, fontSize = 17.sp)
+        NavIconGlyph(icon, if (selected) FlinkColors.Brand else FlinkColors.Muted)
         Spacer(Modifier.width(12.dp))
         Text(label, color = if (selected) FlinkColors.Brand else FlinkColors.Ink,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, fontSize = 16.sp)
@@ -856,7 +925,7 @@ private fun HomeScreen(
                 Spacer(Modifier.weight(1f))
                 // Real sync when signed in; honest explanation otherwise.
                 Text(
-                    if (account.syncing) tr("⟳  同步中…", "⟳  Syncing…") else tr("⟳  同步订阅", "⟳  Sync subscription"),
+                    if (account.syncing) tr("同步中…", "Syncing…") else tr("同步订阅", "Sync subscription"),
                     color = FlinkColors.Muted,
                     modifier = Modifier.clickable(enabled = !account.syncing) {
                         if (account.signedIn) {
@@ -875,12 +944,7 @@ private fun HomeScreen(
                     textAlign = TextAlign.End,
                 )
             }
-            account.error?.let {
-                Text(
-                    it, color = FlinkColors.Danger, fontSize = 13.sp,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                )
-            }
+            account.error?.let { ErrorBanner(it, Modifier.padding(top = 6.dp)) }
             account.notice?.let {
                 Text(
                     it, color = FlinkColors.Muted, fontSize = 13.sp,
@@ -888,7 +952,7 @@ private fun HomeScreen(
                 )
             }
             Spacer(Modifier.height(26.dp))
-            Text(state.localizedLabel(), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = stateColor(state))
+            Text(state.localizedLabel(), fontSize = 32.sp, fontWeight = FontWeight.Bold, color = stateColor(state), maxLines = 1)
             Text(
                 when (state) {
                     ConnectionState.Connected -> tr("连接已由引擎确认", "Connection confirmed by the engine")
@@ -897,7 +961,9 @@ private fun HomeScreen(
                     is ConnectionState.Failed -> connectionFailureHint(state.reason)
                     ConnectionState.Disconnected -> tr("点击电源按钮开始连接", "Tap the power button to connect")
                 },
-                color = FlinkColors.Muted, modifier = Modifier.padding(top = 6.dp),
+                color = FlinkColors.Muted, fontSize = 13.sp, lineHeight = 18.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp).width(560.dp),
             )
             Spacer(Modifier.weight(1f))
             // Central power button: colour follows the engine receipt only.
@@ -938,7 +1004,7 @@ private fun HomeScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Text(note, color = FlinkColors.Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+            Text(note, color = FlinkColors.Muted, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.width(560.dp))
             Spacer(Modifier.weight(1f))
             Card(Modifier.width(520.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1026,7 +1092,7 @@ private fun NodesScreen(
             }
             Spacer(Modifier.weight(1f))
             Text(
-                if (account.syncing) tr("⟳  同步中…", "⟳  Syncing…") else tr("⟳  同步订阅", "⟳  Sync subscription"),
+                if (account.syncing) tr("同步中…", "Syncing…") else tr("同步订阅", "Sync subscription"),
                 color = FlinkColors.Muted,
                 modifier = Modifier.clickable(enabled = !account.syncing) {
                     if (account.signedIn) {
@@ -1039,9 +1105,7 @@ private fun NodesScreen(
             )
         }
         HintText(syncHint)
-        account.error?.let {
-            Text(it, color = FlinkColors.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-        }
+        account.error?.let { ErrorBanner(it, Modifier.padding(top = 8.dp)) }
         account.notice?.let {
             Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         }
@@ -1169,9 +1233,7 @@ private fun AccountScreen(
 ) {
     Column(Modifier.fillMaxSize().padding(32.dp).verticalScroll(rememberScrollState())) {
         PageTitle(tr("账户中心", "Account"))
-        account.error?.let {
-            Text(it, color = FlinkColors.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
-        }
+        account.error?.let { ErrorBanner(it, Modifier.padding(top = 10.dp)) }
         account.notice?.let {
             Text(it, color = FlinkColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
         }
@@ -1239,15 +1301,15 @@ private fun AccountScreen(
             // Bound entries: these open the real user center, where
             // wallet/orders/security actually live today.
             Card(Modifier.weight(1f).clickable { onOpenPortal(PortalDestination.RECHARGE) }) {
-                Text(tr("Coins 钱包 ↗", "Coins wallet ↗"), fontWeight = FontWeight.SemiBold)
+                Text(tr("Coins 钱包", "Coins wallet"), fontWeight = FontWeight.SemiBold)
                 Text(tr("在用户中心打开", "Open in user center"), color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
             Card(Modifier.weight(1f).clickable { onOpenPortal(PortalDestination.ORDERS) }) {
-                Text(tr("我的订单 ↗", "My orders ↗"), fontWeight = FontWeight.SemiBold)
+                Text(tr("我的订单", "My orders"), fontWeight = FontWeight.SemiBold)
                 Text(tr("在用户中心打开", "Open in user center"), color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
             Card(Modifier.weight(1f).clickable { onOpenPortal(PortalDestination.LOGIN_HELP) }) {
-                Text(tr("账户安全 ↗", "Account security ↗"), fontWeight = FontWeight.SemiBold)
+                Text(tr("账户安全", "Account security"), fontWeight = FontWeight.SemiBold)
                 Text(tr("在用户中心打开", "Open in user center"), color = FlinkColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
         }
@@ -1360,7 +1422,7 @@ private fun NoPlanScreen(
         Text(tr("开通套餐后即可同步节点并连接。购买在用户中心完成。", "Get a plan to sync nodes and connect. Purchase in the user center."),
             color = FlinkColors.Muted, modifier = Modifier.padding(top = 8.dp, bottom = 22.dp))
         Box(Modifier.width(280.dp)) {
-            PrimaryButton(tr("去用户中心开通套餐  ↗", "Get a plan in the user center  ↗")) {
+            PrimaryButton(tr("去用户中心开通套餐", "Get a plan in the user center")) {
                 onOpenPortal(PortalDestination.PURCHASE_OR_RENEW)
             }
         }

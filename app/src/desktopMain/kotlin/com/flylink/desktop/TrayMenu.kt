@@ -12,7 +12,9 @@ import java.awt.MenuItem
 import java.awt.PopupMenu
 import java.awt.SystemTray
 import java.awt.TrayIcon
-import javax.imageio.ImageIO
+import java.awt.Color
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
 
 /**
  * System-tray icon + right-click menu, built directly on AWT
@@ -110,12 +112,10 @@ internal fun FlyLinkTray(
 
     val handle = remember {
         if (!systemTraySupported()) return@remember null
-        val image = try {
-            object {}.javaClass.getResourceAsStream("/art/shield.jpg")
-                ?.use { ImageIO.read(it) }
-        } catch (e: Exception) {
-            null
-        } ?: return@remember null
+        // Same brand mark as the in-app logo (blue rounded square,
+        // white F) drawn at tray size, so tray/window/taskbar read
+        // as one product instead of a separate shield photo.
+        val image = brandTrayImage()
 
         val font = trayMenuFont()
         fun item(label: String, listener: () -> Unit): MenuItem =
@@ -182,4 +182,23 @@ internal fun FlyLinkTray(
             }
         }
     }
+}
+
+private fun brandTrayImage(): BufferedImage {
+    val size = 64
+    val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+    val g = image.createGraphics()
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    g.color = Color(0x15, 0x5C, 0xFF)
+    g.fillRoundRect(0, 0, size, size, 16, 16)
+    g.color = Color.WHITE
+    g.font = Font(Font.SANS_SERIF, Font.BOLD, 40)
+    val metrics = g.fontMetrics
+    g.drawString(
+        "F",
+        (size - metrics.stringWidth("F")) / 2,
+        (size - metrics.height) / 2 + metrics.ascent,
+    )
+    g.dispose()
+    return image
 }
