@@ -26,6 +26,9 @@ import com.flylink.shared.core.ipc.EngineIpc
 import com.flylink.shared.core.ipc.EngineIpcClient
 import com.flylink.shared.core.ipc.EngineState
 import com.flylink.shared.core.ipc.IpcException
+import com.flylink.shared.core.routing.SplitMode
+import com.flylink.shared.core.routing.SplitRoutingException
+import com.flylink.shared.core.routing.projectToMihomo
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
@@ -191,6 +194,11 @@ class EngineController(
                         },
                     )
 
+                // Split mode enters the chain here: unknown modes
+                // fail closed, and the user's rules must project
+                // cleanly (same engine the helper validates
+                // against) before any Grant is applied for.
+                validateSplitIntent(intent)
                 emit(note = tr("正在验证账号与套餐…", "Checking your account and plan…"), enabled = false)
                 val applied = applyForGrant(c, deps, token, intent, nodeId)
                 issued = applied.issued
@@ -253,6 +261,40 @@ class EngineController(
                     clearLocalConfigCopy()
                 }
             }
+        }
+    }
+
+    /**
+     * Fail-closed split check at connect time. The mode wire name
+     * must be a known split mode (legacy "default" = auto) and, when
+     * the full settings ride along, they must agree with the mode
+     * and project to Mihomo rules without error — e.g. an enabled
+     * GeoIP rule without staged geo data stops here with a plain
+     * message instead of breaking the connect halfway.
+     */
+    private fun validateSplitIntent(intent: ConnectIntent) {
+        val mode = SplitMode.fromWire(intent.mode)
+            ?: throw ConnectFailure.nodeFailure(
+                "分流模式无法识别，当前未连接，请在节点页重新选择分流模式。",
+                "SPLIT_MODE_UNKNOWN",
+                "The split mode was not recognized. Not connected; pick a split mode on the Nodes page.",
+            )
+        val split = intent.splitSettings ?: return
+        if (split.mode != mode) {
+            throw ConnectFailure.nodeFailure(
+                "分流设置不一致，当前未连接，请在节点页重新选择分流模式。",
+                "SPLIT_MODE_MISMATCH",
+                "Split settings do not match. Not connected; pick a split mode on the Nodes page.",
+            )
+        }
+        try {
+            projectToMihomo(split)
+        } catch (e: SplitRoutingException) {
+            throw ConnectFailure.nodeFailure(
+                "分流规则有问题，当前未连接，请在节点页检查规则后重试。",
+                "SPLIT_RULES_INVALID",
+                "A split rule has a problem. Not connected; check the rules on the Nodes page and retry.",
+            )
         }
     }
 

@@ -155,6 +155,10 @@ fun main() {
     val settingsStore = remember { SettingsStore() }
     var settings by remember { mutableStateOf(settingsStore.load()) }
     LanguageState.current = settings.language
+    // Latest settings for the engine intent (split mode), updated
+    // synchronously on change like accountRef below, so picking a
+    // mode then connecting in one go reads the new mode.
+    val settingsRef = remember { mutableStateOf(settings) }
 
     // Engine state lives here, not inside the Window, so hide/restore
     // never recreates the controller or resets the snapshot.
@@ -246,6 +250,11 @@ fun main() {
                             // used for selection memory.
                             nodeId = selected?.grantNodeId,
                             nodeName = selected?.name,
+                            // Split mode from the node page enters
+                            // the config-intent hash, the device
+                            // proof and the backend Grant request.
+                            mode = settingsRef.value.split.mode.wireName,
+                            splitSettings = settingsRef.value.split,
                         )
                     },
                 )
@@ -370,6 +379,7 @@ fun main() {
             settings = settings,
             onSettingsChange = {
                 settings = it
+                settingsRef.value = it
                 settingsStore.save(it)
             },
             onOpenExternal = ::openExternal,

@@ -1,5 +1,8 @@
 package com.flylink.desktop
 
+import com.flylink.shared.core.routing.RuleAction
+import com.flylink.shared.core.routing.SplitMode
+import com.flylink.shared.core.routing.SplitSettings
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -60,6 +63,13 @@ class NavigationAndSettingsTest {
             val changed = UiSettings(
                 autoConnect = true, minimizeToTray = false,
                 language = UiLanguage.En,
+                split = withSplitRuleGroupEnabled(
+                    SplitSettings.default().copy(
+                        mode = SplitMode.RULE,
+                        fallbackAction = RuleAction.DIRECT,
+                    ),
+                    "lan", false,
+                ),
             )
             store.save(changed)
             assertEquals(changed, SettingsStore(file).load())
@@ -75,6 +85,24 @@ class NavigationAndSettingsTest {
             val file = File(dir, "settings.properties")
             file.writeText("autoConnect=maybe\nminimizeToTray=perhaps\n")
             assertEquals(UiSettings(), SettingsStore(file).load())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun corruptSplitSettingsFallBackToAutoOnly() {
+        val dir = Files.createTempDirectory("flylink-settings-test").toFile()
+        try {
+            val file = File(dir, "settings.properties")
+            file.writeText(
+                "autoConnect=true\nlanguage=en\n" +
+                    "splitSettings={not json}\n",
+            )
+            val loaded = SettingsStore(file).load()
+            assertEquals(true, loaded.autoConnect)
+            assertEquals(UiLanguage.En, loaded.language)
+            assertEquals(SplitMode.AUTO, loaded.split.mode)
         } finally {
             dir.deleteRecursively()
         }
