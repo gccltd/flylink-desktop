@@ -74,8 +74,9 @@ type securityAttributes struct {
 // pipeServer owns the current connection handle so a service stop can
 // interrupt a blocked accept/read instead of hanging SCM shutdown.
 type pipeServer struct {
-	cfg  config
-	stop <-chan struct{}
+	cfg     config
+	stop    <-chan struct{}
+	runtime *helperRuntime
 
 	mu        sync.Mutex
 	handle    uintptr
@@ -89,7 +90,15 @@ func serve(cfg config) error { return serveWithStop(cfg, nil) }
 // a dummy self-connect unblocks ConnectNamedPipe, then the connection
 // handle is disconnected/closed exactly once.
 func serveWithStop(cfg config, stop <-chan struct{}) error {
-	ps := &pipeServer{cfg: cfg, stop: stop}
+	rt, reason := buildHelperRuntime(cfg)
+	if rt == nil {
+		return fmt.Errorf("helper runtime: %s", reason)
+	}
+	st := rt.provisioner.Status()
+	fmt.Printf("engine session provisioned=%v device=%s killSwitchGate=%v note=%s\n",
+		st.Provisioned, st.DeviceID, cfg.allowKillSwitch, reason)
+	startupRecover(cfg, rt)
+	ps := &pipeServer{cfg: cfg, stop: stop, runtime: rt}
 	if stop != nil {
 		go func() {
 			<-stop
@@ -197,6 +206,11 @@ func (ps *pipeServer) serveOne(epoch uint64) error {
 	}
 
 	server := ipc.NewServer(epoch, ident, os.Getpid())
+	server.SetEngine(ps.runtime.manager)
+	server.SetProvisioner(ps.runtime.provisioner)
+	server.SetBinariesReporter(func() map[string]any {
+		return ps.runtime.paths.binariesReport(ps.cfg)
+	})
 	defer server.Disconnect()
 	file := os.NewFile(handle, cfg.pipeName)
 	// os.NewFile takes ownership semantics for Close; we close the raw

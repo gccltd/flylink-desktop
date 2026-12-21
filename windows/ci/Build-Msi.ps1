@@ -1,0 +1,193 @@
+# Build the unified MSI with WiX v3 from the Compose app image.
+#
+# Why not jpackage's MSI: jpackage cannot register a Windows Service
+# and cannot sign FlyLink.exe inside the package. This script
+# harvests the app image into a generated .wxs (one component per
+# file, deterministic GUIDs), attaches ServiceInstall/ServiceControl
+# to the flylink-engine.exe component (LocalSystem, auto-start,
+# stop+remove on uninstall, start on install), adds Start-menu and
+# desktop shortcuts, and keeps the historical upgradeUuid so this
+# MSI upgrades the jpackage test packages in place.
+#
+# Kill Switch is NOT enabled by installation: the helper gate stays
+# off unless FLYLINK_ALLOW_KILL_SWITCH=1 is set after isolated
+# real-machine verification.
+#
+# Isolated-backend grant-keys wiring (Yi approved 2026-12-20): the
+# installer may pass the public MSI property
+#   msiexec /i FlyLink.msi FLYLINK_GRANT_KEYS_URL=<url>
+# where <url> is the isolated backend's grant-keys URL (http loopback
+# or https FlyLink-owned domain, path /api/desktop/grant-keys). A
+# deferred, elevated custom action then runs the helper's
+# apply-grant-keys-url verb, which re-validates the URL and writes it
+# into the FlyLinkEngine service Environment registry value before
+# StartServices; an invalid URL fails the install. Without the
+# property nothing is written and the helper uses the production
+# grant-keys origin. Upgrading without the property clears a
+# previously written override (old service is removed first).
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$AppImageDir,
+    [Parameter(Mandatory)][string]$Version,
+    [Parameter(Mandatory)][string]$OutMsi
+)
+$ErrorActionPreference = 'Stop'
+$upgradeUuid = "ae643e6f-8ce9-45ab-b282-5650b74d3bc3"
+$appImageDir = (Resolve-Path -LiteralPath $AppImageDir).Path
+if (-not (Test-Path (Join-Path $appImageDir "FlyLink.exe"))) {
+    throw "app image has no FlyLink.exe: $appImageDir"
+}
+$engineExe = Get-ChildItem $appImageDir -Recurse -Filter flylink-engine.exe |
+    Select-Object -First 1
+if (-not $engineExe) { throw "app image has no flylink-engine.exe (Engine staging missing)" }
+
+function XmlEscape([string]$s) {
+    return [System.Security.SecurityElement]::Escape($s)
+}
+function DeterministicGuid([string]$seed) {
+    $md5 = [System.Security.Cryptography.MD5]::Create()
+    try {
+        $bytes = $md5.ComputeHash([Text.Encoding]::UTF8.GetBytes("flylink-msi:$seed"))
+    } finally { $md5.Dispose() }
+    return ([guid]::new($bytes)).ToString().ToUpperInvariant()
+}
+
+$files = Get-ChildItem $appImageDir -Recurse -File | Sort-Object FullName
+$dirs = @{}
+$components = New-Object System.Text.StringBuilder
+$componentRefs = New-Object System.Text.StringBuilder
+$index = 0
+$engineFileId = $null
+foreach ($file in $files) {
+    $index++
+    $rel = $file.FullName.Substring($appImageDir.Length).TrimStart('\')
+    $relDir = Split-Path $rel -Parent
+    $dirId = "INSTALLFOLDER"
+    if ($relDir) {
+        # Register each directory level once.
+        $parts = $relDir -split '\\'
+        $accum = ""
+        foreach ($part in $parts) {
+            $accum = if ($accum) { "$accum\$part" } else { $part }
+            if (-not $dirs.ContainsKey($accum)) {
+                $parent = if ($accum -eq $part) { "INSTALLFOLDER" } else {
+                    $dirs[($accum.Substring(0, $accum.Length - $part.Length - 1))]
+                }
+                $dirs[$accum] = "dir_$($dirs.Count + 1)"
+                [void]$components.AppendLine(
+                    "    <DirectoryRef Id=`"$parent`"><Directory Id=`"$($dirs[$accum])`" Name=`"$(XmlEscape $part)`" /></DirectoryRef>")
+            }
+        }
+        $dirId = $dirs[$relDir]
+    }
+    $compId = "cmp_$index"
+    $fileId = "fil_$index"
+    $guid = DeterministicGuid $rel
+    [void]$components.AppendLine("    <DirectoryRef Id=`"$dirId`">")
+    [void]$components.AppendLine("      <Component Id=`"$compId`" Guid=`"$guid`" Win64=`"yes`">")
+    [void]$components.AppendLine(
+        "        <File Id=`"$fileId`" Source=`"$(XmlEscape $file.FullName)`" KeyPath=`"yes`" />")
+    if ($file.FullName -eq $engineExe.FullName) {
+        $engineFileId = $fileId
+        [void]$components.AppendLine(@"
+        <ServiceInstall Id="FlyLinkEngineInstall" Name="FlyLinkEngine"
+            DisplayName="FlyLink Engine"
+            Description="FlyLink privileged engine helper (Named Pipe IPC, Wintun). Installed by the FlyLink desktop app; do not start manually."
+            Type="ownProcess" Start="auto" ErrorControl="normal"
+            Account="LocalSystem" Vital="yes" />
+        <ServiceControl Id="FlyLinkEngineControl" Name="FlyLinkEngine"
+            Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        <util:ServiceConfig ServiceName="FlyLinkEngine"
+            FirstFailureActionType="restart" SecondFailureActionType="restart"
+            ThirdFailureActionType="restart" RestartServiceDelayInSeconds="5"
+            ResetPeriodInDays="1" />
+"@)
+    }
+    [void]$components.AppendLine("      </Component>")
+    [void]$components.AppendLine("    </DirectoryRef>")
+    [void]$componentRefs.AppendLine("      <ComponentRef Id=`"$compId`" />")
+}
+
+$wxs = @"
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Product Id="*" Name="FlyLink" Language="1033" Version="$Version"
+      Manufacturer="FlinkVPN" UpgradeCode="$upgradeUuid">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+        InstallPrivileges="elevated" Platform="x64"
+        Description="FlyLink desktop client (development build, self-signed test package)" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+        DowngradeErrorMessage="A newer version of FlyLink is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="ARPCOMMENTS">Development build. Self-signed test package; SmartScreen will warn. Not a public release.</Property>
+    <!-- Public, command-line settable; Secure so it survives into the
+         elevated deferred phase. Empty = production grant-keys. -->
+    <Property Id="FLYLINK_GRANT_KEYS_URL" Secure="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="FlyLink" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ProgramMenuDir" Name="FlyLink" />
+      </Directory>
+      <Directory Id="DesktopFolder" Name="Desktop" />
+    </Directory>
+$($components.ToString())
+    <DirectoryRef Id="ProgramMenuDir">
+      <Component Id="cmp_shortcut_menu" Guid="$(DeterministicGuid 'shortcut-menu')" Win64="yes">
+        <Shortcut Id="shortcut_menu" Name="FlyLink" Description="FlyLink desktop client"
+            Target="[INSTALLFOLDER]FlyLink.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\FlyLink" Name="installed"
+            Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="remove_menu_dir" On="uninstall" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="cmp_shortcut_desktop" Guid="$(DeterministicGuid 'shortcut-desktop')" Win64="yes">
+        <Shortcut Id="shortcut_desktop" Name="FlyLink" Description="FlyLink desktop client"
+            Target="[INSTALLFOLDER]FlyLink.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\FlyLink" Name="desktopShortcut"
+            Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Complete" Level="1">
+$($componentRefs.ToString())
+      <ComponentRef Id="cmp_shortcut_menu" />
+      <ComponentRef Id="cmp_shortcut_desktop" />
+    </Feature>
+    <CustomAction Id="CaptureInstallUser" FileKey="$engineFileId"
+        ExeCommand="service capture-user" Execute="deferred"
+        Impersonate="yes" Return="check" />
+    <!-- Deferred elevated action runs the helper verb that
+         validates the URL and writes the service Environment. The
+         command line is formatted from the Secure public property
+         when the install script is generated. (CustomActionData
+         was tried first: MSI scheduled the exe with an empty
+         Target, so the helper started serving and install hung —
+         CI run 50600330778. Do not reintroduce it.) -->
+    <CustomAction Id="ApplyGrantKeysUrl" FileKey="$engineFileId"
+        ExeCommand="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;"
+        Execute="deferred" Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="CaptureInstallUser" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="ApplyGrantKeysUrl" After="InstallServices">FLYLINK_GRANT_KEYS_URL AND NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+    <UIRef Id="WixUI_Minimal" />
+  </Product>
+</Wix>
+"@
+$workDir = Join-Path ([IO.Path]::GetTempPath()) ("flylink-wix-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force $workDir | Out-Null
+$wxsPath = Join-Path $workDir "FlyLink.wxs"
+Set-Content -LiteralPath $wxsPath -Value $wxs -Encoding UTF8
+$outDir = Split-Path -Parent $OutMsi
+if ($outDir) { New-Item -ItemType Directory -Force $outDir | Out-Null }
+& candle.exe -nologo -arch x64 -ext WixUtilExtension -ext WixUIExtension `
+    -out (Join-Path $workDir "FlyLink.wixobj") $wxsPath
+if ($LASTEXITCODE -ne 0) { throw "candle failed" }
+& light.exe -nologo -ext WixUtilExtension -ext WixUIExtension `
+    -out $OutMsi (Join-Path $workDir "FlyLink.wixobj")
+if ($LASTEXITCODE -ne 0) { throw "light failed" }
+$msi = Get-Item $OutMsi
+Write-Host "BUILD-MSI-OK: $($msi.FullName) $($msi.Length) bytes version=$Version files=$($files.Count)"

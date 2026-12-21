@@ -1,17 +1,24 @@
 // flylink-engine: formal Windows engine helper (Named Pipe IPC-01 server).
 //
 // Scope of this build: real pipe with DACL, client identity collection,
-// hello/session/status/config-upload dispatch, honest DISCONNECTED state.
-// The engine itself (Wintun session, routes/DNS, grant verification
-// against BE-GRANT-01) is not wired yet; engine.start is refused, never
-// simulated. It runs as a console process for development or as the
+// hello/session/status/config-upload dispatch, and the real tunnel
+// session (Grant nine-step verification, Mihomo subprocess, TUN,
+// route/DNS/kill-switch transaction) when grant/engine configuration
+// is present; without it engine.start refuses with
+// GRANT_NOT_CONFIGURED, never simulated. The kill switch stays gated
+// off unless FLYLINK_ALLOW_KILL_SWITCH=1 (isolated real-machine
+// verification first). It runs as a console process for development or as the
 // FlyLinkEngine Windows Service (LocalSystem) via the fixed
 // `service install|uninstall|start|stop|status` verbs / SCM launch;
 // restricted-token engine process and code signing are later stages /
 // release gates — see windows/README.md.
 //
-// Configuration is environment-only (never argv: config/grant must not
-// leak through process lists):
+// Grant/engine configuration is provisioned after device
+// registration over the pipe (helper.provision; the helper fetches
+// grant-keys itself and persists the pinned set in its state dir —
+// see docs/BE-GRANT-PROVISIONING.md). Environment remains only for
+// install-time posture and isolated-test bootstrap (never argv:
+// config/grant must not leak through process lists):
 //
 //	FLYLINK_PIPE_NAME                  pipe name (default flylink-engine-v1)
 //	FLYLINK_PIPE_USER_SID              DACL target user (default: current user)
@@ -22,6 +29,26 @@
 //	FLYLINK_INSTALL_DIR                expected client image directory
 //	FLYLINK_EXPECTED_SIGNER            expected client signer
 //	FLYLINK_EXPECTED_SESSION           expected client session id
+//	FLYLINK_GRANT_KEYS_URL             grant-keys origin override
+//	                                   (installer-only; https FlyLink
+//	                                   domain or http loopback tests;
+//	                                   MSI property of the same name
+//	                                   writes it into the service
+//	                                   Environment via the deferred
+//	                                   apply-grant-keys-url action)
+//	FLYLINK_GRANT_ISSUER               isolated-test bootstrap only
+//	FLYLINK_GRANT_KEYS_FILE            isolated-test bootstrap only
+//	FLYLINK_DEVICE_ID / _DEVICE_KEY_ID isolated-test bootstrap only
+//	FLYLINK_MIHOMO_PATH                controlled-path override:
+//	                                   absolute, basename mihomo(.exe),
+//	                                   under FLYLINK_INSTALL_DIR
+//	FLYLINK_MIHOMO_SHA256              binary hash pin
+//	FLYLINK_WINTUN_DLL                 controlled-path override:
+//	                                   absolute, basename wintun.dll,
+//	                                   under FLYLINK_INSTALL_DIR
+//	FLYLINK_WINTUN_SHA256              wintun.dll hash pin
+//	FLYLINK_STATE_DIR                  journal/epochs/session state dir
+//	FLYLINK_ALLOW_KILL_SWITCH=1        enable WFP kill switch (gated)
 package main
 
 import (
@@ -37,6 +64,17 @@ import (
 var pipeNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 type config struct {
+	grantIssuer       string
+	grantKeysFile     string
+	deviceID          string
+	deviceKeyID       string
+	grantKeysURL      string
+	mihomoPath        string
+	mihomoSHA256      string
+	wintunDLL         string
+	wintunSHA256      string
+	stateDir          string
+	allowKillSwitch   bool
 	pipeName          string
 	userSID           string
 	sddl              string
@@ -63,6 +101,14 @@ func loadConfig() (config, error) {
 			return c, fmt.Errorf("current user: %w", err)
 		}
 		c.userSID = u.Uid // on Windows this is the user SID
+		// LocalSystem service (MSI-registered, no per-user env):
+		// current user is SYSTEM (S-1-5-18); bind the pipe DACL to
+		// the installing user captured by the MSI custom action.
+		if c.userSID == "S-1-5-18" {
+			if sid := readInstallUserSID(); sid != "" {
+				c.userSID = sid
+			}
+		}
 	}
 	if !ipc.ValidSID(c.userSID) {
 		return c, fmt.Errorf("invalid pipe user SID %q", c.userSID)
@@ -72,6 +118,30 @@ func loadConfig() (config, error) {
 	if err := ipc.ValidateSDDLWithOptions(c.sddl, c.userSID, !c.allowNetworkLogon); err != nil {
 		return c, err
 	}
+	c.grantIssuer = os.Getenv("FLYLINK_GRANT_ISSUER")
+	c.grantKeysFile = os.Getenv("FLYLINK_GRANT_KEYS_FILE")
+	c.deviceID = os.Getenv("FLYLINK_DEVICE_ID")
+	c.deviceKeyID = os.Getenv("FLYLINK_DEVICE_KEY_ID")
+	c.grantKeysURL = os.Getenv("FLYLINK_GRANT_KEYS_URL")
+	c.mihomoPath = os.Getenv("FLYLINK_MIHOMO_PATH")
+	c.mihomoSHA256 = os.Getenv("FLYLINK_MIHOMO_SHA256")
+	if c.mihomoSHA256 == "" {
+		c.mihomoSHA256 = defaultMihomoSHA256
+	}
+	c.wintunDLL = os.Getenv("FLYLINK_WINTUN_DLL")
+	c.wintunSHA256 = os.Getenv("FLYLINK_WINTUN_SHA256")
+	if c.wintunSHA256 == "" {
+		c.wintunSHA256 = defaultWintunSHA256
+	}
+	c.stateDir = os.Getenv("FLYLINK_STATE_DIR")
+	if c.stateDir == "" {
+		if pd := os.Getenv("ProgramData"); pd != "" {
+			c.stateDir = pd + `\FlyLinkEngine`
+		} else {
+			c.stateDir = os.TempDir() + "/flylink-engine-state"
+		}
+	}
+	c.allowKillSwitch = os.Getenv("FLYLINK_ALLOW_KILL_SWITCH") == "1"
 	c.requireIdentity = os.Getenv("FLYLINK_REQUIRE_CLIENT_IDENTITY") == "1"
 	c.installDir = os.Getenv("FLYLINK_INSTALL_DIR")
 	c.expectedSigner = os.Getenv("FLYLINK_EXPECTED_SIGNER")
@@ -86,15 +156,49 @@ func loadConfig() (config, error) {
 }
 
 func main() {
-	verb, err := parseArgs(os.Args[1:])
+	serviceLog("main entered args=%v", os.Args[1:])
+	defer func() {
+		if r := recover(); r != nil {
+			serviceLog("panic: %v", r)
+			panic(r)
+		}
+	}()
+	action, err := parseArgs(os.Args[1:])
+	verb := action.verb
+	if err == nil && verb == "capture-user" {
+		if err := captureInstallUser(); err != nil {
+			serviceLog("capture-user error: %v", err)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if err == nil && verb == "apply-grant-keys-url" {
+		// MSI deferred custom action (elevated, not impersonated):
+		// validate + persist the installer's grant-keys override
+		// into the service Environment before StartServices. An
+		// invalid origin fails the install (Return="check") rather
+		// than leaving a service pointed at an untrusted origin.
+		if err := applyGrantKeysURL(action.arg); err != nil {
+			serviceLog("apply-grant-keys-url error: %v", err)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	cfg, err := loadConfig()
 	if err != nil {
+		serviceLog("config error: %v", err)
 		fmt.Fprintln(os.Stderr, "config:", err)
 		os.Exit(2)
+	}
+	if verb != "" || isWindowsService() {
+		serviceLog("start verb=%q service=%v pipe=%s userSID=%s stateDir=%s",
+			verb, isWindowsService(), cfg.pipeName, cfg.userSID, cfg.stateDir)
 	}
 	switch {
 	case verb != "":
@@ -105,6 +209,7 @@ func main() {
 		err = serve(cfg)
 	}
 	if err != nil {
+		serviceLog("exit error: %v", err)
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -5,7 +5,10 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
+
+	"flylink/windows-helper/internal/provision"
 
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
@@ -140,6 +143,51 @@ func installService(m *mgr.Mgr, cfg config) error {
 	}
 	fmt.Printf("%s installed (LocalSystem, automatic, pipe user SID %s); start with: flylink-engine service start\n",
 		serviceName, cfg.userSID)
+	return nil
+}
+
+// applyGrantKeysURL persists (or with --clear removes) the
+// FLYLINK_GRANT_KEYS_URL entry in the FlyLinkEngine service
+// Environment registry value, preserving other entries. The URL is
+// validated with the same policy the fetcher enforces (https FlyLink
+// domain or http loopback, fixed /api/desktop/grant-keys path), so
+// the MSI property cannot point the helper at an arbitrary origin.
+// Writing HKLM service config requires elevation, which the MSI
+// deferred action (and any manual caller) must already have.
+func applyGrantKeysURL(arg string) error {
+	url := strings.TrimSpace(arg)
+	if url == "--clear" {
+		url = ""
+	} else if err := provision.ValidateKeysURL(url); err != nil {
+		return fmt.Errorf("%s: %w", grantKeysURLEnvKey, err)
+	}
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE,
+		`SYSTEM\CurrentControlSet\Services\`+serviceName,
+		registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return fmt.Errorf("open service registry key (service installed?): %w", err)
+	}
+	defer key.Close()
+	existing, _, err := key.GetStringsValue("Environment")
+	if err != nil && err != registry.ErrNotExist {
+		return fmt.Errorf("read service Environment: %w", err)
+	}
+	entries := mergeGrantKeysURLEnvironment(existing, url)
+	if len(entries) == 0 {
+		if err := key.DeleteValue("Environment"); err != nil &&
+			err != registry.ErrNotExist {
+			return fmt.Errorf("clear service Environment: %w", err)
+		}
+	} else if err := key.SetStringsValue("Environment", entries); err != nil {
+		return fmt.Errorf("write service Environment: %w", err)
+	}
+	if url == "" {
+		serviceLog("grant-keys override cleared from service Environment")
+		fmt.Println("FLYLINK_GRANT_KEYS_URL cleared from FlyLinkEngine service Environment")
+	} else {
+		serviceLog("grant-keys override set in service Environment: %s", url)
+		fmt.Printf("FLYLINK_GRANT_KEYS_URL=%s written to FlyLinkEngine service Environment\n", url)
+	}
 	return nil
 }
 

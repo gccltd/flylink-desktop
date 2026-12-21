@@ -16,26 +16,71 @@ const (
 
 // serviceVerbs are the only argv this binary accepts. They are fixed
 // control verbs, never configuration: config/grant material stays
-// environment-only so it cannot leak through process lists.
+// environment-only so it cannot leak through process lists. The one
+// exception is apply-grant-keys-url, whose single argument is the
+// public grant-keys origin the MSI installer chose (not a secret);
+// it is validated by provision.ValidateKeysURL before anything is
+// written, so argv cannot smuggle an arbitrary trust root.
 var serviceVerbs = map[string]bool{
 	"install":   true,
 	"uninstall": true,
 	"start":     true,
 	"stop":      true,
 	"status":    true,
+	// MSI deferred custom action (impersonated): records the
+	// installing user's SID for the LocalSystem service pipe DACL.
+	"capture-user": true,
 }
 
-// parseArgs returns "" for the normal serve path (console or SCM-launched
-// service, auto-detected), or a validated service verb.
-func parseArgs(args []string) (string, error) {
+// cliAction is a validated service verb plus its single argument
+// (only apply-grant-keys-url carries one).
+type cliAction struct {
+	verb string
+	arg  string
+}
+
+// parseArgs returns the zero action for the normal serve path
+// (console or SCM-launched service, auto-detected), or a validated
+// service verb.
+func parseArgs(args []string) (cliAction, error) {
 	if len(args) == 0 {
-		return "", nil
+		return cliAction{}, nil
 	}
 	if len(args) == 2 && args[0] == "service" && serviceVerbs[args[1]] {
-		return args[1], nil
+		return cliAction{verb: args[1]}, nil
 	}
-	return "", fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status] " +
+	if len(args) == 3 && args[0] == "service" &&
+		args[1] == "apply-grant-keys-url" && args[2] != "" {
+		return cliAction{verb: args[1], arg: args[2]}, nil
+	}
+	return cliAction{}, fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user|apply-grant-keys-url <url|--clear>] " +
 		"(no other args; config is environment-only)")
+}
+
+// grantKeysURLEnvKey is the service Environment entry the MSI
+// property FLYLINK_GRANT_KEYS_URL lands in.
+const grantKeysURLEnvKey = "FLYLINK_GRANT_KEYS_URL"
+
+// mergeGrantKeysURLEnvironment returns the service Environment
+// entries with the grant-keys override set to url (or removed when
+// url is empty), preserving every other entry. Pure so the merge is
+// unit-tested off Windows; the registry write is the thin shell.
+func mergeGrantKeysURLEnvironment(existing []string, url string) []string {
+	out := make([]string, 0, len(existing)+1)
+	for _, entry := range existing {
+		key, _, found := strings.Cut(entry, "=")
+		if found && strings.EqualFold(key, grantKeysURLEnvKey) {
+			continue
+		}
+		if strings.TrimSpace(entry) != "" {
+			out = append(out, entry)
+		}
+	}
+	if url != "" {
+		out = append(out, grantKeysURLEnvKey+"="+url)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // persistedEnvKeys is the whitelist copied from the installer's
@@ -49,6 +94,20 @@ var persistedEnvKeys = []string{
 	"FLYLINK_INSTALL_DIR",
 	"FLYLINK_EXPECTED_SIGNER",
 	"FLYLINK_EXPECTED_SESSION",
+	// Grant-keys origin override + controlled binary paths/pins and
+	// state dir (no secrets). Provisioned issuer/keys/device persist
+	// in the state dir, not the registry. The isolated-test bootstrap
+	// env (issuer/keys file/device) is deliberately NOT persisted:
+	// a production service must provision, never bootstrap from env.
+	// The kill-switch gate persists only if the installer explicitly
+	// set it after isolated verification; absent means off.
+	"FLYLINK_GRANT_KEYS_URL",
+	"FLYLINK_MIHOMO_PATH",
+	"FLYLINK_MIHOMO_SHA256",
+	"FLYLINK_WINTUN_DLL",
+	"FLYLINK_WINTUN_SHA256",
+	"FLYLINK_STATE_DIR",
+	"FLYLINK_ALLOW_KILL_SWITCH",
 }
 
 // buildServiceEnvironment renders KEY=VALUE entries for the service

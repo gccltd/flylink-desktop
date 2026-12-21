@@ -45,11 +45,19 @@ class NamedPipeIntegrationTest {
             }
             .start()
         try {
-            // Helper prints a ready line once the pipe instance exists.
-            val ready = process.inputStream.bufferedReader().readLine()
+            // Helper logs engine configuration + startup recovery first,
+            // then prints a ready line once the pipe instance exists.
+            val reader = process.inputStream.bufferedReader()
+            var ready: String? = null
+            var lines = 0
+            while (ready == null && lines < 20) {
+                val line = reader.readLine() ?: break
+                lines++
+                if (line.contains("pipe ready")) ready = line
+            }
             assertTrue(
-                ready != null && ready.contains("pipe ready"),
-                "helper did not report pipe ready: $ready",
+                ready != null,
+                "helper did not report pipe ready",
             )
 
             val client = EngineIpcClient(
@@ -67,7 +75,7 @@ class NamedPipeIntegrationTest {
                 client.request("engine.start", mapOf("stagedConfigRef" to "stg-none"))
             }
             assertTrue(
-                e.code in setOf("GRANT_INVALID", "CONFIG_INVALID", "ENGINE_NOT_READY"),
+                e.code in setOf("GRANT_INVALID", "CONFIG_INVALID", "GRANT_NOT_CONFIGURED"),
                 "unexpected start refusal code: ${e.code}",
             )
             assertEquals(EngineState.DISCONNECTED, client.status())
