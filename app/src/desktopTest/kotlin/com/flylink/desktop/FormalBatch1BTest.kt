@@ -343,12 +343,14 @@ class FormalBatch1BTest {
         assertTrue("下载更新 v\${result.version}" in app)
         assertTrue("fun UpdateCapsuleButton" in app)
         assertTrue("RoundedCornerShape(999.dp)" in app)
-        assertTrue("已是最新版本" in app)
+        assertTrue("已是最新" in app)
+        assertTrue("关于/检查更新" in app)
+        assertTrue("发现新版本 v" in app)
         // Daily auto-check is a secondary small switch below the
         // capsule main action, never a replacement for it.
         assertTrue(UiSettings().autoUpdateCheck)
         val capsuleAt = app.indexOf("下载更新 v")
-        val switchAt = app.indexOf("每日自动检查更新")
+        val switchAt = app.indexOf("每日自动检查")
         assertTrue(capsuleAt in 0 until switchAt, "capsule before switch")
         assertEquals(
             SettingsField.AutoUpdateCheck,

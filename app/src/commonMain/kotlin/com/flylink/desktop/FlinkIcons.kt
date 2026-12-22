@@ -190,6 +190,12 @@ enum class FlinkIcon(internal val paths: List<String>, internal val filledPaths:
         "M3.34 19a10 10 0 1 1 17.32 0",
     )),
     ArrowUpRight(listOf("M7 7h10v10", "M7 17 17 7")),
+    // Lucide "download" (update capsule button).
+    Download(listOf(
+        "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+        "m7 10 5 5 5-5",
+        "M12 15V3",
+    )),
     CircleCheck(listOf(
         "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0",
         "m16 9-5.5 5.5L8 12",

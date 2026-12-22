@@ -4447,7 +4447,9 @@ private fun AccountScreen(
  * "下载更新 vX.Y.Z" capsule (Yi 2026-12-23): same hairline
  * capsule as the login 通过 FlinkVPN 登录 button — 999dp
  * radius, surface fill, 1dp cyan -> brand blue -> violet
- * gradient outline, true-black text; hover/pressed deepen to
+ * gradient outline, brand-blue download glyph + label (the
+ * confirmed actual-settings concept, Yi 2026-12-23); hover/
+ * pressed deepen to
  * the login capsule's light-blue washes (dark tokens in dark).
  */
 @Composable
@@ -4477,13 +4479,15 @@ private fun UpdateCapsuleButton(
                 hovered -> Color(0xFFEFF5FF)
                 else -> FlinkColors.Surface
             },
-            contentColor = FlinkColors.Ink,
+            contentColor = FlinkColors.Brand,
             disabledContainerColor = FlinkColors.Surface,
             disabledContentColor = FlinkColors.Secondary,
         ),
-        contentPadding = PaddingValues(horizontal = 20.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp),
     ) {
-        Text(label, style = FlinkType.RowTitle, color = FlinkColors.Ink)
+        FlinkIconGlyph(FlinkIcon.Download, 16, FlinkColors.Brand)
+        Spacer(Modifier.width(7.dp))
+        Text(label, style = FlinkType.RowTitle, color = FlinkColors.Brand)
     }
 }
 
@@ -4650,151 +4654,127 @@ private fun SettingsScreen(
             )
         }
         Spacer(Modifier.height(24.dp))
-        Text(tr("关于", "About"), style = FlinkType.SectionSmall)
+        // Bottom update area per the confirmed actual-settings
+        // concept (Yi 2026-12-23): 关于/检查更新, one row —
+        // refresh tile, 检查更新 + version state, capsule
+        // download button as the main action, daily auto-check
+        // small switch secondary on the same row. Nothing else
+        // on the page moves.
+        Text(
+            tr("关于/检查更新", "About / Updates"),
+            style = FlinkType.SectionSmall,
+        )
         Spacer(Modifier.height(4.dp))
+        RowDivider()
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SettingIconGlyph(SettingIcon.Info)
+            SettingIconGlyph(SettingIcon.Update)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(tr("FlinkVPN Windows", "FlinkVPN Windows"), style = FlinkType.RowTitle, color = FlinkColors.Ink)
                 Text(
-                    tr("版本 $FlinkAppVersion", "Version $FlinkAppVersion"),
+                    tr("检查更新", "Check for updates"),
+                    style = FlinkType.RowTitle, color = FlinkColors.Ink,
+                )
+                Text(
+                    when (val result = updateResult) {
+                        is UpdateCheckResult.Available -> tr(
+                            "当前版本 v$FlinkAppVersion · 发现新版本 v${result.version} 可用。",
+                            "Current v$FlinkAppVersion · v${result.version} is available.",
+                        )
+                        UpdateCheckResult.UpToDate -> tr(
+                            "当前版本 v$FlinkAppVersion · 已是最新。",
+                            "Current v$FlinkAppVersion · already the latest.",
+                        )
+                        UpdateCheckResult.NoRelease -> tr(
+                            "当前版本 v$FlinkAppVersion · 暂无正式发布。",
+                            "Current v$FlinkAppVersion · no release published yet.",
+                        )
+                        is UpdateCheckResult.Failed -> tr(
+                            "当前版本 v$FlinkAppVersion · 检查失败，请重试。",
+                            "Current v$FlinkAppVersion · check failed, try again.",
+                        )
+                        null -> tr(
+                            "当前版本 v$FlinkAppVersion",
+                            "Current version v$FlinkAppVersion",
+                        )
+                    },
                     style = FlinkType.Caption, color = FlinkColors.Ink,
                 )
             }
-            Text(
-                if (updateChecking) {
-                    tr("检查中…", "Checking…")
-                } else {
-                    tr("检查更新", "Check for updates")
-                },
-                style = FlinkType.Link, color = FlinkColors.Brand,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !updateChecking) {
-                        updateChecking = true
-                        updateScope.launch {
-                            updateResult = onCheckForUpdates()
-                            updateChecking = false
-                        }
-                    }.padding(horizontal = 10.dp, vertical = 8.dp),
-            )
-        }
-        // Honest result of the real GitHub releases check. A new
-        // version downloads only on the user's tap, and installs
-        // only after digest + signature verification passes.
-        when (val result = updateResult) {
-            null -> {}
-            is UpdateCheckResult.Available -> Column(
-                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                // Capsule download button (Yi 2026-12-23): with an
-                // MSI asset it downloads + verifies + upgrades;
-                // without one it opens the release page instead.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    UpdateCapsuleButton(
-                        label = if (updateInstalling) {
-                            tr(
-                                "下载并校验中…",
-                                "Downloading and verifying…",
-                            )
-                        } else {
-                            tr(
-                                "下载更新 v${result.version}",
-                                "Download update v${result.version}",
-                            )
-                        },
-                        enabled = !updateInstalling,
-                    ) {
-                        if (result.asset != null) {
-                            updateInstalling = true
-                            installResult = null
-                            updateScope.launch {
-                                installResult = onDownloadAndInstall(result)
-                                updateInstalling = false
-                            }
-                        } else {
-                            onOpenExternal(result.releaseUrl)
-                        }
-                    }
-                    if (result.asset != null) {
-                        Text(
-                            tr("前往下载页", "Open download page"),
-                            style = FlinkType.Link,
-                            color = FlinkColors.Brand,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    onOpenExternal(result.releaseUrl)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+            Spacer(Modifier.width(16.dp))
+            when (val result = updateResult) {
+                is UpdateCheckResult.Available -> UpdateCapsuleButton(
+                    label = if (updateInstalling) {
+                        tr("下载并校验中…", "Downloading and verifying…")
+                    } else {
+                        tr(
+                            "下载更新 v${result.version}",
+                            "Download update v${result.version}",
                         )
+                    },
+                    enabled = !updateInstalling,
+                ) {
+                    if (result.asset != null) {
+                        updateInstalling = true
+                        installResult = null
+                        updateScope.launch {
+                            installResult = onDownloadAndInstall(result)
+                            updateInstalling = false
+                        }
+                    } else {
+                        onOpenExternal(result.releaseUrl)
                     }
                 }
-                when (val install = installResult) {
-                    null -> {}
-                    UpdateInstallResult.Launched -> HintText(
-                        tr(
-                            "校验通过，正在启动升级安装。",
-                            "Verified; starting the upgrade installer.",
-                        ),
-                        FlinkColors.Ink,
-                    )
-                    is UpdateInstallResult.Failed -> HintText(
-                        tr(
-                            "下载或校验失败，未安装。请稍后重试或前往下载页手动升级。",
-                            "Download or verification failed; nothing was installed. Retry later or upgrade manually from the download page.",
-                        ),
-                        FlinkColors.DangerText,
-                    )
-                }
+                else -> Text(
+                    if (updateChecking) {
+                        tr("检查中…", "Checking…")
+                    } else {
+                        tr("检查更新", "Check for updates")
+                    },
+                    style = FlinkType.Link, color = FlinkColors.Brand,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !updateChecking) {
+                            updateChecking = true
+                            updateScope.launch {
+                                updateResult = onCheckForUpdates()
+                                updateChecking = false
+                            }
+                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
             }
-            UpdateCheckResult.UpToDate -> HintText(
-                tr(
-                    "已是最新版本（$FlinkAppVersion）。",
-                    "You are on the latest version ($FlinkAppVersion).",
-                ),
-                FlinkColors.Ink,
-            )
-            UpdateCheckResult.NoRelease -> HintText(
-                tr(
-                    "暂无正式发布版本，当前版本 $FlinkAppVersion。",
-                    "No release has been published yet; current version $FlinkAppVersion.",
-                ),
-                FlinkColors.Ink,
-            )
-            is UpdateCheckResult.Failed -> HintText(
-                tr(
-                    "检查更新失败，请检查网络后重试。",
-                    "Update check failed; check your connection and try again.",
-                ),
-                FlinkColors.DangerText,
-            )
-        }
-        // Secondary: daily automatic check small switch. The
-        // capsule download button above is the main action; this
-        // switch only controls the background daily check and
-        // never replaces the button (Yi 2026-12-23).
-        Row(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+            Spacer(Modifier.width(18.dp))
             Text(
-                tr("每日自动检查更新", "Check for updates daily"),
+                tr("每日自动检查", "Daily auto-check"),
                 style = FlinkType.Caption, color = FlinkColors.Ink,
-                modifier = Modifier.weight(1f),
             )
+            Spacer(Modifier.width(8.dp))
             Box(Modifier.graphicsLayer(scaleX = 0.85f, scaleY = 0.85f)) {
                 FlinkSwitch(
                     checked = settings.autoUpdateCheck,
                     enabled = true,
-                    label = tr("每日自动检查更新", "Check for updates daily"),
+                    label = tr("每日自动检查", "Daily auto-check"),
                 ) { onSettingsChange(settings.copy(autoUpdateCheck = it)) }
             }
+        }
+        when (val install = installResult) {
+            null -> {}
+            UpdateInstallResult.Launched -> HintText(
+                tr(
+                    "校验通过，正在启动升级安装。",
+                    "Verified; starting the upgrade installer.",
+                ),
+                FlinkColors.Ink,
+            )
+            is UpdateInstallResult.Failed -> HintText(
+                tr(
+                    "下载或校验失败，未安装。请稍后重试或前往下载页手动升级。",
+                    "Download or verification failed; nothing was installed. Retry later or upgrade manually from the download page.",
+                ),
+                FlinkColors.DangerText,
+            )
         }
         if (saveUi.failedField == SettingsField.AutoUpdateCheck) {
             SaveErrorRow(onRetrySave)
@@ -4840,7 +4820,7 @@ private fun RowDivider() {
     )
 }
 
-private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info, Font }
+private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info, Font, Update }
 
 @Composable
 private fun SettingIconGlyph(icon: SettingIcon) {
@@ -4854,6 +4834,7 @@ private fun SettingIconGlyph(icon: SettingIcon) {
             SettingIcon.Palette -> FlinkIcon.Palette
             SettingIcon.Info -> FlinkIcon.Info
             SettingIcon.Font -> FlinkIcon.Type
+            SettingIcon.Update -> FlinkIcon.RefreshCw
         },
         tileDp = 34, glyphDp = 20, tint = FlinkColors.Ink,
     )
