@@ -37,7 +37,7 @@ class LiquidGlassSourceTest {
         assertTrue("applyWindowsWindowChrome(window, maximized)" in main)
         // The only transparent window left is the tray popup, and
         // it exists only while open (disposed on close).
-        assertTrue(main.count("transparent = true") == 1)
+        assertTrue(main.split("transparent = true").size - 1 == 1)
         assertTrue("if (trayAvailable && trayPopupVisible) Window(" in main)
         assertTrue("windowMaximized = mainWindowState.placement" in main)
         // Glass surfaces + capsule nav selection.
