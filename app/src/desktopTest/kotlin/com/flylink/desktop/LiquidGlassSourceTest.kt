@@ -19,9 +19,9 @@ class LiquidGlassSourceTest {
         var dir: File? = File(System.getProperty("user.dir")).absoluteFile
         while (dir != null) {
             val f = File(dir, rel)
-            if (f.isFile) return f.readText()
+            if (f.isFile) return f.readText().replace("\r\n", "\n")
             val appF = File(dir, "app/$rel")
-            if (appF.isFile) return appF.readText()
+            if (appF.isFile) return appF.readText().replace("\r\n", "\n")
             dir = dir.parentFile
         }
         error("could not locate $rel")
