@@ -48,7 +48,9 @@ class TonightBundleSourceTest {
         val tray = source("src/desktopMain/kotlin/com/flylink/desktop/TrayMenu.kt")
         assertTrue("icon/flinkvpn.ico" in gradle)
         assertTrue("iconFile.set(" in gradle)
-        assertEquals(2, main.split("icon = windowIcon").size - 1)
+        // One window now: tray popup card removed (left click opens app).
+        assertEquals(1, main.split("icon = windowIcon").size - 1)
+        assertEquals(1, main.split("icon = windowIcon").size - 1)
         assertTrue("/icon/flinkvpn-256.png" in main)
         assertTrue("/icon/flinkvpn-64.png" in tray)
         // No pure-blue tile tray icon any more.
