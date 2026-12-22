@@ -50,12 +50,25 @@ import javax.swing.event.PopupMenuListener
  */
 
 /**
- * CJK-capable families to try, in order, per platform — the same
- * shared candidate table the Compose UI uses (FlinkType.kt), so
- * tray and window always pick the same system family.
+ * CJK-capable families to try, in order, per platform.
+ *
+ * Deliberately NOT the shared Compose table (FlinkType.kt): that
+ * table puts Segoe UI Variable Text first on Windows (interactive
+ *稿 stack) and Compose/Skia falls back to YaHei for Chinese, but
+ * a Swing/AWT Font is a single family with NO fallback — Segoe
+ * has no CJK glyphs, so every Chinese tray-menu label painted as
+ * tofu boxes while "FlinkVPN" rendered fine (Yi 2026-12-22
+ * screenshot). The tray menu must pick a CJK family first.
  */
-internal fun trayFontCandidates(osName: String): List<String> =
-    FlinkFontCandidates.forOs(osName)
+internal fun trayFontCandidates(osName: String): List<String> = when {
+    osName.contains("win", ignoreCase = true) -> listOf(
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "SimSun",
+        "NSimSun",
+    )
+    else -> FlinkFontCandidates.forOs(osName)
+}
 
 /**
  * First candidate actually installed, or null to keep the logical
@@ -64,7 +77,11 @@ internal fun trayFontCandidates(osName: String): List<String> =
 internal fun chooseTrayFontFamily(
     osName: String,
     availableFamilies: Set<String>,
-): String? = FlinkFontCandidates.choose(osName, availableFamilies)
+): String? {
+    val byLowerCase = availableFamilies.associateBy { it.lowercase() }
+    return trayFontCandidates(osName)
+        .firstNotNullOfOrNull { byLowerCase[it.lowercase()] }
+}
 
 internal fun trayMenuFont(): Font {
     val available = try {

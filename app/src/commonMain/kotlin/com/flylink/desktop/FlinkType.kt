@@ -18,15 +18,15 @@ import androidx.compose.ui.unit.sp
  * Instead the desktop actual picks ONE installed system family
  * from [FlinkFontCandidates] (Windows Microsoft YaHei UI, macOS
  * PingFang SC, Linux Noto Sans CJK SC) and every token below uses
- * it for Latin and CJK alike. The Swing tray menu chooses from
- * the same candidate table (TrayMenu.kt), so the two surfaces
- * cannot drift to different families again.
+ * it for Latin and CJK alike. The Swing tray menu is the one
+ * exception: AWT has no font fallback, so it picks a CJK family
+ * first and never Segoe (TrayMenu.kt, tofu fix 2026-12-22).
  */
 expect fun flinkSystemFontFamily(): FontFamily
 
-/** CJK-capable system families to try, in order, per platform.
- * Single source shared by the Compose UI (desktop actual) and
- * the Swing tray menu. */
+/** System families to try, in order, per platform, for the
+ * Compose UI (desktop actual). Segoe first on Windows is safe
+ * here only because Skia falls back to YaHei for CJK. */
 object FlinkFontCandidates {
     fun forOs(osName: String): List<String> = when {
         osName.contains("win", ignoreCase = true) -> listOf(

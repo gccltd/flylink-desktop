@@ -127,7 +127,9 @@ class FlinkTypeSourceTest {
             "Microsoft YaHei",
             FlinkFontCandidates.choose("Windows 11", setOf("Arial", "Microsoft YaHei")),
         )
-        // Tray delegates to the same table.
-        assertEquals(FlinkFontCandidates.forOs("Windows 11"), trayFontCandidates("Windows 11"))
+        // Tray menu is the exception: AWT has no font fallback, so
+        // its Windows list is CJK-first and Segoe-free (tofu fix).
+        assertEquals("Microsoft YaHei UI", trayFontCandidates("Windows 11").first())
+        assertTrue(trayFontCandidates("Windows 11").none { it.contains("Segoe") })
     }
 }

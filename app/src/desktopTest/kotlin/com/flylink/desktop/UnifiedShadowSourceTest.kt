@@ -68,15 +68,16 @@ class UnifiedShadowSourceTest {
     @Test
     fun floatingLayersUseTokenInnerPlanesFlat() {
         // Floating layers take the token: home bottom float,
-        // node bottom float, tray (glassSurface floating),
-        // rule drawer, confirm dialog, dropdowns. The window
+        // node bottom float, rule drawer, confirm dialog,
+        // dropdowns. Tray popup is opaque white with native DWM
+        // shadow (Yi 2026-12-22), no inner glass shadow. The window
         // shell itself is opaque with DWM native corners/shadow
         // (#46 screenshot fix + tonight bundle): no inner
         // shell shadow stacking on the native one.
         assertFalse("glassRadius" in app)
         assertTrue(".softShadow(shape)" in app) // home bottom float
         assertTrue(".softShadow(RoundedCornerShape(16.dp))" in app) // node float
-        assertTrue("glassSurface(22, strong = true, floating = true)" in app) // tray
+        assertFalse("glassSurface(22, strong = true, floating = true)" in app) // tray opaque
         assertTrue(".softShadow(" in split) // drawer
         assertTrue(".softShadow(RoundedCornerShape(16.dp))" in split) // dialog
         assertEquals(
@@ -87,9 +88,9 @@ class UnifiedShadowSourceTest {
         assertTrue("floating: Boolean = false" in app)
         assertTrue("if (floating) Modifier.softShadow(shape) else Modifier" in app)
         // Inner planes pass no elevation/floating: cards are
-        // flat and the tray is the ONLY floating glassSurface.
+        // flat and no glassSurface floats any more.
         assertTrue("modifier.glassSurface(radius)" in app)
-        assertEquals(1, Regex("""floating = true\)""").findAll(app).count())
+        assertEquals(0, Regex("""floating = true\)""").findAll(app).count())
         assertFalse("elevation = 6" in app)
         assertFalse("elevation = 12" in app)
         // Buttons flat in every state (hover included): every

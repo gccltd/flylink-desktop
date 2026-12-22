@@ -35,9 +35,9 @@ class LiquidGlassSourceTest {
         // Opaque edge-to-edge shell; DWM rounds the native window.
         assertTrue("val glassRadius" !in app)
         assertTrue("applyWindowsWindowChrome(window, maximized)" in main)
-        // The only transparent window left is the tray popup, and
-        // it exists only while open (disposed on close).
-        assertTrue(main.split("transparent = true").size - 1 == 1)
+        // No transparent window left: tray popup is opaque white
+        // too, and exists only while open (disposed on close).
+        assertTrue(main.split("transparent = true").size - 1 == 0)
         assertTrue("if (trayAvailable && trayPopupVisible) Window(" in main)
         assertTrue("windowMaximized = mainWindowState.placement" in main)
         // Glass surfaces + capsule nav selection.

@@ -636,21 +636,23 @@ fun main() {
         )
     }
 
-    // Tray popup card: undecorated transparent always-on-top window
-    // anchored above the tray icon (DPI-corrected logical click,
-    // same placement math as the right-click menu). Clicking away
-    // closes it. It is only composed while open (Yi 2026-12-22,
-    // screenshot-tool fix): closing removes it from composition,
-    // which disposes the AWT window outright instead of leaving a
-    // hidden transparent always-on-top window resident. Reopening
-    // creates a fresh window at the stored popup state/position.
+    // Tray popup card: undecorated OPAQUE white always-on-top
+    // window anchored above the tray icon (DPI-corrected logical
+    // click, same placement math as the right-click menu).
+    // Clicking away closes it. It is only composed while open
+    // (Yi 2026-12-22, screenshot-tool fix): closing removes it
+    // from composition, which disposes the AWT window outright
+    // instead of leaving a hidden always-on-top window resident.
+    // NOT transparent (Yi 2026-12-22): the old transparent window
+    // + translucent glass card let the previous window (account /
+    // nodes page) show straight through the popup. Opaque white
+    // surface, DWM native rounded corners like the main window.
     if (trayAvailable && trayPopupVisible) Window(
         onCloseRequest = { hideTrayPopup() },
         icon = windowIcon,
         title = "FlinkVPN",
         state = trayPopupState,
         undecorated = true,
-        transparent = true,
         alwaysOnTop = true,
         resizable = false,
     ) {
@@ -662,6 +664,10 @@ fun main() {
             }
             window.addWindowFocusListener(listener)
             onDispose { window.removeWindowFocusListener(listener) }
+        }
+        LaunchedEffect(window) {
+            window.background = java.awt.Color.WHITE
+            applyWindowsWindowChrome(window, maximized = false)
         }
         LaunchedEffect(trayPopupVisible) {
             if (trayPopupVisible) {
