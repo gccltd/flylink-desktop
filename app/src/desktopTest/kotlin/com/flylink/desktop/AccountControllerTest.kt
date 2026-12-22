@@ -481,7 +481,7 @@ class AccountControllerTest {
         }
         val state = ctl.currentState()
         assertFalse(state.latencyTesting)
-        assertEquals<NodeLatency>(NodeLatency.Ok(123), state.nodeLatency["n1"])
+        assertEquals<NodeLatency?>(NodeLatency.Ok(123), state.nodeLatency["n1"])
         // n2 has no probe endpoint: stays untested, never invented.
         assertTrue(state.nodeLatency["n2"] == null)
     }
