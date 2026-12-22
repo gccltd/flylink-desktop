@@ -343,7 +343,7 @@ private class StubWebGateway : DesktopWebLoginGateway {
     }
 }
 
-private class StubApi : PortalApi {
+private class WebStubApi : PortalApi {
     override fun accountId(accessToken: String): String = "acc-1"
     override fun subscription(
         accessToken: String,
@@ -407,7 +407,7 @@ class AccountControllerWebLoginTest {
         opened: MutableList<String> = mutableListOf(),
     ): AccountController = AccountController(
         auth = cognito,
-        api = StubApi(),
+        api = WebStubApi(),
         store = store,
         openUrl = { opened.add(it) },
         onState = {},
