@@ -1547,9 +1547,15 @@ private fun LoginForm(
         style = FlinkType.Body, color = FlinkColors.Secondary,
         modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
     )
+    // Account-login feedback only. Subscription-link state (import
+    // receipts, save warnings) belongs to the 订阅链接 tab; showing
+    // it here leaked internal bookkeeping onto the login form
+    // (Yi 2026-12-22). SubLinkForm gates the mirror image.
     account.error?.let { ErrorBanner(it, Modifier.padding(bottom = 12.dp)) }
-    account.notice?.let {
-        Text(it, color = FlinkColors.Secondary, style = FlinkType.Small, modifier = Modifier.padding(bottom = 12.dp))
+    if (account.source != NodeSource.SUBSCRIPTION_LINK) {
+        account.notice?.let {
+            Text(it, color = FlinkColors.Secondary, style = FlinkType.Small, modifier = Modifier.padding(bottom = 12.dp))
+        }
     }
     if (account.phase == AccountPhase.TOTP_REQUIRED) {
         // Real second factor: the code goes to Cognito, never stored.
