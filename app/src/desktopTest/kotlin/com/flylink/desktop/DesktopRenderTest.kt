@@ -214,9 +214,9 @@ class DesktopRenderTest {
         )
         for ((name, w, h) in conceptCases) {
             val screen = if ("account" in name) Screen.Account else Screen.Home
-            renderAndAssertNonBlank(name, w, h, shotsDir) {
+            renderAndAssertNonBlank(name, w, h, shotsDir, content = {
                 FlyLinkApp(skyArt = sky, initialScreen = screen, account = signedIn)
-            }
+            })
         }
 
         // Smaller window (user resized / small display): key screens
