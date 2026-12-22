@@ -50,6 +50,9 @@ kotlin {
                 // JNA: Windows DPAPI (crypt32 CryptProtectData) for the
                 // Phase 6 secure session store. No plaintext fallback.
                 implementation("net.java.dev.jna:jna:5.14.0")
+                // QR encoding for recharge payment entry / gift
+                // claim link / TOTP enrollment (Apache-2.0).
+                implementation("com.google.zxing:core:3.5.3")
             }
         }
         commonTest.dependencies {

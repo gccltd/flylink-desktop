@@ -3,6 +3,7 @@ package com.flylink.desktop.account
 import com.flylink.shared.core.account.NodePrefs
 import com.flylink.shared.core.account.SecureSessionStore
 import com.flylink.shared.core.account.StoredSession
+import com.flylink.shared.core.account.StoredCommerceIntent
 import com.flylink.shared.core.account.StoredSubLink
 import com.sun.jna.Library
 import com.sun.jna.Memory
@@ -39,6 +40,9 @@ class DpapiSecureSessionStore(
     private val subLinkFile get() = File(dir, "sub-link.dpapi")
     private val subLinkPrefsFile get() = File(dir, "sub-link-prefs.dpapi")
     private val markerFile get() = File(dir, "logged-out.marker")
+    // Money-write idempotency intents: account-scoped keys only,
+    // no codes/emails (fingerprints), DPAPI like the session.
+    private val commerceIntentsFile get() = File(dir, "commerce-intents.dpapi")
 
     override fun loadSession(): StoredSession? =
         readDecrypted(sessionFile)?.let { StoredSession.decode(it) }
@@ -105,6 +109,21 @@ class DpapiSecureSessionStore(
 
     override fun clearSubLinkNodePrefs() {
         deleteVerified(subLinkPrefsFile)
+    }
+
+    override fun loadCommerceIntents(): List<StoredCommerceIntent> =
+        readDecrypted(commerceIntentsFile)
+            ?.let { StoredCommerceIntent.decodeAll(it) } ?: emptyList()
+
+    override fun saveCommerceIntents(intents: List<StoredCommerceIntent>) {
+        if (intents.isEmpty()) {
+            deleteVerified(commerceIntentsFile)
+        } else {
+            writeEncrypted(
+                commerceIntentsFile,
+                StoredCommerceIntent.encodeAll(intents),
+            )
+        }
     }
 
     private fun readDecrypted(file: File): String? {

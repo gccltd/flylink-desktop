@@ -64,7 +64,47 @@ interface AuthGateway {
     fun login(email: String, password: String): AuthOutcome
     fun totp(cognitoSession: String, username: String, code: String): AuthTokens
     fun refresh(refreshToken: String): AuthTokens
+
+    // Account-security surface (Cognito client APIs, same as
+    // Portal's portal-cognito-auth.ts). Defaults fail honestly:
+    // isolated mode has no Cognito pool, so these stay unavailable
+    // there instead of pretending to work.
+    fun securityInfo(accessToken: String): SecurityInfo =
+        throw AccountException(
+            AccountErrorKind.UNAVAILABLE,
+            "当前模式不支持账户安全设置。",
+        )
+
+    fun changePassword(
+        accessToken: String,
+        currentPassword: String,
+        newPassword: String,
+    ): Unit = throw AccountException(
+        AccountErrorKind.UNAVAILABLE, "当前模式不支持修改密码。",
+    )
+
+    /** Returns the TOTP secret once, for enrollment display only. */
+    fun associateTotp(accessToken: String): String =
+        throw AccountException(
+            AccountErrorKind.UNAVAILABLE, "当前模式不支持二次验证设置。",
+        )
+
+    fun verifyTotp(accessToken: String, code: String): Unit =
+        throw AccountException(
+            AccountErrorKind.UNAVAILABLE, "当前模式不支持二次验证设置。",
+        )
+
+    fun disableTotp(accessToken: String): Unit =
+        throw AccountException(
+            AccountErrorKind.UNAVAILABLE, "当前模式不支持二次验证设置。",
+        )
 }
+
+/** Cognito GetUser facts; null fields mean "server did not say". */
+data class SecurityInfo(
+    val emailVerified: Boolean?,
+    val mfaEnabled: Boolean?,
+)
 
 /**
  * Cognito SRP-6a maths (3072-bit group), ported from the Android client
@@ -270,6 +310,103 @@ class HttpsCognitoAuthGateway(
             tokens.accessToken,
             tokens.refreshToken ?: refreshToken,
             tokens.expiresInSeconds,
+        )
+    }
+
+
+    override fun securityInfo(accessToken: String): SecurityInfo {
+        val payload = call("GetUser", mapOf("AccessToken" to accessToken))
+        val attributes = payload["UserAttributes"] as? List<*>
+        val emailVerified = attributes
+            ?.mapNotNull { it as? Map<*, *> }
+            ?.firstOrNull { it["Name"] == "email_verified" }
+            ?.get("Value") as? String
+        val settings = payload["UserMFASettingList"] as? List<*>
+        return SecurityInfo(
+            emailVerified = when (emailVerified) {
+                "true" -> true
+                "false" -> false
+                else -> null
+            },
+            mfaEnabled = settings?.contains("SOFTWARE_TOKEN_MFA"),
+        )
+    }
+
+    override fun changePassword(
+        accessToken: String,
+        currentPassword: String,
+        newPassword: String,
+    ) {
+        try {
+            call(
+                "ChangePassword",
+                mapOf(
+                    "AccessToken" to accessToken,
+                    "PreviousPassword" to currentPassword,
+                    "ProposedPassword" to newPassword,
+                ),
+            )
+        } catch (e: AccountException) {
+            throw when (e.kind) {
+                AccountErrorKind.LOGIN_FAILED -> AccountException(
+                    AccountErrorKind.LOGIN_FAILED,
+                    "当前密码不正确，或新密码不符合要求，请核对后重试。",
+                )
+                else -> e
+            }
+        }
+    }
+
+    override fun associateTotp(accessToken: String): String {
+        val payload = call(
+            "AssociateSoftwareToken", mapOf("AccessToken" to accessToken),
+        )
+        val secret = payload["SecretCode"] as? String
+        if (secret.isNullOrBlank()) throw AccountException.protocol()
+        return secret
+    }
+
+    override fun verifyTotp(accessToken: String, code: String) {
+        val payload = try {
+            call(
+                "VerifySoftwareToken",
+                mapOf("AccessToken" to accessToken, "UserCode" to code),
+            )
+        } catch (e: AccountException) {
+            throw when (e.kind) {
+                AccountErrorKind.LOGIN_FAILED -> AccountException(
+                    AccountErrorKind.TOTP_FAILED,
+                    "动态验证码不正确或已过期，请重试。",
+                )
+                else -> e
+            }
+        }
+        if (payload["Status"] != "SUCCESS") {
+            throw AccountException(
+                AccountErrorKind.TOTP_FAILED,
+                "动态验证码不正确或已过期，请重试。",
+            )
+        }
+        call(
+            "SetUserMFAPreference",
+            mapOf(
+                "AccessToken" to accessToken,
+                "SoftwareTokenMfaSettings" to mapOf(
+                    "Enabled" to true, "PreferredMfa" to true,
+                ),
+            ),
+        )
+    }
+
+    override fun disableTotp(accessToken: String) {
+        call(
+            "SetUserMFAPreference",
+            mapOf(
+                "AccessToken" to accessToken,
+                "SoftwareTokenMfaSettings" to mapOf(
+                    "Enabled" to false, "PreferredMfa" to false,
+                ),
+            ),
         )
     }
 

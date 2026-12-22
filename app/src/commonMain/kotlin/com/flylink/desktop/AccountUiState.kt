@@ -73,6 +73,12 @@ data class AccountUiState(
     val subLinkImporting: Boolean = false,
     /** Local HH:mm of the last sync, for the source bar. */
     val lastSyncLabel: String? = null,
+    /**
+     * Account-center snapshot (offers/wallet/orders/gifts/…).
+     * Only populated in account mode; subscription-link mode keeps
+     * the default empty state and the page says so honestly.
+     */
+    val center: AccountCenterState = AccountCenterState(),
 ) {
     val signedIn: Boolean get() = phase == AccountPhase.SIGNED_IN
     val subLinkMode: Boolean

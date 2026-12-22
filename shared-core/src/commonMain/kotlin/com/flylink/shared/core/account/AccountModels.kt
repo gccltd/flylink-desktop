@@ -150,6 +150,70 @@ class StoredSubLink(
     }
 }
 
+
+/**
+ * One persisted money-write intent: the Idempotency-Key minted for
+ * a single user intention (one quote confirm, one recharge order,
+ * one gift purchase…) plus a fingerprint of its parameters.
+ * Persisted only inside the platform secure store (DPAPI
+ * commerce-intents.dpapi on Windows) so a timeout or restart
+ * retries with the SAME key and the server replays the original
+ * result instead of charging twice. The intent is cleared only
+ * after a definitive outcome (success or a domain rejection);
+ * network/5xx ambiguity keeps it. [scope] never contains a secret:
+ * gift codes and emails enter it only as SHA-256 fingerprints.
+ */
+class StoredCommerceIntent(
+    val scope: String,
+    val idempotencyKey: String,
+    val fingerprint: String,
+    val accountId: String,
+    val createdAtEpochMs: Long,
+) {
+    override fun toString(): String =
+        "StoredCommerceIntent(scope=$scope, key=[REDACTED])"
+
+    fun encode(): Map<String, Any?> = mapOf(
+        "scope" to scope,
+        "idempotencyKey" to idempotencyKey,
+        "fingerprint" to fingerprint,
+        "accountId" to accountId,
+        "createdAtEpochMs" to createdAtEpochMs,
+    )
+
+    companion object {
+        fun decode(raw: Map<*, *>): StoredCommerceIntent? {
+            val scope = raw["scope"] as? String ?: return null
+            val key = raw["idempotencyKey"] as? String ?: return null
+            val fingerprint = raw["fingerprint"] as? String ?: return null
+            val accountId = raw["accountId"] as? String ?: return null
+            if (scope.isBlank() || key.isBlank() || accountId.isBlank()) {
+                return null
+            }
+            return StoredCommerceIntent(
+                scope = scope,
+                idempotencyKey = key,
+                fingerprint = fingerprint,
+                accountId = accountId,
+                createdAtEpochMs =
+                    (raw["createdAtEpochMs"] as? Number)?.toLong() ?: 0L,
+            )
+        }
+
+        fun encodeAll(intents: List<StoredCommerceIntent>): String =
+            Json.encode(mapOf("v" to 1L, "intents" to intents.map { it.encode() }))
+
+        fun decodeAll(text: String): List<StoredCommerceIntent> {
+            val root = runCatching { Json.parse(text) }.getOrNull()
+                as? Map<*, *> ?: return emptyList()
+            val rows = root["intents"] as? List<*> ?: return emptyList()
+            return rows.mapNotNull { row ->
+                (row as? Map<*, *>)?.let { decode(it) }
+            }
+        }
+    }
+}
+
 /**
  * Platform secure storage for the session + node preferences.
  * Implementations must fail closed: when no platform protection is
@@ -203,6 +267,16 @@ interface SecureSessionStore {
     fun isLoggedOut(): Boolean = false
     fun clearLoggedOutMarker() {}
 
+    /**
+     * Persisted money-write intents (idempotency keys). Defaults
+     * keep older test doubles working (no persistence); the DPAPI
+     * store overrides with a real encrypted file. Intents are
+     * account-scoped and deliberately survive logout: losing a key
+     * after an ambiguous timeout is how a retry double-charges.
+     */
+    fun loadCommerceIntents(): List<StoredCommerceIntent> = emptyList()
+    fun saveCommerceIntents(intents: List<StoredCommerceIntent>) {}
+
     /** Logout / account switch: everything account-scoped goes. */
     fun clearAll() {
         clearSession()
@@ -220,6 +294,7 @@ class MemorySecureSessionStore(
     private var subLink: StoredSubLink? = null
     private var subLinkPrefs: NodePrefs? = null
     private var loggedOut: Boolean = false
+    private var commerceIntents: List<StoredCommerceIntent> = emptyList()
     override fun loadSession(): StoredSession? = session
     override fun saveSession(session: StoredSession) {
         this.session = session
@@ -238,6 +313,11 @@ class MemorySecureSessionStore(
     override fun clearSubLinkNodePrefs() { subLinkPrefs = null }
     override fun hasStoredSession(): Boolean = session != null
     override fun hasStoredNodePrefs(): Boolean = prefs != null
+    override fun loadCommerceIntents(): List<StoredCommerceIntent> =
+        commerceIntents
+    override fun saveCommerceIntents(intents: List<StoredCommerceIntent>) {
+        commerceIntents = intents
+    }
     override fun markLoggedOut() { loggedOut = true }
     override fun isLoggedOut(): Boolean = loggedOut
     override fun clearLoggedOutMarker() { loggedOut = false }

@@ -1,6 +1,11 @@
 package com.flylink.desktop.account
 
+import com.flylink.desktop.AccountCenterState
 import com.flylink.desktop.AccountPhase
+import com.flylink.desktop.CenterSection
+import com.flylink.desktop.GIFTCARD_CODE_PATTERN
+import com.flylink.desktop.GiftClaim
+import com.flylink.desktop.GiftPurchaseResult
 import com.flylink.desktop.AccountUiState
 import com.flylink.desktop.NodeSource
 import com.flylink.shared.core.account.DesktopBackendConfig
@@ -9,6 +14,7 @@ import com.flylink.shared.core.account.PortalConfig
 import com.flylink.shared.core.account.PortalDestination
 import com.flylink.shared.core.account.RawSubProxy
 import com.flylink.shared.core.account.SecureSessionStore
+import com.flylink.shared.core.account.StoredCommerceIntent
 import com.flylink.shared.core.account.StoredSession
 import com.flylink.shared.core.account.StoredSubLink
 import com.flylink.shared.core.account.buildSubLinkProjection
@@ -67,6 +73,10 @@ class AccountController(
     /** Non-null: isolation misconfigured; login/restore are blocked. */
     private val configError: String? = null,
     private val subLinkFetcher: SubLinkFetcher = HttpSubLinkFetcher(),
+    // Null only in unit tests that do not exercise the center:
+    // production wiring (create) always passes the real client,
+    // so tests never touch the network by accident.
+    private val centerApi: AccountCenterApi? = null,
 ) {
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "flylink-account-controller").apply { isDaemon = true }
@@ -102,6 +112,18 @@ class AccountController(
     private var rememberMe: Boolean = true
     private var pendingTotp: AuthOutcome.TotpRequired? = null
     private var pendingRememberMe: Boolean = true
+
+    // Account-center pagination cursors + recharge polling.
+    private var commerceCursor: Pair<String?, String?> = null to null
+    private var ledgerCursor: Pair<String?, String?> = null to null
+    private val pollExecutor =
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "flylink-recharge-poll").apply { isDaemon = true }
+        }
+    @Volatile
+    private var pollTask: java.util.concurrent.ScheduledFuture<*>? = null
+    @Volatile
+    private var pollingOrderRef: String? = null
 
     private fun emit(transform: (AccountUiState) -> AccountUiState) {
         state = transform(state)
@@ -307,8 +329,10 @@ class AccountController(
                 lastSyncEpochMs = null,
                 error = null,
                 notice = null,
+                center = AccountCenterState(),
             )
         }
+        stopRechargePolling()
         executor.execute {
             try {
                 when (val outcome = auth.login(loginIdentity, password)) {
@@ -397,6 +421,7 @@ class AccountController(
      * for native clients, so the server account is untouched.
      */
     fun logout() {
+        stopRechargePolling()
         if (state.source == NodeSource.SUBSCRIPTION_LINK && state.signedIn) {
             clearSubLink()
             return
@@ -470,7 +495,10 @@ class AccountController(
         }
         if (accountId == null) return
         val gen = generation.get()
-        executor.execute { syncLocked(gen) }
+        executor.execute {
+            syncLocked(gen)
+            loadCenterLocked(gen)
+        }
     }
 
     fun selectNode(nodeId: String) {
@@ -827,6 +855,771 @@ class AccountController(
         }
     }
 
+
+    // --- account center (账户中心全集成) --------------------------------
+    //
+    // All commercial flows run natively here; nothing jumps to the
+    // Portal web UI. Money writes go through [withIntent]: the
+    // Idempotency-Key for one user intention is minted once,
+    // persisted in the secure store (DPAPI), and reused across
+    // timeouts/restarts until the server gives a definitive
+    // outcome. Recharge payment is confirmed by polling the order
+    // (the create API takes no return URL); a non-terminal order
+    // found on load resumes polling, so closing the app mid-payment
+    // recovers on next sign-in.
+
+    private fun emitCenter(
+        transform: (AccountCenterState) -> AccountCenterState,
+    ) {
+        emit { it.copy(center = transform(it.center)) }
+    }
+
+    /** Load (or refresh) every account-center section. */
+    fun loadAccountCenter(force: Boolean = false) {
+        if (!state.signedIn || state.subLinkMode || accountId == null) return
+        val center = state.center
+        if (center.loading.isNotEmpty()) return
+        if (!force && center.loadedOnce &&
+            center.loadedAtEpochMs != null &&
+            nowMs() - center.loadedAtEpochMs < CENTER_STALE_MS
+        ) {
+            return
+        }
+        val gen = generation.get()
+        executor.execute { loadCenterLocked(gen) }
+    }
+
+    private fun requireCenterApi(): AccountCenterApi =
+        centerApi ?: throw CenterApiException(
+            code = null, httpStatus = 0,
+            message = "账户中心暂不可用，请稍后重试。",
+            definitive = false,
+        )
+
+    private fun loadCenterLocked(gen: Long) {
+        if (accountId == null || state.subLinkMode) return
+        val api = centerApi ?: return
+        emitCenter {
+            it.copy(
+                loading = CenterSection.entries.toSet(),
+                errors = emptyMap(),
+            )
+        }
+        loadCenterSection(gen, CenterSection.OFFERS) {
+            val offers = withFreshAccess { token ->
+                api.catalogOffers(token)
+            }
+            emitCenter { it.copy(offers = offers) }
+        }
+        loadCenterSection(gen, CenterSection.RECHARGE_OFFERS) {
+            val offers = withFreshAccess { token ->
+                api.rechargeOffers(token)
+            }
+            emitCenter { it.copy(rechargeOffers = offers) }
+        }
+        loadCenterSection(gen, CenterSection.WALLET) {
+            val wallet = withFreshAccess { token -> api.wallet(token) }
+            val ledger = withFreshAccess { token ->
+                api.walletLedger(token, null, null)
+            }
+            ledgerCursor = ledger.nextCursorOccurredAt to
+                ledger.nextCursorEntryRef
+            emitCenter {
+                it.copy(
+                    wallet = wallet,
+                    ledger = ledger.entries,
+                    ledgerHasMore = ledger.nextCursorEntryRef != null,
+                )
+            }
+        }
+        loadCenterSection(gen, CenterSection.ORDERS) {
+            val commerce = withFreshAccess { token ->
+                api.commerceOrders(token, null, null)
+            }
+            val recharge = withFreshAccess { token ->
+                api.rechargeOrders(token)
+            }
+            commerceCursor = commerce.nextCursorCreatedAt to
+                commerce.nextCursorOrderRef
+            emitCenter {
+                it.copy(
+                    commerceOrders = commerce.orders,
+                    rechargeOrders = recharge,
+                    ordersHasMore = commerce.nextCursorOrderRef != null,
+                )
+            }
+            // Recovery: an unfinished recharge (app closed while
+            // paying) resumes its QR + polling on this load.
+            val active = recharge.firstOrNull { !it.terminal }
+            if (active != null && state.center.activeRecharge == null) {
+                emitCenter {
+                    it.copy(
+                        activeRecharge = active,
+                        rechargeQrRows = active.payUrl
+                            ?.let { url -> qrRows(url) } ?: emptyList(),
+                    )
+                }
+                startRechargePolling(active.orderRef)
+            }
+        }
+        loadCenterSection(gen, CenterSection.GIFTS) {
+            val gifts = withFreshAccess { token -> api.myGifts(token) }
+            emitCenter {
+                it.copy(
+                    myGifts = gifts.items,
+                    giftStatsSent = gifts.sent,
+                    giftStatsPending = gifts.pending,
+                    giftStatsClaimed = gifts.claimed,
+                )
+            }
+        }
+        loadCenterSection(gen, CenterSection.REFERRAL) {
+            val profile = withFreshAccess { token ->
+                api.referralProfile(token)
+            }
+            emitCenter { it.copy(referralProfile = profile) }
+            val performance = withFreshAccess { token ->
+                api.referralPerformance(token)
+            }
+            emitCenter { it.copy(referralPerformance = performance) }
+        }
+        loadCenterSection(gen, CenterSection.SECURITY) {
+            val info = withFreshAccess { token -> auth.securityInfo(token) }
+            emitCenter {
+                it.copy(
+                    security = it.security.copy(
+                        emailVerified = info.emailVerified,
+                        mfaEnabled = info.mfaEnabled,
+                        loaded = true,
+                    ),
+                )
+            }
+        }
+        if (gen != generation.get()) return
+        emitCenter {
+            it.copy(loadedOnce = true, loadedAtEpochMs = nowMs())
+        }
+    }
+
+    private fun loadCenterSection(
+        gen: Long,
+        section: CenterSection,
+        block: () -> Unit,
+    ) {
+        if (gen != generation.get()) return
+        try {
+            block()
+        } catch (e: AccountException) {
+            if (gen != generation.get()) return
+            if (e.kind == AccountErrorKind.SESSION_EXPIRED) {
+                expireSession()
+                return
+            }
+            emitCenter {
+                it.copy(errors = it.errors + (section to e.message.orEmpty()))
+            }
+        } catch (e: CenterApiException) {
+            if (gen != generation.get()) return
+            emitCenter {
+                it.copy(errors = it.errors + (section to e.message.orEmpty()))
+            }
+        } catch (_: Exception) {
+            if (gen != generation.get()) return
+            emitCenter {
+                it.copy(
+                    errors = it.errors +
+                        (section to "加载失败，请点重试。"),
+                )
+            }
+        } finally {
+            if (gen == generation.get()) {
+                emitCenter { it.copy(loading = it.loading - section) }
+            }
+        }
+    }
+
+    // --- idempotency intents -------------------------------------------
+
+    private fun fingerprintOf(vararg parts: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(parts.joinToString("\u0000").toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * The persisted key for this intention, minted and stored on
+     * first use. Fails closed when the secure store cannot persist
+     * it: a money write without a durable key could double-charge
+     * on retry, so it must not start.
+     */
+    private fun intentKey(scope: String, fingerprint: String): String {
+        val id = accountId ?: throw AccountException.sessionExpired()
+        val now = nowMs()
+        val existing = runCatching { store.loadCommerceIntents() }
+            .getOrDefault(emptyList())
+            .filter { now - it.createdAtEpochMs < INTENT_TTL_MS }
+        val found = existing.firstOrNull {
+            it.scope == scope && it.accountId == id &&
+                it.fingerprint == fingerprint
+        }
+        if (found != null) return found.idempotencyKey
+        val intent = StoredCommerceIntent(
+            scope = scope,
+            idempotencyKey = "desktop-${java.util.UUID.randomUUID()}",
+            fingerprint = fingerprint,
+            accountId = id,
+            createdAtEpochMs = now,
+        )
+        val next = existing.filterNot {
+            it.scope == scope && it.accountId == id
+        } + intent
+        val saved = runCatching { store.saveCommerceIntents(next) }.isSuccess &&
+            runCatching { store.loadCommerceIntents() }.getOrDefault(emptyList())
+                .any { it.scope == scope && it.accountId == id }
+        if (!saved && store.persistentAvailable) {
+            throw CenterApiException(
+                code = null, httpStatus = 0,
+                message = "本机安全存储保存失败，已停止操作以免重复扣费，请重启后重试。",
+                definitive = false,
+            )
+        }
+        return intent.idempotencyKey
+    }
+
+    private fun clearIntent(scope: String) {
+        val id = accountId ?: return
+        val existing = runCatching { store.loadCommerceIntents() }
+            .getOrDefault(emptyList())
+        val next = existing.filterNot {
+            it.scope == scope && it.accountId == id
+        }
+        if (next.size != existing.size) {
+            runCatching { store.saveCommerceIntents(next) }
+        }
+    }
+
+    /**
+     * Run one money write under its persisted intent. Success and
+     * definitive domain rejections clear the intent; ambiguous
+     * failures (network, 5xx, rate limit, session expiry) keep it
+     * so the user's retry replays instead of re-charging.
+     */
+    private fun <T> withIntent(
+        scope: String,
+        fingerprint: String,
+        block: (String) -> T,
+    ): T {
+        val key = intentKey(scope, fingerprint)
+        return try {
+            val result = block(key)
+            clearIntent(scope)
+            result
+        } catch (e: CenterApiException) {
+            if (e.definitive) clearIntent(scope)
+            throw e
+        }
+    }
+
+    // --- write actions ---------------------------------------------------
+
+    private fun centerWrite(
+        action: String,
+        block: () -> String?,
+    ) {
+        if (!state.signedIn || state.subLinkMode || accountId == null) return
+        if (state.center.busyAction != null) return
+        val gen = generation.get()
+        emitCenter {
+            it.copy(busyAction = action, actionMessage = null, actionError = null)
+        }
+        executor.execute {
+            try {
+                val message = block()
+                if (gen != generation.get()) return@execute
+                emitCenter {
+                    it.copy(busyAction = null, actionMessage = message)
+                }
+            } catch (e: AccountException) {
+                if (gen != generation.get()) return@execute
+                if (e.kind == AccountErrorKind.SESSION_EXPIRED) {
+                    expireSession()
+                } else {
+                    emitCenter {
+                        it.copy(busyAction = null, actionError = e.message)
+                    }
+                }
+            } catch (e: CenterApiException) {
+                if (gen != generation.get()) return@execute
+                emitCenter {
+                    it.copy(busyAction = null, actionError = e.message)
+                }
+            } catch (_: Exception) {
+                if (gen != generation.get()) return@execute
+                emitCenter {
+                    it.copy(
+                        busyAction = null,
+                        actionError = "操作失败，请稍后重试。",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Quote first; confirm is a separate explicit tap. */
+    fun quoteOffer(offerRef: String) {
+        centerWrite("quote") {
+            val quote = withIntent(
+                scope = "checkout-quote:$offerRef",
+                fingerprint = fingerprintOf(offerRef),
+            ) { key ->
+                withFreshAccess { token ->
+                    requireCenterApi().checkoutQuote(token, offerRef, key)
+                }
+            }
+            emitCenter { it.copy(quote = quote) }
+            if (quote.available) {
+                null
+            } else {
+                "余额不足，还差 ${quote.shortfallUnits} Coins，请先充值。"
+            }
+        }
+    }
+
+    fun dismissQuote() {
+        emitCenter { it.copy(quote = null) }
+    }
+
+    fun confirmQuote() {
+        val quote = state.center.quote ?: return
+        if (!quote.available) return
+        centerWrite("confirm") {
+            try {
+                val order = withIntent(
+                    scope = "checkout-confirm:${quote.quoteRef}",
+                    fingerprint = fingerprintOf(quote.quoteRef),
+                ) { key ->
+                    withFreshAccess { token ->
+                        requireCenterApi().checkoutConfirm(token, quote.quoteRef, key)
+                    }
+                }
+                emitCenter { it.copy(quote = null) }
+                val gen = generation.get()
+                loadCenterLocked(gen)
+                syncLocked(gen)
+                "购买成功，订单 ${order.orderRef} 已确认，套餐与节点已同步。"
+            } catch (e: CenterApiException) {
+                if (e.code == "quote_expired" || e.code == "quote_stale") {
+                    // Definitive: intent already cleared. Re-quote so
+                    // the user confirms the fresh price explicitly.
+                    val fresh = withIntent(
+                        scope = "checkout-quote:${quote.offer.offerRef}",
+                        fingerprint = fingerprintOf(quote.offer.offerRef),
+                    ) { key ->
+                        withFreshAccess { token ->
+                            requireCenterApi().checkoutQuote(
+                                token, quote.offer.offerRef, key,
+                            )
+                        }
+                    }
+                    emitCenter { it.copy(quote = fresh) }
+                    throw CenterApiException(
+                        e.code, e.httpStatus,
+                        centerErrorMessage(e.code), definitive = true,
+                    )
+                }
+                throw e
+            }
+        }
+    }
+
+    fun cancelCenterOrder(orderRef: String) {
+        centerWrite("cancel-order") {
+            withIntent(
+                scope = "checkout-cancel:$orderRef",
+                fingerprint = fingerprintOf(orderRef),
+            ) { key ->
+                withFreshAccess { token ->
+                    requireCenterApi().checkoutCancel(token, orderRef, key)
+                }
+            }
+            loadCenterLocked(generation.get())
+            "订单已取消，预留的 Coins 已释放。"
+        }
+    }
+
+    fun loadMoreCenterOrders() {
+        if (state.center.loading.isNotEmpty()) return
+        val (afterCreatedAt, afterOrderRef) = commerceCursor
+        if (afterCreatedAt == null || afterOrderRef == null) return
+        val gen = generation.get()
+        emitCenter { it.copy(loading = it.loading + CenterSection.ORDERS) }
+        executor.execute {
+            loadCenterSection(gen, CenterSection.ORDERS) {
+                val page = withFreshAccess { token ->
+                    requireCenterApi().commerceOrders(token, afterCreatedAt, afterOrderRef)
+                }
+                commerceCursor = page.nextCursorCreatedAt to
+                    page.nextCursorOrderRef
+                emitCenter {
+                    it.copy(
+                        commerceOrders = it.commerceOrders + page.orders,
+                        ordersHasMore = page.nextCursorOrderRef != null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun createRecharge(offerRef: String, paymentMethod: String) {
+        if (paymentMethod != "alipay" && paymentMethod != "wechat_pay") return
+        centerWrite("recharge") {
+            val order = withIntent(
+                scope = "recharge-create:$offerRef:$paymentMethod",
+                fingerprint = fingerprintOf(offerRef, paymentMethod),
+            ) { key ->
+                withFreshAccess { token ->
+                    requireCenterApi().createRechargeOrder(
+                        token, offerRef, paymentMethod, key,
+                    )
+                }
+            }
+            emitCenter {
+                it.copy(
+                    activeRecharge = order,
+                    rechargeQrRows = order.payUrl
+                        ?.let { url -> qrRows(url) } ?: emptyList(),
+                    rechargeOrders = listOf(order) +
+                        it.rechargeOrders.filter { o ->
+                            o.orderRef != order.orderRef
+                        },
+                )
+            }
+            if (!order.terminal) startRechargePolling(order.orderRef)
+            when {
+                order.credited -> "充值已到账，Coins 已入钱包。"
+                order.payUrl == null ->
+                    "充值订单已创建，但支付入口暂不可用，请稍后在订单中查看状态，不要重复创建。"
+                else -> null
+            }
+        }
+    }
+
+    fun dismissRecharge() {
+        stopRechargePolling()
+        emitCenter { it.copy(activeRecharge = null, rechargeQrRows = emptyList()) }
+    }
+
+    private fun startRechargePolling(orderRef: String) {
+        if (pollingOrderRef == orderRef && pollTask != null) return
+        stopRechargePolling()
+        pollingOrderRef = orderRef
+        val gen = generation.get()
+        pollTask = pollExecutor.scheduleWithFixedDelay(
+            {
+                executor.execute { pollRechargeOnce(gen, orderRef) }
+            },
+            RECHARGE_POLL_MS, RECHARGE_POLL_MS,
+            java.util.concurrent.TimeUnit.MILLISECONDS,
+        )
+    }
+
+    private fun stopRechargePolling() {
+        pollTask?.cancel(false)
+        pollTask = null
+        pollingOrderRef = null
+    }
+
+    private fun pollRechargeOnce(gen: Long, orderRef: String) {
+        if (gen != generation.get() || accountId == null ||
+            state.center.activeRecharge?.orderRef != orderRef
+        ) {
+            stopRechargePolling()
+            return
+        }
+        val order = try {
+            withFreshAccess { token -> requireCenterApi().rechargeOrder(token, orderRef) }
+        } catch (e: AccountException) {
+            if (e.kind == AccountErrorKind.SESSION_EXPIRED) {
+                stopRechargePolling()
+                expireSession()
+            }
+            return // transient: next tick retries
+        } catch (_: Exception) {
+            return
+        }
+        if (gen != generation.get()) return
+        emitCenter {
+            it.copy(
+                activeRecharge = order,
+                rechargeQrRows = order.payUrl
+                    ?.let { url -> qrRows(url) } ?: it.rechargeQrRows,
+                rechargeOrders = it.rechargeOrders.map { o ->
+                    if (o.orderRef == order.orderRef) order else o
+                },
+            )
+        }
+        if (order.terminal) {
+            stopRechargePolling()
+            val message = when (order.status) {
+                "credited" -> "充值已到账，${order.expectedPaidCoinUnits} Coins 已入钱包。"
+                "expired" -> "充值订单已过期，未扣款。如需充值请重新创建订单。"
+                "failed_no_charge" -> "充值未完成，未扣款，请重新创建订单。"
+                else -> "充值结果需要人工核对，请勿重复付款，稍后刷新订单或联系客服。"
+            }
+            emitCenter { it.copy(actionMessage = message, actionError = null) }
+            if (order.credited) loadCenterLocked(gen)
+        }
+    }
+
+    fun previewGift(code: String) {
+        val trimmed = code.trim()
+        if (!GIFTCARD_CODE_PATTERN.matches(trimmed)) {
+            emitCenter {
+                it.copy(actionError = "礼品卡卡密格式不正确，请核对后重试。")
+            }
+            return
+        }
+        centerWrite("gift-preview") {
+            val preview = requireCenterApi().giftPreview(trimmed)
+            emitCenter { it.copy(giftPreview = preview) }
+            null
+        }
+    }
+
+    fun redeemGift(code: String) {
+        val trimmed = code.trim()
+        if (!GIFTCARD_CODE_PATTERN.matches(trimmed)) {
+            emitCenter {
+                it.copy(actionError = "礼品卡卡密格式不正确，请核对后重试。")
+            }
+            return
+        }
+        centerWrite("gift-redeem") {
+            val fp = fingerprintOf(trimmed)
+            val redemption = withIntent(
+                scope = "gift-redeem:$fp",
+                fingerprint = fp,
+            ) { key ->
+                withFreshAccess { token ->
+                    requireCenterApi().giftRedeem(token, trimmed, key)
+                }
+            }
+            emitCenter {
+                it.copy(lastRedemption = redemption, giftPreview = null)
+            }
+            val gen = generation.get()
+            loadCenterLocked(gen)
+            if (redemption.kind == "subscription") syncLocked(gen)
+            if (redemption.credited) {
+                "礼品卡兑换成功，已到账。"
+            } else {
+                "礼品卡已提交，状态：${redemption.status}，请稍后刷新查看。"
+            }
+        }
+    }
+
+    fun purchaseGift(offerRef: String, themeId: String) {
+        centerWrite("gift-purchase") {
+            val result = withIntent(
+                scope = "gift-purchase:$offerRef:$themeId",
+                fingerprint = fingerprintOf(offerRef, themeId),
+            ) { key ->
+                withFreshAccess { token ->
+                    requireCenterApi().giftPurchase(token, offerRef, themeId, key)
+                }
+            }
+            emitCenter { it.copy(giftClaim = claimOf(result)) }
+            loadCenterLocked(generation.get())
+            "礼品卡购买成功。领取链接谁拿到谁可领取，请只发给朋友本人。"
+        }
+    }
+
+    fun reissueGift(purchaseRef: String) {
+        centerWrite("gift-reissue") {
+            val result = withIntent(
+                scope = "gift-reissue:$purchaseRef",
+                fingerprint = fingerprintOf(purchaseRef),
+            ) { key ->
+                withFreshAccess { token ->
+                    requireCenterApi().giftReissue(token, purchaseRef, key)
+                }
+            }
+            emitCenter { it.copy(giftClaim = claimOf(result)) }
+            "已生成新的领取链接，旧链接已失效。"
+        }
+    }
+
+    fun giftEmail(code: String, email: String, message: String) {
+        val trimmedCode = code.trim()
+        val trimmedEmail = email.trim()
+        if (!GIFTCARD_CODE_PATTERN.matches(trimmedCode)) {
+            emitCenter {
+                it.copy(actionError = "请先购买或补发礼品卡，再用领取码赠送。")
+            }
+            return
+        }
+        if (!trimmedEmail.contains('@') || trimmedEmail.length > 254) {
+            emitCenter { it.copy(actionError = "邮箱地址不正确，请核对后重试。") }
+            return
+        }
+        centerWrite("gift-email") {
+            val fp = fingerprintOf(
+                trimmedCode, trimmedEmail.lowercase(), message.trim(),
+            )
+            withIntent(scope = "gift-email:$fp", fingerprint = fp) { key ->
+                withFreshAccess { token ->
+                    requireCenterApi().giftEmail(
+                        token, trimmedCode, trimmedEmail,
+                        message.trim(), key,
+                    )
+                }
+            }
+            "领取链接已发送到朋友邮箱。"
+        }
+    }
+
+    fun clearGiftClaim() {
+        emitCenter { it.copy(giftClaim = null) }
+    }
+
+    private fun claimOf(result: GiftPurchaseResult): GiftClaim {
+        val origin = config.portalWebOrigin
+        val link = if (origin != null) {
+            "$origin/#portal=redeem&code=${result.code}"
+        } else {
+            ""
+        }
+        return GiftClaim(
+            purchaseRef = result.purchaseRef,
+            code = result.code,
+            claimLink = link,
+            priceCoins = result.priceCoins,
+            claimEndAtEpochMs = result.claimEndAtEpochMs,
+            qrRows = qrRows(link.ifBlank { result.code }) ?: emptyList(),
+        )
+    }
+
+    fun createReferralLink() {
+        centerWrite("referral-link") {
+            val profile = withIntent(
+                scope = "referral-link",
+                fingerprint = fingerprintOf("referral-link"),
+            ) { key ->
+                withFreshAccess { token -> requireCenterApi().referralLink(token, key) }
+            }
+            emitCenter { it.copy(referralProfile = profile) }
+            if (profile.link != null) {
+                "邀请链接已生成，可复制发给朋友。"
+            } else {
+                "邀请链接暂不可用，请稍后再试。"
+            }
+        }
+    }
+
+    fun loadMoreLedger() {
+        if (state.center.loading.isNotEmpty()) return
+        val (afterOccurredAt, afterEntryRef) = ledgerCursor
+        if (afterOccurredAt == null || afterEntryRef == null) return
+        val gen = generation.get()
+        emitCenter { it.copy(loading = it.loading + CenterSection.WALLET) }
+        executor.execute {
+            loadCenterSection(gen, CenterSection.WALLET) {
+                val page = withFreshAccess { token ->
+                    requireCenterApi().walletLedger(token, afterOccurredAt, afterEntryRef)
+                }
+                ledgerCursor = page.nextCursorOccurredAt to
+                    page.nextCursorEntryRef
+                emitCenter {
+                    it.copy(
+                        ledger = it.ledger + page.entries,
+                        ledgerHasMore = page.nextCursorEntryRef != null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun changeCenterPassword(currentPassword: String, newPassword: String) {
+        if (currentPassword.isEmpty() || newPassword.length < 8) {
+            emitCenter {
+                it.copy(actionError = "请填写当前密码，新密码至少 8 位。")
+            }
+            return
+        }
+        centerWrite("change-password") {
+            withFreshAccess { token ->
+                auth.changePassword(token, currentPassword, newPassword)
+            }
+            "密码已修改。下次登录请使用新密码。"
+        }
+    }
+
+    fun associateCenterTotp() {
+        centerWrite("totp-associate") {
+            val secret = withFreshAccess { token -> auth.associateTotp(token) }
+            val account = email ?: "FlinkVPN"
+            val otpauth = "otpauth://totp/FlinkVPN:$account" +
+                "?secret=$secret&issuer=FlinkVPN"
+            emitCenter {
+                it.copy(
+                    security = it.security.copy(
+                        totpSecret = secret,
+                        totpQrRows = qrRows(otpauth) ?: emptyList(),
+                    ),
+                )
+            }
+            "请用验证器 App 扫码或手动输入密钥，再填动态验证码确认开启。"
+        }
+    }
+
+    fun verifyCenterTotp(code: String) {
+        val trimmed = code.trim()
+        if (trimmed.length != 6 || !trimmed.all { it.isDigit() }) {
+            emitCenter { it.copy(actionError = "请输入 6 位动态验证码。") }
+            return
+        }
+        centerWrite("totp-verify") {
+            withFreshAccess { token -> auth.verifyTotp(token, trimmed) }
+            emitCenter {
+                it.copy(
+                    security = it.security.copy(
+                        mfaEnabled = true,
+                        loaded = true,
+                        totpSecret = null,
+                        totpQrRows = emptyList(),
+                    ),
+                )
+            }
+            "二次验证已开启，下次登录需要动态验证码。"
+        }
+    }
+
+    fun disableCenterTotp() {
+        centerWrite("totp-disable") {
+            withFreshAccess { token -> auth.disableTotp(token) }
+            emitCenter {
+                it.copy(
+                    security = it.security.copy(
+                        mfaEnabled = false,
+                        totpSecret = null,
+                        totpQrRows = emptyList(),
+                    ),
+                )
+            }
+            "二次验证已关闭。"
+        }
+    }
+
+    fun cancelCenterTotpSetup() {
+        emitCenter {
+            it.copy(
+                security = it.security.copy(
+                    totpSecret = null, totpQrRows = emptyList(),
+                ),
+            )
+        }
+    }
+
     // --- internals -----------------------------------------------------
 
     private fun acceptTokens(tokens: AuthTokens, userEmail: String, remember: Boolean) {
@@ -887,6 +1680,7 @@ class AccountController(
             )
         }
         syncLocked(gen)
+        loadCenterLocked(gen)
     }
 
     /**
@@ -1094,6 +1888,7 @@ class AccountController(
     }
 
     private fun expireSession() {
+        stopRechargePolling()
         generation.incrementAndGet()
         val remembered = email ?: state.rememberedEmail
         clearMemorySession()
@@ -1146,12 +1941,17 @@ class AccountController(
                 HttpsCognitoAuthGateway(config = config)
             },
             api = HttpPortalApi(config = config),
+            centerApi = HttpAccountCenterApi(config = config),
             store = DpapiSecureSessionStore.create(config.storageNamespace),
             openUrl = openUrl,
             onState = onState,
             config = config,
             configError = configError,
         )
+
+        private const val CENTER_STALE_MS = 60_000L
+        private const val RECHARGE_POLL_MS = 3_000L
+        private const val INTENT_TTL_MS = 7L * 24 * 60 * 60 * 1000
 
         /** Subscription placeholder type re-export for UI convenience. */
         val emptySubscription: SubscriptionSnapshot = SubscriptionSnapshot.NONE

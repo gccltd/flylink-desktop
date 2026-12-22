@@ -337,6 +337,7 @@ fun FlyLinkApp(
     onToggleFavorite: (String) -> Unit = {},
     onUseNode: () -> Unit = onButtonClick,
     onOpenPortal: (PortalDestination) -> Unit = {},
+    centerActions: AccountCenterActions = AccountCenterActions(),
     // Tray popup deep link: host sets a screen, app navigates there
     // and reports consumption so the same request is not replayed.
     navRequest: Screen? = null,
@@ -565,6 +566,7 @@ fun FlyLinkApp(
                                 account = account, onNavigate = navigate,
                                 onOpenExternal = onOpenExternal, onSync = onSync,
                                 onLogout = onLogout, onOpenPortal = onOpenPortal,
+                                centerActions = centerActions,
                                 onReplaceSubLink = {
                                     draft.loginTab = 1
                                     navigate(Screen.Login)
@@ -1599,7 +1601,7 @@ private fun LoginForm(
 }
 
 @Composable
-private fun OfficialCapsules(onOpenExternal: (String) -> Unit) {
+internal fun OfficialCapsules(onOpenExternal: (String) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3337,6 +3339,7 @@ private fun AccountScreen(
     onSync: () -> Unit,
     onLogout: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
+    centerActions: AccountCenterActions = AccountCenterActions(),
     onReplaceSubLink: () -> Unit = { onNavigate(Screen.Login) },
     onUseAccountLogin: () -> Unit = { onNavigate(Screen.Login) },
 ) {
@@ -3512,103 +3515,31 @@ private fun AccountScreen(
                     }
                 }
             }
+            Spacer(Modifier.height(24.dp))
+            Card(Modifier.fillMaxWidth()) {
+                Text(
+                    tr(
+                        "订阅链接模式没有 FlinkVPN 账号数据：套餐、钱包、订单、礼品卡与邀请需要账号登录后查看，这里不会显示示例数据。已保存的订阅链接不会因切换账号登录而删除。",
+                        "Subscription-link mode has no FlinkVPN account data: plan, wallet, orders, gift cards and invites need an account sign-in. No sample data is shown here, and switching to account sign-in keeps the saved link.",
+                    ),
+                    style = FlinkType.Body, color = FlinkColors.Secondary,
+                )
+                OfficialCapsules(onOpenExternal)
+            }
         } else if (account.signedIn) {
-            // Concept account banner: avatar, email, personal-account
-            // caption, white user-center button on light-blue gradient.
+            // Integrated account center: one vertical page inside a
+            // single light-line panel (账户→套餐→购买/续费→充值→
+            // 订单→礼品卡→邀请→钱包→安全→三胶囊), all native.
             Card(
                 Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 28.dp, vertical = 24.dp),
-                background = Brush.linearGradient(
-                    listOf(Color(0xFFEDF5FF), FlinkColors.SelectedBg),
-                ),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(70.dp).clip(CircleShape).background(Color.White),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            account.email?.firstOrNull()?.uppercase() ?: "F",
-                            color = FlinkColors.Brand,
-                            style = FlinkType.AvatarInitial,
-                        )
-                    }
-                    Spacer(Modifier.width(24.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            account.email ?: tr("已登录", "Signed in"),
-                            style = FlinkType.AccountEmail,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            tr("FlinkVPN 个人账户", "FlinkVPN personal account"),
-                            style = FlinkType.Footer, color = FlinkColors.Secondary,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onOpenPortal(PortalDestination.LOGIN_HELP) },
-                        modifier = Modifier.width(176.dp).height(48.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, FlinkColors.ControlBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.White, contentColor = FlinkColors.Brand,
-                        ),
-                    ) {
-                        Text(
-                            tr("打开用户中心  ↗", "Open user center  ↗"),
-                            style = FlinkType.SmallButton, color = FlinkColors.Brand,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (account.persistentSessionAvailable) {
-                                tr(
-                                    "登录状态已安全保存在本机，仅当前 Windows 用户可读，不保存密码。",
-                                    "Sign-in is stored securely on this device for the current Windows user only. Password is never saved.",
-                                )
-                            } else {
-                                tr(
-                                    "当前为仅本次运行登录，重启后需重新登录。",
-                                    "Signed in for this run only; sign in again after restart.",
-                                )
-                            },
-                            style = FlinkType.Small, color = FlinkColors.Secondary,
-                        )
-                        account.lastSyncEpochMs?.let {
-                            Text(
-                                tr("上次同步：", "Last sync: ") + formatDateUtc(it),
-                                style = FlinkType.Caption, color = FlinkColors.Secondary,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onSync, enabled = !account.syncing,
-                        modifier = Modifier.height(37.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, FlinkColors.ControlBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.White, contentColor = FlinkColors.Brand,
-                        ),
-                    ) {
-                        Text(
-                            if (account.syncing) tr("同步中…", "Syncing…") else tr("手动同步", "Sync now"),
-                            style = FlinkType.SmallButton, color = FlinkColors.Brand,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-            Card(Modifier.fillMaxWidth()) {
-                SubscriptionSection(account.subscription, onOpenPortal)
-            }
-            Spacer(Modifier.height(24.dp))
-            Card(Modifier.fillMaxWidth()) {
-                PortalSection(onOpenPortal)
+                AccountCenterIntegrated(
+                    account = account,
+                    actions = centerActions,
+                    onSync = onSync,
+                    onOpenExternal = onOpenExternal,
+                )
             }
         } else {
             Card(Modifier.fillMaxWidth()) {
@@ -3622,8 +3553,8 @@ private fun AccountScreen(
                 )
                 Text(
                     tr(
-                        "登录后显示账户信息、当前套餐、剩余流量与到期日期。套餐购买、Coins 充值、订单与账户安全在用户中心完成。",
-                        "Sign in to see account info, current plan, remaining data and expiry. Purchases, Coins top-up, orders and account security are in the user center.",
+                        "登录后在这里查看套餐流量、购买续费、充值、订单、礼品卡、邀请、钱包与账户安全，全部在 App 内完成。",
+                        "Sign in to see plan data, buy/renew, top up, orders, gift cards, invites, wallet and security — all inside the app.",
                     ),
                     style = FlinkType.Small, color = FlinkColors.Secondary,
                     modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
@@ -3645,112 +3576,8 @@ private fun AccountScreen(
                         )
                     }
                 }
+                OfficialCapsules(onOpenExternal)
             }
-        }
-        if (!account.subLinkMode) {
-        Spacer(Modifier.height(30.dp))
-        Text(tr("常用服务", "Common services"), style = FlinkType.Section)
-        Spacer(Modifier.height(18.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            // Bound entries: these open the real user center, where
-            // wallet/orders/security actually live today.
-            ServiceCard(
-                Modifier.weight(1f), ServiceIcon.Wallet,
-                tr("Coins 钱包", "Coins wallet"),
-                tr("在用户中心打开", "Open in user center"),
-            ) { onOpenPortal(PortalDestination.RECHARGE) }
-            ServiceCard(
-                Modifier.weight(1f), ServiceIcon.Receipt,
-                tr("我的订单", "My orders"),
-                tr("在用户中心打开", "Open in user center"),
-            ) { onOpenPortal(PortalDestination.ORDERS) }
-            ServiceCard(
-                Modifier.weight(1f), ServiceIcon.Shield,
-                tr("账户安全", "Account security"),
-                tr("在用户中心打开", "Open in user center"),
-            ) { onOpenPortal(PortalDestination.LOGIN_HELP) }
-        }
-        }
-    }
-}
-
-private enum class ServiceIcon { Wallet, Receipt, Shield }
-
-@Composable
-private fun ServiceCard(
-    modifier: Modifier, icon: ServiceIcon, title: String, subtitle: String,
-    onClick: () -> Unit,
-) {
-    Card(
-        modifier.height(109.dp).clickable { onClick() },
-        radius = 14,
-        contentPadding = PaddingValues(20.dp),
-    ) {
-        Row(verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                    .background(FlinkColors.SelectedBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.size(22.dp)) {
-                    val w = size.width; val h = size.height
-                    val stroke = Stroke(width = 2f)
-                    when (icon) {
-                        ServiceIcon.Wallet -> {
-                            drawRect(
-                                FlinkColors.Brand,
-                                topLeft = Offset(w * 0.08f, h * 0.22f),
-                                size = Size(w * 0.84f, h * 0.56f), style = stroke,
-                            )
-                            drawCircle(FlinkColors.Brand, w * 0.07f, Offset(w * 0.74f, h * 0.5f))
-                        }
-                        ServiceIcon.Receipt -> {
-                            drawRect(
-                                FlinkColors.Brand,
-                                topLeft = Offset(w * 0.2f, h * 0.08f),
-                                size = Size(w * 0.6f, h * 0.84f), style = stroke,
-                            )
-                            listOf(0.34f, 0.52f, 0.7f).forEach { y ->
-                                drawLine(
-                                    FlinkColors.Brand,
-                                    Offset(w * 0.34f, h * y), Offset(w * 0.66f, h * y),
-                                    strokeWidth = 2f,
-                                )
-                            }
-                        }
-                        ServiceIcon.Shield -> {
-                            val shield = Path().apply {
-                                moveTo(w * 0.5f, h * 0.06f)
-                                lineTo(w * 0.86f, h * 0.2f)
-                                cubicTo(w * 0.86f, h * 0.58f, w * 0.7f, h * 0.84f, w * 0.5f, h * 0.95f)
-                                cubicTo(w * 0.3f, h * 0.84f, w * 0.14f, h * 0.58f, w * 0.14f, h * 0.2f)
-                                close()
-                            }
-                            drawPath(shield, FlinkColors.Brand, style = stroke)
-                            drawLine(
-                                FlinkColors.Brand,
-                                Offset(w * 0.36f, h * 0.5f), Offset(w * 0.47f, h * 0.62f),
-                                strokeWidth = 2f,
-                            )
-                            drawLine(
-                                FlinkColors.Brand,
-                                Offset(w * 0.47f, h * 0.62f), Offset(w * 0.66f, h * 0.36f),
-                                strokeWidth = 2f,
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = FlinkType.CardTitle, maxLines = 1)
-                Text(
-                    subtitle, style = FlinkType.Caption,
-                    color = FlinkColors.Secondary,
-                    modifier = Modifier.padding(top = 6.dp), maxLines = 1,
-                )
-            }
-            Text("↗", style = FlinkType.Body, color = FlinkColors.Placeholder)
         }
     }
 }

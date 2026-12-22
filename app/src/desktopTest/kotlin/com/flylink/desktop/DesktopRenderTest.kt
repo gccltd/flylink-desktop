@@ -72,6 +72,40 @@ class DesktopRenderTest {
                 favoriteIds = listOf("fixture-2"),
                 recentIds = listOf("fixture-1"),
             ),
+            // Account-center render fixture (test-only sample
+            // values, labelled 渲染夹具 in the plan label above;
+            // production shows server data or honest empty states).
+            center = AccountCenterState(
+                loadedOnce = true,
+                offers = listOf(
+                    CatalogOffer(
+                        "fixture-plan", "plan", "渲染夹具套餐", "Fixture plan",
+                        "", "", 30, 30, 100, null, false, 0,
+                    ),
+                    CatalogOffer(
+                        "fixture-gift", "giftcard", "渲染夹具礼品卡",
+                        "Fixture gift card", "", "", 50, null, null, null,
+                        true, 0,
+                    ),
+                ),
+                rechargeOffers = listOf(
+                    RechargeOffer("fixture-r50", 50, 5000, "CNY", 2, listOf("alipay", "wechat_pay")),
+                ),
+                wallet = WalletSummary(
+                    "active", 100, 5, 2, 107, 0, null,
+                ),
+                commerceOrders = listOf(
+                    CommerceOrder(
+                        "fixture-c1", "渲染夹具套餐", "Fixture plan", 30,
+                        "captured", "delivered", null, 1_767_225_600_000,
+                    ),
+                ),
+                referralProfile = ReferralProfile(
+                    true, "https://flinkvpn.com/r/fixture", 2000, 90,
+                ),
+                referralPerformance = ReferralPerformance(3, 1, 50, 0, 10, false),
+                security = SecurityState(emailVerified = true, mfaEnabled = false),
+            ),
             secureStoreLabel = "本机安全存储（仅当前用户）",
             persistentSessionAvailable = true,
         )
@@ -140,6 +174,13 @@ class DesktopRenderTest {
             },
             "account" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedOut) },
             "account-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedIn) },
+            "account-center-en" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Account,
+                    account = signedIn,
+                    settings = UiSettings(language = UiLanguage.En),
+                )
+            },
             "settings" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings) },
             "no-plan" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.NoPlan, shieldArt = shield) },
         )
