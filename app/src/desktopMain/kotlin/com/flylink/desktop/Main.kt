@@ -268,7 +268,17 @@ fun main() {
         settingsSaveUi = SettingsSaveUi(SettingsSaveStatus.Saving)
         settingsSaveScope.launch {
             val saved = settingsSaveMutex.withLock {
-                settingsStore.save(newSettings)
+                // Launch-at-startup is real OS state (HKCU Run key):
+                // apply it first; a registry failure rolls the
+                // switch back instead of persisting a lie.
+                val autostartOk = if (
+                    newSettings.launchAtStartup != lastSavedSettings.launchAtStartup
+                ) {
+                    applyLaunchAtStartup(newSettings.launchAtStartup)
+                } else {
+                    true
+                }
+                autostartOk && settingsStore.save(newSettings)
             }
             // Compose state updates land on the Swing EDT.
             javax.swing.SwingUtilities.invokeLater {
@@ -407,6 +417,7 @@ fun main() {
                     localIntentProvider = {
                         accountController.localConnectIntent(
                             settingsRef.value.split,
+                            settingsRef.value.killSwitch,
                         )
                     },
                 )

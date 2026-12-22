@@ -935,6 +935,7 @@ class AccountController(
     fun localConnectIntent(
         split: com.flylink.shared.core.routing.SplitSettings =
             com.flylink.shared.core.routing.SplitSettings.default(),
+        killSwitch: Boolean = false,
     ): LocalConnectIntent? {
         if (!state.subLinkMode) return null
         val selectedId = state.nodePrefs?.selectedNodeId
@@ -950,7 +951,7 @@ class AccountController(
                 "连不上所选节点（地址解析失败），请换一个节点或稍后重试。",
             )
         val projection = try {
-            buildSubLinkProjection(raw, endpoint, split)
+            buildSubLinkProjection(raw, endpoint, split, killSwitch)
         } catch (e: com.flylink.shared.core.routing.SplitRoutingException) {
             throw IllegalStateException(
                 "分流规则有问题，当前未连接，请到节点页检查分流设置后重试。",

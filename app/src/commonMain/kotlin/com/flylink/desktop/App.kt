@@ -161,8 +161,7 @@ import kotlinx.coroutines.launch
  * - Auth screens are never a dead end: 返回 goes back to the main
  *   screen the user came from, and form drafts survive navigation.
  * - Settings shown as switches are real: they persist on the host and
- *   drive window/tray behaviour. Anything not implemented yet
- *   (autostart, kill switch) is a disabled switch with the reason.
+ *   drive window/tray/autostart/kill-switch behaviour.
  *
  * Concept illustrations (shield/mail) are loaded by the desktop
  * host from bundled resources and passed in as bitmaps; null falls back
@@ -403,8 +402,8 @@ data class NavState(val current: Screen, val returnTo: Screen = Screen.Home) {
 /**
  * User settings that are actually implemented and persisted by the
  * host, split-routing choice included. Autostart and kill switch
- * are deliberately absent: they are not implemented yet and render as disabled switches with reasons,
- * never as page-only state pretending to work.
+ * are wired to real OS/engine state (Yi 2026-12-23), never
+ * page-only state pretending to work.
  */
 /**
  * Font size management (Yi 2026-12-22): 标准 is the current
@@ -430,6 +429,8 @@ fun UiTheme.resolvesDark(systemDark: Boolean): Boolean = when (this) {
 }
 
 data class UiSettings(
+    val launchAtStartup: Boolean = false,
+    val killSwitch: Boolean = false,
     val autoConnect: Boolean = false,
     val minimizeToTray: Boolean = true,
     val language: UiLanguage = UiLanguage.Zh,
@@ -462,7 +463,7 @@ val LocalUiAccessibility = compositionLocalOf { UiAccessibility() }
  * after the value was rolled back to the last successful one. */
 enum class SettingsSaveStatus { Idle, Saving, Saved, Failed }
 
-enum class SettingsField { AutoConnect, MinimizeToTray, Language, FontSize, Theme, AutoUpdateCheck, Split, Other }
+enum class SettingsField { LaunchAtStartup, KillSwitch, AutoConnect, MinimizeToTray, Language, FontSize, Theme, AutoUpdateCheck, Split, Other }
 
 data class SettingsSaveUi(
     val status: SettingsSaveStatus = SettingsSaveStatus.Idle,
@@ -471,6 +472,8 @@ data class SettingsSaveUi(
 
 /** Which setting a change touched, for row-level failure copy. */
 fun settingsFieldChanged(old: UiSettings, new: UiSettings): SettingsField = when {
+    old.launchAtStartup != new.launchAtStartup -> SettingsField.LaunchAtStartup
+    old.killSwitch != new.killSwitch -> SettingsField.KillSwitch
     old.autoConnect != new.autoConnect -> SettingsField.AutoConnect
     old.minimizeToTray != new.minimizeToTray -> SettingsField.MinimizeToTray
     old.language != new.language -> SettingsField.Language
@@ -4521,7 +4524,7 @@ private fun SettingsScreen(
     // Single-page partitioned list (Yi 2026-12-21) on opaque
     // white. State language (2026-12-22): available-off is a
     // solid blue-grey switch, on is brand blue, unavailable is a
-    // lock + 暂未开放 pill — never a pale fake switch. Save
+    // switches — never a pale fake switch. Save
     // feedback sits in a stable slot at the title's right and
     // only claims 已保存 after the host write really succeeded.
     // All settings text/icons are black (Ink, Yi 2026-12-22);
@@ -4540,11 +4543,14 @@ private fun SettingsScreen(
         Spacer(Modifier.height(24.dp))
         Text(tr("通用", "General"), style = FlinkType.SectionSmall)
         Spacer(Modifier.height(4.dp))
-        LockedSettingRow(
+        SettingRow(
             SettingIcon.Power,
             tr("开机时启动 FlinkVPN", "Launch FlinkVPN at startup"),
-            tr("当前版本暂未开放。", "Not available in this version yet."),
-        )
+            description = tr("登录 Windows 后自动启动。", "Start automatically after signing in to Windows."),
+            checked = settings.launchAtStartup,
+            error = saveUi.failedField == SettingsField.LaunchAtStartup,
+            onRetry = onRetrySave,
+        ) { onSettingsChange(settings.copy(launchAtStartup = it)) }
         RowDivider()
         SettingRow(
             SettingIcon.Rocket,
@@ -4575,14 +4581,17 @@ private fun SettingsScreen(
         Spacer(Modifier.height(24.dp))
         Text(tr("连接", "Connection"), style = FlinkType.SectionSmall)
         Spacer(Modifier.height(4.dp))
-        LockedSettingRow(
+        SettingRow(
             SettingIcon.Shield,
             tr("断网保护（Kill Switch）", "Kill Switch"),
-            tr(
-                "保护未生效。连接意外中断时，应用不会阻断网络。",
-                "Protection is not active. If the connection drops unexpectedly, the app will not block network traffic.",
+            description = tr(
+                "开启后下次连接生效：连接意外中断时阻断网络，防止流量裸奔。",
+                "Takes effect on next connect: blocks traffic if the connection drops unexpectedly.",
             ),
-        )
+            checked = settings.killSwitch,
+            error = saveUi.failedField == SettingsField.KillSwitch,
+            onRetry = onRetrySave,
+        ) { onSettingsChange(settings.copy(killSwitch = it)) }
         Spacer(Modifier.height(24.dp))
         Text(tr("外观与语言", "Appearance & language"), style = FlinkType.SectionSmall)
         Spacer(Modifier.height(4.dp))
@@ -4838,63 +4847,6 @@ private fun SettingIconGlyph(icon: SettingIcon) {
         },
         tileDp = 34, glyphDp = 20, tint = FlinkColors.Ink,
     )
-}
-
-/** Lock glyph for unavailable settings: drawn, not an emoji. */
-@Composable
-private fun LockGlyph(color: Color) {
-    Canvas(Modifier.size(14.dp)) {
-        val w = size.width; val h = size.height
-        drawArc(
-            color, startAngle = 180f, sweepAngle = 180f, useCenter = false,
-            topLeft = Offset(w * 0.24f, h * 0.06f),
-            size = Size(w * 0.52f, h * 0.52f), style = Stroke(width = 2f),
-        )
-        drawRoundRect(
-            color,
-            topLeft = Offset(w * 0.14f, h * 0.42f),
-            size = Size(w * 0.72f, h * 0.5f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.12f, w * 0.12f),
-        )
-        drawCircle(Color.White, w * 0.09f, Offset(w / 2, h * 0.67f))
-    }
-}
-
-/** Unavailable setting: lock + 暂未开放, no click/hover feedback
- * and no fake switch. The reason stays in the description. */
-@Composable
-private fun LockedSettingRow(icon: SettingIcon, label: String, description: String) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 68.dp)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .semantics {
-                contentDescription = label + "，" +
-                    tr("暂未开放", "not yet available")
-            },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SettingIconGlyph(icon)
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(label, style = FlinkType.RowTitle, color = FlinkColors.Ink)
-            Text(description, style = FlinkType.Caption, color = FlinkColors.Ink)
-        }
-        Spacer(Modifier.width(16.dp))
-        Row(
-            Modifier.clip(RoundedCornerShape(999.dp))
-                .background(FlinkColors.LockedBg)
-                .border(1.dp, FlinkColors.LockedBorder, RoundedCornerShape(999.dp))
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LockGlyph(FlinkColors.Ink)
-            Spacer(Modifier.width(6.dp))
-            Text(
-                tr("暂未开放", "Not yet available"),
-                style = FlinkType.Caption, color = FlinkColors.Ink, maxLines = 1,
-            )
-        }
-    }
 }
 
 @Composable

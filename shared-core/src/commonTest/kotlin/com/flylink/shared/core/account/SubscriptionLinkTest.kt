@@ -118,6 +118,14 @@ class SubscriptionLinkTest {
         assertTrue(proj.contains("\"splitMode\":\"auto\""))
         assertTrue(proj.contains("auto-route: false"))
         assertTrue(proj.contains("\\\"allowLan\\\":false") || proj.contains("\"allowLan\":false"))
+        // Kill switch defaults off; the Settings choice reaches
+        // the helper projection verbatim (Yi 2026-12-23).
+        assertTrue(proj.contains("\"killSwitch\":false"))
+        val ksProj = buildSubLinkProjection(
+            raw, "203.0.113.9",
+            killSwitch = true,
+        )
+        assertTrue(ksProj.contains("\"killSwitch\":true"))
     }
 
     @Test

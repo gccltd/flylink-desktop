@@ -22,9 +22,9 @@
 # Internal identities do not change: FlyLink.exe, the FlyLinkEngine
 # service name, the install folder and component GUIDs stay as-is.
 #
-# Kill Switch is NOT enabled by installation: the helper gate stays
-# off unless FLYLINK_ALLOW_KILL_SWITCH=1 is set after isolated
-# real-machine verification.
+# Kill Switch gate is on by default (verified on lucky
+# 2026-12-21); the user's Settings switch decides per
+# connection. FLYLINK_ALLOW_KILL_SWITCH=0 disables the gate.
 #
 # Isolated-backend grant-keys wiring (Yi approved 2026-12-20): the
 # installer may pass the public MSI property
