@@ -489,6 +489,26 @@ jobs:
       - name: Install 0.1.1 over 0.1.0 + verify version and service
         shell: pwsh
         run: |
+          # Upgrade while the GUI is running with minimize-to-tray
+          # on (WM_CLOSE only hides it): the MSI must close the old
+          # GUI before replacing files, not fail on locked files or
+          # leave the old version running to be woken later.
+          $settingsDir = Join-Path $env:USERPROFILE '.flylink'
+          New-Item -ItemType Directory -Force $settingsDir | Out-Null
+          Set-Content -LiteralPath (Join-Path $settingsDir 'settings.properties') `
+            -Value @('autoConnect=false', 'minimizeToTray=true') -Encoding ASCII
+          $env:JAVA_TOOL_OPTIONS = '-Dskiko.renderApi=SOFTWARE'
+          $gui = Start-Process -FilePath (Join-Path $env:ProgramFiles "FlyLink\FlyLink.exe") -PassThru
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline -and -not $gui.HasExited) {
+            $gui.Refresh()
+            if ($gui.MainWindowTitle -eq 'FlinkVPN') { break }
+            Start-Sleep -Milliseconds 500
+          }
+          if ($gui.HasExited -or $gui.MainWindowTitle -ne 'FlinkVPN') {
+            throw "pre-upgrade GUI did not start (exited=$($gui.HasExited) title='$($gui.MainWindowTitle)')"
+          }
+          Write-Host "pre-upgrade GUI running: root pid $($gui.Id)"
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-upgrade.log"
           $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log) -PassThru
           if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec upgrade timed out after 300s" }
@@ -503,6 +523,14 @@ jobs:
           $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
           if (-not $svc) { throw "FlyLinkEngine missing after upgrade" }
           if ($svc.Status -ne "Running") { throw "FlyLinkEngine not running after upgrade: $($svc.Status)" }
+          if (-not $gui.HasExited) {
+            throw "old GUI (pid $($gui.Id)) still running after upgrade"
+          }
+          $leftover = @(Get-CimInstance Win32_Process -Filter "Name='FlyLink.exe'")
+          if ($leftover.Count) {
+            throw "FlyLink.exe processes left after upgrade: $($leftover.ProcessId -join ',')"
+          }
+          Write-Host "UPGRADE-CLOSES-GUI-OK: running tray GUI closed by upgrade, none left"
           Write-Host "UPGRADE-OK: 0.1.0 -> 0.1.1 in place, service re-registered + running"
           # Upgrade without the property clears the isolated
           # override: production grant-keys origin again.

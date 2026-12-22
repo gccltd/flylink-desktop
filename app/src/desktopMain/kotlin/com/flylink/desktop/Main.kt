@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.io.File
 import java.net.URI
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.delay
 import org.jetbrains.skia.Image
 
@@ -148,6 +150,35 @@ fun main() {
         "FlyLink ${backendConfig.logLabel}" +
             (backendConfigError?.let { " CONFIG-ERROR: $it" } ?: ""),
     )
+    // Single instance (see SingleInstance.kt): a repeat launch /
+    // shortcut click wakes the already-running window and exits
+    // here, before any window, tray icon, account restore or
+    // auto-connect side effect. Production and isolated backends
+    // keep separate instances, matching their separate storage.
+    val singleInstance = when (
+        val result = SingleInstance.acquire(backendConfig.storageNamespace)
+    ) {
+        is SingleInstance.Result.Primary -> result.instance
+        is SingleInstance.Result.Secondary -> {
+            System.err.println(
+                "FlyLink already running; " +
+                    if (result.woke) {
+                        "existing window woken, this launch exits"
+                    } else {
+                        "could not wake it, this launch still exits " +
+                            "(no second window)"
+                    },
+            )
+            return
+        }
+        is SingleInstance.Result.Unguarded -> {
+            System.err.println(
+                "FlyLink single-instance guard unavailable: ${result.reason}; " +
+                    "starting unguarded",
+            )
+            null
+        }
+    }
     application {
     var windowVisible by remember { mutableStateOf(true) }
 
@@ -328,10 +359,37 @@ fun main() {
             trayPopupHiddenAtMs = System.currentTimeMillis()
         }
     }
+    val mainWindowState = rememberWindowState(width = 1120.dp, height = 744.dp)
+    var mainAwtWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+    // One "show the existing window" path for tray double-click,
+    // tray menu, popup buttons and a second launch waking this
+    // instance: un-hide, un-minimize and bring to front. Setting
+    // visible=true alone left a minimized window minimized and a
+    // background window behind other apps.
     fun openMain(screen: Screen? = null) {
         hideTrayPopup()
         if (screen != null) navRequest = screen
         windowVisible = true
+        mainWindowState.isMinimized = false
+        val awtWindow = mainAwtWindow
+        if (awtWindow != null) {
+            SwingUtilities.invokeLater {
+                // Momentary always-on-top is the reliable way to
+                // raise an existing window on Windows, where a
+                // background process may otherwise only flash the
+                // taskbar button.
+                awtWindow.isAlwaysOnTop = true
+                awtWindow.toFront()
+                awtWindow.requestFocus()
+                awtWindow.isAlwaysOnTop = false
+            }
+        }
+    }
+    val currentOpenMain by rememberUpdatedState { openMain() }
+    LaunchedEffect(Unit) {
+        singleInstance?.setWakeHandler {
+            SwingUtilities.invokeLater { currentOpenMain() }
+        }
     }
 
     val trayAvailable = remember { systemTraySupported() }
@@ -358,7 +416,6 @@ fun main() {
         onRightClick = { hideTrayPopup() },
     )
 
-    val mainWindowState = rememberWindowState(width = 1120.dp, height = 744.dp)
     fun requestMainClose() {
         System.err.println(
             "FlyLink close requested: minimizeToTray=${settings.minimizeToTray} " +
@@ -396,6 +453,7 @@ fun main() {
         // Refresh never touches the live connection.
         val lastFocusSyncMs = remember { mutableStateOf(0L) }
         DisposableEffect(window) {
+            mainAwtWindow = window
             val listener = object : WindowAdapter() {
                 override fun windowActivated(e: WindowEvent) {
                     val now = System.currentTimeMillis()
@@ -406,7 +464,10 @@ fun main() {
                 }
             }
             window.addWindowListener(listener)
-            onDispose { window.removeWindowListener(listener) }
+            onDispose {
+                window.removeWindowListener(listener)
+                if (mainAwtWindow == window) mainAwtWindow = null
+            }
         }
         FlyLinkApp(
             state = snapshot.state,
