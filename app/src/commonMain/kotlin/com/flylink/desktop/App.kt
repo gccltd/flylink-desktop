@@ -3022,10 +3022,9 @@ private fun NodesScreen(
     }
     var sortMode by remember { mutableStateOf(0) }
     var sortOpen by remember { mutableStateOf(false) }
-    val searchFocus = remember { FocusRequester() }
     val manageFocus = remember { FocusRequester() }
     // Closing the rule drawer returns focus to 管理规则 and leaves
-    // search, tab, sort and scroll exactly as they were.
+    // sort and scroll exactly as they were.
     var drawerWasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(ruleDrawerOpen) {
         if (drawerWasOpen && !ruleDrawerOpen) {
@@ -3037,14 +3036,7 @@ private fun NodesScreen(
     // or opening the drawer never resets the scroll position.
     val listState = rememberLazyListState()
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 18.dp)
-            .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.isCtrlPressed &&
-                    event.key == Key.F
-                ) {
-                    searchFocus.requestFocus(); true
-                } else false
-            },
+        Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -3125,135 +3117,32 @@ private fun NodesScreen(
             }
         }
         Spacer(Modifier.height(12.dp))
-        // Compact segmented mode switch + description + 管理规则 on
-        // one fixed-height row (concept 2026-12-22): switching mode
-        // only restyles this row, the list below never moves.
+        // One compact row (Yi 2026-12-22): 全部节点 moved up,
+        // segmented switch, sort moved up into the old description
+        // spot, 管理规则. No 分流模式 label, no description, no
+        // search, no favorites/recent tabs; the list shows all
+        // nodes (favorites still via row stars / 收藏优先 sort).
         SplitModeBar(
             settings = split,
-            connected = connectionState == ConnectionState.Connected ||
-                connectionState == ConnectionState.Connecting,
             manageFocus = manageFocus,
             onManageRules = onManageRules,
             onChange = onSplitChange,
-        )
-        Spacer(Modifier.height(10.dp))
-        // Toolbar: category tabs left, search + sort right, one row.
-        Row(
-            Modifier.fillMaxWidth().height(44.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf(
-                tr("全部节点", "All nodes"),
-                tr("我的收藏", "Favorites"),
-                tr("最近使用", "Recent"),
-            ).forEachIndexed { i, label ->
-                Column(
-                    Modifier.width(IntrinsicSize.Max)
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { onTabChange(i) }
-                        .padding(horizontal = 2.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+            leading = {
+                Column(Modifier.width(IntrinsicSize.Max)) {
+                    Text(
+                        tr("全部节点", "All nodes"), maxLines = 1,
+                        softWrap = false, color = FlinkColors.Brand,
+                        style = FlinkType.TabSelected,
                         modifier = Modifier.padding(bottom = 7.dp),
-                    ) {
-                        if (i == 1) {
-                            StarGlyph(false, 16)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        if (i == 2) {
-                            FlinkIconGlyph(FlinkIcon.Clock, 16, if (tab == i) FlinkColors.Brand else FlinkColors.Muted)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            label, maxLines = 1, softWrap = false,
-                            color = if (tab == i) FlinkColors.Brand else FlinkColors.Muted,
-                            style = if (tab == i) FlinkType.TabSelected else FlinkType.Tab,
-                        )
-                    }
+                    )
                     Box(
                         Modifier.fillMaxWidth().height(3.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(if (tab == i) FlinkColors.Brand else Color.Transparent),
+                            .background(FlinkColors.Brand),
                     )
                 }
-                Spacer(Modifier.width(30.dp))
-            }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                // Hand-built search field: Material's
-                // OutlinedTextField squeezed the placeholder
-                // into its 44dp height with default vertical
-                // padding, clipping/double-drawing the glyphs
-                // (占位重影, lucky 2026-12-22). BasicTextField +
-                // one placeholder Text, centred, no squeeze.
-                var searchFocused by remember { mutableStateOf(false) }
-                BasicTextField(
-                    value = query, onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = FlinkType.Body,
-                    cursorBrush = SolidColor(FlinkColors.Brand),
-                    modifier = Modifier.widthIn(min = 180.dp, max = 330.dp)
-                        .fillMaxWidth().height(44.dp)
-                        .focusRequester(searchFocus)
-                        .onFocusChanged { searchFocused = it.isFocused }
-                        .semantics {
-                            contentDescription =
-                                tr("搜索节点或地区", "Search node or region")
-                        },
-                    decorationBox = { innerTextField ->
-                        Row(
-                            Modifier.fillMaxSize()
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(Color.White)
-                                .border(
-                                    1.dp,
-                                    if (searchFocused) FlinkColors.Brand
-                                    else Color(0xFFDCE6F2),
-                                    RoundedCornerShape(11.dp),
-                                )
-                                .padding(start = 14.dp, end = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FieldIconGlyph(FieldIcon.Search)
-                            Spacer(Modifier.width(10.dp))
-                            Box(Modifier.weight(1f)) {
-                                if (query.isEmpty()) {
-                                    Text(
-                                        tr("搜索节点或地区", "Search node or region"),
-                                        color = Color(0xFF7B8A9F),
-                                        style = FlinkType.Body,
-                                        maxLines = 1,
-                                    )
-                                }
-                                innerTextField()
-                            }
-                            if (query.isNotEmpty()) {
-                                Box(
-                                    Modifier.clip(CircleShape)
-                                        .clickable { onQueryChange("") }
-                                        .semantics {
-                                            contentDescription =
-                                                tr("清空搜索", "Clear search")
-                                        }
-                                        .padding(6.dp),
-                                ) {
-                                    FlinkIconGlyph(FlinkIcon.X, 14, FlinkColors.Muted, strokeWidth = 2.4f)
-                                }
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            Box(
-                                Modifier.clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFFF5F8FD))
-                                    .border(1.dp, FlinkColors.Border, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                            ) {
-                                Text("Ctrl F", color = FlinkColors.Muted, style = FlinkType.Micro)
-                            }
-                        }
-                    },
-                )
-            }
-            Spacer(Modifier.width(14.dp))
+            },
+            trailing = {
             Box {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -3317,7 +3206,8 @@ private fun NodesScreen(
                     }
                 }
             }
-        }
+            },
+        )
         Spacer(Modifier.height(10.dp))
         if (!account.signedIn) {
             Card(Modifier.fillMaxWidth(), radius = 20, contentPadding = PaddingValues(22.dp)) {
@@ -3370,14 +3260,9 @@ private fun NodesScreen(
             return@Column
         }
         val prefs = account.nodePrefs
-        val tabNodes = when (tab) {
-            1 -> account.nodes.filter { prefs != null && it.id in prefs.favoriteIds }
-            2 -> prefs?.recentIds
-                ?.mapNotNull { id -> account.nodes.firstOrNull { it.id == id } }
-                ?: emptyList()
-            else -> account.nodes
-        }
-        val filtered = filterNodes(tabNodes, query)
+        // Tabs/search removed (Yi 2026-12-22): always all nodes,
+        // ignoring any stale tab/query state from before.
+        val filtered = account.nodes
         val visible = when (sortMode) {
             1 -> filtered.sortedBy { it.name.lowercase() }
             2 -> filtered.sortedWith(compareBy({ it.protocol }, { it.name.lowercase() }))
@@ -3430,20 +3315,7 @@ private fun NodesScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    when {
-                        query.isNotBlank() ->
-                            tr("没有匹配「", "No nodes match \"") + query +
-                                tr("」的节点。", "\".")
-                        tab == 1 -> tr(
-                            "暂无收藏节点。点节点旁的星标收藏。",
-                            "No favorite nodes yet. Tap the star next to a node.",
-                        )
-                        tab == 2 -> tr(
-                            "暂无最近使用节点。使用节点后会记在这里。",
-                            "No recently used nodes yet.",
-                        )
-                        else -> tr("暂无节点。", "No nodes.")
-                    },
+                    tr("暂无节点。", "No nodes."),
                     color = FlinkColors.Muted, style = FlinkType.Footer,
                 )
             }

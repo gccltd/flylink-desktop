@@ -173,30 +173,27 @@ fun ruleDrawerWidthDp(windowWidthDp: Int): Int {
 }
 
 /**
- * Compact mode row: 分流模式 label, segmented switch, the current
- * mode's description, and the 管理规则 entry — one fixed-height
- * row, so the list below never moves when the mode changes.
+ * Compact mode row (Yi 2026-12-22): no 分流模式 label, no mode
+ * description. Leading slot (全部节点), segmented switch, trailing
+ * slot (sort), and the 管理规则 entry — one fixed-height row, so
+ * the list below never moves when the mode changes.
  */
 @Composable
 internal fun SplitModeBar(
     settings: SplitSettings,
-    connected: Boolean,
     manageFocus: FocusRequester,
     onManageRules: () -> Unit,
     onChange: (SplitSettings) -> Unit,
+    leading: @Composable () -> Unit = {},
+    trailing: @Composable () -> Unit = {},
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().height(42.dp)) {
-        val showDescription = maxWidth >= 720.dp
+    Box(Modifier.fillMaxWidth().height(42.dp)) {
         Row(
             Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                tr("分流模式", "Split mode"),
-                style = FlinkType.CardTitle, color = FlinkColors.Ink,
-                maxLines = 1,
-            )
-            Spacer(Modifier.width(16.dp))
+            leading()
+            Spacer(Modifier.width(24.dp))
             Row(
                 Modifier.clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFFEEF3FA))
@@ -250,25 +247,8 @@ internal fun SplitModeBar(
                     }
                 }
             }
-            if (showDescription) {
-                Spacer(Modifier.width(16.dp))
-                val (zh, en) = splitModeDescription(settings.mode)
-                Text(
-                    tr(zh, en) + if (connected) {
-                        tr(
-                            " · 已连接，切换后下次连接生效",
-                            " · Connected, applies on next connect",
-                        )
-                    } else {
-                        ""
-                    },
-                    style = FlinkType.Body, color = FlinkColors.Secondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
+            Spacer(Modifier.weight(1f))
+            trailing()
             Spacer(Modifier.width(12.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
