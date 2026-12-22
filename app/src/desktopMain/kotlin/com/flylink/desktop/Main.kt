@@ -609,15 +609,18 @@ fun main() {
             windowMaximized = mainWindowState.placement == WindowPlacement.Maximized,
             navRequest = navRequest,
             onNavRequestConsumed = { navRequest = null },
-            titleBarContent = {
+            titleBarDragContent = {
                 WindowDraggableArea(Modifier.weight(1f).fillMaxHeight()) {
                     Box(Modifier.fillMaxHeight())
                 }
                 // Official logo icons (Yi 2026-12-22): top of
                 // the window, left of min/max/close, outside
-                // the drag area so clicks land. Logo only.
+                // the drag area so clicks land. Logo only,
+                // every screen.
                 TitleBarOfficialIcons(::openExternal)
                 Spacer(Modifier.width(10.dp))
+            },
+            titleBarContent = {
                 WindowControlButton(tr("最小化", "Minimize"), onClick = {
                     mainWindowState.isMinimized = true
                 }) { color ->
