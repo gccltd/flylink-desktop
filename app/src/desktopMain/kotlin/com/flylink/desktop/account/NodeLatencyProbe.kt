@@ -60,15 +60,21 @@ class NodeLatencyProbe(
         // DNS (PhysicalDirectProbe). No physical interface or a
         // failed bind is an honest failure, never a tunnel
         // measurement dressed up as direct latency.
+        // DNS gets its own budget and does not count toward
+        // the handshake latency: sharing one 5s budget let a
+        // slow direct-DNS walk consume everything and every
+        // node reported timeout without a handshake attempt
+        // (Yi 2026-12-22).
         val addresses = PhysicalDirect.resolve(
             endpoint.server,
-            timeoutMs.toLong(),
+            DNS_BUDGET_MS,
         ).filter { isPublicUnicast(it) }
         if (addresses.isEmpty()) return NodeLatency.Failed
+        val handshakeStarted = System.nanoTime()
         val udp = endpoint.protocol.lowercase() in UDP_PROTOCOLS
         var sawTimeout = false
         for (address in addresses) {
-            val remaining = timeoutMs - elapsedMs(started)
+            val remaining = timeoutMs - elapsedMs(handshakeStarted)
             if (remaining <= 0) return NodeLatency.Timeout
             val outcome = if (udp) {
                 val dcid = ByteArray(8).also { SecureRandom().nextBytes(it) }
@@ -86,7 +92,7 @@ class NodeLatencyProbe(
             }
             when (outcome) {
                 DirectOutcome.OK ->
-                    return NodeLatency.Ok(elapsedMs(started).coerceAtLeast(1))
+                    return NodeLatency.Ok(elapsedMs(handshakeStarted).coerceAtLeast(1))
                 DirectOutcome.TIMEOUT -> sawTimeout = true
                 DirectOutcome.REFUSED, DirectOutcome.FAILED -> Unit
             }
@@ -169,6 +175,7 @@ class NodeLatencyProbe(
 
     companion object {
         const val DEFAULT_TIMEOUT_MS = 5_000
+        const val DNS_BUDGET_MS = 2_500L
         private val UDP_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
     }
 }
