@@ -4834,7 +4834,7 @@ private object NoIndication : IndicationNodeFactory {
 }
 
 @Composable
-private fun FlinkMenuItem(
+internal fun FlinkMenuItem(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,

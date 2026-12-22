@@ -2,6 +2,7 @@ package com.flylink.desktop
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.flylink.shared.core.ConnectionState
 import com.flylink.shared.core.account.NodeItem
 import com.flylink.shared.core.account.NodePrefs
@@ -432,6 +433,25 @@ class DesktopRenderTest {
         )
         for ((name, content) in popupCases) {
             renderAndAssertNonBlank(name, 380, 580, shotsDir, content)
+        }
+        // Dropdown menu rows at trigger width: selected
+        // transparent light-blue + check, unselected true black.
+        renderAndAssertNonBlank("dropdown-menu-rows", 220, 160, shotsDir) {
+            androidx.compose.foundation.layout.Column(
+                androidx.compose.ui.Modifier
+                    .androidx.compose.foundation.layout.padding(16.dp)
+                    .androidx.compose.ui.draw.clip(
+                        androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    )
+                    .androidx.compose.foundation.background(
+                        androidx.compose.ui.graphics.Color.White,
+                    )
+                    .androidx.compose.foundation.layout.width(168.dp)
+                    .androidx.compose.foundation.layout.padding(vertical = 6.dp),
+            ) {
+                FlinkMenuItem("简体中文", selected = true) {}
+                FlinkMenuItem("English", selected = false) {}
+            }
         }
     }
 
