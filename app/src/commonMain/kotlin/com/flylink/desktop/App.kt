@@ -21,9 +21,11 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.Indication
-import androidx.compose.foundation.IndicationInstance
+import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.toggleable
@@ -4818,14 +4820,17 @@ internal fun FlinkSwitch(
  * Unselected text is true-black RowTitle 600.
  */
 /** No-op indication: menu rows paint their own rounded wash. */
-private object NoIndication : Indication {
+private object NoIndication : IndicationNodeFactory {
     override fun create(
         interactionSource: MutableInteractionSource,
-    ): IndicationInstance = object : IndicationInstance {
-        override fun ContentDrawScope.drawIndication() {
+    ): DelegatableNode = object : Modifier.Node(), DrawModifierNode {
+        override fun ContentDrawScope.draw() {
             drawContent()
         }
     }
+
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = System.identityHashCode(this)
 }
 
 @Composable
