@@ -172,6 +172,25 @@ class DesktopRenderTest {
             "nodes-not-open" to {
                 FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = nodesNotOpen)
             },
+            // Latency column states (Yi 2026-12-22): measured ms,
+            // testing, timeout, failed, and untested —.
+            "nodes-latency" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes,
+                    account = nodesConnectable.copy(
+                        nodeLatency = mapOf(
+                            "us-1" to NodeLatency.Ok(128),
+                            "us-2" to NodeLatency.Ok(286),
+                            "us-3" to NodeLatency.Testing,
+                            "hk-3" to NodeLatency.Ok(46),
+                            "jp-1" to NodeLatency.Timeout,
+                            "sg-1" to NodeLatency.Failed,
+                            "gb-1" to NodeLatency.Ok(512),
+                        ),
+                        latencyTesting = true,
+                    ),
+                )
+            },
             "nodes-rule-drawer" to {
                 FlyLinkApp(
                     skyArt = sky, initialScreen = Screen.Nodes,

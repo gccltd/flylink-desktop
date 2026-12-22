@@ -11,6 +11,7 @@ import com.flylink.desktop.account.SubLinkFetcher
 import com.flylink.desktop.account.validateSubLinkUrl
 import com.flylink.shared.core.account.MemorySecureSessionStore
 import com.flylink.shared.core.account.NodeItem
+import com.flylink.shared.core.account.SubscriptionNodes
 import com.flylink.shared.core.account.StoredSession
 import com.flylink.shared.core.account.StoredSubLink
 import com.flylink.shared.core.account.SubscriptionSnapshot
@@ -72,8 +73,11 @@ private class StubApi : PortalApi {
         accessToken: String,
         nowEpochMs: Long,
         fallbackPlanId: String?,
-    ): List<NodeItem> = listOf(
-        NodeItem("n1", "账号节点", "vless", supported = true, info = false),
+    ): SubscriptionNodes = SubscriptionNodes(
+        listOf(
+            NodeItem("n1", "账号节点", "vless", supported = true, info = false),
+        ),
+        emptyMap(),
     )
 }
 

@@ -1,0 +1,187 @@
+package com.flylink.desktop.account
+
+import com.flylink.desktop.NodeLatency
+import com.flylink.shared.core.account.NodeEndpoint
+import java.net.ConnectException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.security.SecureRandom
+
+/**
+ * Real node latency probe (Yi 2026-12-22). Nothing here estimates:
+ *
+ * - TCP protocols (ss / vless / trojan / …): time to resolve the
+ *   node host and complete a TCP handshake to its port. The socket
+ *   closes immediately; no proxy bytes are sent and no credential
+ *   is involved.
+ * - QUIC protocols (hysteria2 / tuic): a QUIC long-header packet
+ *   carrying a reserved version (RFC 9000 §15 grease pattern) is
+ *   sent over UDP; a QUIC server answers with a Version
+ *   Negotiation packet, and the round trip is the latency. A
+ *   server that silently drops it reports an honest timeout.
+ *
+ * Only public addresses are probed: a subscription artifact must
+ * never turn the client into a LAN port scanner, so loopback /
+ * site-local / link-local / multicast resolutions fail closed.
+ * Endpoints are memory-only (see NodeEndpoint) and never logged.
+ */
+class NodeLatencyProbe(
+    private val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
+    /** Test seam only: loopback fixtures. Production never sets it. */
+    private val allowNonPublic: Boolean = false,
+) {
+    fun probe(endpoint: NodeEndpoint): NodeLatency {
+        val started = System.nanoTime()
+        val addresses = try {
+            InetAddress.getAllByName(endpoint.server)
+                .filter { allowNonPublic || it.isPublicAddress() }
+        } catch (e: Exception) {
+            return NodeLatency.Failed
+        }
+        if (addresses.isEmpty()) return NodeLatency.Failed
+        return if (endpoint.protocol.lowercase() in UDP_PROTOCOLS) {
+            probeQuic(addresses, endpoint.port, started)
+        } else {
+            probeTcp(addresses, endpoint.port, started)
+        }
+    }
+
+    private fun probeTcp(
+        addresses: List<InetAddress>,
+        port: Int,
+        started: Long,
+    ): NodeLatency {
+        var sawTimeout = false
+        for (address in addresses) {
+            val remaining = timeoutMs - elapsedMs(started)
+            if (remaining <= 0) return NodeLatency.Timeout
+            try {
+                Socket().use { socket ->
+                    socket.connect(
+                        InetSocketAddress(address, port),
+                        remaining.toInt().coerceAtLeast(1),
+                    )
+                }
+                return NodeLatency.Ok(elapsedMs(started).coerceAtLeast(1))
+            } catch (e: SocketTimeoutException) {
+                sawTimeout = true
+            } catch (e: ConnectException) {
+                // Refused on this address; another may answer.
+            } catch (e: Exception) {
+                // Unreachable etc.; try the next address.
+            }
+        }
+        return if (sawTimeout) NodeLatency.Timeout else NodeLatency.Failed
+    }
+
+    private fun probeQuic(
+        addresses: List<InetAddress>,
+        port: Int,
+        started: Long,
+    ): NodeLatency {
+        val dcid = ByteArray(8).also { SecureRandom().nextBytes(it) }
+        val scid = ByteArray(8).also { SecureRandom().nextBytes(it) }
+        val packet = quicVersionProbePacket(dcid, scid)
+        for (address in addresses) {
+            val remaining = timeoutMs - elapsedMs(started)
+            if (remaining <= 0) return NodeLatency.Timeout
+            try {
+                DatagramSocket().use { socket ->
+                    socket.connect(address, port)
+                    socket.soTimeout = remaining.toInt().coerceAtLeast(1)
+                    socket.send(
+                        DatagramPacket(packet, packet.size, address, port),
+                    )
+                    val buffer = ByteArray(2048)
+                    while (true) {
+                        val reply = DatagramPacket(buffer, buffer.size)
+                        socket.receive(reply)
+                        if (isVersionNegotiation(reply.data, reply.length, dcid, scid)) {
+                            return NodeLatency.Ok(
+                                elapsedMs(started).coerceAtLeast(1),
+                            )
+                        }
+                        // Unrelated datagram: keep waiting until the
+                        // socket timeout fires.
+                    }
+                }
+            } catch (e: SocketTimeoutException) {
+                // No answer from this address within the budget.
+            } catch (e: Exception) {
+                // ICMP unreachable surfaces here on some platforms;
+                // that is a real failure, not a timeout.
+                return NodeLatency.Failed
+            }
+        }
+        return NodeLatency.Timeout
+    }
+
+    private fun elapsedMs(started: Long): Long =
+        (System.nanoTime() - started) / 1_000_000
+
+    companion object {
+        const val DEFAULT_TIMEOUT_MS = 5_000
+        private val UDP_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
+    }
+}
+
+private fun InetAddress.isPublicAddress(): Boolean =
+    !isLoopbackAddress && !isSiteLocalAddress && !isLinkLocalAddress &&
+        !isMulticastAddress && !isAnyLocalAddress
+
+/**
+ * QUIC Initial-shaped long header with a reserved version, padded
+ * to 1200 bytes (RFC 9000 §14.1: clients expand Initial packets).
+ * The server cannot speak the reserved version, so it must answer
+ * Version Negotiation echoing our connection IDs swapped.
+ */
+internal fun quicVersionProbePacket(dcid: ByteArray, scid: ByteArray): ByteArray {
+    val packet = ByteArray(1200)
+    var i = 0
+    packet[i++] = 0xC0.toByte() // long header, Initial type
+    // Reserved version 0x0a0a0a0a (grease pattern, never assigned).
+    repeat(4) { packet[i++] = 0x0A }
+    packet[i++] = dcid.size.toByte()
+    dcid.copyInto(packet, i); i += dcid.size
+    packet[i++] = scid.size.toByte()
+    scid.copyInto(packet, i); i += scid.size
+    // Token length 0, then a length varint covering the padding.
+    packet[i++] = 0
+    val payloadLength = packet.size - i - 2
+    packet[i++] = (0x40 or (payloadLength shr 8)).toByte()
+    packet[i++] = (payloadLength and 0xFF).toByte()
+    // Remaining bytes stay zero padding.
+    return packet
+}
+
+/** True when [data] is a QUIC Version Negotiation reply to our probe. */
+internal fun isVersionNegotiation(
+    data: ByteArray,
+    length: Int,
+    dcid: ByteArray,
+    scid: ByteArray,
+): Boolean {
+    // Long header form bit set, version field zero = VN packet.
+    if (length < 7) return false
+    if (data[0].toInt() and 0x80 == 0) return false
+    if (data[1].toInt() != 0 || data[2].toInt() != 0 ||
+        data[3].toInt() != 0 || data[4].toInt() != 0
+    ) {
+        return false
+    }
+    var i = 5
+    val replyDcidLength = data[i++].toInt() and 0xFF
+    if (i + replyDcidLength >= length) return false
+    // VN echoes the client's SCID as its DCID, and vice versa.
+    if (!data.copyOfRange(i, i + replyDcidLength).contentEquals(scid)) {
+        return false
+    }
+    i += replyDcidLength
+    val replyScidLength = data[i++].toInt() and 0xFF
+    if (i + replyScidLength > length) return false
+    return data.copyOfRange(i, i + replyScidLength).contentEquals(dcid)
+}

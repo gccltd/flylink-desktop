@@ -2,9 +2,11 @@ package com.flylink.desktop.account
 
 import com.flylink.desktop.AccountPhase
 import com.flylink.desktop.AccountUiState
+import com.flylink.desktop.NodeLatency
 import com.flylink.desktop.NodeSource
 import com.flylink.shared.core.account.AuthKind
 import com.flylink.shared.core.account.DesktopBackendConfig
+import com.flylink.shared.core.account.NodeEndpoint
 import com.flylink.shared.core.account.NodePrefs
 import com.flylink.shared.core.account.PortalConfig
 import com.flylink.shared.core.account.PortalDestination
@@ -77,6 +79,9 @@ class AccountController(
     /** Non-null: isolation misconfigured; login/restore are blocked. */
     private val configError: String? = null,
     private val subLinkFetcher: SubLinkFetcher = HttpSubLinkFetcher(),
+    /** Real latency probe; injectable for tests. */
+    private val latencyProbe: (NodeEndpoint) -> NodeLatency =
+        NodeLatencyProbe()::probe,
     private val webLogin: DesktopWebLoginGateway =
         HttpDesktopWebLoginGateway(config),
     webLoginRunner: WebLoginRunner? = null,
@@ -109,6 +114,14 @@ class AccountController(
     // id. Memory only; cleared on identity switch / clear / logout.
     @Volatile
     private var rawSubProxies: Map<String, RawSubProxy> = emptyMap()
+
+    // Memory-only probe endpoints for account nodes, keyed by node
+    // id. Never persisted/logged/shown; cleared with the identity.
+    @Volatile
+    private var nodeEndpoints: Map<String, NodeEndpoint> = emptyMap()
+
+    /** Monotonic latency-run id; stale probe results are dropped. */
+    private val latencyRun = AtomicLong(0)
     private var accessToken: String? = null
     private var accessExpiresAtMs: Long = 0
     private var refreshToken: String? = null
@@ -316,6 +329,7 @@ class AccountController(
         // before the new login starts.
         clearMemorySession()
         rawSubProxies = emptyMap()
+        nodeEndpoints = emptyMap()
         emit {
             it.copy(
                 phase = AccountPhase.SIGNING_IN,
@@ -325,6 +339,8 @@ class AccountController(
                 email = null,
                 subscription = null,
                 nodes = emptyList(),
+                nodeLatency = emptyMap(),
+                latencyTesting = false,
                 nodePrefs = null,
                 lastSyncEpochMs = null,
                 error = null,
@@ -426,6 +442,7 @@ class AccountController(
         generation.incrementAndGet()
         cancelWebLoginLocked()
         rawSubProxies = emptyMap()
+        nodeEndpoints = emptyMap()
         val remembered = email ?: state.rememberedEmail
         // Capture the web session to revoke before the local
         // clear: in-memory first, else the stored session (retry
@@ -532,6 +549,71 @@ class AccountController(
         emit { it.copy(nodePrefs = prefs) }
     }
 
+    /**
+     * Measure every selectable node's real latency concurrently
+     * (Yi 2026-12-22). Results land per node as probes finish;
+     * nodes without a probe endpoint stay untested (—). A new run,
+     * a sync, or an identity switch invalidates in-flight results
+     * via [latencyRun] / generation, so stale numbers never render
+     * against a different node list.
+     */
+    fun testNodeLatency() {
+        val current = state
+        if (!current.signedIn || current.latencyTesting) return
+        val endpoints = HashMap<String, NodeEndpoint>()
+        for (node in current.nodes) {
+            if (!node.selectable) continue
+            val endpoint = nodeEndpoints[node.id]
+                ?: rawSubProxies[node.id]?.let {
+                    NodeEndpoint(it.protocol, it.server, it.port)
+                }
+            if (endpoint != null) endpoints[node.id] = endpoint
+        }
+        if (endpoints.isEmpty()) return
+        val run = latencyRun.incrementAndGet()
+        val gen = generation.get()
+        emit {
+            it.copy(
+                latencyTesting = true,
+                nodeLatency = endpoints.keys.associateWith {
+                    NodeLatency.Testing
+                },
+            )
+        }
+        val pool = Executors.newFixedThreadPool(
+            minOf(16, endpoints.size),
+        ) { r ->
+            Thread(r, "flylink-latency-probe").apply { isDaemon = true }
+        }
+        var remaining = endpoints.size
+        for ((nodeId, endpoint) in endpoints) {
+            pool.execute {
+                val result = try {
+                    latencyProbe(endpoint)
+                } catch (e: Exception) {
+                    NodeLatency.Failed
+                }
+                synchronized(latencyRun) {
+                    if (run != latencyRun.get() ||
+                        gen != generation.get()
+                    ) {
+                        return@synchronized
+                    }
+                    remaining--
+                    val done = remaining == 0
+                    emit {
+                        it.copy(
+                            nodeLatency = it.nodeLatency +
+                                (nodeId to result),
+                            latencyTesting = !done,
+                        )
+                    }
+                }
+            }
+        }
+        pool.shutdown()
+    }
+
     fun openPortal(destination: PortalDestination) {
         // Isolated mode without an isolated Portal origin: block
         // instead of leaking a commercial/account flow to production.
@@ -604,6 +686,7 @@ class AccountController(
         clearMemorySession()
         pendingTotp = null
         rawSubProxies = emptyMap()
+        nodeEndpoints = emptyMap()
         emit {
             it.copy(
                 phase = AccountPhase.SIGNING_IN,
@@ -613,6 +696,8 @@ class AccountController(
                 email = null,
                 subscription = null,
                 nodes = emptyList(),
+                nodeLatency = emptyMap(),
+                latencyTesting = false,
                 nodePrefs = null,
                 lastSyncEpochMs = null,
                 error = null,
@@ -746,6 +831,7 @@ class AccountController(
         clearMemorySession()
         pendingTotp = null
         rawSubProxies = emptyMap()
+        nodeEndpoints = emptyMap()
         emit {
             it.copy(
                 phase = AccountPhase.SIGNED_OUT,
@@ -754,6 +840,8 @@ class AccountController(
                 email = null,
                 subscription = null,
                 nodes = emptyList(),
+                nodeLatency = emptyMap(),
+                latencyTesting = false,
                 nodePrefs = null,
                 lastSyncEpochMs = null,
                 lastSyncLabel = null,
@@ -783,6 +871,7 @@ class AccountController(
         clearMemorySession()
         pendingTotp = null
         rawSubProxies = emptyMap()
+        nodeEndpoints = emptyMap()
         emit {
             it.copy(
                 phase = AccountPhase.SIGNED_OUT,
@@ -792,6 +881,8 @@ class AccountController(
                 email = null,
                 subscription = null,
                 nodes = emptyList(),
+                nodeLatency = emptyMap(),
+                latencyTesting = false,
                 nodePrefs = null,
                 error = null,
                 notice = null,
@@ -810,6 +901,7 @@ class AccountController(
     fun clearSubLink() {
         generation.incrementAndGet()
         rawSubProxies = emptyMap()
+        nodeEndpoints = emptyMap()
         var cleared = true
         runCatching { store.clearSubLink() }.onFailure { cleared = false }
         runCatching { store.clearSubLinkNodePrefs() }.onFailure { cleared = false }
@@ -983,6 +1075,7 @@ class AccountController(
         val reconciled = reconcileNodePrefs(basePrefs, imported.nodes)
         runCatching { store.saveSubLinkNodePrefs(reconciled.prefs) }
         rawSubProxies = imported.rawByNodeId
+        latencyRun.incrementAndGet()
         val now = nowMs()
         emit {
             it.copy(
@@ -995,6 +1088,8 @@ class AccountController(
                 subscription = null,
                 nodes = imported.nodes,
                 nodePrefs = reconciled.prefs,
+                nodeLatency = emptyMap(),
+                latencyTesting = false,
                 lastSyncEpochMs = now,
                 lastSyncLabel = syncTimeLabel(now),
                 error = null,
@@ -1029,6 +1124,8 @@ class AccountController(
                     syncing = false,
                     subLinkImporting = false,
                     nodes = emptyList(),
+                nodeLatency = emptyMap(),
+                latencyTesting = false,
                     nodePrefs = null,
                     error = message,
                     notice = null,
@@ -1182,10 +1279,13 @@ class AccountController(
                 ?: NodePrefs(accountId = id)
             val reconciled = reconcileNodePrefs(basePrefs, emptyList())
             runCatching { store.saveNodePrefs(reconciled.prefs) }
+            nodeEndpoints = emptyMap()
             emit {
                 it.copy(
                     subscription = snapshot,
                     nodes = emptyList(),
+                nodeLatency = emptyMap(),
+                latencyTesting = false,
                     nodePrefs = reconciled.prefs,
                     syncing = false,
                     lastSyncEpochMs = nowMs(),
@@ -1206,7 +1306,7 @@ class AccountController(
         }
         // Stage 2: nodes for a usable plan. Failure keeps the fresh
         // subscription and the previous node list, with an honest error.
-        val nodes = try {
+        val fetched = try {
             withFreshAccess { token -> api.nodes(token, nowMs(), snapshot.planId) }
         } catch (e: AccountException) {
             if (gen != generation.get()) return
@@ -1229,6 +1329,8 @@ class AccountController(
                         it.copy(
                             subscription = snapshot,
                             nodes = emptyList(),
+                nodeLatency = emptyMap(),
+                latencyTesting = false,
                             nodePrefs = reconciled.prefs,
                             syncing = false,
                             lastSyncEpochMs = nowMs(),
@@ -1255,6 +1357,9 @@ class AccountController(
             return
         }
         if (gen != generation.get()) return
+        val nodes = fetched.nodes
+        nodeEndpoints = fetched.endpointsByNodeId
+        latencyRun.incrementAndGet()
         val basePrefs = state.nodePrefs?.takeIf { it.accountId == id }
             ?: NodePrefs(accountId = id)
         val reconciled = reconcileNodePrefs(basePrefs, nodes)
@@ -1265,6 +1370,8 @@ class AccountController(
                 subscription = snapshot,
                 nodes = nodes,
                 nodePrefs = reconciled.prefs,
+                nodeLatency = emptyMap(),
+                latencyTesting = false,
                 syncing = false,
                 lastSyncEpochMs = nowMs(),
                 error = null,

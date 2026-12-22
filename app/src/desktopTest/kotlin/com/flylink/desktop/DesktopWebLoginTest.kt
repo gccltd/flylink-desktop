@@ -17,6 +17,7 @@ import com.flylink.shared.core.account.AuthKind
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.MemorySecureSessionStore
 import com.flylink.shared.core.account.NodeItem
+import com.flylink.shared.core.account.SubscriptionNodes
 import com.flylink.shared.core.account.PlanState
 import com.flylink.shared.core.account.StoredSession
 import com.flylink.shared.core.account.SubscriptionSnapshot
@@ -359,7 +360,7 @@ private class WebStubApi : PortalApi {
         accessToken: String,
         nowEpochMs: Long,
         fallbackPlanId: String?,
-    ): List<NodeItem> = emptyList()
+    ): SubscriptionNodes = SubscriptionNodes(emptyList(), emptyMap())
 }
 
 private class StubRunner(

@@ -1,12 +1,12 @@
 package com.flylink.desktop.account
 
-import com.flylink.shared.core.account.NodeItem
+import com.flylink.shared.core.account.SubscriptionNodes
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.SubscriptionSnapshot
 import com.flylink.shared.core.account.parseMeAccountId
 import com.flylink.shared.core.account.parseSubscription
 import com.flylink.shared.core.account.parseSubscriptionDelivery
-import com.flylink.shared.core.account.parseSubscriptionNodes
+import com.flylink.shared.core.account.parseSubscriptionNodesWithEndpoints
 import com.flylink.shared.core.ipc.Json
 import java.net.URI
 import java.net.http.HttpClient
@@ -50,7 +50,8 @@ interface PortalApi {
     fun subscription(accessToken: String, nowEpochMs: Long): SubscriptionSnapshot
 
     /**
-     * Real node list from the account subscription artifact.
+     * Real node list from the account subscription artifact, with
+     * memory-only probe endpoints for the latency test.
      * [fallbackPlanId] is the entitlement plan, used for the generate
      * mint only when the requests list carries no plan hint.
      * Returns empty when the server has no delivery for this account.
@@ -59,7 +60,7 @@ interface PortalApi {
         accessToken: String,
         nowEpochMs: Long,
         fallbackPlanId: String?,
-    ): List<NodeItem>
+    ): SubscriptionNodes
 }
 
 class HttpPortalApi(
@@ -100,17 +101,18 @@ class HttpPortalApi(
         accessToken: String,
         nowEpochMs: Long,
         fallbackPlanId: String?,
-    ): List<NodeItem> {
+    ): SubscriptionNodes {
         val requests = get(readPath("/me/subscription/requests"), accessToken)
         val delivery = parseSubscriptionDelivery(requests, nowEpochMs)
         var url = delivery.subscriptionUrl
         if (url == null) {
             val planId = delivery.generatePlanId ?: fallbackPlanId
-                ?: return emptyList()
-            url = generateSubscriptionUrl(accessToken, planId) ?: return emptyList()
+                ?: return SubscriptionNodes(emptyList(), emptyMap())
+            url = generateSubscriptionUrl(accessToken, planId)
+                ?: return SubscriptionNodes(emptyList(), emptyMap())
         }
         val artifact = downloadArtifact(url)
-        return parseSubscriptionNodes(artifact)
+        return parseSubscriptionNodesWithEndpoints(artifact)
     }
 
     /**

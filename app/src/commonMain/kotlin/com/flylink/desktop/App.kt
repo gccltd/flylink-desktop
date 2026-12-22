@@ -116,6 +116,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flylink.shared.core.ConnectionState
+import com.flylink.shared.core.account.NodeItem
 import com.flylink.shared.core.account.PlanState
 import com.flylink.shared.core.account.PortalDestination
 import com.flylink.shared.core.account.filterNodes
@@ -467,7 +468,7 @@ fun FlyLinkApp(
     onRestore: () -> Unit = {},
     onSync: () -> Unit = {},
     onSelectNode: (String) -> Unit = {},
-    onToggleFavorite: (String) -> Unit = {},
+    onTestLatency: () -> Unit = {},
     onUseNode: () -> Unit = onButtonClick,
     onOpenPortal: (PortalDestination) -> Unit = {},
     // Web-login hand-off ("在用户中心登录"): opens the Portal
@@ -746,7 +747,7 @@ fun FlyLinkApp(
                                 connectedNodeId = connectedNodeId,
                                 onNavigate = navigate,
                                 onSync = onSync, onSelectNode = onSelectNode,
-                                onToggleFavorite = onToggleFavorite,
+                                onTestLatency = onTestLatency,
                                 onUseNode = onUseNode,
                             )
                             Screen.Account -> AccountScreen(
@@ -888,9 +889,9 @@ private fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> 
 }
 
 @Composable
-private fun HintText(text: String) {
+private fun HintText(text: String, color: Color = FlinkColors.Secondary) {
     if (text.isNotEmpty()) {
-        Text(text, color = FlinkColors.Secondary, style = FlinkType.Small, modifier = Modifier.padding(top = 10.dp))
+        Text(text, color = color, style = FlinkType.Small, modifier = Modifier.padding(top = 10.dp))
     }
 }
 
@@ -2183,7 +2184,7 @@ private fun SideNav(
         // Help stays a plain row — no container wrap (Yi
         // 2026-12-22 evening: 去掉帮助中心容器包裹感).
         Text(
-            tr("帮助中心", "Help center"), color = FlinkColors.Secondary,
+            tr("帮助中心", "Help center"), color = FlinkColors.Ink,
             style = FlinkType.Footer,
             modifier = Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
@@ -2192,7 +2193,8 @@ private fun SideNav(
         )
         // .fs-person: top border line, padding 16/5/12, 34
         // round white avatar with light edge, email 13/600,
-        // 个人账户 12 grey.
+        // 个人账户 12. Nav text is black (Ink) since Yi
+        // 2026-12-22; only the selected row/avatar stay blue.
         val personInteraction = remember { MutableInteractionSource() }
         val personHovered by personInteraction.collectIsHoveredAsState()
         Row(
@@ -2257,7 +2259,7 @@ private fun SideNav(
                         account.signedIn -> tr("个人账户", "Personal account")
                         else -> tr("点击登录 · 个人账户", "Sign in · Personal account")
                     },
-                    color = FlinkColors.Secondary, style = FlinkType.PersonSub,
+                    color = FlinkColors.Ink, style = FlinkType.PersonSub,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -2323,13 +2325,13 @@ private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: ()
     ) {
         NavIconGlyph(
             icon,
-            if (selected) Color(0xFF074AC1) else Color(0xFF344963),
+            if (selected) Color(0xFF074AC1) else FlinkColors.Ink,
             selected,
         )
         Spacer(Modifier.width(12.dp))
         Text(
             label,
-            color = if (selected) Color(0xFF074AC1) else Color(0xFF344963),
+            color = if (selected) Color(0xFF074AC1) else FlinkColors.Ink,
             style = if (selected) FlinkType.NavSelected else FlinkType.Nav,
         )
     }
@@ -3136,7 +3138,7 @@ private fun NodesScreen(
     onNavigate: (Screen) -> Unit,
     onSync: () -> Unit,
     onSelectNode: (String) -> Unit,
-    onToggleFavorite: (String) -> Unit,
+    onTestLatency: () -> Unit,
     onUseNode: () -> Unit,
 ) {
     var syncHint by remember { mutableStateOf("") }
@@ -3179,6 +3181,32 @@ private fun NodesScreen(
                 )
             }
             Spacer(Modifier.weight(1f))
+            // Latency test (Yi 2026-12-22): real probe of every
+            // selectable node; results fill the 延迟 column.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !account.latencyTesting) {
+                        if (account.signedIn && account.nodes.isNotEmpty()) {
+                            syncHint = ""; onTestLatency()
+                        } else {
+                            syncHint = tr(
+                                "请先登录或导入订阅链接，再测延迟。",
+                                "Sign in or import a subscription link first.",
+                            )
+                        }
+                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                FlinkIconGlyph(FlinkIcon.Gauge, 17, if (account.latencyTesting) FlinkColors.Border else FlinkColors.Muted, strokeWidth = 2.2f)
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    if (account.latencyTesting) tr("测试中…", "Testing…")
+                    else tr("延迟测试", "Test latency"),
+                    color = if (account.latencyTesting) FlinkColors.Border else FlinkColors.Muted,
+                    style = FlinkType.Body,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp))
@@ -3249,7 +3277,8 @@ private fun NodesScreen(
         // segmented switch, sort moved up into the old description
         // spot, 管理规则. No 分流模式 label, no description, no
         // search, no favorites/recent tabs; the list shows all
-        // nodes (favorites still via row stars / 收藏优先 sort).
+        // nodes. The last column is measured 延迟 (Yi 2026-12-22,
+        // replacing 收藏 stars); 延迟优先 sorts by it.
         SplitModeBar(
             settings = split,
             manageFocus = manageFocus,
@@ -3285,7 +3314,7 @@ private fun NodesScreen(
                             tr("默认排序", "Default order"),
                             tr("名称排序", "By name"),
                             tr("协议排序", "By protocol"),
-                            tr("收藏优先", "Favorites first"),
+                            tr("延迟优先", "Lowest latency"),
                         )[sortMode],
                         color = FlinkColors.Muted, style = FlinkType.Body,
                         maxLines = 1,
@@ -3304,7 +3333,7 @@ private fun NodesScreen(
                         tr("默认排序", "Default order"),
                         tr("名称排序", "By name"),
                         tr("协议排序", "By protocol"),
-                        tr("收藏优先", "Favorites first"),
+                        tr("延迟优先", "Lowest latency"),
                     ).forEachIndexed { i, label ->
                         val selected = i == sortMode
                         DropdownMenuItem(
@@ -3402,9 +3431,12 @@ private fun NodesScreen(
         val visible = when (sortMode) {
             1 -> filtered.sortedBy { it.name.lowercase() }
             2 -> filtered.sortedWith(compareBy({ it.protocol }, { it.name.lowercase() }))
-            3 -> filtered.sortedByDescending {
-                prefs != null && it.id in prefs.favoriteIds
-            }
+            3 -> filtered.sortedWith(
+                compareBy<NodeItem> {
+                    (account.nodeLatency[it.id] as? NodeLatency.Ok)?.ms
+                        ?: Long.MAX_VALUE
+                }.thenBy { it.name.lowercase() },
+            )
             else -> filtered
         }
         // A node without a grant-addressable id cannot be staged or
@@ -3440,9 +3472,9 @@ private fun NodesScreen(
                 style = FlinkType.Footer, modifier = Modifier.weight(0.95f),
             )
             Text(
-                tr("收藏", "Favorite"), color = FlinkColors.Muted,
+                tr("延迟", "Latency"), color = FlinkColors.Muted,
                 style = FlinkType.Footer, textAlign = TextAlign.Center,
-                modifier = Modifier.width(56.dp),
+                modifier = Modifier.width(76.dp),
             )
         }
         if (visible.isEmpty()) {
@@ -3462,7 +3494,6 @@ private fun NodesScreen(
             ) {
                 items(visible, key = { it.id }) { node ->
                     val highlighted = displayNode?.id == node.id
-                    val favorite = prefs != null && node.id in prefs.favoriteIds
                     val usable = node.usable
                     val region = nodeRegion(node.name)
                     val rowInteraction = remember { MutableInteractionSource() }
@@ -3597,22 +3628,54 @@ private fun NodesScreen(
                                 maxLines = 1,
                                 modifier = Modifier.weight(0.95f),
                             )
-                            Box(
-                                Modifier.width(56.dp)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = node.selectable) {
-                                        onToggleFavorite(node.id)
+                            // Measured latency only: ms from a real
+                            // probe, 测试中 while probing, 超时/失败
+                            // as measured, — when never tested.
+                            val latency = account.nodeLatency[node.id]
+                            Text(
+                                when (latency) {
+                                    is NodeLatency.Ok -> "${latency.ms} ms"
+                                    NodeLatency.Testing ->
+                                        tr("测试中", "Testing")
+                                    NodeLatency.Timeout ->
+                                        tr("超时", "Timeout")
+                                    NodeLatency.Failed ->
+                                        tr("失败", "Failed")
+                                    null -> "—"
+                                },
+                                style = FlinkType.Footer,
+                                color = when (latency) {
+                                    is NodeLatency.Ok -> when {
+                                        latency.ms < 200 ->
+                                            FlinkColors.ConnectedText
+                                        latency.ms < 400 ->
+                                            Color(0xFFB26A00)
+                                        else -> FlinkColors.DangerText
                                     }
+                                    NodeLatency.Timeout,
+                                    NodeLatency.Failed ->
+                                        FlinkColors.DangerText
+                                    else -> FlinkColors.Muted
+                                },
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                modifier = Modifier.width(76.dp)
                                     .semantics {
-                                        contentDescription = if (favorite) {
-                                            tr("取消收藏", "Remove favorite")
-                                        } else {
-                                            tr("收藏", "Favorite")
+                                        contentDescription = tr(
+                                            "延迟", "Latency",
+                                        ) + " " + when (latency) {
+                                            is NodeLatency.Ok ->
+                                                "${latency.ms} ms"
+                                            NodeLatency.Testing ->
+                                                tr("测试中", "testing")
+                                            NodeLatency.Timeout ->
+                                                tr("超时", "timeout")
+                                            NodeLatency.Failed ->
+                                                tr("失败", "failed")
+                                            null -> tr("未测", "not tested")
                                         }
-                                    }
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { StarGlyph(favorite, 20) }
+                                    },
+                            )
                             Spacer(Modifier.width(18.dp))
                         }
                         Box(
@@ -3695,8 +3758,8 @@ private fun NodesScreen(
                         )
                     } else {
                         tr(
-                            "桌面连接尚未开通，可先收藏节点",
-                            "Desktop connection is not open yet. You can favorite nodes first.",
+                            "桌面连接尚未开通，可先测延迟选节点",
+                            "Desktop connection is not open yet. You can test latency first.",
                         )
                     },
                     style = FlinkType.Body, color = FlinkColors.BodyDark,
@@ -3795,15 +3858,6 @@ private fun nodeNameColumn(name: String): String {
         }
     }
     return cleaned.ifBlank { nodeLabel(name) }
-}
-
-@Composable
-private fun StarGlyph(filled: Boolean, sizeDp: Int) {
-    FlinkIconGlyph(
-        FlinkIcon.Star, sizeDp,
-        if (filled) FlinkColors.Brand else Color(0xFF8A9BB0),
-        strokeWidth = 1.9f, filled = filled,
-    )
 }
 
 /** Tappable settings/account row: title, plain subtitle, chevron. */
@@ -4150,6 +4204,9 @@ private fun SettingsScreen(
     // lock + 暂未开放 pill — never a pale fake switch. Save
     // feedback sits in a stable slot at the title's right and
     // only claims 已保存 after the host write really succeeded.
+    // All settings text/icons are black (Ink, Yi 2026-12-22);
+    // only state colours stay: selected/link blue, saved green,
+    // failed red.
     Column(
         Modifier.fillMaxSize()
             .padding(horizontal = 44.dp, vertical = 36.dp)
@@ -4237,7 +4294,7 @@ private fun SettingsScreen(
                 ),
             )
         }
-        HintText(themeHint)
+        HintText(themeHint, FlinkColors.Ink)
         Spacer(Modifier.height(24.dp))
         Text(tr("关于", "About"), style = FlinkType.SectionSmall)
         Spacer(Modifier.height(4.dp))
@@ -4252,7 +4309,7 @@ private fun SettingsScreen(
                 Text(tr("FlinkVPN Windows", "FlinkVPN Windows"), style = FlinkType.RowTitle, color = FlinkColors.Ink)
                 Text(
                     tr("版本 $FlinkAppVersion", "Version $FlinkAppVersion"),
-                    style = FlinkType.Caption, color = FlinkColors.Secondary,
+                    style = FlinkType.Caption, color = FlinkColors.Ink,
                 )
             }
             Text(
@@ -4267,7 +4324,7 @@ private fun SettingsScreen(
                     }.padding(horizontal = 10.dp, vertical = 8.dp),
             )
         }
-        HintText(updateHint)
+        HintText(updateHint, FlinkColors.Ink)
       }
     }
 }
@@ -4277,7 +4334,7 @@ private fun SettingsScreen(
 @Composable
 private fun SettingsSaveStatusPill(status: SettingsSaveStatus) {
     val (dot, label) = when (status) {
-        SettingsSaveStatus.Idle -> FlinkColors.Placeholder to
+        SettingsSaveStatus.Idle -> FlinkColors.Ink to
             tr("自动保存到本机", "Saves to this device")
         SettingsSaveStatus.Saving -> FlinkColors.Brand to
             tr("保存中…", "Saving…")
@@ -4297,7 +4354,7 @@ private fun SettingsSaveStatusPill(status: SettingsSaveStatus) {
     ) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
         Spacer(Modifier.width(7.dp))
-        Text(label, style = FlinkType.Caption, color = FlinkColors.Secondary, maxLines = 1)
+        Text(label, style = FlinkType.Caption, color = FlinkColors.Ink, maxLines = 1)
     }
 }
 
@@ -4323,7 +4380,7 @@ private fun SettingIconGlyph(icon: SettingIcon) {
             SettingIcon.Palette -> FlinkIcon.Palette
             SettingIcon.Info -> FlinkIcon.Info
         },
-        tileDp = 34, glyphDp = 20, tint = FlinkColors.Secondary,
+        tileDp = 34, glyphDp = 20, tint = FlinkColors.Ink,
     )
 }
 
@@ -4364,7 +4421,7 @@ private fun LockedSettingRow(icon: SettingIcon, label: String, description: Stri
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(label, style = FlinkType.RowTitle, color = FlinkColors.Ink)
-            Text(description, style = FlinkType.Caption, color = FlinkColors.Secondary)
+            Text(description, style = FlinkType.Caption, color = FlinkColors.Ink)
         }
         Spacer(Modifier.width(16.dp))
         Row(
@@ -4374,11 +4431,11 @@ private fun LockedSettingRow(icon: SettingIcon, label: String, description: Stri
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LockGlyph(FlinkColors.Secondary)
+            LockGlyph(FlinkColors.Ink)
             Spacer(Modifier.width(6.dp))
             Text(
                 tr("暂未开放", "Not yet available"),
-                style = FlinkType.Caption, color = FlinkColors.Secondary, maxLines = 1,
+                style = FlinkType.Caption, color = FlinkColors.Ink, maxLines = 1,
             )
         }
     }
@@ -4431,14 +4488,14 @@ private fun SettingRow(
             Column(Modifier.weight(1f)) {
                 Text(label, style = FlinkType.RowTitle, color = FlinkColors.Ink)
                 if (description != null) {
-                    Text(description, style = FlinkType.Caption, color = FlinkColors.Secondary)
+                    Text(description, style = FlinkType.Caption, color = FlinkColors.Ink)
                 }
             }
             Spacer(Modifier.width(16.dp))
             Text(
                 if (checked) tr("已开启", "On") else tr("已关闭", "Off"),
                 style = FlinkType.Caption,
-                color = if (checked) FlinkColors.Brand else FlinkColors.Secondary,
+                color = if (checked) FlinkColors.Brand else FlinkColors.Ink,
                 modifier = Modifier.width(44.dp),
                 textAlign = TextAlign.End,
             )
@@ -4641,7 +4698,7 @@ private fun FlinkDropdown(
                 modifier = Modifier.weight(1f), maxLines = 1,
             )
             Box(Modifier.graphicsLayer { rotationZ = chevron }) {
-                FlinkIconGlyph(FlinkIcon.ChevronDown, 16, FlinkColors.Secondary, strokeWidth = 2.4f)
+                FlinkIconGlyph(FlinkIcon.ChevronDown, 16, FlinkColors.Ink, strokeWidth = 2.4f)
             }
         }
         DropdownMenu(
