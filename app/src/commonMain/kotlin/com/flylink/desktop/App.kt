@@ -23,7 +23,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.ui.Modifier
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -4822,7 +4822,7 @@ internal fun FlinkSwitch(
 /** No-op indication: menu rows paint their own rounded wash. */
 private object NoIndication : IndicationNodeFactory {
     override fun create(
-        interactionSource: MutableInteractionSource,
+        interactionSource: InteractionSource,
     ): DelegatableNode = object : Modifier.Node(), DrawModifierNode {
         override fun ContentDrawScope.draw() {
             drawContent()
