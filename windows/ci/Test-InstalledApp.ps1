@@ -12,7 +12,8 @@
 #   3. account/Portal classes resolve under exactly the packaged
 #      module set (CheckDesktopModules probe);
 #   4. FlyLink.exe really launches, the FlinkVPN main window appears
-#      and stays responsive, and the app exits normally on window
+#      and stays responsive, a second launch wakes it and exits
+#      (single instance), and the app exits normally on window
 #      close (minimize-to-tray pre-seeded off for the runner user).
 #
 # Never run this against a real user install: it launches the app and
@@ -227,6 +228,38 @@ try {
         throw "[$Label] FlyLink.exe main window not responding"
     }
     Write-Host "[$Label] RESPONSIVE-OK: window responsive after 5s"
+
+    # Single instance: a second launch (shortcut double-click) must
+    # wake the existing window and exit, never open a second GUI.
+    # The jpackage launcher spawns a child FlyLink.exe, so count
+    # root instances (parent is not FlyLink.exe), not raw processes.
+    function Get-FlyLinkRoots {
+        $all = @(Get-CimInstance Win32_Process -Filter "Name='FlyLink.exe'")
+        $ids = @($all | ForEach-Object { [int]$_.ProcessId })
+        return @($all | Where-Object { [int]$_.ParentProcessId -notin $ids })
+    }
+    $rootsBefore = @(Get-FlyLinkRoots)
+    if ($rootsBefore.Count -ne 1) {
+        throw "[$Label] expected 1 FlyLink root instance, found $($rootsBefore.Count)"
+    }
+    $second = Start-Process -FilePath $appExe -PassThru
+    if (-not $second.WaitForExit(30000)) {
+        Stop-Process -Id $second.Id -Force -ErrorAction SilentlyContinue
+        throw "[$Label] second launch did not exit within 30s (second window?)"
+    }
+    if ($second.ExitCode -ne 0) {
+        throw "[$Label] second launch exit code $($second.ExitCode), expected 0"
+    }
+    Start-Sleep -Seconds 2
+    $rootsAfter = @(Get-FlyLinkRoots)
+    if ($rootsAfter.Count -ne 1 -or
+        [int]$rootsAfter[0].ProcessId -ne [int]$rootsBefore[0].ProcessId) {
+        throw "[$Label] single-instance violated: roots before=$($rootsBefore.ProcessId -join ',') after=$($rootsAfter.ProcessId -join ',')"
+    }
+    if ($proc.HasExited) {
+        throw "[$Label] first instance died when second launch woke it"
+    }
+    Write-Host "[$Label] SINGLE-INSTANCE-OK: second launch exited 0, one root instance (pid $($rootsAfter[0].ProcessId)) kept"
 
     # Close with retries: CloseMainWindow can transiently return
     # false in a CI session, and MainWindowHandle can be 0 even when

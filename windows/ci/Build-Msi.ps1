@@ -117,8 +117,25 @@ $wxs = @"
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
         InstallPrivileges="elevated" Platform="x64"
         Description="FlyLink desktop client (development build, self-signed test package)" />
-    <MajorUpgrade Schedule="afterInstallInitialize"
+    <!-- AllowSameVersionUpgrades: test packages all carry version
+         0.1.0, and without this every reinstall stacked another
+         product entry instead of upgrading in place (18 duplicate
+         FlyLink entries found on the test machine 2026-12-22). -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="A newer version of FlyLink is already installed." />
+    <!-- Upgrade/uninstall while the GUI is running (including
+         hidden in the tray, where WM_CLOSE only hides it): close
+         FlyLink.exe before files are replaced, terminating it if
+         it is still alive after the timeout, instead of failing
+         on locked files, scheduling a reboot, or leaving the old
+         GUI running against new files (a later shortcut click
+         would then wake the OLD version). GUI only: the
+         FlyLinkEngine service and any live tunnel are separate
+         and keep running; GUI settings are persisted on change. -->
+    <util:CloseApplication Id="CloseFlyLinkGui" Target="FlyLink.exe"
+        CloseMessage="yes" ElevatedCloseMessage="yes" Timeout="5"
+        TerminateProcess="0" RebootPrompt="no"
+        Description="FlyLink is running and will be closed for the upgrade." />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPCOMMENTS">Development build. Self-signed test package; SmartScreen will warn. Not a public release.</Property>
     <!-- Public, command-line settable; Secure so it survives into the
