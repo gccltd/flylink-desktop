@@ -4655,7 +4655,7 @@ fun TrayPopupContent(
                 Column(
                     Modifier.fillMaxSize()
                         .background(Color.White)
-                        .border(1.dp, FlinkColors.GlassStroke),
+                        .border(1.dp, FlinkColors.ControlBorder),
                 ) {
                     // Sky header band behind the logo row; body white.
                     Box(Modifier.fillMaxWidth().height(74.dp)) {
