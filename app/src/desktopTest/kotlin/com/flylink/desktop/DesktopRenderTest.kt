@@ -95,6 +95,44 @@ class DesktopRenderTest {
             secureStoreLabel = "本机安全存储（仅当前用户）",
             persistentSessionAvailable = true,
         )
+        // Node-page upgrade fixtures (test-only): a full 16-node
+        // list like the concept, once connectable and once in the
+        // honest not-open state (no grant ids, saved HK node).
+        fun conceptNodes(connectable: Boolean) = listOf(
+            Triple("美国 · 专线优化 01", "vless", "us-1"),
+            Triple("美国 · 专线优化 02", "hysteria2", "us-2"),
+            Triple("美国 · 专线优化 03", "tuic", "us-3"),
+            Triple("[3P] HK 1 | Hong Kong 03", "vless", "hk-3"),
+            Triple("日本 · 东京 01", "vless", "jp-1"),
+            Triple("新加坡 · 新加坡 01", "hysteria2", "sg-1"),
+            Triple("英国 · 伦敦 01", "tuic", "gb-1"),
+            Triple("德国 · 法兰克福 01", "vless", "de-1"),
+            Triple("韩国 · 首尔 01", "vless", "kr-1"),
+            Triple("台湾 · 台北 01", "trojan", "tw-1"),
+            Triple("加拿大 · 多伦多 01", "vless", "ca-1"),
+            Triple("澳大利亚 · 悉尼 01", "ss", "au-1"),
+            Triple("法国 · 巴黎 01", "vless", "fr-1"),
+            Triple("荷兰 · 阿姆斯特丹 01", "hysteria2", "nl-1"),
+            Triple("印度 · 孟买 01", "vless", "in-1"),
+            Triple("泰国 · 曼谷 01", "tuic", "th-1"),
+        ).map { (name, protocol, id) ->
+            NodeItem(
+                id, name, protocol, supported = true, info = false,
+                grantNodeId = if (connectable) id else null,
+            )
+        }
+        val conceptPrefs = NodePrefs(
+            accountId = "fixture", selectedNodeId = "hk-3",
+            selectedNodeName = "[3P] HK 1 | Hong Kong 03",
+            favoriteIds = listOf("hk-3", "sg-1"),
+            recentIds = listOf("hk-3"),
+        )
+        val nodesConnectable = signedIn.copy(
+            nodes = conceptNodes(true), nodePrefs = conceptPrefs,
+        )
+        val nodesNotOpen = signedIn.copy(
+            nodes = conceptNodes(false), nodePrefs = conceptPrefs,
+        )
         val cases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
             "login" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
             "login-totp" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = totp) },
@@ -115,6 +153,24 @@ class DesktopRenderTest {
             },
             "nodes" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedOut) },
             "nodes-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedIn) },
+            "nodes-auto-full" to {
+                FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = nodesConnectable)
+            },
+            "nodes-not-open" to {
+                FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = nodesNotOpen)
+            },
+            "nodes-rule-drawer" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes,
+                    account = nodesNotOpen, initialRuleDrawerOpen = true,
+                    settings = UiSettings(
+                        split = com.flylink.shared.core.routing.SplitSettings
+                            .default().copy(
+                                mode = com.flylink.shared.core.routing.SplitMode.RULE,
+                            ),
+                    ),
+                )
+            },
             "nodes-rule-mode" to {
                 FlyLinkApp(
                     skyArt = sky, initialScreen = Screen.Nodes, account = signedIn,
@@ -159,6 +215,65 @@ class DesktopRenderTest {
         for ((name, content) in smallCases) {
             renderAndAssertNonBlank(name, 960, 640, shotsDir, content)
         }
+
+        // Node-page concept sizes: 1536x1024 baseline (auto, rule,
+        // drawer open), 1280x800, and the default window at 125% /
+        // 150% display scaling (pixel size grows, logical dp stays).
+        val ruleSettings = UiSettings(
+            split = com.flylink.shared.core.routing.SplitSettings
+                .default().copy(
+                    mode = com.flylink.shared.core.routing.SplitMode.RULE,
+                ),
+        )
+        renderAndAssertNonBlank(
+            "nodes-1536-auto", 1536, 1024, shotsDir,
+            { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = nodesNotOpen) },
+        )
+        renderAndAssertNonBlank(
+            "nodes-1536-rule", 1536, 1024, shotsDir,
+            {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes,
+                    account = nodesNotOpen, settings = ruleSettings,
+                )
+            },
+        )
+        renderAndAssertNonBlank(
+            "nodes-1536-drawer", 1536, 1024, shotsDir,
+            {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes,
+                    account = nodesNotOpen, settings = ruleSettings,
+                    initialRuleDrawerOpen = true,
+                )
+            },
+        )
+        renderAndAssertNonBlank(
+            "nodes-1280-drawer", 1280, 800, shotsDir,
+            {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes,
+                    account = nodesNotOpen, settings = ruleSettings,
+                    initialRuleDrawerOpen = true,
+                )
+            },
+        )
+        renderAndAssertNonBlank(
+            "nodes-1120-dpi125", 1400, 930, shotsDir,
+            { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = nodesNotOpen) },
+            density = 1.25f,
+        )
+        renderAndAssertNonBlank(
+            "nodes-1120-dpi150", 1680, 1116, shotsDir,
+            {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Nodes,
+                    account = nodesNotOpen, settings = ruleSettings,
+                    initialRuleDrawerOpen = true,
+                )
+            },
+            density = 1.5f,
+        )
 
         // Tray left-click popup card at its real window size:
         // connected (green power, timer, flag node, remaining data)
@@ -218,8 +333,11 @@ class DesktopRenderTest {
         height: Int,
         shotsDir: File?,
         content: @androidx.compose.runtime.Composable () -> Unit,
+        density: Float = 1f,
     ) {
-        val scene = ImageComposeScene(width = width, height = height, density = Density(1f)) { content() }
+        val scene = ImageComposeScene(
+            width = width, height = height, density = Density(density),
+        ) { content() }
         try {
             val image = scene.render()
             val data = image.encodeToData(EncodedImageFormat.PNG)

@@ -1,9 +1,12 @@
 # 分流设置（Split Routing）— 后端规则引擎
 
 状态：**引擎 + 节点页 UI + 连接链已接线**（Yi 2026-12-22 确认节点页
-概念图 `workspace/flinkvpn-node-split-concept-20261222/` 并放行实施）。
-节点选择页顶部三选一（全局 / 规则 / 自动分流，自动为推荐默认）+
-当前走向条，规则模式展开规则列表（分组开关 + 兜底行）；选择经
+概念图并放行实施；同日节点页升级概念图再改版面）。
+节点选择页顶部紧凑分段切换（全局 / 规则 / 自动分流，自动为默认）+
+同行模式说明与「管理规则」入口，规则编辑在右侧悬浮抽屉里（草稿
+编辑、保存才提交、取消/Esc 放弃，分组开关 + 兜底行，真实规则组
+与计数）；切换模式不展开行内区，节点列表位置/高度/滚动保持稳定。
+选择经
 `UiSettings.split` 持久化（`SplitSettingsCodec` JSON 存
 settings.properties），连接时模式进入 `ConnectIntent.mode`
 （`global|rule|auto`）→ config-intent hash、设备 proof 与后端
@@ -21,7 +24,7 @@ config_hash 绑定投影字节，本地合并会使校验失败）。
 | 规则引擎 | `shared-core/.../routing/`（Kotlin common） | 模式语义、默认规则集、校验/归一化、首命中评估、Mihomo 投影、设置 JSON 编解码 |
 | 入站校验 | `windows/helper/internal/routing/`（Go） | helper 解析投影时校验 `engineConfig` 的 `rules:` 块与可选 `splitMode` 字段，坏规则在消费 Grant **之前**以 `CONFIG_PROJECTION_INVALID` 拒绝 |
 | 状态回执 | helper `Status.splitMode` | 投影带了模式时回执可见（纯观测，执法靠 rules 本身） |
-| 节点页 UI | `app/.../SplitModeUi.kt` | 三模式卡 + 走向条 + 规则列表分组开关；持久化 + 连接意图接线 |
+| 节点页 UI | `app/.../SplitModeUi.kt` + `App.kt` NodesScreen | 分段模式切换 + 规则抽屉（草稿/保存/取消）+ 一体化节点表 + 悬浮底栏；持久化 + 连接意图接线 |
 
 ## 三种模式语义
 
