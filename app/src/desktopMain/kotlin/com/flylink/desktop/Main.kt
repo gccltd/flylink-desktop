@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.window.WindowPlacement
-import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowScope
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
@@ -405,41 +404,7 @@ fun main() {
     // Swing tray menu with an explicit CJK font (see TrayMenu.kt):
     // the Windows native AWT tray menu ignores setFont, so on a
     // non-Chinese Windows locale its Chinese labels were tofu.
-    // Tray left-click popup card state. Focus-loss hides it; the
-    // hide timestamp stops the same tray click that caused the
-    // focus loss from immediately reopening it (toggle race).
-    var trayPopupVisible by remember { mutableStateOf(false) }
-    var trayPopupHiddenAtMs by remember { mutableStateOf(0L) }
-    val trayPopupState = rememberWindowState(width = 380.dp, height = 580.dp)
     var navRequest by remember { mutableStateOf<Screen?>(null) }
-    // Real session timer + connected-node capture for the popup,
-    // same semantics as the home screen: count only while the
-    // engine receipt says Connected, capture the node at that flip.
-    var popupConnectedSeconds by remember { mutableStateOf(0L) }
-    LaunchedEffect(snapshot.state) {
-        popupConnectedSeconds = 0L
-        if (snapshot.state == com.flylink.shared.core.ConnectionState.Connected) {
-            while (true) {
-                delay(1000L)
-                popupConnectedSeconds += 1
-            }
-        }
-    }
-    var popupConnectedNodeId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(snapshot.state) {
-        popupConnectedNodeId =
-            if (snapshot.state == com.flylink.shared.core.ConnectionState.Connected) {
-                accountRef.value.nodePrefs?.selectedNodeId
-            } else {
-                null
-            }
-    }
-    fun hideTrayPopup() {
-        if (trayPopupVisible) {
-            trayPopupVisible = false
-            trayPopupHiddenAtMs = System.currentTimeMillis()
-        }
-    }
     val mainWindowState = rememberWindowState(width = 1120.dp, height = 744.dp)
     var mainAwtWindow by remember { mutableStateOf<java.awt.Window?>(null) }
     // One "show the existing window" path for tray double-click,
@@ -448,7 +413,6 @@ fun main() {
     // visible=true alone left a minimized window minimized and a
     // background window behind other apps.
     fun openMain(screen: Screen? = null) {
-        hideTrayPopup()
         if (screen != null) navRequest = screen
         windowVisible = true
         mainWindowState.isMinimized = false
@@ -481,20 +445,13 @@ fun main() {
         actionEnabled = snapshot.buttonEnabled,
         onAction = { controller.onButtonClick() },
         onOpen = { openMain() },
-        onHide = { hideTrayPopup(); windowVisible = false },
+        onHide = { windowVisible = false },
         onExit = ::exitApplication,
-        onLeftClick = { click ->
-            if (trayPopupVisible) {
-                hideTrayPopup()
-            } else if (System.currentTimeMillis() - trayPopupHiddenAtMs > 350L) {
-                val location = trayPopupWindowLocation(click, Dimension(380, 580))
-                trayPopupState.position =
-                    WindowPosition.Absolute(location.x.dp, location.y.dp)
-                trayPopupVisible = true
-            }
-        },
+        // Yi 2026-12-22: tray left click opens the app directly
+        // (no popup card); right click keeps the menu.
+        onLeftClick = { openMain() },
         onDoubleClick = { openMain() },
-        onRightClick = { hideTrayPopup() },
+        onRightClick = {},
     )
 
     fun requestMainClose() {
@@ -655,60 +612,6 @@ fun main() {
         )
     }
 
-    // Tray popup card: undecorated OPAQUE white always-on-top
-    // window anchored above the tray icon (DPI-corrected logical
-    // click, same placement math as the right-click menu).
-    // Clicking away closes it. It is only composed while open
-    // (Yi 2026-12-22, screenshot-tool fix): closing removes it
-    // from composition, which disposes the AWT window outright
-    // instead of leaving a hidden always-on-top window resident.
-    // NOT transparent (Yi 2026-12-22): the old transparent window
-    // + translucent glass card let the previous window (account /
-    // nodes page) show straight through the popup. Opaque white
-    // surface, DWM native rounded corners like the main window.
-    if (trayAvailable && trayPopupVisible) Window(
-        onCloseRequest = { hideTrayPopup() },
-        icon = windowIcon,
-        title = "FlinkVPN",
-        state = trayPopupState,
-        undecorated = true,
-        alwaysOnTop = true,
-        resizable = false,
-    ) {
-        DisposableEffect(window) {
-            val listener = object : WindowAdapter() {
-                override fun windowLostFocus(e: WindowEvent) {
-                    hideTrayPopup()
-                }
-            }
-            window.addWindowFocusListener(listener)
-            onDispose { window.removeWindowFocusListener(listener) }
-        }
-        LaunchedEffect(window) {
-            window.background = java.awt.Color.WHITE
-            applyWindowsWindowChrome(window, maximized = false)
-        }
-        LaunchedEffect(trayPopupVisible) {
-            if (trayPopupVisible) {
-                window.toFront()
-                window.requestFocus()
-            }
-        }
-        TrayPopupContent(
-            state = snapshot.state,
-            buttonLabel = localizedButtonLabel(snapshot.buttonLabel),
-            buttonEnabled = snapshot.buttonEnabled,
-            onPowerClick = { controller.onButtonClick() },
-            connectedSeconds = popupConnectedSeconds,
-            connectedNodeId = popupConnectedNodeId,
-            account = accountState,
-            onOpenMain = { openMain() },
-            onOpenNodes = { openMain(Screen.Nodes) },
-            onOpenSettings = { openMain(Screen.Settings) },
-            onExit = ::exitApplication,
-            skyArt = skyArt,
-        )
-    }
 }
     // exitApplication() closes windows and returns from application{},
     // but tray/AWT and HttpClient keep non-daemon threads alive, so the

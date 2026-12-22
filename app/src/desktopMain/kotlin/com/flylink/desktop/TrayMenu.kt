@@ -335,11 +335,9 @@ internal fun FlyLinkTray(
     onOpen: () -> Unit,
     onHide: () -> Unit,
     onExit: () -> Unit,
-    // Left-click popup card (Yi concept reference 2026-12-21):
-    // single click toggles the card at the logical click point,
-    // double click opens the main window, right click keeps the
-    // menu below and hides the card first.
-    onLeftClick: (Point) -> Unit = {},
+    // Yi 2026-12-22: left click opens the main window directly
+    // (no popup card); right click keeps the menu below.
+    onLeftClick: () -> Unit = onOpen,
     onDoubleClick: () -> Unit = onOpen,
     onRightClick: () -> Unit = {},
 ) {
@@ -377,10 +375,8 @@ internal fun FlyLinkTray(
         // shows the Swing menu instead (see file header).
         val icon = TrayIcon(scaled, tooltip).apply {
             isImageAutoSize = true
-            // No ActionListener: single left click toggles the popup
-            // card and double click opens the main window, both via
-            // the mouse listener below. An action listener would
-            // also fire on double click and fight the toggle.
+            // No ActionListener: left click opens the main window
+            // via the mouse listener below.
         }
         val trayHandle = TrayHandle(icon)
 
@@ -492,7 +488,7 @@ internal fun FlyLinkTray(
                 if (e.clickCount >= 2) {
                     currentOnDoubleClick()
                 } else {
-                    currentOnLeftClick(logicalTrayClickFor(Point(e.x, e.y)))
+                    currentOnLeftClick()
                 }
             }
 
