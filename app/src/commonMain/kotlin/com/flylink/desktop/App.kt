@@ -601,15 +601,15 @@ fun FlyLinkApp(
                     }
                 }
             }
-            }
-        }
-        // Rule drawer: right-hand overlay under the title strip,
-        // over nav + page, with its own scrim (concept
-        // 2026-12-22). Only 管理规则 opens it; mode switches
-        // never do. Sibling of the page Column inside the glass
-        // shell, so it overlays instead of squeezing the layout.
-        if (ruleDrawerOpen) {
-            Box(Modifier.fillMaxSize().padding(top = 40.dp)) {
+            // Rule drawer: right-hand overlay over nav + page,
+            // under the title strip, with its own scrim (concept
+            // 2026-12-22). Only 管理规则 opens it; mode switches
+            // never do. Sibling of the page Row inside the
+            // content Box, so it overlays instead of squeezing
+            // the layout (as a glass-shell sibling the page layer
+            // vanished under the scrim on the real Windows window,
+            // lucky 2026-12-22, while CI renders looked fine).
+            if (ruleDrawerOpen) {
                 SplitRuleDrawer(
                     settings = settings.split,
                     onSave = {
@@ -618,6 +618,7 @@ fun FlyLinkApp(
                     onDismiss = { ruleDrawerOpen = false },
                     animateIn = ruleDrawerAnimateIn,
                 )
+            }
             }
         }
         }
