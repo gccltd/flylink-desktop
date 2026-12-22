@@ -349,9 +349,44 @@ jobs:
       - name: Build unified MSI 0.1.0 (WiX, auto-registers FlyLinkEngine)
         shell: pwsh
         run: |
-          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlyLink-0.1.0.msi"
+          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-0.1.0.msi"
           & windows/ci/Build-Msi.ps1 -AppImageDir $env:FLYLINK_APP_IMAGE -Version "0.1.0" -OutMsi $out
           Add-Content $env:GITHUB_ENV "FLYLINK_MSI_PATH=$out"
+      - name: Verify MSI metadata (ProductName FlinkVPN, UpgradeCode unchanged)
+        shell: pwsh
+        run: |
+          # Display name is FlinkVPN (Yi 2026-12-23, logo name):
+          # ProductName drives installer UI + uninstall list;
+          # shortcuts and the Start-menu folder carry it too.
+          # UpgradeCode must stay the historical GUID or old
+          # FlyLink-named installs would double-install.
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.OpenDatabase($env:FLYLINK_MSI_PATH, 0)
+          function Get-MsiRows([string]$sql) {
+            $view = $db.OpenView($sql)
+            $view.Execute()
+            $rows = @()
+            while ($rec = $view.Fetch()) { $rows += $rec.StringData(1) }
+            $view.Close()
+            return $rows
+          }
+          $productName = @(Get-MsiRows "SELECT Value FROM Property WHERE Property = 'ProductName'")[0]
+          $upgradeCode = @(Get-MsiRows "SELECT Value FROM Property WHERE Property = 'UpgradeCode'")[0]
+          $shortcuts = @(Get-MsiRows "SELECT Name FROM Shortcut")
+          $menuDir = @(Get-MsiRows "SELECT DefaultDir FROM Directory WHERE Directory = 'ProgramMenuDir'")[0]
+          Write-Host "MSI-METADATA ProductName=$productName UpgradeCode=$upgradeCode shortcuts=$($shortcuts -join ',') menuDir=$menuDir"
+          if ($productName -ne "FlinkVPN") { throw "MSI ProductName is not FlinkVPN: $productName" }
+          if ($upgradeCode -ne "{AE643E6F-8CE9-45AB-B282-5650B74D3BC3}") {
+            throw "UpgradeCode changed: $upgradeCode (old FlyLink installs would double-install)"
+          }
+          foreach ($shortcut in $shortcuts) {
+            if ($shortcut -notmatch "FlinkVPN" -or $shortcut -match "\|FlyLink$") {
+              throw "shortcut name is not FlinkVPN: $shortcut"
+            }
+          }
+          if ($menuDir -notmatch "FlinkVPN") { throw "Start-menu folder is not FlinkVPN: $menuDir" }
+          Write-Host "MSI-METADATA-OK: ProductName/shortcuts/menu = FlinkVPN, UpgradeCode unchanged"
+          Add-Content $env:GITHUB_STEP_SUMMARY "MSI metadata: ProductName=FlinkVPN, UpgradeCode unchanged"
       - name: Sign MSI (self-signed test cert)
         shell: pwsh
         env:
@@ -391,8 +426,8 @@ jobs:
       - name: Upload MSI test artifact (7 days, test only, not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: flylink-msi-test-unified-0.1.0
-          path: app/build/compose/binaries/main/msi/FlyLink-0.1.0.msi
+          name: flinkvpn-msi-test-unified-0.1.0
+          path: app/build/compose/binaries/main/msi/FlinkVPN-0.1.0.msi
           if-no-files-found: error
           retention-days: 7
       - name: Install MSI on runner + verify payload + auto-registered service
@@ -452,6 +487,35 @@ jobs:
             Write-Host "license file OK: $($f.FullName)"
           }
           Write-Host "LICENSES-OK: GPL/Wintun/Lucide/Noto-OFL/notices/SBOM installed"
+          # Display name FlinkVPN everywhere the user sees it:
+          # uninstall list (single entry, no FlyLink), Start-menu
+          # folder + shortcut, desktop shortcut, service display.
+          $entries = @(Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
+            ForEach-Object { Get-ItemProperty $_.PSPath } |
+            Where-Object { $_.DisplayName -in @("FlinkVPN", "FlyLink") })
+          if ($entries.Count -ne 1 -or $entries[0].DisplayName -ne "FlinkVPN") {
+            throw "uninstall list entries unexpected: $($entries.DisplayName -join ',')"
+          }
+          $menuLnk = @(
+            (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlinkVPN\FlinkVPN.lnk"),
+            (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\FlinkVPN\FlinkVPN.lnk")
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $menuLnk) { throw "Start-menu FlinkVPN shortcut not found" }
+          $deskLnk = @(
+            (Join-Path $env:PUBLIC "Desktop\FlinkVPN.lnk"),
+            (Join-Path $env:USERPROFILE "Desktop\FlinkVPN.lnk")
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $deskLnk) { throw "desktop FlinkVPN shortcut not found" }
+          foreach ($old in @(
+            (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlyLink\FlyLink.lnk"),
+            (Join-Path $env:PUBLIC "Desktop\FlyLink.lnk"),
+            (Join-Path $env:USERPROFILE "Desktop\FlyLink.lnk"))) {
+            if (Test-Path $old) { throw "old FlyLink shortcut still present: $old" }
+          }
+          if ($svc.DisplayName -ne "FlinkVPN Engine") {
+            throw "service display name is not FlinkVPN Engine: $($svc.DisplayName)"
+          }
+          Write-Host "DISPLAY-NAME-OK: uninstall list + Start menu + desktop + service = FlinkVPN, no FlyLink entry"
           # Unified-build markers: account UI (#10/#12) in jars.
           $markers = @(
             "com/flylink/desktop/account/AccountController.class",
@@ -486,7 +550,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "createDistributable 0.1.1 failed" }
           $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
             Select-Object -First 1
-          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlyLink-0.1.1.msi"
+          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-0.1.1.msi"
           & windows/ci/Build-Msi.ps1 -AppImageDir $exe.Directory.FullName -Version "0.1.1" -OutMsi $out
           Add-Content $env:GITHUB_ENV "FLYLINK_MSI_UPGRADE_PATH=$out"
       - name: Install 0.1.1 over 0.1.0 + verify version and service
@@ -522,10 +586,13 @@ jobs:
           if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec upgrade timed out after 300s" }
           Write-Host "msiexec upgrade exit: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) { throw "MSI upgrade failed" }
-          $entry = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
+          $entries = @(Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
             ForEach-Object { Get-ItemProperty $_.PSPath } |
-            Where-Object { $_.DisplayName -eq "FlyLink" } | Select-Object -First 1
-          if (-not $entry) { throw "uninstall registry entry for FlyLink not found" }
+            Where-Object { $_.DisplayName -in @("FlinkVPN", "FlyLink") })
+          if ($entries.Count -ne 1 -or $entries[0].DisplayName -ne "FlinkVPN") {
+            throw "uninstall entries after upgrade unexpected: $($entries.DisplayName -join ',')"
+          }
+          $entry = $entries[0]
           Write-Host "registry DisplayVersion=$($entry.DisplayVersion)"
           if ($entry.DisplayVersion -ne "0.1.1") { throw "upgrade did not land: $($entry.DisplayVersion)" }
           $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
@@ -590,6 +657,61 @@ jobs:
               Start-Process msiexec.exe -ArgumentList @("/x", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart") -Wait | Out-Null
             }
           }
+      - name: Old FlyLink-named install upgrades to FlinkVPN (no double install)
+        shell: pwsh
+        run: |
+          # Prove the rename upgrade path for real: build an
+          # old-name package (same UpgradeCode, ProductName
+          # FlyLink, like pre-rename test builds), install it,
+          # then install the FlinkVPN 0.1.1 MSI over it. Exactly
+          # one uninstall entry (FlinkVPN) may remain.
+          $oldMsi = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlyLink-oldname-0.1.0.msi"
+          $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
+            Select-Object -First 1
+          & windows/ci/Build-Msi.ps1 -AppImageDir $exe.Directory.FullName -Version "0.1.0" -OutMsi $oldMsi -ProductName "FlyLink"
+          function Install-Msi([string]$path, [string]$logName) {
+            $log = Join-Path $env:GITHUB_WORKSPACE $logName
+            $p = Start-Process msiexec.exe -ArgumentList @("/i", $path, "/quiet", "/norestart", "/L*v", $log) -PassThru
+            if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec install timed out: $path" }
+            if ($p.ExitCode -notin 0, 3010) { throw "msiexec install failed ($($p.ExitCode)): $path" }
+          }
+          function Get-Entries {
+            @(Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
+              ForEach-Object { Get-ItemProperty $_.PSPath } |
+              Where-Object { $_.DisplayName -in @("FlinkVPN", "FlyLink") })
+          }
+          try {
+            Install-Msi $oldMsi "msi-oldname-install.log"
+            $e = @(Get-Entries)
+            if ($e.Count -ne 1 -or $e[0].DisplayName -ne "FlyLink") {
+              throw "old-name install entry unexpected: $($e.DisplayName -join ',')"
+            }
+            Write-Host "OLDNAME-INSTALL-OK: DisplayName=FlyLink version=$($e[0].DisplayVersion)"
+            Install-Msi $env:FLYLINK_MSI_UPGRADE_PATH "msi-oldname-upgrade.log"
+            $e = @(Get-Entries)
+            if ($e.Count -ne 1) {
+              throw "double install after rename upgrade: $($e.DisplayName -join ',')"
+            }
+            if ($e[0].DisplayName -ne "FlinkVPN" -or $e[0].DisplayVersion -ne "0.1.1") {
+              throw "rename upgrade entry unexpected: $($e[0].DisplayName) $($e[0].DisplayVersion)"
+            }
+            $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+            if (-not $svc -or $svc.Status -ne "Running") {
+              throw "FlyLinkEngine not running after rename upgrade"
+            }
+            if ($svc.DisplayName -ne "FlinkVPN Engine") {
+              throw "service display name after rename upgrade: $($svc.DisplayName)"
+            }
+            $oldMenu = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlyLink\FlyLink.lnk"
+            if (Test-Path $oldMenu) { throw "old FlyLink Start-menu shortcut survived rename upgrade" }
+            Write-Host "RENAME-UPGRADE-OK: FlyLink 0.1.0 -> FlinkVPN 0.1.1, single entry, no double install"
+            Add-Content $env:GITHUB_STEP_SUMMARY "Rename upgrade: old FlyLink install upgraded in place to FlinkVPN, single entry"
+          } finally {
+            foreach ($path in @($env:FLYLINK_MSI_UPGRADE_PATH, $oldMsi)) {
+              $p = Start-Process msiexec.exe -ArgumentList @("/x", $path, "/quiet", "/norestart") -PassThru
+              [void]$p.WaitForExit(300000)
+            }
+          }
       - name: Upload MSI install/upgrade/uninstall logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -600,6 +722,8 @@ jobs:
             msi-upgrade.log
             msi-uninstall.log
             msi-invalid-grant-keys.log
+            msi-oldname-install.log
+            msi-oldname-upgrade.log
           if-no-files-found: ignore
           retention-days: 7
 

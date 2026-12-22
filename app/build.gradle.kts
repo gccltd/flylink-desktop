@@ -91,7 +91,7 @@ compose.desktop {
             //   ./gradlew :app:packageMsi -Pflylink.packageVersion=0.1.1
             packageVersion =
                 providers.gradleProperty("flylink.packageVersion").orElse("0.1.0").get()
-            description = "FlyLink desktop client (development build)"
+            description = "FlinkVPN desktop client (development build)"
             vendor = "FlinkVPN"
             // Bundled extra files land in the app image resources dir.
             // CI stages Engine/ (flylink-engine.exe + pinned
@@ -110,7 +110,7 @@ compose.desktop {
                 // either way.
                 perUserInstall = false
                 menu = true
-                menuGroup = "FlyLink"
+                menuGroup = "FlinkVPN"
                 shortcut = true
                 dirChooser = true
                 console = false

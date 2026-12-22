@@ -124,4 +124,44 @@ class ReleaseLicensesMacosSourceTest {
         assertTrue("packageDmg" in readme)
         assertTrue("不做公证" in readme)
     }
+
+    @Test
+    fun msiDisplayNameIsFlinkVpnWithSameUpgradeCode() {
+        // Yi 2026-12-23: MSI display name follows the logo
+        // (FlinkVPN) in ProductName/installer UI, Start menu,
+        // shortcuts and the uninstall list. UpgradeCode and
+        // MajorUpgrade must stay so old FlyLink-named installs
+        // upgrade in place instead of double-installing; CI
+        // verifies MSI metadata and proves the old-name upgrade.
+        val build = source("windows/ci/Build-Msi.ps1")
+        assertTrue("[string]\$ProductName = \"FlinkVPN\"" in build)
+        assertTrue("Name=\"\$ProductName\"" in build)
+        assertTrue("DisplayName=\"\$ProductName Engine\"" in build)
+        assertTrue(
+            "ae643e6f-8ce9-45ab-b282-5650b74d3bc3" in build,
+            "UpgradeCode must not change",
+        )
+        assertTrue("MajorUpgrade" in build)
+        assertTrue("AllowSameVersionUpgrades" in build)
+        // Internal identities unchanged.
+        assertTrue("FlyLink.exe" in build)
+        assertTrue("Name=\"FlyLinkEngine\"" in build)
+
+        val ci = source(".github/workflows/ci.yml")
+        for (marker in listOf(
+            "Verify MSI metadata (ProductName FlinkVPN, UpgradeCode unchanged)",
+            "MSI-METADATA-OK",
+            "{AE643E6F-8CE9-45AB-B282-5650B74D3BC3}",
+            "DISPLAY-NAME-OK",
+            "RENAME-UPGRADE-OK",
+            "-ProductName \"FlyLink\"",
+            "FlinkVPN-0.1.0.msi",
+        )) {
+            assertTrue(marker in ci, "ci.yml missing $marker")
+        }
+        assertTrue("DisplayName -eq \"FlyLink\"" !in ci)
+
+        val gradle = source("app/build.gradle.kts")
+        assertTrue("menuGroup = \"FlinkVPN\"" in gradle)
+    }
 }
