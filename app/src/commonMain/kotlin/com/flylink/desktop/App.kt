@@ -348,8 +348,8 @@ fun FlyLinkApp(
     // Host-owned window chrome (drag area + min/max/close) rendered
     // in the sky title strip; null in render tests / non-desktop.
     titleBarContent: (@Composable RowScope.() -> Unit)? = null,
-    // Liquid-glass shell: floating rounded corners + shadow margin
-    // when floating; square and flush when maximized.
+    // Maximized: square and flush (DWM corner preference off);
+    // floating: native DWM rounded corners around this shell.
     windowMaximized: Boolean = false,
     // Render-test / deep-link seam: open the rule drawer at start.
     initialRuleDrawerOpen: Boolean = false,
@@ -459,19 +459,26 @@ fun FlyLinkApp(
         // (title strip + sidebar show it); the main UI sits on a
         // white panel with only a small top-left arc, so the
         // sky wraps the panel instead of a flat page gradient.
-        val glassRadius = if (windowMaximized) 0 else 22
+        // Opaque edge-to-edge shell (Yi 2026-12-22): the window
+        // itself is no longer transparent, so there is no floating
+        // 22dp shell / shadow margin inside it — DWM rounds the
+        // native window corners on Windows 11 (square maximized /
+        // on Win10). The liquid glass lives inside: glass nav,
+        // glass cards and the Atlas/sky art are unchanged.
         Box(
             Modifier.fillMaxSize()
-                .padding(if (windowMaximized) 0.dp else 10.dp)
-                .shadow(
-                    if (windowMaximized) 0.dp else 18.dp,
-                    RoundedCornerShape(glassRadius.dp),
-                    ambientColor = FlinkColors.GlassShadow,
-                    spotColor = FlinkColors.GlassShadow,
-                )
-                .clip(RoundedCornerShape(glassRadius.dp))
                 .background(FlinkColors.PageGradient)
-                .border(1.dp, FlinkColors.GlassStroke, RoundedCornerShape(glassRadius.dp)),
+                .then(
+                    if (windowMaximized) {
+                        Modifier
+                    } else {
+                        Modifier.border(
+                            1.dp,
+                            FlinkColors.GlassStroke,
+                            RoundedCornerShape(0.dp),
+                        )
+                    },
+                ),
         ) {
             if (skyArt != null) {
                 Image(

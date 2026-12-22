@@ -5,12 +5,14 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * Liquid-glass guard (Yi 2026-12-22): floating rounded window
- * shell, glass nav panel with capsule selection, glass cards over
- * the Atlas art, and the original hand-drawn F logo paths above
- * the nav. Visual acceptance is the lucky real-machine capture;
- * this only pins the source contract so a refactor cannot quietly
- * revert to flat white panels.
+ * Liquid-glass guard (Yi 2026-12-22): glass nav panel with capsule
+ * selection, glass cards over the Atlas art, and the original
+ * hand-drawn F logo paths above the nav. The main window itself
+ * is opaque with native DWM rounded corners (screenshot-tool
+ * fix, same day) — never a transparent main window again. Visual
+ * acceptance is the lucky real-machine capture; this only pins
+ * the source contract so a refactor cannot quietly revert to
+ * flat white panels or a layered main window.
  */
 class LiquidGlassSourceTest {
 
@@ -30,9 +32,13 @@ class LiquidGlassSourceTest {
     fun glassShellNavCapsuleAndOriginalLogoArePresent() {
         val app = source("src/commonMain/kotlin/com/flylink/desktop/App.kt")
         val main = source("src/desktopMain/kotlin/com/flylink/desktop/Main.kt")
-        // 22dp floating window shell, square when maximized.
-        assertTrue("val glassRadius = if (windowMaximized) 0 else 22" in app)
-        assertTrue("transparent = true" in main)
+        // Opaque edge-to-edge shell; DWM rounds the native window.
+        assertTrue("val glassRadius" !in app)
+        assertTrue("applyWindowsWindowChrome(window, maximized)" in main)
+        // The only transparent window left is the tray popup, and
+        // it exists only while open (disposed on close).
+        assertTrue(main.count("transparent = true") == 1)
+        assertTrue("if (trayAvailable && trayPopupVisible) Window(" in main)
         assertTrue("windowMaximized = mainWindowState.placement" in main)
         // Glass surfaces + capsule nav selection.
         assertTrue("fun Modifier.glassSurface" in app)
