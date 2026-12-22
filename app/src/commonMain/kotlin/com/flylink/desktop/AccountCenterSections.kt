@@ -517,7 +517,10 @@ private fun PurchaseSection(
     ) {
         SectionError(center, CenterSection.OFFERS, actions)
         val busy = center.busyAction != null
-        if (center.offers.isEmpty()) {
+        // Buy/renew sells plans and data packs; gift-card offers
+        // belong to the gift section below.
+        val buyOffers = buyOffers.filter { it.category != "giftcard" }
+        if (buyOffers.isEmpty()) {
             if (CenterSection.OFFERS in center.loading) {
                 LoadingText()
             } else if (center.errors[CenterSection.OFFERS] == null) {
@@ -525,16 +528,16 @@ private fun PurchaseSection(
             }
             return@SectionRow
         }
-        var selectedRef by remember(center.offers) {
+        var selectedRef by remember(buyOffers) {
             mutableStateOf(
-                center.offers.firstOrNull { it.category == "plan" }?.offerRef
-                    ?: center.offers.first().offerRef,
+                buyOffers.firstOrNull { it.category == "plan" }?.offerRef
+                    ?: buyOffers.first().offerRef,
             )
         }
-        val selected = center.offers.firstOrNull { it.offerRef == selectedRef }
-            ?: center.offers.first()
+        val selected = buyOffers.firstOrNull { it.offerRef == selectedRef }
+            ?: buyOffers.first()
         // Offer pills wrap in rows of two so titles stay readable.
-        center.offers.chunked(2).forEach { row ->
+        buyOffers.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { offer ->
                     SelectPill(
