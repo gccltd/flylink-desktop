@@ -37,7 +37,9 @@ class LiquidGlassSourceTest {
         // Glass surfaces + capsule nav selection.
         assertTrue("fun Modifier.glassSurface" in app)
         assertTrue("RoundedCornerShape(24.dp)" in app)
-        assertTrue(".glassSurface(20, elevation = 6)" in app)
+        // Nav glass panel is a flat inner plane (unified shadow
+        // 2026-12-22): no elevation, light line defines the edge.
+        assertTrue(".glassSurface(20)" in app)
         // Original badge F paths, not a redrawn approximation.
         assertTrue("M368 318 Q560 282 812 268" in app)
         assertTrue("M446 518 Q580 496 696 488" in app)
