@@ -623,9 +623,15 @@ fun FlyLinkApp(
             ) {
                 LogoRow()
                 if (titleBarContent != null) {
+                    // Host renders drag area, then the three
+                    // official logo icons, then min/max/close
+                    // (Main.kt) so the icons sit left of the
+                    // window controls and stay clickable.
                     titleBarContent()
                 } else {
                     Spacer(Modifier.weight(1f))
+                    TitleBarOfficialIcons(onOpenExternal)
+                    Spacer(Modifier.width(12.dp))
                 }
             }
             // Isolation is never silent: a persistent banner names
@@ -724,7 +730,7 @@ fun FlyLinkApp(
                             )
                             Screen.Account -> AccountScreen(
                                 account = account, onNavigate = navigate,
-                                onOpenExternal = onOpenExternal, onSync = onSync,
+                                onSync = onSync,
                                 onLogout = onLogout, onOpenPortal = onOpenPortal,
                                 onReplaceSubLink = {
                                     draft.loginTab = 1
@@ -1181,7 +1187,7 @@ private fun AuthLayout(
                 when (screen) {
                     Screen.Login -> LoginForm(
                         draft, account, onNavigate, onLogin, onSubmitTotp,
-                        onCancelTotp, onRestore, onOpenPortal, onOpenExternal,
+                        onCancelTotp, onRestore, onOpenPortal,
                         onWebLogin = onWebLogin,
                         onCancelWebLogin = onCancelWebLogin,
                     )
@@ -1293,7 +1299,6 @@ private fun LoginLayout(
                     LoginForm(
                         draft, account, onNavigate, onLogin,
                         onSubmitTotp, onCancelTotp, onRestore, onOpenPortal,
-                        onOpenExternal,
                         compact = true,
                         onWebLogin = onWebLogin,
                         onCancelWebLogin = onCancelWebLogin,
@@ -1522,7 +1527,6 @@ private fun LoginForm(
     onCancelTotp: () -> Unit,
     onRestore: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
-    onOpenExternal: (String) -> Unit = {},
     compact: Boolean = false,
     onWebLogin: () -> Unit = {},
     onCancelWebLogin: () -> Unit = {},
@@ -1669,58 +1673,70 @@ private fun LoginForm(
             Text(tr("  立即注册", "  Register now"), color = FlinkColors.Brand, style = FlinkType.LinkStrong,
                 modifier = Modifier.clickable { onNavigate(Screen.Register) })
         }
-        OfficialCapsules(onOpenExternal)
+    }
+}
+
+/**
+ * Official channels as logo-only buttons in the window title
+ * strip (Yi 2026-12-22): Telegram / official website / GitHub
+ * moved out of the login form's bottom capsule row to the top
+ * of the window, left of min/max/close, icons only (the label
+ * stays as the accessibility description). Real brand marks:
+ * Telegram blue circle + paper plane, the original cyan ->
+ * blue -> violet gradient F (BrandMark, same paths as the
+ * website/badge — not the old blue tile with a white F), and
+ * the GitHub octocat path. Present on every screen because the
+ * title strip is; the account page's duplicate capsule row is
+ * gone with the login one.
+ */
+@Composable
+internal fun TitleBarOfficialIcons(onOpenExternal: (String) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TitleBarLogoButton(tr("Telegram 联系我们", "Telegram")) {
+            onOpenExternal(FlinkLinks.Telegram)
+        }
+        TitleBarLogoButton(tr("官方网站", "Website")) {
+            onOpenExternal(FlinkLinks.Website)
+        }
+        TitleBarLogoButton(tr("GitHub 源码", "GitHub")) {
+            onOpenExternal(FlinkLinks.GitHub)
+        }
     }
 }
 
 @Composable
-private fun OfficialCapsules(onOpenExternal: (String) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.weight(1f).height(1.dp).background(FlinkColors.Divider))
-        Text(
-            tr("官方入口", "Official channels"), style = FlinkType.Small,
-            color = FlinkColors.Secondary, modifier = Modifier.padding(horizontal = 12.dp),
-        )
-        Box(Modifier.weight(1f).height(1.dp).background(FlinkColors.Divider))
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        CapsuleButton(Modifier.weight(1f), tr("Telegram 联系我们", "Telegram")) { onOpenExternal(FlinkLinks.Telegram) }
-        CapsuleButton(Modifier.weight(1f), tr("官方网站", "Website")) { onOpenExternal(FlinkLinks.Website) }
-        CapsuleButton(Modifier.weight(1f), tr("GitHub 源码", "GitHub")) { onOpenExternal(FlinkLinks.GitHub) }
-    }
-}
-
-@Composable
-private fun CapsuleButton(modifier: Modifier, label: String, onClick: () -> Unit) {
-    Row(
-        modifier.height(38.dp)
-            .clip(RoundedCornerShape(50))
-            .background(Color.White)
-            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(50))
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+private fun TitleBarLogoButton(label: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Box(
+        Modifier.size(38.dp)
+            .clip(CircleShape)
+            // Hover only brightens the white wash (alpha-only,
+            // no grey flash — nav grey-flash fix 2026-12-22).
+            .background(Color.White.copy(alpha = if (hovered) 0.85f else 0.55f))
+            .border(1.dp, FlinkColors.LineWrap, CircleShape)
+            .hoverable(interaction)
+            .clickable(
+                interactionSource = interaction, indication = null,
+                role = Role.Button,
+            ) { onClick() }
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
     ) {
         when {
-            label.startsWith("Telegram") -> TelegramIcon()
-            label.startsWith("GitHub") -> GitHubIcon()
-            else -> FlinkFIcon()
+            label.startsWith("Telegram") -> TelegramIcon(22)
+            label.startsWith("GitHub") -> GitHubIcon(22)
+            else -> BrandMark(22)
         }
-        Spacer(Modifier.width(6.dp))
-        Text(label, style = FlinkType.Small, color = FlinkColors.BodyDark, maxLines = 1)
     }
 }
 
 @Composable
-private fun TelegramIcon() {
-    Canvas(Modifier.size(20.dp)) {
+private fun TelegramIcon(iconSize: Int = 20) {
+    Canvas(Modifier.size(iconSize.dp)) {
         drawCircle(
             brush = Brush.linearGradient(listOf(Color(0xFF37AEE2), Color(0xFF1E96C8))),
             radius = size.minDimension / 2f,
@@ -1740,41 +1756,16 @@ private fun TelegramIcon() {
 }
 
 @Composable
-private fun GitHubIcon() {
+private fun GitHubIcon(iconSize: Int = 20) {
     val path = remember {
         PathParser().parsePathString(
             "M12 .297c-6.63 0-12 5.373-12 12c0 5.303 3.438 9.8 8.205 11.385c.6.113.82-.258.82-.577c0-.285-.01-1.04-.015-2.04c-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729c1.205.084 1.838 1.236 1.838 1.236c1.07 1.835 2.809 1.305 3.495.998c.108-.776.417-1.305.76-1.605c-2.665-.3-5.466-1.332-5.466-5.93c0-1.31.465-2.38 1.235-3.22c-.135-.303-.54-1.523.105-3.176c0 0 1.005-.322 3.3 1.23c.96-.267 1.98-.399 3-.405c1.02.006 2.04.138 3 .405c2.28-1.552 3.285-1.23 3.285-1.23c.645 1.653.24 2.873.12 3.176c.765.84 1.23 1.91 1.23 3.22c0 4.61-2.805 5.625-5.475 5.92c.42.36.81 1.096.81 2.22c0 1.606-.015 2.896-.015 3.286c0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
         ).toPath()
     }
-    Canvas(Modifier.size(20.dp)) {
-        scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
+    Canvas(Modifier.size(iconSize.dp)) {
+        scale(this.size.width / 24f, this.size.height / 24f, pivot = Offset.Zero) {
             drawPath(path, Color(0xFF181717))
         }
-    }
-}
-
-@Composable
-private fun FlinkFIcon() {
-    Canvas(Modifier.size(20.dp)) {
-        val w = size.width; val h = size.height
-        drawRoundRect(
-            brush = Brush.linearGradient(listOf(FlinkColors.BrandLight, FlinkColors.BrandDeep)),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.28f, w * 0.28f),
-        )
-        val f = Path().apply {
-            moveTo(w * 0.34f, h * 0.78f)
-            lineTo(w * 0.44f, h * 0.22f)
-            lineTo(w * 0.76f, h * 0.22f)
-            lineTo(w * 0.72f, h * 0.36f)
-            lineTo(w * 0.54f, h * 0.36f)
-            lineTo(w * 0.50f, h * 0.48f)
-            lineTo(w * 0.68f, h * 0.48f)
-            lineTo(w * 0.65f, h * 0.61f)
-            lineTo(w * 0.47f, h * 0.61f)
-            lineTo(w * 0.43f, h * 0.78f)
-            close()
-        }
-        drawPath(f, Color.White)
     }
 }
 
@@ -3673,7 +3664,6 @@ private fun SettingActionRow(
 private fun AccountScreen(
     account: AccountUiState,
     onNavigate: (Screen) -> Unit,
-    onOpenExternal: (String) -> Unit,
     onSync: () -> Unit,
     onLogout: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
@@ -3971,11 +3961,6 @@ private fun AccountScreen(
                     }
                 }
             }
-            // Yi 2026-12-21/22: account center also carries the
-            // Telegram / website / GitHub capsules with real icons,
-            // below the concept layout without breaking it.
-            Spacer(Modifier.height(12.dp))
-            OfficialCapsules(onOpenExternal)
         }
     }
 }

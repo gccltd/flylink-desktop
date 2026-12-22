@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
  * translucent light-blue float (node 51 / plan 49, radius 40),
  * no standing hint under the power button; account center is a
  * white integrated page (masked email, one solid web-center
- * button, plan bar, six web-service rows, three capsules) with
+ * button, plan bar, six web-service rows; official logos in the title strip) with
  * the old card groups gone. Visual acceptance is the lucky
  * real-machine capture; this pins the source contract.
  */
@@ -82,10 +82,10 @@ class HomeAccountConceptTest {
         assertTrue("常用服务" !in app)
         assertTrue("用户中心服务" !in sections)
         assertTrue("ServiceCard" !in app)
-        // Three official capsules live on the account page too.
-        val accountStart = app.indexOf("private fun AccountScreen")
-        assertTrue(accountStart >= 0)
-        assertTrue("OfficialCapsules(onOpenExternal)" in app.substring(accountStart))
+        // Official logos moved to the window title strip
+        // (Yi 2026-12-22); no capsule row on the account page.
+        assertTrue("TitleBarOfficialIcons(onOpenExternal)" in app)
+        assertTrue("OfficialCapsules" !in app)
     }
 
     @Test
