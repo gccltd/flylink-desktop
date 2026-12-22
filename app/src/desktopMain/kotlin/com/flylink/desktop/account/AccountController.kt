@@ -466,11 +466,9 @@ class AccountController(
             AccountUiState(
                 phase = AccountPhase.SIGNED_OUT,
                 rememberedEmail = remembered,
-                notice = if (cleared) {
-                    "已退出登录，本机保存的登录状态和节点记录已清除。"
-                } else {
-                    null
-                },
+                // No logout receipt: the login form must not
+                // expose clear bookkeeping (Yi 2026-12-22).
+                notice = null,
                 error = if (cleared) {
                     null
                 } else {
@@ -912,11 +910,7 @@ class AccountController(
                 rememberedEmail = it.rememberedEmail,
                 source = NodeSource.SUBSCRIPTION_LINK,
                 hasSubLink = stillStored,
-                notice = if (cleared && !stillStored) {
-                    "订阅链接已清除，本机保存的链接和节点记录已删除。"
-                } else {
-                    null
-                },
+                notice = null,
                 error = if (cleared && !stillStored) {
                     null
                 } else {

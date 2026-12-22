@@ -6,7 +6,13 @@ package com.flylink.desktop
 // snapshot or an honest empty state; unknown / unlimited /
 // unmeasured usage never renders as a fake figure or full bar.
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -22,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +37,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.flylink.shared.core.account.PlanState
@@ -308,7 +317,7 @@ internal fun WebServicesSection(
                     Box(Modifier.weight(1f)) {
                         WebServiceRow(entries[row * 2], onOpenPortal)
                     }
-                    Spacer(Modifier.width(56.dp))
+                    Spacer(Modifier.width(32.dp))
                     Box(Modifier.weight(1f)) {
                         WebServiceRow(entries[row * 2 + 1], onOpenPortal)
                     }
@@ -325,19 +334,65 @@ private fun WebServiceRow(
     entry: Triple<WebServiceIcon, String, PortalDestination>,
     onOpenPortal: (PortalDestination) -> Unit,
 ) {
-    Column {
+    // Compact 46dp row (Yi 2026-12-22: lower row height);
+    // hover/pressed is a light-blue rounded wash with the
+    // single soft shadow, never the grey square ripple the
+    // unclipped clickable used to paint. Alpha-only wash
+    // animation (fixed hue) so it cannot flash grey; shadow
+    // room is padded around the row so corners never clip.
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val washAlpha by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.95f
+            hovered -> 0.65f
+            else -> 0f
+        },
+        animationSpec = tween(100),
+        label = "webServiceHover",
+    )
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+    ) {
         Row(
-            Modifier.fillMaxWidth().clickable { onOpenPortal(entry.third) }
-                .padding(vertical = 12.dp),
+            Modifier.fillMaxWidth().height(46.dp)
+                .then(
+                    if (hovered || pressed) {
+                        Modifier.softShadow(FlinkWebServiceRowShape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clip(FlinkWebServiceRowShape)
+                .background(FlinkColors.SelectedBg.copy(alpha = washAlpha))
+                .hoverable(interaction)
+                .clickable(interactionSource = interaction, indication = null) {
+                    onOpenPortal(entry.third)
+                }
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WebServiceIconGlyph(entry.first)
-            Spacer(Modifier.width(16.dp))
-            Text(entry.second, style = FlinkType.CardTitle)
+            Spacer(Modifier.width(12.dp))
+            Text(entry.second, style = FlinkType.RowTitle)
             Spacer(Modifier.weight(1f))
-            FlinkIconGlyph(FlinkIcon.ArrowUpRight, 18, FlinkColors.Placeholder)
+            FlinkIconGlyph(
+                FlinkIcon.ArrowUpRight, 16,
+                if (hovered || pressed) FlinkColors.Brand
+                else FlinkColors.Placeholder,
+            )
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.RowDivider))
+        Box(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 10.dp)
+                .height(1.dp)
+                .background(
+                    if (hovered || pressed) Color.Transparent
+                    else FlinkColors.RowDivider,
+                ),
+        )
     }
 }
 
@@ -353,6 +408,6 @@ private fun WebServiceIconGlyph(icon: WebServiceIcon) {
             WebServiceIcon.Orders -> FlinkIcon.ReceiptText
             WebServiceIcon.Shield -> FlinkIcon.ShieldCheck
         },
-        tileDp = 38, glyphDp = 22, tint = FlinkColors.Brand, emphasised = true,
+        tileDp = 32, glyphDp = 19, tint = FlinkColors.Brand, emphasised = true,
     )
 }

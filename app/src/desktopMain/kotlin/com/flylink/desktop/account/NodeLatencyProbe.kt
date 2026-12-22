@@ -24,6 +24,11 @@ import java.security.SecureRandom
  *   Negotiation packet, and the round trip is the latency. A
  *   server that silently drops it reports an honest timeout.
  *
+ * Production probes are bound to the physical interface and
+ * bypass TUN/proxy routing + fake-IP DNS (see
+ * PhysicalDirectProbe); raw sockets alone would be captured
+ * by a TUN default route and measure the tunnel, not the node.
+ *
  * Only public addresses are probed: a subscription artifact must
  * never turn the client into a LAN port scanner, so loopback /
  * site-local / link-local / multicast resolutions fail closed.
@@ -36,18 +41,57 @@ class NodeLatencyProbe(
 ) {
     fun probe(endpoint: NodeEndpoint): NodeLatency {
         val started = System.nanoTime()
-        val addresses = try {
-            InetAddress.getAllByName(endpoint.server)
-                .filter { allowNonPublic || it.isPublicAddress() }
-        } catch (e: Exception) {
-            return NodeLatency.Failed
+        if (allowNonPublic) {
+            // Test seam only: loopback fixtures, plain sockets.
+            val addresses = try {
+                InetAddress.getAllByName(endpoint.server)
+            } catch (e: Exception) {
+                return NodeLatency.Failed
+            }
+            if (addresses.isEmpty()) return NodeLatency.Failed
+            return if (endpoint.protocol.lowercase() in UDP_PROTOCOLS) {
+                probeQuic(addresses, endpoint.port, started)
+            } else {
+                probeTcp(addresses, endpoint.port, started)
+            }
         }
+        // Production: resolve + probe bound to the physical
+        // interface, bypassing TUN/proxy routing and fake-IP
+        // DNS (PhysicalDirectProbe). No physical interface or a
+        // failed bind is an honest failure, never a tunnel
+        // measurement dressed up as direct latency.
+        val addresses = PhysicalDirect.resolve(
+            endpoint.server,
+            timeoutMs.toLong(),
+        ).filter { isPublicUnicast(it) }
         if (addresses.isEmpty()) return NodeLatency.Failed
-        return if (endpoint.protocol.lowercase() in UDP_PROTOCOLS) {
-            probeQuic(addresses, endpoint.port, started)
-        } else {
-            probeTcp(addresses, endpoint.port, started)
+        val udp = endpoint.protocol.lowercase() in UDP_PROTOCOLS
+        var sawTimeout = false
+        for (address in addresses) {
+            val remaining = timeoutMs - elapsedMs(started)
+            if (remaining <= 0) return NodeLatency.Timeout
+            val outcome = if (udp) {
+                val dcid = ByteArray(8).also { SecureRandom().nextBytes(it) }
+                val scid = ByteArray(8).also { SecureRandom().nextBytes(it) }
+                PhysicalDirect.udpExchange(
+                    address, endpoint.port,
+                    quicVersionProbePacket(dcid, scid),
+                    remaining.toInt().coerceAtLeast(1),
+                ) { data, len -> isVersionNegotiation(data, len, dcid, scid) }
+            } else {
+                PhysicalDirect.tcp(
+                    address, endpoint.port,
+                    remaining.toInt().coerceAtLeast(1),
+                )
+            }
+            when (outcome) {
+                DirectOutcome.OK ->
+                    return NodeLatency.Ok(elapsedMs(started).coerceAtLeast(1))
+                DirectOutcome.TIMEOUT -> sawTimeout = true
+                DirectOutcome.REFUSED, DirectOutcome.FAILED -> Unit
+            }
         }
+        return if (sawTimeout) NodeLatency.Timeout else NodeLatency.Failed
     }
 
     private fun probeTcp(

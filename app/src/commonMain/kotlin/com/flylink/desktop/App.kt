@@ -217,6 +217,15 @@ object FlinkColors {
     val LockedBorder = Color(0xFFC9D4E2)
     /** Nav capsule edge: complete light-blue outline, no fade. */
     val CapsuleBorder = Color(0xFFBFD6F5)
+    /** Deepened sky wash over title strip + sidebar (Yi
+     *  2026-12-22): a stronger light-blue layer over the sky art
+     *  so the rail/title read deeper against the white panel,
+     *  still translucent liquid glass; true-black text keeps
+     *  full contrast on it. */
+    val NavSkyDeep = Color(0xFF8FC4FF).copy(alpha = 0.46f)
+    val NavSkyDeepFade = Color(0xFFBFE0FF).copy(alpha = 0.18f)
+    val TitleSkyDeep = Color(0xFF8FC4FF).copy(alpha = 0.52f)
+    val TitleSkyDeepFade = Color(0xFFCFE9FF).copy(alpha = 0.22f)
     // Liquid glass (Yi 2026-12-22): translucent white fills over the
     // sky / Atlas art, a bright top highlight edge and a soft
     // brand-tinted shadow. Text stays on >=0.55 white so contrast
@@ -261,6 +270,14 @@ internal object FlinkShadow {
  * clipped and the shadow broke at the corners.
  */
 internal val FlinkMenuShape = RoundedCornerShape(14.dp)
+
+/** Nav selected capsule / rail-bottom person card shapes: ONE
+ *  shape drives shadow, clip, background and border so the
+ *  corners can never be eaten by a mismatched container clip
+ *  (Yi 2026-12-22). Containers leave shadow room on all sides. */
+internal val FlinkNavCapsuleShape = RoundedCornerShape(26.dp)
+internal val FlinkPersonCardShape = RoundedCornerShape(16.dp)
+internal val FlinkWebServiceRowShape = RoundedCornerShape(14.dp)
 
 /** Apply the single soft shadow; floating layers only. */
 internal fun Modifier.softShadow(shape: Shape): Modifier =
@@ -644,6 +661,14 @@ fun FlyLinkApp(
             // host drag area + window controls on the right.
             Row(
                 Modifier.fillMaxWidth().height(55.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                FlinkColors.TitleSkyDeep,
+                                FlinkColors.TitleSkyDeepFade,
+                            ),
+                        ),
+                    )
                     .padding(start = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1035,7 +1060,10 @@ private fun FieldIconGlyph(icon: FieldIcon, color: Color = FlinkColors.Placehold
 
 /**
  * One input style everywhere (concept): radius 10, white fill,
- * #CEDBEC border, leading icon, 48dp tall. Passwords add the eye
+ * #CEDBEC border, leading icon, 56dp tall — the Material
+ * outlined field's own minimum; forcing 48dp squeezed its
+ * vertical content padding and clipped the input/placeholder
+ * glyphs top and bottom (Yi 2026-12-22, 200% scaling).
  * toggle; the value itself is unchanged by showing/hiding.
  */
 @Composable
@@ -1063,7 +1091,7 @@ private fun FlinkTextField(
             unfocusedContainerColor = Color.White,
             cursorColor = FlinkColors.Brand,
         ),
-        modifier = modifier.fillMaxWidth().height(48.dp),
+        modifier = modifier.fillMaxWidth().height(56.dp),
     )
 }
 
@@ -1107,7 +1135,7 @@ private fun FlinkPasswordField(
             unfocusedContainerColor = Color.White,
             cursorColor = FlinkColors.Brand,
         ),
-        modifier = Modifier.fillMaxWidth().height(48.dp),
+        modifier = Modifier.fillMaxWidth().height(56.dp),
     )
 }
 
@@ -1722,6 +1750,16 @@ private fun FieldLabel(text: String) {
     Text(text, style = FlinkType.Label, modifier = Modifier.padding(bottom = 8.dp))
 }
 
+/** Logout / clear bookkeeping receipts must never render on
+ *  the login form (Yi 2026-12-22). Failure copy (未能清除)
+ *  stays visible via error, not notice. */
+internal fun isLoginReceiptNotice(notice: String): Boolean =
+    notice.startsWith("已退出") ||
+        notice.contains("已清除") ||
+        notice.contains("已删除") ||
+        notice.contains("signed out", ignoreCase = true) ||
+        notice.contains("cleared", ignoreCase = true)
+
 @Composable
 private fun LoginForm(
     draft: AuthDraft,
@@ -1757,7 +1795,9 @@ private fun LoginForm(
     // (Yi 2026-12-22). SubLinkForm gates the mirror image.
     account.error?.let { ErrorBanner(it, Modifier.padding(bottom = 12.dp)) }
     if (account.source != NodeSource.SUBSCRIPTION_LINK) {
-        account.notice?.let {
+        // Never expose logout/clear receipts on the login form
+        // (Yi 2026-12-22): 已退出…已清除 is internal bookkeeping.
+        account.notice?.takeUnless { isLoginReceiptNotice(it) }?.let {
             Text(it, color = FlinkColors.Secondary, style = FlinkType.Small, modifier = Modifier.padding(bottom = 12.dp))
         }
     }
@@ -2144,10 +2184,21 @@ private fun SideNav(
     var spot by remember { mutableStateOf(0.5f) }
     Column(
         Modifier.width(railWidthDp.dp).fillMaxHeight()
-            .padding(start = 13.dp, end = 13.dp, top = 8.dp),
+            .background(
+                // Deepened light-blue rail over the sky, fading
+                // toward the white panel so no hard seam shows.
+                Brush.horizontalGradient(
+                    listOf(FlinkColors.NavSkyDeep, FlinkColors.NavSkyDeepFade),
+                ),
+            )
+            .padding(start = 9.dp, end = 9.dp, top = 2.dp),
     ) {
         Box(
+            // Shadow room on every side: the selected capsule's
+            // single soft shadow + rounded corners must never be
+            // clipped by the rail container (Yi 2026-12-22).
             Modifier.fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp)
                 .pointerInput(selectedIndex, a11y.reduceMotion) {
                     if (a11y.reduceMotion) return@pointerInput
                     awaitPointerEventScope {
@@ -2190,7 +2241,8 @@ private fun SideNav(
                             scaleX = 1f - 0.025f * squeeze
                             scaleY = 1f + 0.075f * squeeze
                         }
-                        .clip(RoundedCornerShape(26.dp))
+                        .softShadow(FlinkNavCapsuleShape)
+                        .clip(FlinkNavCapsuleShape)
                         .background(
                             if (a11y.solidSurfaces) {
                                 Brush.horizontalGradient(
@@ -2223,10 +2275,11 @@ private fun SideNav(
                                     ),
                                 )
                             },
-                            RoundedCornerShape(26.dp),
+                            FlinkNavCapsuleShape,
                         ),
                 ) {
-                    // Mouse-following top highlight (no shadow).
+                    // Mouse-following top highlight over the single
+                    // soft shadow (shadow room padded above).
                     Canvas(Modifier.fillMaxSize()) {
                         drawRect(
                             brush = Brush.radialGradient(
@@ -2270,40 +2323,62 @@ private fun SideNav(
             modifier = Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .clickable { onOpenExternal(FlinkLinks.Help) }
-                .padding(horizontal = 5.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         )
-        // .fs-person: top border line, padding 16/5/12, 34
-        // round white avatar with light edge, email 13/600,
-        // 个人账户 12. Nav text is black (Ink) since Yi
-        // 2026-12-22; only the selected row/avatar stay blue.
+        // Rail-bottom person card: COMPLETE rounded corners on
+        // all four sides with the single soft shadow when
+        // selected/hovered — the old top-square clip ate the
+        // top corners and the shadow (Yi 2026-12-22). Shadow
+        // room is padded around the card; one shape drives
+        // shadow/clip/background/border.
         val personInteraction = remember { MutableInteractionSource() }
         val personHovered by personInteraction.collectIsHoveredAsState()
+        val personSelected = current == Screen.Account
         Row(
             Modifier.fillMaxWidth()
-                .drawWithContent {
-                    drawContent()
-                    // Top border line only (.fs-person).
-                    drawLine(
-                        Color(0xFFD4DFEC),
-                        Offset(0f, 0.5f), Offset(size.width, 0.5f),
-                        strokeWidth = 1f,
-                    )
-                }
-                .clip(
-                    RoundedCornerShape(
-                        topStart = 0.dp, topEnd = 0.dp,
-                        bottomStart = 14.dp, bottomEnd = 14.dp,
-                    ),
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+                .then(
+                    if (personSelected || personHovered) {
+                        Modifier.softShadow(FlinkPersonCardShape)
+                    } else {
+                        Modifier
+                    },
                 )
+                .clip(FlinkPersonCardShape)
                 .background(
-                    if (personHovered) Color.White.copy(alpha = 0.68f)
-                    else Color.Transparent,
+                    when {
+                        personSelected -> Brush.linearGradient(
+                            listOf(
+                                Color(0xFFB9D9FF).copy(alpha = 0.55f),
+                                Color.White.copy(alpha = 0.45f),
+                                Color(0xFFCFE6FF).copy(alpha = 0.60f),
+                            ),
+                        )
+                        personHovered -> Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.68f),
+                                Color.White.copy(alpha = 0.68f),
+                            ),
+                        )
+                        else -> Brush.linearGradient(
+                            listOf(Color.Transparent, Color.Transparent),
+                        )
+                    },
+                )
+                .border(
+                    1.dp,
+                    if (personSelected || personHovered) {
+                        FlinkColors.CapsuleBorder
+                    } else {
+                        Color(0xFFD4DFEC).copy(alpha = 0.65f)
+                    },
+                    FlinkPersonCardShape,
                 )
                 .hoverable(personInteraction)
                 .clickable(interactionSource = personInteraction, indication = null) {
                     onNavigate(if (account.signedIn) Screen.Account else Screen.Login)
                 }
-                .padding(start = 5.dp, end = 5.dp, top = 16.dp, bottom = 12.dp),
+                .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -2397,7 +2472,7 @@ private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: ()
     val wash = washHue.copy(alpha = washAlpha)
     Row(
         Modifier.fillMaxWidth().height(47.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .clip(FlinkNavCapsuleShape)
             .background(wash)
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
@@ -4149,8 +4224,9 @@ private fun AccountScreen(
                 }
             } else if (account.signedIn) {
                 // Identity: light-blue avatar, masked email, personal
-                // account + light sync; the one solid primary button
-                // opens the web user center (concept 02).
+                // account + light sync. The solid blue web-center
+                // button was removed (Yi 2026-12-22); the web
+                // service entries below remain the portal path.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(70.dp).clip(CircleShape)
@@ -4205,22 +4281,6 @@ private fun AccountScreen(
                                 )
                             }
                         }
-                    }
-                    Button(
-                        onClick = { onOpenPortal(PortalDestination.USER_CENTER) },
-                        modifier = Modifier.height(52.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        elevation = flatButtonElevation(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FlinkColors.Brand,
-                            contentColor = Color.White,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 22.dp),
-                    ) {
-                        Text(
-                            tr("打开网页版用户中心  ↗", "Open web user center  ↗"),
-                            style = FlinkType.Button, color = Color.White,
-                        )
                     }
                 }
                 Spacer(Modifier.height(18.dp))
