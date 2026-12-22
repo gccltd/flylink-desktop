@@ -115,10 +115,10 @@ class UnifiedShadowSourceTest {
         assertTrue("highlighted -> FlinkColors.SelectedBg" in app)
         // Nav items: hover wash + no ripple; capsule has no shadow
         // (covered by the single raw .shadow( assertion above).
-        assertTrue("Color.White.copy(alpha = 0.55f)" in app)
+        assertTrue("Surface.copy(alpha = 0.55f)" in app)
         val nullIndications = Regex("indication = null").findAll(app).count()
         assertTrue(nullIndications >= 2, "indication=null count=$nullIndications")
         // The single hover wash colour.
-        assertTrue("val RowHover = Color(0xFFF5F9FF)" in app)
+        assertTrue("val RowHover: Color get() = pick(Color(0xFFF5F9FF)" in app)
     }
 }

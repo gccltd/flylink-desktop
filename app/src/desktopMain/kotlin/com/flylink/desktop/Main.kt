@@ -225,6 +225,27 @@ fun main() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
     val uiAccessibility = remember { detectUiAccessibility() }
+    // Theme: OS appearance for UiTheme.System, re-detected while
+    // following the system so an OS switch repaints the app.
+    var systemDark by remember { mutableStateOf(detectSystemDark()) }
+    LaunchedEffect(settings.theme) {
+        if (settings.theme == UiTheme.System) {
+            while (true) {
+                systemDark = detectSystemDark()
+                delay(30_000L)
+            }
+        }
+    }
+    // Automatic update check once at launch (real GitHub
+    // releases request); Settings shows the result and can
+    // re-check. Nothing downloads or installs by itself.
+    val updateChecker = remember { UpdateChecker() }
+    var initialUpdateResult by remember {
+        mutableStateOf<UpdateCheckResult?>(null)
+    }
+    LaunchedEffect(Unit) {
+        initialUpdateResult = updateChecker.check()
+    }
     LanguageState.current = settings.language
     // Latest settings for the engine intent (split mode), updated
     // synchronously on change like accountRef below, so picking a
@@ -560,6 +581,9 @@ fun main() {
                 failedSettingsAttempt?.let { applySettingsChange(it) }
             },
             uiAccessibility = uiAccessibility,
+            systemDark = systemDark,
+            onCheckForUpdates = { updateChecker.check() },
+            initialUpdateResult = initialUpdateResult,
             onOpenExternal = ::openExternal,
             skyArt = skyArt,
             shieldArt = shieldArt,

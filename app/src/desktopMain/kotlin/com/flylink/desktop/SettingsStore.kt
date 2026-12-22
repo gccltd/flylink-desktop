@@ -45,6 +45,12 @@ class SettingsStore(
                 "standard" -> UiFontSize.Standard
                 else -> defaults.fontChoice
             },
+            theme = when (props.getProperty(KEY_THEME)) {
+                "light" -> UiTheme.Light
+                "dark" -> UiTheme.Dark
+                "system" -> UiTheme.System
+                else -> defaults.theme
+            },
             split = props.getProperty(KEY_SPLIT)?.let { raw ->
                 runCatching { SplitSettingsCodec.decode(raw) }.getOrNull()
             } ?: defaults.split,
@@ -69,6 +75,14 @@ class SettingsStore(
         props.setProperty(
             KEY_FONT_SIZE,
             if (settings.fontChoice == UiFontSize.Large) "large" else "standard",
+        )
+        props.setProperty(
+            KEY_THEME,
+            when (settings.theme) {
+                UiTheme.Light -> "light"
+                UiTheme.Dark -> "dark"
+                UiTheme.System -> "system"
+            },
         )
         props.setProperty(KEY_SPLIT, SplitSettingsCodec.encode(settings.split))
         var temp: File? = null
@@ -105,6 +119,7 @@ class SettingsStore(
         const val KEY_LANGUAGE = "language"
         const val KEY_SPLIT = "splitSettings"
         const val KEY_FONT_SIZE = "fontSize"
+        const val KEY_THEME = "theme"
     }
 }
 

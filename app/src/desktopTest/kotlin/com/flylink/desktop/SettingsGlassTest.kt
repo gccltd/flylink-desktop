@@ -75,8 +75,9 @@ class SettingsGlassTest {
         assertFalse("客户端启动后自动连接" in app)
         // One shared selector geometry.
         assertTrue("Modifier.width(168.dp).height(38.dp)" in app)
-        // Main content panel is opaque white, not glass.
-        assertTrue(".background(Color.White)\n                            .border(1.dp, FlinkColors.LineWrap" in app)
+        // Main content panel is opaque surface (white in light,
+        // navy in dark), not glass.
+        assertTrue(".background(FlinkColors.Surface)\n                            .border(1.dp, FlinkColors.LineWrap" in app)
     }
 
     @Test
