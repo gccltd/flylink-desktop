@@ -108,6 +108,31 @@ class NavCornerLatencyBypassTest {
         assertFalse(".padding(vertical = 12.dp)" in sections)
     }
 
+    @Test
+    fun fontSizeManagementPersistsAndScales() {
+        assertEquals(1f, UiFontSize.Standard.scale)
+        assertEquals(1.12f, UiFontSize.Large.scale)
+        assertEquals(UiFontSize.Standard, UiSettings().fontSize)
+        assertTrue("字体管理" in app)
+        assertTrue("baseDensity.fontScale * settings.fontSize.scale" in app)
+        assertTrue("SettingsField.FontSize" in app)
+        val dir = java.nio.file.Files.createTempDirectory("flink-font").toFile()
+        try {
+            val file = File(dir, "settings.properties")
+            assertTrue(
+                SettingsStore(file).save(UiSettings(fontSize = UiFontSize.Large)),
+            )
+            // Restart: a fresh store reads 大字 back.
+            assertEquals(UiFontSize.Large, SettingsStore(file).load().fontSize)
+            assertTrue(
+                SettingsStore(file).save(UiSettings(fontSize = UiFontSize.Standard)),
+            )
+            assertEquals(UiFontSize.Standard, SettingsStore(file).load().fontSize)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private fun candidate(
         name: String,
         display: String,

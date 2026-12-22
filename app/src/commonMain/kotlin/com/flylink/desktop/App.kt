@@ -102,6 +102,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -365,10 +367,22 @@ data class NavState(val current: Screen, val returnTo: Screen = Screen.Home) {
  * are deliberately absent: they are not implemented yet and render as disabled switches with reasons,
  * never as page-only state pretending to work.
  */
+/**
+ * Font size management (Yi 2026-12-22): 标准 is the current
+ * true-black scale; 大字 multiplies every sp token by 1.12
+ * via LocalDensity fontScale, applied immediately and
+ * persisted. Layout dp geometry is unchanged, pages scroll.
+ */
+enum class UiFontSize(val scale: Float) {
+    Standard(1f),
+    Large(1.12f),
+}
+
 data class UiSettings(
     val autoConnect: Boolean = false,
     val minimizeToTray: Boolean = true,
     val language: UiLanguage = UiLanguage.Zh,
+    val fontSize: UiFontSize = UiFontSize.Standard,
     /** Split-routing mode + rules (node page); auto by default. */
     val split: SplitSettings = SplitSettings.default(),
 )
@@ -392,7 +406,7 @@ val LocalUiAccessibility = compositionLocalOf { UiAccessibility() }
  * after the value was rolled back to the last successful one. */
 enum class SettingsSaveStatus { Idle, Saving, Saved, Failed }
 
-enum class SettingsField { AutoConnect, MinimizeToTray, Language, Split, Other }
+enum class SettingsField { AutoConnect, MinimizeToTray, Language, FontSize, Split, Other }
 
 data class SettingsSaveUi(
     val status: SettingsSaveStatus = SettingsSaveStatus.Idle,
@@ -404,6 +418,7 @@ fun settingsFieldChanged(old: UiSettings, new: UiSettings): SettingsField = when
     old.autoConnect != new.autoConnect -> SettingsField.AutoConnect
     old.minimizeToTray != new.minimizeToTray -> SettingsField.MinimizeToTray
     old.language != new.language -> SettingsField.Language
+    old.fontSize != new.fontSize -> SettingsField.FontSize
     old.split != new.split -> SettingsField.Split
     else -> SettingsField.Other
 }
@@ -538,9 +553,16 @@ fun FlyLinkApp(
             extraLarge = RoundedCornerShape(20.dp),
         ),
     ) {
+      val baseDensity = LocalDensity.current
       CompositionLocalProvider(
         LocalTextStyle provides FlinkType.Body,
         LocalUiAccessibility provides uiAccessibility,
+        // Font management: 大字 scales all sp text by 1.12
+        // immediately, whole interface; dp layout unchanged.
+        LocalDensity provides Density(
+            baseDensity.density,
+            baseDensity.fontScale * settings.fontSize.scale,
+        ),
       ) {
         var nav by remember { mutableStateOf(NavState(initialScreen)) }
         val draft = remember { AuthDraft().apply { loginTab = initialLoginTab } }
@@ -4420,6 +4442,29 @@ private fun SettingsScreen(
         }
         RowDivider()
         SettingDropdownRow(
+            SettingIcon.Font,
+            tr("字体管理", "Font size"),
+            value = if (settings.fontSize == UiFontSize.Large) {
+                tr("大字", "Large")
+            } else {
+                tr("标准", "Standard")
+            },
+            options = listOf(tr("标准", "Standard"), tr("大字", "Large")),
+            error = saveUi.failedField == SettingsField.FontSize,
+            onRetry = onRetrySave,
+        ) { index ->
+            onSettingsChange(
+                settings.copy(
+                    fontSize = if (index == 1) {
+                        UiFontSize.Large
+                    } else {
+                        UiFontSize.Standard
+                    },
+                ),
+            )
+        }
+        RowDivider()
+        SettingDropdownRow(
             SettingIcon.Globe,
             tr("界面语言", "Interface language"),
             // Language names stay in their own language so the
@@ -4507,7 +4552,7 @@ private fun RowDivider() {
     )
 }
 
-private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info }
+private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info, Font }
 
 @Composable
 private fun SettingIconGlyph(icon: SettingIcon) {
@@ -4520,6 +4565,7 @@ private fun SettingIconGlyph(icon: SettingIcon) {
             SettingIcon.Globe -> FlinkIcon.Languages
             SettingIcon.Palette -> FlinkIcon.Palette
             SettingIcon.Info -> FlinkIcon.Info
+            SettingIcon.Font -> FlinkIcon.Type
         },
         tileDp = 34, glyphDp = 20, tint = FlinkColors.Ink,
     )
