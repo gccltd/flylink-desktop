@@ -662,20 +662,20 @@ class DpapiSecureStoreTest {
                 "n1" to NodeEndpoint("vless", "jp.example.com", 443),
             ),
         )
-        val (controller, awaitState) = controller(
+        val (ctl, awaitState) = controller(
             api = api,
             latencyProbe = { NodeLatency.Ok(123) },
         )
-        controller.login("yi@example.com", "pw", remember = true)
+        ctl.login("yi@example.com", "pw", remember = true)
         assertEquals(AccountPhase.SIGNED_IN, awaitState().phase)
-        controller.testNodeLatency()
+        ctl.testNodeLatency()
         val deadline = System.currentTimeMillis() + 5_000
-        while (controller.currentState().latencyTesting &&
+        while (ctl.currentState().latencyTesting &&
             System.currentTimeMillis() < deadline
         ) {
             Thread.sleep(20)
         }
-        val state = controller.currentState()
+        val state = ctl.currentState()
         assertFalse(state.latencyTesting)
         assertEquals<NodeLatency>(NodeLatency.Ok(123), state.nodeLatency["n1"])
         // n2 has no probe endpoint: stays untested, never invented.
