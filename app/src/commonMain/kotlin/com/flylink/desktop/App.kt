@@ -21,6 +21,12 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -100,8 +106,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -217,6 +226,15 @@ object FlinkColors {
     val LockedBorder = Color(0xFFC9D4E2)
     /** Nav capsule edge: complete light-blue outline, no fade. */
     val CapsuleBorder = Color(0xFFBFD6F5)
+    /** Deepened sky wash over title strip + sidebar (Yi
+     *  2026-12-22): a stronger light-blue layer over the sky art
+     *  so the rail/title read deeper against the white panel,
+     *  still translucent liquid glass; true-black text keeps
+     *  full contrast on it. */
+    val NavSkyDeep = Color(0xFF8FC4FF).copy(alpha = 0.46f)
+    val NavSkyDeepFade = Color(0xFFBFE0FF).copy(alpha = 0.18f)
+    val TitleSkyDeep = Color(0xFF8FC4FF).copy(alpha = 0.52f)
+    val TitleSkyDeepFade = Color(0xFFCFE9FF).copy(alpha = 0.22f)
     // Liquid glass (Yi 2026-12-22): translucent white fills over the
     // sky / Atlas art, a bright top highlight edge and a soft
     // brand-tinted shadow. Text stays on >=0.55 white so contrast
@@ -261,6 +279,14 @@ internal object FlinkShadow {
  * clipped and the shadow broke at the corners.
  */
 internal val FlinkMenuShape = RoundedCornerShape(14.dp)
+
+/** Nav selected capsule / rail-bottom person card shapes: ONE
+ *  shape drives shadow, clip, background and border so the
+ *  corners can never be eaten by a mismatched container clip
+ *  (Yi 2026-12-22). Containers leave shadow room on all sides. */
+internal val FlinkNavCapsuleShape = RoundedCornerShape(26.dp)
+internal val FlinkPersonCardShape = RoundedCornerShape(16.dp)
+internal val FlinkWebServiceRowShape = RoundedCornerShape(14.dp)
 
 /** Apply the single soft shadow; floating layers only. */
 internal fun Modifier.softShadow(shape: Shape): Modifier =
@@ -348,10 +374,22 @@ data class NavState(val current: Screen, val returnTo: Screen = Screen.Home) {
  * are deliberately absent: they are not implemented yet and render as disabled switches with reasons,
  * never as page-only state pretending to work.
  */
+/**
+ * Font size management (Yi 2026-12-22): 标准 is the current
+ * true-black scale; 大字 multiplies every sp token by 1.12
+ * via LocalDensity fontScale, applied immediately and
+ * persisted. Layout dp geometry is unchanged, pages scroll.
+ */
+enum class UiFontSize(val scale: Float) {
+    Standard(1f),
+    Large(1.12f),
+}
+
 data class UiSettings(
     val autoConnect: Boolean = false,
     val minimizeToTray: Boolean = true,
     val language: UiLanguage = UiLanguage.Zh,
+    val fontChoice: UiFontSize = UiFontSize.Standard,
     /** Split-routing mode + rules (node page); auto by default. */
     val split: SplitSettings = SplitSettings.default(),
 )
@@ -375,7 +413,7 @@ val LocalUiAccessibility = compositionLocalOf { UiAccessibility() }
  * after the value was rolled back to the last successful one. */
 enum class SettingsSaveStatus { Idle, Saving, Saved, Failed }
 
-enum class SettingsField { AutoConnect, MinimizeToTray, Language, Split, Other }
+enum class SettingsField { AutoConnect, MinimizeToTray, Language, FontSize, Split, Other }
 
 data class SettingsSaveUi(
     val status: SettingsSaveStatus = SettingsSaveStatus.Idle,
@@ -387,6 +425,7 @@ fun settingsFieldChanged(old: UiSettings, new: UiSettings): SettingsField = when
     old.autoConnect != new.autoConnect -> SettingsField.AutoConnect
     old.minimizeToTray != new.minimizeToTray -> SettingsField.MinimizeToTray
     old.language != new.language -> SettingsField.Language
+    old.fontChoice != new.fontChoice -> SettingsField.FontSize
     old.split != new.split -> SettingsField.Split
     else -> SettingsField.Other
 }
@@ -494,6 +533,8 @@ fun FlyLinkApp(
     windowMaximized: Boolean = false,
     // Render-test / deep-link seam: open the rule drawer at start.
     initialRuleDrawerOpen: Boolean = false,
+    // Render-test seam: open the settings language dropdown.
+    initialDropdownOpen: Boolean = false,
 ) {
     // Language follows the persisted setting; switching in Settings
     // recomposes every tr() call site.
@@ -521,9 +562,16 @@ fun FlyLinkApp(
             extraLarge = RoundedCornerShape(20.dp),
         ),
     ) {
+      val baseDensity = LocalDensity.current
       CompositionLocalProvider(
         LocalTextStyle provides FlinkType.Body,
         LocalUiAccessibility provides uiAccessibility,
+        // Font management: 大字 scales all sp text by 1.12
+        // immediately, whole interface; dp layout unchanged.
+        LocalDensity provides Density(
+            baseDensity.density,
+            baseDensity.fontScale * settings.fontChoice.scale,
+        ),
       ) {
         var nav by remember { mutableStateOf(NavState(initialScreen)) }
         val draft = remember { AuthDraft().apply { loginTab = initialLoginTab } }
@@ -644,6 +692,14 @@ fun FlyLinkApp(
             // host drag area + window controls on the right.
             Row(
                 Modifier.fillMaxWidth().height(55.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                FlinkColors.TitleSkyDeep,
+                                FlinkColors.TitleSkyDeepFade,
+                            ),
+                        ),
+                    )
                     .padding(start = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -770,7 +826,7 @@ fun FlyLinkApp(
                                     navigate(Screen.Login)
                                 },
                             )
-                            Screen.Settings -> SettingsScreen(settings, onSettingsChange, settingsSaveUi, onRetrySettingsSave)
+                            Screen.Settings -> SettingsScreen(settings, onSettingsChange, settingsSaveUi, onRetrySettingsSave, initialDropdownOpen)
                             Screen.NoPlan -> NoPlanScreen(shieldArt, navigate, onOpenPortal)
                             else -> {}
                         }
@@ -1035,7 +1091,10 @@ private fun FieldIconGlyph(icon: FieldIcon, color: Color = FlinkColors.Placehold
 
 /**
  * One input style everywhere (concept): radius 10, white fill,
- * #CEDBEC border, leading icon, 48dp tall. Passwords add the eye
+ * #CEDBEC border, leading icon, 56dp tall — the Material
+ * outlined field's own minimum; forcing 48dp squeezed its
+ * vertical content padding and clipped the input/placeholder
+ * glyphs top and bottom (Yi 2026-12-22, 200% scaling).
  * toggle; the value itself is unchanged by showing/hiding.
  */
 @Composable
@@ -1063,7 +1122,7 @@ private fun FlinkTextField(
             unfocusedContainerColor = Color.White,
             cursorColor = FlinkColors.Brand,
         ),
-        modifier = modifier.fillMaxWidth().height(48.dp),
+        modifier = modifier.fillMaxWidth().height(56.dp),
     )
 }
 
@@ -1107,7 +1166,7 @@ private fun FlinkPasswordField(
             unfocusedContainerColor = Color.White,
             cursorColor = FlinkColors.Brand,
         ),
-        modifier = Modifier.fillMaxWidth().height(48.dp),
+        modifier = Modifier.fillMaxWidth().height(56.dp),
     )
 }
 
@@ -1722,6 +1781,16 @@ private fun FieldLabel(text: String) {
     Text(text, style = FlinkType.Label, modifier = Modifier.padding(bottom = 8.dp))
 }
 
+/** Logout / clear bookkeeping receipts must never render on
+ *  the login form (Yi 2026-12-22). Failure copy (未能清除)
+ *  stays visible via error, not notice. */
+internal fun isLoginReceiptNotice(notice: String): Boolean =
+    notice.startsWith("已退出") ||
+        notice.contains("已清除") ||
+        notice.contains("已删除") ||
+        notice.contains("signed out", ignoreCase = true) ||
+        notice.contains("cleared", ignoreCase = true)
+
 @Composable
 private fun LoginForm(
     draft: AuthDraft,
@@ -1757,7 +1826,9 @@ private fun LoginForm(
     // (Yi 2026-12-22). SubLinkForm gates the mirror image.
     account.error?.let { ErrorBanner(it, Modifier.padding(bottom = 12.dp)) }
     if (account.source != NodeSource.SUBSCRIPTION_LINK) {
-        account.notice?.let {
+        // Never expose logout/clear receipts on the login form
+        // (Yi 2026-12-22): 已退出…已清除 is internal bookkeeping.
+        account.notice?.takeUnless { isLoginReceiptNotice(it) }?.let {
             Text(it, color = FlinkColors.Secondary, style = FlinkType.Small, modifier = Modifier.padding(bottom = 12.dp))
         }
     }
@@ -2144,10 +2215,21 @@ private fun SideNav(
     var spot by remember { mutableStateOf(0.5f) }
     Column(
         Modifier.width(railWidthDp.dp).fillMaxHeight()
-            .padding(start = 13.dp, end = 13.dp, top = 8.dp),
+            .background(
+                // Deepened light-blue rail over the sky, fading
+                // toward the white panel so no hard seam shows.
+                Brush.horizontalGradient(
+                    listOf(FlinkColors.NavSkyDeep, FlinkColors.NavSkyDeepFade),
+                ),
+            )
+            .padding(start = 9.dp, end = 9.dp, top = 2.dp),
     ) {
         Box(
+            // Shadow room on every side: the selected capsule's
+            // single soft shadow + rounded corners must never be
+            // clipped by the rail container (Yi 2026-12-22).
             Modifier.fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp)
                 .pointerInput(selectedIndex, a11y.reduceMotion) {
                     if (a11y.reduceMotion) return@pointerInput
                     awaitPointerEventScope {
@@ -2190,7 +2272,8 @@ private fun SideNav(
                             scaleX = 1f - 0.025f * squeeze
                             scaleY = 1f + 0.075f * squeeze
                         }
-                        .clip(RoundedCornerShape(26.dp))
+                        .softShadow(FlinkNavCapsuleShape)
+                        .clip(FlinkNavCapsuleShape)
                         .background(
                             if (a11y.solidSurfaces) {
                                 Brush.horizontalGradient(
@@ -2223,10 +2306,11 @@ private fun SideNav(
                                     ),
                                 )
                             },
-                            RoundedCornerShape(26.dp),
+                            FlinkNavCapsuleShape,
                         ),
                 ) {
-                    // Mouse-following top highlight (no shadow).
+                    // Mouse-following top highlight over the single
+                    // soft shadow (shadow room padded above).
                     Canvas(Modifier.fillMaxSize()) {
                         drawRect(
                             brush = Brush.radialGradient(
@@ -2270,40 +2354,62 @@ private fun SideNav(
             modifier = Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .clickable { onOpenExternal(FlinkLinks.Help) }
-                .padding(horizontal = 5.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         )
-        // .fs-person: top border line, padding 16/5/12, 34
-        // round white avatar with light edge, email 13/600,
-        // 个人账户 12. Nav text is black (Ink) since Yi
-        // 2026-12-22; only the selected row/avatar stay blue.
+        // Rail-bottom person card: COMPLETE rounded corners on
+        // all four sides with the single soft shadow when
+        // selected/hovered — the old top-square clip ate the
+        // top corners and the shadow (Yi 2026-12-22). Shadow
+        // room is padded around the card; one shape drives
+        // shadow/clip/background/border.
         val personInteraction = remember { MutableInteractionSource() }
         val personHovered by personInteraction.collectIsHoveredAsState()
+        val personSelected = current == Screen.Account
         Row(
             Modifier.fillMaxWidth()
-                .drawWithContent {
-                    drawContent()
-                    // Top border line only (.fs-person).
-                    drawLine(
-                        Color(0xFFD4DFEC),
-                        Offset(0f, 0.5f), Offset(size.width, 0.5f),
-                        strokeWidth = 1f,
-                    )
-                }
-                .clip(
-                    RoundedCornerShape(
-                        topStart = 0.dp, topEnd = 0.dp,
-                        bottomStart = 14.dp, bottomEnd = 14.dp,
-                    ),
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+                .then(
+                    if (personSelected || personHovered) {
+                        Modifier.softShadow(FlinkPersonCardShape)
+                    } else {
+                        Modifier
+                    },
                 )
+                .clip(FlinkPersonCardShape)
                 .background(
-                    if (personHovered) Color.White.copy(alpha = 0.68f)
-                    else Color.Transparent,
+                    when {
+                        personSelected -> Brush.linearGradient(
+                            listOf(
+                                Color(0xFFB9D9FF).copy(alpha = 0.55f),
+                                Color.White.copy(alpha = 0.45f),
+                                Color(0xFFCFE6FF).copy(alpha = 0.60f),
+                            ),
+                        )
+                        personHovered -> Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.68f),
+                                Color.White.copy(alpha = 0.68f),
+                            ),
+                        )
+                        else -> Brush.linearGradient(
+                            listOf(Color.Transparent, Color.Transparent),
+                        )
+                    },
+                )
+                .border(
+                    1.dp,
+                    if (personSelected || personHovered) {
+                        FlinkColors.CapsuleBorder
+                    } else {
+                        Color(0xFFD4DFEC).copy(alpha = 0.65f)
+                    },
+                    FlinkPersonCardShape,
                 )
                 .hoverable(personInteraction)
                 .clickable(interactionSource = personInteraction, indication = null) {
                     onNavigate(if (account.signedIn) Screen.Account else Screen.Login)
                 }
-                .padding(start = 5.dp, end = 5.dp, top = 16.dp, bottom = 12.dp),
+                .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -2397,7 +2503,7 @@ private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: ()
     val wash = washHue.copy(alpha = washAlpha)
     Row(
         Modifier.fillMaxWidth().height(47.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .clip(FlinkNavCapsuleShape)
             .background(wash)
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
@@ -3233,6 +3339,8 @@ private fun NodesScreen(
     }
     var sortMode by remember { mutableStateOf(0) }
     var sortOpen by remember { mutableStateOf(false) }
+    var sortTriggerWidth by remember { mutableStateOf(152.dp) }
+    val sortDensity = LocalDensity.current
     val manageFocus = remember { FocusRequester() }
     // Closing the rule drawer returns focus to 管理规则 and leaves
     // sort and scroll exactly as they were.
@@ -3385,6 +3493,11 @@ private fun NodesScreen(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .onSizeChanged {
+                            sortTriggerWidth = with(sortDensity) {
+                                it.width.toDp()
+                            }.coerceAtLeast(152.dp)
+                        }
                         .clickable { sortOpen = true }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
@@ -3405,7 +3518,7 @@ private fun NodesScreen(
                 }
                 DropdownMenu(
                     expanded = sortOpen, onDismissRequest = { sortOpen = false },
-                    modifier = Modifier.width(152.dp),
+                    modifier = Modifier.width(sortTriggerWidth),
                     shape = FlinkMenuShape, containerColor = Color.White,
                     border = BorderStroke(1.dp, FlinkColors.LineWrap),
                     tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
@@ -3416,38 +3529,10 @@ private fun NodesScreen(
                         tr("协议排序", "By protocol"),
                         tr("延迟优先", "Lowest latency"),
                     ).forEachIndexed { i, label ->
-                        val selected = i == sortMode
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (selected) FlinkColors.SelectedMenuBg
-                                            else Color.Transparent,
-                                        )
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        label,
-                                        style = if (selected) FlinkType.RowTitleStrong
-                                        else FlinkType.RowTitle,
-                                        color = if (selected) FlinkColors.Brand
-                                        else FlinkColors.Ink,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        if (selected) "✓" else "",
-                                        style = FlinkType.RowTitleStrong,
-                                        color = FlinkColors.Brand,
-                                        modifier = Modifier.width(20.dp),
-                                    )
-                                }
-                            },
+                        FlinkMenuItem(
+                            label = label,
+                            selected = i == sortMode,
                             onClick = { sortMode = i; sortOpen = false },
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    contentPadding = PaddingValues(0.dp),
                         )
                     }
                 }
@@ -4149,8 +4234,9 @@ private fun AccountScreen(
                 }
             } else if (account.signedIn) {
                 // Identity: light-blue avatar, masked email, personal
-                // account + light sync; the one solid primary button
-                // opens the web user center (concept 02).
+                // account + light sync. The solid blue web-center
+                // button was removed (Yi 2026-12-22); the web
+                // service entries below remain the portal path.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(70.dp).clip(CircleShape)
@@ -4206,22 +4292,6 @@ private fun AccountScreen(
                             }
                         }
                     }
-                    Button(
-                        onClick = { onOpenPortal(PortalDestination.USER_CENTER) },
-                        modifier = Modifier.height(52.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        elevation = flatButtonElevation(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FlinkColors.Brand,
-                            contentColor = Color.White,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 22.dp),
-                    ) {
-                        Text(
-                            tr("打开网页版用户中心  ↗", "Open web user center  ↗"),
-                            style = FlinkType.Button, color = Color.White,
-                        )
-                    }
                 }
                 Spacer(Modifier.height(18.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.ConceptDivider))
@@ -4276,6 +4346,7 @@ private fun SettingsScreen(
     onSettingsChange: (UiSettings) -> Unit,
     saveUi: SettingsSaveUi = SettingsSaveUi(),
     onRetrySave: () -> Unit = {},
+    initialDropdownOpen: Boolean = false,
 ) {
     var updateHint by remember { mutableStateOf("") }
     var themeHint by remember { mutableStateOf("") }
@@ -4360,12 +4431,36 @@ private fun SettingsScreen(
         }
         RowDivider()
         SettingDropdownRow(
+            SettingIcon.Font,
+            tr("字体管理", "Font size"),
+            value = if (settings.fontChoice == UiFontSize.Large) {
+                tr("大字", "Large")
+            } else {
+                tr("标准", "Standard")
+            },
+            options = listOf(tr("标准", "Standard"), tr("大字", "Large")),
+            error = saveUi.failedField == SettingsField.FontSize,
+            onRetry = onRetrySave,
+        ) { index ->
+            onSettingsChange(
+                settings.copy(
+                    fontChoice = if (index == 1) {
+                        UiFontSize.Large
+                    } else {
+                        UiFontSize.Standard
+                    },
+                ),
+            )
+        }
+        RowDivider()
+        SettingDropdownRow(
             SettingIcon.Globe,
             tr("界面语言", "Interface language"),
             // Language names stay in their own language so the
             // choice is findable from either UI language.
             value = if (settings.language == UiLanguage.Zh) "简体中文" else "English",
             options = listOf("简体中文", "English"),
+            initialExpanded = initialDropdownOpen,
             error = saveUi.failedField == SettingsField.Language,
             onRetry = onRetrySave,
         ) { index ->
@@ -4447,7 +4542,7 @@ private fun RowDivider() {
     )
 }
 
-private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info }
+private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info, Font }
 
 @Composable
 private fun SettingIconGlyph(icon: SettingIcon) {
@@ -4460,6 +4555,7 @@ private fun SettingIconGlyph(icon: SettingIcon) {
             SettingIcon.Globe -> FlinkIcon.Languages
             SettingIcon.Palette -> FlinkIcon.Palette
             SettingIcon.Info -> FlinkIcon.Info
+            SettingIcon.Font -> FlinkIcon.Type
         },
         tileDp = 34, glyphDp = 20, tint = FlinkColors.Ink,
     )
@@ -4591,7 +4687,9 @@ private fun SettingRow(
 private fun SettingDropdownRow(
     icon: SettingIcon, label: String, value: String,
     options: List<String>, error: Boolean = false,
-    onRetry: () -> Unit = {}, onSelect: (Int) -> Unit,
+    onRetry: () -> Unit = {},
+    initialExpanded: Boolean = false,
+    onSelect: (Int) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -4614,7 +4712,7 @@ private fun SettingDropdownRow(
                 modifier = Modifier.weight(1f),
             )
             // All three selectors share one width, right-aligned.
-            FlinkDropdown(value = value, options = options, label = label, onSelect = onSelect)
+            FlinkDropdown(value = value, options = options, label = label, initialExpanded = initialExpanded, onSelect = onSelect)
         }
         if (error) SaveErrorRow(onRetry)
     }
@@ -4715,6 +4813,75 @@ internal fun FlinkSwitch(
 }
 
 /**
+ * One dropdown menu row (Yi 2026-12-22): inset rounded
+ * light-blue wash on hover/press — never the Material grey
+ * square indication — selected keeps the transparent
+ * light-blue rounded row, blue label and right check.
+ * Unselected text is true-black RowTitle 600.
+ */
+/** No-op indication: menu rows paint their own rounded wash. */
+private object NoIndication : IndicationNodeFactory {
+    override fun create(
+        interactionSource: InteractionSource,
+    ): DelegatableNode = object : Modifier.Node(), DrawModifierNode {
+        override fun ContentDrawScope.draw() {
+            drawContent()
+        }
+    }
+
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = 0x4E6F496E
+}
+
+@Composable
+internal fun FlinkMenuItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    CompositionLocalProvider(LocalIndication provides NoIndication) {
+        DropdownMenuItem(
+            text = {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            when {
+                                selected -> FlinkColors.SelectedMenuBg
+                                hovered || pressed -> FlinkColors.SelectedBg
+                                else -> Color.Transparent
+                            },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        label,
+                        style = FlinkType.RowTitle,
+                        color = if (selected) FlinkColors.Brand
+                        else FlinkColors.Ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (selected) "✓" else "",
+                        style = FlinkType.RowTitleStrong,
+                        color = FlinkColors.Brand,
+                        modifier = Modifier.width(20.dp),
+                    )
+                }
+            },
+            onClick = onClick,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            contentPadding = PaddingValues(0.dp),
+            interactionSource = interaction,
+        )
+    }
+}
+
+/**
  * Selector: one shared 168x38 geometry, clear border, rotating
  * chevron (160ms), current value checked in the menu. Esc /
  * outside click dismiss without committing and focus returns to
@@ -4723,10 +4890,12 @@ internal fun FlinkSwitch(
 @Composable
 private fun FlinkDropdown(
     value: String, options: List<String>,
-    label: String = "", onSelect: (Int) -> Unit,
+    label: String = "",
+    initialExpanded: Boolean = false,
+    onSelect: (Int) -> Unit,
 ) {
     val a11y = LocalUiAccessibility.current
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(initialExpanded) }
     var focused by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -4794,45 +4963,14 @@ private fun FlinkDropdown(
             tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
         ) {
             options.forEachIndexed { index, option ->
-                val selected = option == value
-                DropdownMenuItem(
-                    text = {
-                        // Selected = 交互稿 row (Yi 2026-12-22):
-                        // light-blue rounded row inset from the
-                        // menu edge, blue semibold label, check
-                        // on the RIGHT.
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (selected) FlinkColors.SelectedMenuBg
-                                    else Color.Transparent,
-                                )
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                option,
-                                style = if (selected) FlinkType.RowTitleStrong
-                                else FlinkType.RowTitle,
-                                color = if (selected) FlinkColors.Brand
-                                else FlinkColors.Ink,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                if (selected) "✓" else "",
-                                style = FlinkType.RowTitleStrong, color = FlinkColors.Brand,
-                                modifier = Modifier.width(20.dp),
-                            )
-                        }
-                    },
+                FlinkMenuItem(
+                    label = option,
+                    selected = option == value,
                     onClick = {
                         expanded = false
                         focusRequester.requestFocus()
                         onSelect(index)
                     },
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    contentPadding = PaddingValues(0.dp),
                 )
             }
         }
@@ -4885,7 +5023,8 @@ internal fun trayPopupUsageFraction(
 }
 
 /**
- * Tray left-click popup (Yi concept reference 2026-12-21): a compact
+ * Tray right-click quick popup (Yi 2026-12-22; concept
+ * reference 2026-12-21): a compact
  * card over the taskbar — logo, power button coloured by the real
  * engine receipt, status + real session timer, selected node with
  * its real flag, real remaining data, open-main / exit. Every value
@@ -4907,6 +5046,7 @@ fun TrayPopupContent(
     onOpenSettings: () -> Unit,
     onExit: () -> Unit,
     skyArt: ImageBitmap? = null,
+    fontScale: Float = 1f,
 ) {
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -4922,7 +5062,14 @@ fun TrayPopupContent(
         ),
         typography = flinkTypography(),
     ) {
-        CompositionLocalProvider(LocalTextStyle provides FlinkType.Body) {
+        val baseDensity = LocalDensity.current
+        CompositionLocalProvider(
+            LocalTextStyle provides FlinkType.Body,
+            LocalDensity provides Density(
+                baseDensity.density,
+                baseDensity.fontScale * fontScale,
+            ),
+        ) {
             // Opaque white card edge-to-edge (Yi 2026-12-22): no
             // translucent glass, no transparent margin — the
             // window behind must never show through the popup.
@@ -4943,9 +5090,7 @@ fun TrayPopupContent(
                         }
                     // Header: brand mark + wordmark, settings, more.
                     Row(Modifier.fillMaxSize().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BrandMark(30)
-                        Spacer(Modifier.width(8.dp))
-                        Text("FlinkVPN", style = FlinkType.Section, color = FlinkColors.Brand)
+                        LogoRow()
                         Spacer(Modifier.weight(1f))
                         Box(
                             Modifier.size(34.dp).clip(CircleShape)
@@ -4955,7 +5100,7 @@ fun TrayPopupContent(
                                 .clickable { onOpenSettings() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            FlinkIconGlyph(FlinkIcon.Settings, 20, FlinkColors.Secondary)
+                            FlinkIconGlyph(FlinkIcon.Settings, 20, FlinkColors.Ink)
                         }
                         Box(
                             Modifier.size(34.dp).clip(CircleShape)
@@ -4965,7 +5110,7 @@ fun TrayPopupContent(
                                 .clickable { onOpenMain() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            FlinkIconGlyph(FlinkIcon.Ellipsis, 20, FlinkColors.Secondary)
+                            FlinkIconGlyph(FlinkIcon.Ellipsis, 20, FlinkColors.Ink)
                         }
                     }
                     }
@@ -5041,7 +5186,7 @@ fun TrayPopupContent(
                         }
                         Text(
                             state.localizedLabel(), style = FlinkType.PageTitle,
-                            color = stateColor(state), maxLines = 1,
+                            color = FlinkColors.Ink, maxLines = 1,
                         )
                     }
                     Text(
@@ -5115,7 +5260,7 @@ fun TrayPopupContent(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             tr("剩余流量", "Remaining data"),
-                            style = FlinkType.Body, color = FlinkColors.Secondary,
+                            style = FlinkType.Body, color = FlinkColors.Ink,
                         )
                         Spacer(Modifier.weight(1f))
                         Text(

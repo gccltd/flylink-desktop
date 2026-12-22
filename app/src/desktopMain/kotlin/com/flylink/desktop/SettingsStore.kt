@@ -40,6 +40,11 @@ class SettingsStore(
             // Split settings are the engine codec's versioned JSON;
             // a corrupt/unknown value falls back to auto defaults
             // instead of failing startup or guessing a mode.
+            fontChoice = when (props.getProperty(KEY_FONT_SIZE)) {
+                "large" -> UiFontSize.Large
+                "standard" -> UiFontSize.Standard
+                else -> defaults.fontChoice
+            },
             split = props.getProperty(KEY_SPLIT)?.let { raw ->
                 runCatching { SplitSettingsCodec.decode(raw) }.getOrNull()
             } ?: defaults.split,
@@ -60,6 +65,10 @@ class SettingsStore(
         props.setProperty(
             KEY_LANGUAGE,
             if (settings.language == UiLanguage.En) "en" else "zh",
+        )
+        props.setProperty(
+            KEY_FONT_SIZE,
+            if (settings.fontChoice == UiFontSize.Large) "large" else "standard",
         )
         props.setProperty(KEY_SPLIT, SplitSettingsCodec.encode(settings.split))
         var temp: File? = null
@@ -95,6 +104,7 @@ class SettingsStore(
         const val KEY_MINIMIZE_TO_TRAY = "minimizeToTray"
         const val KEY_LANGUAGE = "language"
         const val KEY_SPLIT = "splitSettings"
+        const val KEY_FONT_SIZE = "fontSize"
     }
 }
 

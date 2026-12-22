@@ -92,11 +92,14 @@ class FlinkTypeSourceTest {
                 token.fontWeight in listOf(
                     FontWeight.Normal, FontWeight(500), FontWeight(600),
                     FontWeight(650), FontWeight.Bold, FontWeight(750),
+                    FontWeight(900),
                 ),
                 "token weight off the稿 scale, was ${token.fontWeight}",
             )
             // Only the logotype carries -0.85 tracking (交互稿).
             if (token === FlinkType.LogoWordmark) {
+                // Wordmark boldened to 900 (Yi 2026-12-22).
+                assertEquals(FontWeight(900), token.fontWeight)
                 assertEquals((-0.85f).sp, token.letterSpacing)
             } else {
                 assertEquals(0.sp, token.letterSpacing)

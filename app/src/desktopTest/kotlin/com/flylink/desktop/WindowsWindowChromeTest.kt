@@ -53,15 +53,15 @@ class WindowsWindowChromeTest {
         val tray = source("src/desktopMain/kotlin/com/flylink/desktop/TrayMenu.kt")
         val chrome =
             source("src/desktopMain/kotlin/com/flylink/desktop/WindowsWindowChrome.kt")
-        // No transparent window at all, and no tray popup card
-        // window resident or composed (Yi 2026-12-22: left
-        // click opens the app, right click is the menu).
+        // No transparent window at all; the tray quick popup is
+        // an opaque Compose window composed only while visible
+        // (Yi 2026-12-22: left click opens, right click popup).
         assertEquals(0, main.split("transparent = true").size - 1)
-        assertTrue("trayPopupVisible" !in main)
-        assertTrue("onLeftClick = { openMain() }" in main)
-        // Tray-menu invoker disposed with the menu, not hidden.
-        assertTrue("invoker.dispose()" in tray)
-        assertTrue("invoker.isVisible = false" !in tray)
+        assertTrue("if (trayPopupVisible)" in main)
+        assertTrue("onRightClickPopup" in main)
+        // No Swing menu list / invoker left in the tray path.
+        assertTrue("JPopupMenu" !in tray)
+        assertTrue("invoker" !in tray)
         // DWM path present and failure-swallowing (Win10 degrade).
         assertTrue("DwmSetWindowAttribute" in chrome)
         assertTrue("Native.getComponentID(window)" in chrome)

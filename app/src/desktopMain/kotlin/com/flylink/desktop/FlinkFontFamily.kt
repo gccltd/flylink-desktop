@@ -42,9 +42,11 @@ actual fun flinkSystemFontFamily(): FontFamily {
         SystemFont(chosen, FontWeight(650), FontStyle.Normal),
         SystemFont(chosen, FontWeight.Bold, FontStyle.Normal),
         SystemFont(chosen, FontWeight(750), FontStyle.Normal),
+        SystemFont(chosen, FontWeight(900), FontStyle.Normal),
         SystemFont(chosen, FontWeight.Normal, FontStyle.Italic),
         SystemFont(chosen, FontWeight.Bold, FontStyle.Italic),
         SystemFont(chosen, FontWeight(750), FontStyle.Italic),
+        SystemFont(chosen, FontWeight(900), FontStyle.Italic),
     )
 }
 
@@ -65,9 +67,11 @@ private fun bundledNotoSansSc(): FontFamily? = try {
         face(650, FontStyle.Normal),
         face(700, FontStyle.Normal),
         face(750, FontStyle.Normal),
+        face(900, FontStyle.Normal),
         face(400, FontStyle.Italic),
         face(700, FontStyle.Italic),
         face(750, FontStyle.Italic),
+        face(900, FontStyle.Italic),
     )
 } catch (e: Exception) {
     null

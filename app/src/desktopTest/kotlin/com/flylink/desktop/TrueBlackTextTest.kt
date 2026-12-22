@@ -72,11 +72,11 @@ class TrueBlackTextTest {
             violations.isEmpty(),
             "blue-grey text colours remain: $violations",
         )
-        // Tray menu text is the same true black as the app.
-        val tray = mainSourceFiles().first { it.name == "TrayMenu.kt" }
+        // Tray quick popup text is the same true black as the app.
+        val app = mainSourceFiles().first { it.name == "App.kt" }
             .readText()
-        assertTrue("Color(0x11, 0x11, 0x11)" in tray)
-        assertTrue("Color(0x22, 0x22, 0x22)" in tray)
+        val popup = app.substring(app.indexOf("fun TrayPopupContent"))
+        assertTrue("color = FlinkColors.Ink, maxLines = 1" in popup)
     }
 
     @Test

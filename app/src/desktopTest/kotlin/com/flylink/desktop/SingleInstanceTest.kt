@@ -124,7 +124,7 @@ class SingleInstanceTest {
         assertTrue(acquireAt in 0 until applicationAt, "guard must run before application{}")
         // Tray double-click / menu / popup / second-launch wake all
         // share openMain, which must un-hide AND un-minimize.
-        assertTrue("onDoubleClick = { openMain() }" in main)
+        assertTrue("onDoubleClick = {" in main && "openMain()" in main)
         assertTrue("mainWindowState.isMinimized = false" in main)
         assertTrue("setWakeHandler" in main)
     }

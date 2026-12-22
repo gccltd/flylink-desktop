@@ -2,6 +2,15 @@ package com.flylink.desktop
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import com.flylink.shared.core.ConnectionState
 import com.flylink.shared.core.account.NodeItem
 import com.flylink.shared.core.account.NodePrefs
@@ -255,6 +264,32 @@ class DesktopRenderTest {
                     ),
                 )
             },
+            "settings-large-font" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Settings,
+                    settings = UiSettings(fontChoice = UiFontSize.Large),
+                )
+            },
+            "account-large-font" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Account,
+                    account = signedIn,
+                    settings = UiSettings(fontChoice = UiFontSize.Large),
+                )
+            },
+            "login-large-font" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Login,
+                    shieldArt = shield, mailArt = mail, account = signedOut,
+                    settings = UiSettings(fontChoice = UiFontSize.Large),
+                )
+            },
+            "settings-dropdown-open" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Settings,
+                    initialDropdownOpen = true,
+                )
+            },
             "settings-en" to {
                 FlyLinkApp(
                     skyArt = sky, initialScreen = Screen.Settings,
@@ -407,6 +442,23 @@ class DesktopRenderTest {
         for ((name, content) in popupCases) {
             renderAndAssertNonBlank(name, 380, 580, shotsDir, content)
         }
+        // Dropdown menu rows at trigger width: selected
+        // transparent light-blue + check, unselected true black.
+        renderAndAssertNonBlank(
+            "dropdown-menu-rows", 220, 160, shotsDir,
+            content = {
+                Column(
+                    Modifier.padding(16.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White)
+                        .width(168.dp)
+                        .padding(vertical = 6.dp),
+                ) {
+                    FlinkMenuItem("简体中文", selected = true) {}
+                    FlinkMenuItem("English", selected = false) {}
+                }
+            },
+        )
     }
 
     @Test

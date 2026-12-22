@@ -175,6 +175,8 @@ enum class FlinkIcon(internal val paths: List<String>, internal val filledPaths:
     X(listOf("M18 6 6 18", "m6 6 12 12")),
     Check(listOf("M20 6 9 17l-5-5")),
     ChevronDown(listOf("m6 9 6 6 6-6")),
+    // Lucide "type" (font management).
+    Type(listOf("M4 7V4h16v3", "M9 20h6", "M12 4v16")),
     ChevronRight(listOf("m9 18 6-6-6-6")),
     RefreshCw(listOf(
         "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
