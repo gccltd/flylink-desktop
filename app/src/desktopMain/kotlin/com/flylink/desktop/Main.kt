@@ -436,14 +436,26 @@ fun main() {
         // replaced by the in-app sky strip (logo left, drag area,
         // min/max/close right). Close still honours tray setting.
         undecorated = true,
-        // Liquid glass: transparent so the 22dp rounded shell
-        // and its soft shadow float over the desktop.
-        transparent = true,
+        // NOT transparent (Yi 2026-12-22): with the old transparent
+        // (layered) main window open, Win+Shift+S and PrintScreen
+        // stopped working; with no FlyLink window they worked.
+        // The window is opaque now and DWM supplies the native
+        // rounded corners (see WindowsWindowChrome.kt); the glass
+        // nav/cards/Atlas inside are unchanged.
     ) {
         // Smallest supported window (node-page concept 2026-12-22
         // verified at 960x640): below this the toolbar/drawer stop
         // being usable, so the window simply does not shrink past it.
         LaunchedEffect(Unit) { window.minimumSize = Dimension(960, 640) }
+        // Native rounded corners while floating, square + flush
+        // while maximized; re-applied on placement change and on
+        // restore from tray. Win10/non-Windows: graceful no-op.
+        val maximized =
+            mainWindowState.placement == WindowPlacement.Maximized
+        LaunchedEffect(window, maximized, windowVisible) {
+            window.background = java.awt.Color(0xF4, 0xF7, 0xFC)
+            applyWindowsWindowChrome(window, maximized)
+        }
         // Returning from the web user center (or any browser trip)
         // refreshes the account summary so home + account update
         // together (concept 01/02 cross-page rule). Activations
@@ -560,12 +572,15 @@ fun main() {
     // Tray popup card: undecorated transparent always-on-top window
     // anchored above the tray icon (DPI-corrected logical click,
     // same placement math as the right-click menu). Clicking away
-    // hides it; it never takes over the main window's composition.
-    if (trayAvailable) Window(
+    // closes it. It is only composed while open (Yi 2026-12-22,
+    // screenshot-tool fix): closing removes it from composition,
+    // which disposes the AWT window outright instead of leaving a
+    // hidden transparent always-on-top window resident. Reopening
+    // creates a fresh window at the stored popup state/position.
+    if (trayAvailable && trayPopupVisible) Window(
         onCloseRequest = { hideTrayPopup() },
         title = "FlinkVPN",
         state = trayPopupState,
-        visible = trayPopupVisible,
         undecorated = true,
         transparent = true,
         alwaysOnTop = true,

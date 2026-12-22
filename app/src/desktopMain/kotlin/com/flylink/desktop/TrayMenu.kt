@@ -293,8 +293,14 @@ internal fun trayPopupWindowLocation(click: Point, popupSize: Dimension): Point 
 
 private class TrayHandle(
     val icon: TrayIcon,
-    val invoker: JFrame,
 ) {
+    // 1x1 always-on-top invoker for the Swing menu. Created fresh
+    // for each right-click and disposed when the menu closes
+    // (Yi 2026-12-22 screenshot-tool fix): no hidden always-on-top
+    // window stays resident between menus.
+    @Volatile
+    var invoker: JFrame? = null
+
     @Volatile
     var labels: TrayMenuLabels = TrayMenuLabels("", "", false, "", "", "")
 
@@ -343,16 +349,6 @@ internal fun FlyLinkTray(
         val image = brandTrayImage()
         val font = trayMenuFont()
 
-        // JPopupMenu needs a visible invoker window. A 1x1 undecorated
-        // utility frame parked under the popup serves that role and
-        // never shows in the taskbar.
-        val invoker = JFrame().apply {
-            isUndecorated = true
-            type = java.awt.Window.Type.UTILITY
-            isAlwaysOnTop = true
-            setSize(1, 1)
-        }
-
         val tray = SystemTray.getSystemTray()
         val size = tray.trayIconSize
         val scaled = image.getScaledInstance(
@@ -369,11 +365,27 @@ internal fun FlyLinkTray(
             // the mouse listener below. An action listener would
             // also fire on double click and fight the toggle.
         }
-        val trayHandle = TrayHandle(icon, invoker)
+        val trayHandle = TrayHandle(icon)
 
         fun showMenu(click: Point) {
             SwingUtilities.invokeLater {
                 trayHandle.popup?.let { if (it.isVisible) it.isVisible = false }
+                // Fresh invoker per menu; the previous one was
+                // disposed when its menu closed (guard below also
+                // covers a stale invisible event racing this open).
+                trayHandle.invoker?.dispose()
+                val invoker = JFrame().apply {
+                    isUndecorated = true
+                    type = java.awt.Window.Type.UTILITY
+                    isAlwaysOnTop = true
+                    setSize(1, 1)
+                }
+                trayHandle.invoker = invoker
+                invoker.addWindowFocusListener(object : WindowAdapter() {
+                    override fun windowLostFocus(e: WindowEvent) {
+                        trayHandle.popup?.let { if (it.isVisible) it.isVisible = false }
+                    }
+                })
                 val popup = buildTrayPopupMenu(
                     labels = trayHandle.labels,
                     font = font,
@@ -420,7 +432,15 @@ internal fun FlyLinkTray(
                 popup.addPopupMenuListener(object : PopupMenuListener {
                     override fun popupMenuWillBecomeVisible(e: PopupMenuEvent) {}
                     override fun popupMenuWillBecomeInvisible(e: PopupMenuEvent) {
-                        SwingUtilities.invokeLater { invoker.isVisible = false }
+                        SwingUtilities.invokeLater {
+                            // Dispose, do not hide-and-keep. Only
+                            // clear the handle if it still points
+                            // at this menu's invoker.
+                            if (trayHandle.invoker === invoker) {
+                                trayHandle.invoker = null
+                            }
+                            invoker.dispose()
+                        }
                     }
                     override fun popupMenuCanceled(e: PopupMenuEvent) {}
                 })
@@ -448,11 +468,6 @@ internal fun FlyLinkTray(
             }
         }
 
-        invoker.addWindowFocusListener(object : WindowAdapter() {
-            override fun windowLostFocus(e: WindowEvent) {
-                trayHandle.popup?.let { if (it.isVisible) it.isVisible = false }
-            }
-        })
         icon.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 if (e.button != MouseEvent.BUTTON1) return
@@ -506,7 +521,7 @@ internal fun FlyLinkTray(
             onDispose {
                 try {
                     handle.popup?.isVisible = false
-                    handle.invoker.dispose()
+                    handle.invoker?.dispose()
                     SystemTray.getSystemTray().remove(handle.icon)
                 } catch (e: Exception) {
                     // Tray already gone (shutdown): nothing to clean.
