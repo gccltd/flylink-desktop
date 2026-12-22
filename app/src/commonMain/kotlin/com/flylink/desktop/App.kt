@@ -598,21 +598,22 @@ fun FlyLinkApp(
                 }
             }
             }
-            // Rule drawer: right-hand overlay under the title strip,
-            // over nav + page, with its own scrim (concept
-            // 2026-12-22). Only 管理规则 opens it; mode switches
-            // never do.
-            if (ruleDrawerOpen) {
-                Box(Modifier.fillMaxSize().padding(top = 40.dp)) {
-                    SplitRuleDrawer(
-                        settings = settings.split,
-                        onSave = {
-                            onSettingsChange(settings.copy(split = it))
-                        },
-                        onDismiss = { ruleDrawerOpen = false },
-                        animateIn = ruleDrawerAnimateIn,
-                    )
-                }
+        }
+        // Rule drawer: right-hand overlay under the title strip,
+        // over nav + page, with its own scrim (concept
+        // 2026-12-22). Only 管理规则 opens it; mode switches
+        // never do. Sibling of the page Column inside the glass
+        // shell, so it overlays instead of squeezing the layout.
+        if (ruleDrawerOpen) {
+            Box(Modifier.fillMaxSize().padding(top = 40.dp)) {
+                SplitRuleDrawer(
+                    settings = settings.split,
+                    onSave = {
+                        onSettingsChange(settings.copy(split = it))
+                    },
+                    onDismiss = { ruleDrawerOpen = false },
+                    animateIn = ruleDrawerAnimateIn,
+                )
             }
         }
         }
@@ -3483,7 +3484,7 @@ private fun StarGlyph(filled: Boolean, sizeDp: Int) {
             if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
         }
         star.close()
-        if (filled) drawPath(star, Color(0xFFFFB737))
+        if (filled) drawPath(star, FlinkColors.Brand)
         else drawPath(star, Color(0xFF8A9BB0), style = Stroke(width = 1.6f))
     }
 }
