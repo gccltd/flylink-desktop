@@ -15,6 +15,9 @@ import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import java.nio.channels.SocketChannel
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Direct-to-node probing that bypasses any TUN / proxy routing
@@ -73,7 +76,16 @@ private val TUN_KEYWORDS = listOf(
 /** Pure selection so tests can pin the TUN exclusion. */
 internal fun selectPhysicalInterface(
     candidates: List<InterfaceCandidate>,
-): PhysicalInterface? {
+): PhysicalInterface? = selectPhysicalInterfaces(candidates).firstOrNull()
+
+/** All physical candidates, best first. Racing more than the
+ *  top pick matters: a machine with Ethernet + Wi-Fi (or a
+ *  dock) can rank an interface with no working gateway first,
+ *  and binding every probe to it blackholes all of them
+ *  (Yi 2026-12-22: every node timed out). */
+internal fun selectPhysicalInterfaces(
+    candidates: List<InterfaceCandidate>,
+): List<PhysicalInterface> {
     val scored = candidates.mapNotNull { c ->
         if (!c.isUp || c.isLoopback || c.isVirtual) return@mapNotNull null
         val label = (c.name + " " + c.displayName).lowercase()
@@ -98,14 +110,17 @@ internal fun selectPhysicalInterface(
         }
         Triple(score, c, PhysicalInterface(c.index, c.name, ipv4, ipv6))
     }
-    return scored.maxByOrNull { it.first }?.third
+    return scored.sortedByDescending { it.first }.map { it.third }
 }
 
 private fun InetAddress.isUsableLocal(): Boolean =
     !isLoopbackAddress && !isLinkLocalAddress && !isMulticastAddress &&
         !isAnyLocalAddress
 
-internal fun currentPhysicalInterface(): PhysicalInterface? = try {
+internal fun currentPhysicalInterface(): PhysicalInterface? =
+    currentPhysicalInterfaces().firstOrNull()
+
+internal fun currentPhysicalInterfaces(): List<PhysicalInterface> = try {
     val candidates = NetworkInterface.getNetworkInterfaces().toList()
         .map { ni ->
             InterfaceCandidate(
@@ -121,9 +136,9 @@ internal fun currentPhysicalInterface(): PhysicalInterface? = try {
                 addresses = ni.inetAddresses.toList(),
             )
         }
-    selectPhysicalInterface(candidates)
+    selectPhysicalInterfaces(candidates)
 } catch (e: Exception) {
-    null
+    emptyList()
 }
 
 /** Public unicast only; rejects fake-IP (198.18/15), CGNAT,
@@ -157,46 +172,89 @@ internal object PhysicalDirect {
     private val isWindows: Boolean =
         System.getProperty("os.name")?.contains("win", true) == true
 
+    private val racePool = Executors.newCachedThreadPool { r ->
+        Thread(r, "flink-latency-probe").apply { isDaemon = true }
+    }
+
+    // Resolution cache: 16 concurrent node probes often share a
+    // handful of hosts; re-running direct DNS per node floods
+    // UDP/53 and every probe pays the full DNS cost.
+    private data class CachedDns(val expiresAtMs: Long, val addrs: List<InetAddress>)
+    private val dnsCache = ConcurrentHashMap<String, CachedDns>()
+
     /**
-     * Resolve [host] bypassing the system/TUN resolver: direct
-     * DNS over the physical interface first; system resolver only
-     * as a last resort and only for genuinely public answers
-     * (the probe itself is interface-bound either way).
+     * Resolve [host] bypassing the system/TUN resolver.
+     *
+     * All (physical interface x DNS server) A queries race in
+     * parallel with a short per-query cap; first public answer
+     * wins. The previous sequential walk (3 servers x A+AAAA x
+     * 1.2s) could eat the probe's whole 5s budget before a
+     * single handshake was attempted, so every node reported
+     * timeout (Yi 2026-12-22). [budgetMs] is DNS-only; the
+     * caller measures handshake latency after resolution.
      */
     fun resolve(host: String, budgetMs: Long): List<InetAddress> {
         literalAddress(host)?.let {
             return if (isPublicUnicast(it)) listOf(it) else emptyList()
         }
-        val physical = currentPhysicalInterface() ?: return emptyList()
+        val now = System.currentTimeMillis()
+        dnsCache[host]?.let {
+            if (it.expiresAtMs > now) return it.addrs
+        }
+        val physicals = currentPhysicalInterfaces().take(3)
         val deadline = System.nanoTime() + budgetMs * 1_000_000
-        for (server in DNS_SERVERS) {
-            val remaining = (deadline - System.nanoTime()) / 1_000_000
-            if (remaining <= 200) break
-            val perQuery = minOf(1_200L, remaining / 2).coerceAtLeast(200)
-            val found = mutableListOf<InetAddress>()
-            for (type in listOf(DNS_TYPE_A, DNS_TYPE_AAAA)) {
-                val left = (deadline - System.nanoTime()) / 1_000_000
-                if (left <= 100) break
-                val query = buildDnsQuery(host, type) ?: return emptyList()
-                val reply = udpRequest(
-                    physical, server, 53, query,
-                    minOf(perQuery, left).toInt(),
-                )
-                if (reply != null) {
-                    found += parseDnsAnswers(reply, type)
-                        .filter { isPublicUnicast(it) }
+        fun remainingMs(): Long =
+            ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(0)
+        for (type in listOf(DNS_TYPE_A, DNS_TYPE_AAAA)) {
+            if (remainingMs() <= 100) break
+            val query = buildDnsQuery(host, type) ?: return emptyList()
+            val perQuery = minOf(900L, remainingMs()).toInt()
+            val futures = physicals.flatMap { physical ->
+                DNS_SERVERS.map { server ->
+                    racePool.submit<List<InetAddress>> {
+                        val reply = udpRequest(
+                            physical, server, 53, query, perQuery,
+                        )
+                        if (reply == null) emptyList()
+                        else parseDnsAnswers(reply, type)
+                            .filter { isPublicUnicast(it) }
+                    }
                 }
-                if (found.isNotEmpty() && type == DNS_TYPE_A) break
             }
-            if (found.isNotEmpty()) return found.distinct()
+            // System resolver races too, public answers only, so
+            // a fake-IP TUN answer is rejected while a clean
+            // system answer saves the probe when direct UDP/53
+            // is blocked by the ISP.
+            val systemFuture = racePool.submit<List<InetAddress>> {
+                try {
+                    InetAddress.getAllByName(host)
+                        .filter { isPublicUnicast(it) }
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+            val all = futures + systemFuture
+            val waitDeadline = System.nanoTime() +
+                minOf(perQuery.toLong(), remainingMs()) * 1_000_000
+            var found: List<InetAddress> = emptyList()
+            while (found.isEmpty() && System.nanoTime() < waitDeadline) {
+                for (f in all) {
+                    if (f.isDone) {
+                        val r = runCatching { f.get() }.getOrDefault(emptyList())
+                        if (r.isNotEmpty()) { found = r; break }
+                    }
+                }
+                if (found.isEmpty()) Thread.sleep(10)
+            }
+            all.forEach { it.cancel(true) }
+            if (found.isNotEmpty()) {
+                val distinct = found.distinct()
+                dnsCache[host] = CachedDns(now + 5 * 60_000, distinct)
+                return distinct
+            }
+            if (type == DNS_TYPE_A && remainingMs() <= 100) break
         }
-        // Last resort: system resolver, public answers only.
-        return try {
-            InetAddress.getAllByName(host)
-                .filter { isPublicUnicast(it) }
-        } catch (e: Exception) {
-            emptyList()
-        }
+        return emptyList()
     }
 
     fun tcp(
@@ -204,18 +262,61 @@ internal object PhysicalDirect {
         port: Int,
         timeoutMs: Int,
     ): DirectOutcome {
-        val physical = currentPhysicalInterface()
-            ?: return DirectOutcome.FAILED
-        return if (isWindows) {
-            WinsockDirect.tcp(physical, target, port, timeoutMs)
-        } else {
-            NioDirect.tcp(physical, target, port, timeoutMs)
+        val physicals = currentPhysicalInterfaces().take(3)
+        if (physicals.isEmpty()) return DirectOutcome.FAILED
+        // Race every candidate interface (and, on Windows, both
+        // IP_UNICAST_IF-forced and source-bind-only modes): one
+        // wrong pick must not blackhole every node. First OK
+        // wins; REFUSED only if some attempt was refused and
+        // none connected; TIMEOUT if all attempts timed out.
+        val attempts: List<() -> DirectOutcome> = physicals.flatMap { physical ->
+            if (isWindows) {
+                listOf(
+                    { WinsockDirect.tcp(physical, target, port, timeoutMs, forceInterface = true) },
+                    { WinsockDirect.tcp(physical, target, port, timeoutMs, forceInterface = false) },
+                )
+            } else {
+                listOf({ NioDirect.tcp(physical, target, port, timeoutMs) })
+            }
+        }
+        if (attempts.size == 1) return attempts[0]()
+        val futures = attempts.map { racePool.submit<DirectOutcome> { it() } }
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L + 500_000_000L
+        var sawRefused = false
+        var sawTimeout = false
+        var done = 0
+        while (done < futures.size && System.nanoTime() < deadline) {
+            for (f in futures) {
+                if (f.isDone && !f.isCancelled) {
+                    // Mark consumed by cancelling after reading.
+                    val r = runCatching { f.get() }.getOrNull()
+                    f.cancel(false)
+                    done++
+                    when (r) {
+                        DirectOutcome.OK -> {
+                            futures.forEach { it.cancel(true) }
+                            return DirectOutcome.OK
+                        }
+                        DirectOutcome.REFUSED -> sawRefused = true
+                        DirectOutcome.TIMEOUT -> sawTimeout = true
+                        else -> Unit
+                    }
+                }
+            }
+            if (done < futures.size) Thread.sleep(10)
+        }
+        futures.forEach { it.cancel(true) }
+        return when {
+            sawRefused -> DirectOutcome.REFUSED
+            sawTimeout || done < futures.size -> DirectOutcome.TIMEOUT
+            else -> DirectOutcome.FAILED
         }
     }
 
     /** Send one datagram, return the first reply passing
      *  [accept], or null on timeout/failure (distinguished by
-     *  the caller through elapsed budget). */
+     *  the caller through elapsed budget). Races candidate
+     *  interfaces like [tcp]. */
     fun udpExchange(
         target: InetAddress,
         port: Int,
@@ -223,10 +324,35 @@ internal object PhysicalDirect {
         timeoutMs: Int,
         accept: (ByteArray, Int) -> Boolean,
     ): DirectOutcome {
-        val physical = currentPhysicalInterface()
-            ?: return DirectOutcome.FAILED
-        val reply = udpRequest(physical, target, port, packet, timeoutMs, accept)
-        return if (reply != null) DirectOutcome.OK else DirectOutcome.TIMEOUT
+        val physicals = currentPhysicalInterfaces().take(3)
+        if (physicals.isEmpty()) return DirectOutcome.FAILED
+        if (physicals.size == 1) {
+            val reply = udpRequest(physicals[0], target, port, packet, timeoutMs, accept)
+            return if (reply != null) DirectOutcome.OK else DirectOutcome.TIMEOUT
+        }
+        val futures = physicals.map { physical ->
+            racePool.submit<Boolean> {
+                udpRequest(physical, target, port, packet, timeoutMs, accept) != null
+            }
+        }
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L + 500_000_000L
+        var done = 0
+        while (done < futures.size && System.nanoTime() < deadline) {
+            for (f in futures) {
+                if (f.isDone && !f.isCancelled) {
+                    val ok = runCatching { f.get() }.getOrDefault(false)
+                    f.cancel(false)
+                    done++
+                    if (ok) {
+                        futures.forEach { it.cancel(true) }
+                        return DirectOutcome.OK
+                    }
+                }
+            }
+            if (done < futures.size) Thread.sleep(10)
+        }
+        futures.forEach { it.cancel(true) }
+        return DirectOutcome.TIMEOUT
     }
 
     internal fun udpRequest(
@@ -500,6 +626,7 @@ private object WinsockDirect {
         physical: PhysicalInterface,
         target: InetAddress,
         stream: Boolean,
+        forceInterface: Boolean = true,
     ): Long {
         val lib = ws ?: return -1
         val v6 = target is Inet6Address
@@ -520,15 +647,17 @@ private object WinsockDirect {
             opt.setByte(2, (physical.index shr 8).toByte())
             opt.setByte(3, physical.index.toByte())
         }
-        val rc = lib.setsockopt(
-            s,
-            if (v6) IPPROTO_IPV6 else IPPROTO_IP,
-            if (v6) IPV6_UNICAST_IF else IP_UNICAST_IF,
-            opt, 4,
-        )
-        if (rc != 0) {
-            lib.closesocket(s)
-            return -1
+        if (forceInterface) {
+            val rc = lib.setsockopt(
+                s,
+                if (v6) IPPROTO_IPV6 else IPPROTO_IP,
+                if (v6) IPV6_UNICAST_IF else IP_UNICAST_IF,
+                opt, 4,
+            )
+            if (rc != 0) {
+                lib.closesocket(s)
+                return -1
+            }
         }
         val local = physical.localFor(target)
         if (local != null && (local is Inet6Address) == v6) {
@@ -546,9 +675,10 @@ private object WinsockDirect {
         target: InetAddress,
         port: Int,
         timeoutMs: Int,
+        forceInterface: Boolean = true,
     ): DirectOutcome {
         val lib = ws ?: return DirectOutcome.FAILED
-        val s = openBound(physical, target, stream = true)
+        val s = openBound(physical, target, stream = true, forceInterface)
         if (s == -1L) return DirectOutcome.FAILED
         try {
             val nonBlock = Memory(4).apply { setInt(0, 1) }
