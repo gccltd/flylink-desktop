@@ -110,6 +110,11 @@ class FormalBatch1BTest {
             }
             file.writeText("theme=purple\n")
             assertEquals(UiTheme.System, SettingsStore(file).load().theme)
+            assertTrue(
+                SettingsStore(file)
+                    .save(UiSettings(autoUpdateCheck = false)),
+            )
+            assertFalse(SettingsStore(file).load().autoUpdateCheck)
         } finally {
             dir.deleteRecursively()
         }
@@ -339,6 +344,19 @@ class FormalBatch1BTest {
         assertTrue("fun UpdateCapsuleButton" in app)
         assertTrue("RoundedCornerShape(999.dp)" in app)
         assertTrue("已是最新版本" in app)
+        // Daily auto-check is a secondary small switch below the
+        // capsule main action, never a replacement for it.
+        assertTrue(UiSettings().autoUpdateCheck)
+        val capsuleAt = app.indexOf("下载更新 v")
+        val switchAt = app.indexOf("每日自动检查更新")
+        assertTrue(capsuleAt in 0 until switchAt, "capsule before switch")
+        assertEquals(
+            SettingsField.AutoUpdateCheck,
+            settingsFieldChanged(
+                UiSettings(),
+                UiSettings(autoUpdateCheck = false),
+            ),
+        )
     }
 
     private fun mainSource(name: String): String {

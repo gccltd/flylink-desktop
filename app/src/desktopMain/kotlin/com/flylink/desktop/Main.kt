@@ -245,8 +245,16 @@ fun main() {
     var initialUpdateResult by remember {
         mutableStateOf<UpdateCheckResult?>(null)
     }
-    LaunchedEffect(Unit) {
-        initialUpdateResult = updateChecker.check()
+    // Daily automatic check, governed by the secondary small
+    // switch in Settings; the capsule download button is the
+    // main action either way (Yi 2026-12-23).
+    LaunchedEffect(settings.autoUpdateCheck) {
+        if (settings.autoUpdateCheck) {
+            while (true) {
+                initialUpdateResult = updateChecker.check()
+                delay(24L * 60 * 60 * 1000)
+            }
+        }
     }
     LanguageState.current = settings.language
     // Latest settings for the engine intent (split mode), updated

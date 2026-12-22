@@ -435,6 +435,10 @@ data class UiSettings(
     val language: UiLanguage = UiLanguage.Zh,
     val fontChoice: UiFontSize = UiFontSize.Standard,
     val theme: UiTheme = UiTheme.System,
+    /** Daily automatic update check (secondary small switch in
+     * Settings > About; the capsule download button stays the
+     * main action, Yi 2026-12-23). On by default. */
+    val autoUpdateCheck: Boolean = true,
     /** Split-routing mode + rules (node page); auto by default. */
     val split: SplitSettings = SplitSettings.default(),
 )
@@ -458,7 +462,7 @@ val LocalUiAccessibility = compositionLocalOf { UiAccessibility() }
  * after the value was rolled back to the last successful one. */
 enum class SettingsSaveStatus { Idle, Saving, Saved, Failed }
 
-enum class SettingsField { AutoConnect, MinimizeToTray, Language, FontSize, Theme, Split, Other }
+enum class SettingsField { AutoConnect, MinimizeToTray, Language, FontSize, Theme, AutoUpdateCheck, Split, Other }
 
 data class SettingsSaveUi(
     val status: SettingsSaveStatus = SettingsSaveStatus.Idle,
@@ -472,6 +476,7 @@ fun settingsFieldChanged(old: UiSettings, new: UiSettings): SettingsField = when
     old.language != new.language -> SettingsField.Language
     old.fontChoice != new.fontChoice -> SettingsField.FontSize
     old.theme != new.theme -> SettingsField.Theme
+    old.autoUpdateCheck != new.autoUpdateCheck -> SettingsField.AutoUpdateCheck
     old.split != new.split -> SettingsField.Split
     else -> SettingsField.Other
 }
@@ -4768,6 +4773,31 @@ private fun SettingsScreen(
                 ),
                 FlinkColors.DangerText,
             )
+        }
+        // Secondary: daily automatic check small switch. The
+        // capsule download button above is the main action; this
+        // switch only controls the background daily check and
+        // never replaces the button (Yi 2026-12-23).
+        Row(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                tr("每日自动检查更新", "Check for updates daily"),
+                style = FlinkType.Caption, color = FlinkColors.Ink,
+                modifier = Modifier.weight(1f),
+            )
+            Box(Modifier.graphicsLayer(scaleX = 0.85f, scaleY = 0.85f)) {
+                FlinkSwitch(
+                    checked = settings.autoUpdateCheck,
+                    enabled = true,
+                    label = tr("每日自动检查更新", "Check for updates daily"),
+                ) { onSettingsChange(settings.copy(autoUpdateCheck = it)) }
+            }
+        }
+        if (saveUi.failedField == SettingsField.AutoUpdateCheck) {
+            SaveErrorRow(onRetrySave)
         }
       }
     }
