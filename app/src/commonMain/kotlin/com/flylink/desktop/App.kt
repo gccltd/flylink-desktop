@@ -1036,6 +1036,54 @@ private fun ArtOrFallback(art: ImageBitmap?, modifier: Modifier) {
 
 // ---------- auth ----------
 
+/**
+ * Early auth cover (concept 01, restored 2026-12-22): sky shows
+ * through, complete glass-shield art bleeds to the panel edges
+ * (no card, no rounded clip), title centred above it. Shared by
+ * login (both 账号登录 / 订阅链接 tabs) and register/verify/reset
+ * so the cover can never drift between auth screens again.
+ */
+@Composable
+private fun AuthCover(art: ImageBitmap?, modifier: Modifier = Modifier) {
+    Box(modifier) {
+        ArtOrFallback(
+            art,
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(380.dp)
+                // Fade the art's top edge into the sky so no
+                // rectangular seam crosses the left panel.
+                .graphicsLayer(alpha = 0.99f)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.22f to Color.Black,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+        )
+        Column(Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 24.dp)) {
+            Spacer(Modifier.height(20.dp))
+            Text(
+                buildAnnotatedString {
+                    append(tr("安全连接，", "Secure connection, "))
+                    withStyle(SpanStyle(color = FlinkColors.Brand)) {
+                        append(tr("隐私优先。", "privacy first."))
+                    }
+                },
+                style = FlinkType.HeroTitle,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                tr("登录后即可查看真实套餐、同步并选择节点。", "Sign in to see your real plan, sync and pick a node."),
+                style = FlinkType.Body, color = FlinkColors.Secondary, textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
+            )
+        }
+    }
+}
+
 @Composable
 private fun AuthLayout(
     screen: Screen,
@@ -1062,6 +1110,7 @@ private fun AuthLayout(
         LoginLayout(
             draft = draft,
             account = account,
+            shieldArt = shieldArt,
             settings = settings,
             onSettingsChange = onSettingsChange,
             onNavigate = onNavigate,
@@ -1080,48 +1129,10 @@ private fun AuthLayout(
         return
     }
     Row(Modifier.fillMaxSize()) {
-        Box(
-            // Sky shows through the auth left panel.
+        AuthCover(
+            if (screen == Screen.Register || screen == Screen.VerifyEmail) mailArt ?: shieldArt else shieldArt,
             Modifier.width(548.dp).fillMaxHeight(),
-        ) {
-            // Concept: shield art bleeds to the panel edges (no card,
-            // no rounded clip), title centred above it.
-            ArtOrFallback(
-                if (screen == Screen.Register || screen == Screen.VerifyEmail) mailArt ?: shieldArt else shieldArt,
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(380.dp)
-                    // Fade the art's top edge into the sky so no
-                    // rectangular seam crosses the left panel.
-                    .graphicsLayer(alpha = 0.99f)
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.22f to Color.Black,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
-            )
-            Column(Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 24.dp)) {
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    buildAnnotatedString {
-                        append(tr("安全连接，", "Secure connection, "))
-                        withStyle(SpanStyle(color = FlinkColors.Brand)) {
-                            append(tr("隐私优先。", "privacy first."))
-                        }
-                    },
-                    style = FlinkType.HeroTitle,
-                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    tr("登录后即可查看真实套餐、同步并选择节点。", "Sign in to see your real plan, sync and pick a node."),
-                    style = FlinkType.Body, color = FlinkColors.Secondary, textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
-                )
-            }
-        }
+        )
         Box(
             Modifier.weight(1f).fillMaxHeight()
                 .clip(RoundedCornerShape(topStart = 14.dp))
@@ -1194,16 +1205,17 @@ private fun AuthLayout(
 
 
 /**
- * Login page, concept 2026-12-22 dual entry: white panel (small
- * top-left arc, light line wrap, weak shadow) over the shared sky
- * background; left column explains the active entry in three
- * steps, right column carries the 账号登录 / 订阅链接 tabs and the
- * form. Register/verify/reset keep the previous auth layout.
+ * Login page: early complete shield cover on the left (concept
+ * 01, restored 2026-12-22 — the dual-entry rework had replaced
+ * it with a three-step list), white panel on the right carrying
+ * the 账号登录 / 订阅链接 tabs and the form. The cover is the
+ * same for both tabs; only the right column switches.
  */
 @Composable
 private fun LoginLayout(
     draft: AuthDraft,
     account: AccountUiState,
+    shieldArt: ImageBitmap?,
     settings: UiSettings,
     onSettingsChange: (UiSettings) -> Unit,
     onNavigate: (Screen) -> Unit,
@@ -1221,177 +1233,86 @@ private fun LoginLayout(
 ) {
     val subTab = draft.loginTab == 1 &&
         account.phase != AccountPhase.TOTP_REQUIRED
-    Box(
-        Modifier.fillMaxSize()
-            .clip(RoundedCornerShape(topStart = 14.dp))
-            .background(Color.White)
-            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
-    ) {
-        Row(Modifier.fillMaxSize()) {
-            // Left: entry explanation + three steps (concept).
+    Row(Modifier.fillMaxSize()) {
+        // Left: early complete shield cover (concept 01). Weight
+        // (not fixed 548dp) so the 452dp form still fits at the
+        // 960dp minimum window; at 1120dp this is ~548dp.
+        AuthCover(shieldArt, Modifier.weight(0.98f).fillMaxHeight())
+        // Right: back/language, tabs, form, footer links.
+        Box(
+            Modifier.weight(1.02f).fillMaxHeight()
+                .clip(RoundedCornerShape(topStart = 14.dp))
+                .background(Color.White)
+                .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(
-                Modifier.width(452.dp).fillMaxHeight()
-                    .padding(start = 56.dp, end = 40.dp, top = 56.dp, bottom = 40.dp),
+                Modifier.width(452.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 20.dp),
             ) {
-                if (subTab) {
-                    Text(tr("订阅链接", "Subscription link"), style = FlinkType.HeroTitle)
-                    Text(
-                        tr("粘贴即可使用", "Paste and connect"),
-                        style = FlinkType.HeroTitle, color = FlinkColors.Brand,
-                    )
-                    Text(
-                        tr(
-                            "无需注册账号，导入订阅后\n自动同步全部节点，直接连接。",
-                            "No account needed. Import a subscription and all nodes sync automatically.",
-                        ),
-                        style = FlinkType.Body, color = FlinkColors.Secondary,
-                        modifier = Modifier.padding(top = 18.dp),
-                    )
-                } else {
-                    Text(
-                        buildAnnotatedString {
-                            append(tr("安全连接，", "Secure connection, "))
-                            withStyle(SpanStyle(color = FlinkColors.Brand)) {
-                                append(tr("隐私优先。", "privacy first."))
-                            }
-                        },
-                        style = FlinkType.HeroTitle,
-                    )
-                    Text(
-                        tr(
-                            "登录后即可查看真实套餐、\n同步并选择节点。",
-                            "Sign in to see your real plan, sync and pick a node.",
-                        ),
-                        style = FlinkType.Body, color = FlinkColors.Secondary,
-                        modifier = Modifier.padding(top = 18.dp),
-                    )
-                }
-                Spacer(Modifier.height(44.dp))
-                val steps = if (subTab) {
-                    listOf(
-                        tr("粘贴订阅链接", "Paste the subscription link"),
-                        tr("自动导入节点", "Nodes import automatically"),
-                        tr("选择节点连接", "Pick a node and connect"),
-                    )
-                } else {
-                    listOf(
-                        tr("登录账号", "Sign in"),
-                        tr("同步订阅节点", "Sync subscription nodes"),
-                        tr("选择节点连接", "Pick a node and connect"),
-                    )
-                }
-                steps.forEachIndexed { i, label ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(34.dp).clip(CircleShape)
-                                .background(FlinkColors.SelectedBg)
-                                .border(1.dp, FlinkColors.LineWrap, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                (i + 1).toString(),
-                                style = FlinkType.BodyStrong,
-                                color = FlinkColors.Brand,
-                            )
-                        }
-                        Spacer(Modifier.width(16.dp))
-                        Text(label, style = FlinkType.RowTitleStrong)
-                    }
-                    if (i < steps.lastIndex) {
-                        Box(
-                            Modifier.padding(start = 16.dp)
-                                .width(1.dp).height(26.dp)
-                                .background(FlinkColors.Divider),
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    if (subTab) {
-                        tr("支持 Clash / 通用订阅链接", "Clash and generic subscription links supported")
-                    } else {
-                        tr("也可以使用订阅链接，无需注册账号", "Or use a subscription link — no account needed")
-                    },
-                    style = FlinkType.Small, color = FlinkColors.Secondary,
-                )
-            }
-            Box(
-                Modifier.padding(vertical = 44.dp).width(1.dp).fillMaxHeight()
-                    .background(FlinkColors.Divider),
-            )
-            // Right: back/language, tabs, form, footer links.
-            Box(
-                Modifier.weight(1f).fillMaxHeight(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    Modifier.width(452.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 20.dp),
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = onBack) {
-                            Text(
-                                tr("‹ 返回上一页", "‹ Back"),
-                                style = FlinkType.Link, color = FlinkColors.Brand,
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onBack) {
                         Text(
-                            if (settings.language == UiLanguage.En) "中文" else "EN",
-                            style = FlinkType.BodyStrong, color = FlinkColors.Ink,
-                            modifier = Modifier.clickable {
-                                onSettingsChange(
-                                    settings.copy(
-                                        language = if (settings.language == UiLanguage.En) {
-                                            UiLanguage.Zh
-                                        } else {
-                                            UiLanguage.En
-                                        },
-                                    ),
-                                )
-                            }.padding(horizontal = 8.dp, vertical = 6.dp),
+                            tr("‹ 返回上一页", "‹ Back"),
+                            style = FlinkType.Link, color = FlinkColors.Brand,
                         )
                     }
-                    if (account.phase != AccountPhase.TOTP_REQUIRED) {
-                        AuthTabs(
-                            subTab = subTab,
-                            onSelect = { draft.loginTab = it },
-                        )
-                        Spacer(Modifier.height(28.dp))
-                    }
-                    if (subTab) {
-                        SubLinkForm(
-                            draft = draft,
-                            account = account,
-                            onImportSubLink = onImportSubLink,
-                            onRestoreSavedSubLink = onRestoreSavedSubLink,
-                            onUseAccountLogin = { draft.loginTab = 0 },
-                        )
-                    } else {
-                        LoginForm(
-                            draft, account, onNavigate, onLogin,
-                            onSubmitTotp, onCancelTotp, onRestore, onOpenPortal,
-                            onOpenExternal,
-                            compact = true,
-                            onWebLogin = onWebLogin,
-                            onCancelWebLogin = onCancelWebLogin,
-                        )
-                    }
-                    Spacer(Modifier.height(26.dp))
-                    Row(
-                        Modifier.align(Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FooterLink(tr("帮助中心", "Help center")) { onOpenExternal(FlinkLinks.Help) }
-                        Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
-                        FooterLink(tr("服务条款", "Terms of Service")) { onOpenExternal(FlinkLinks.Terms) }
-                        Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
-                        FooterLink(tr("隐私政策", "Privacy Policy")) { onOpenExternal(FlinkLinks.Privacy) }
-                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        if (settings.language == UiLanguage.En) "中文" else "EN",
+                        style = FlinkType.BodyStrong, color = FlinkColors.Ink,
+                        modifier = Modifier.clickable {
+                            onSettingsChange(
+                                settings.copy(
+                                    language = if (settings.language == UiLanguage.En) {
+                                        UiLanguage.Zh
+                                    } else {
+                                        UiLanguage.En
+                                    },
+                                ),
+                            )
+                        }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+                if (account.phase != AccountPhase.TOTP_REQUIRED) {
+                    AuthTabs(
+                        subTab = subTab,
+                        onSelect = { draft.loginTab = it },
+                    )
+                    Spacer(Modifier.height(28.dp))
+                }
+                if (subTab) {
+                    SubLinkForm(
+                        draft = draft,
+                        account = account,
+                        onImportSubLink = onImportSubLink,
+                        onRestoreSavedSubLink = onRestoreSavedSubLink,
+                        onUseAccountLogin = { draft.loginTab = 0 },
+                    )
+                } else {
+                    LoginForm(
+                        draft, account, onNavigate, onLogin,
+                        onSubmitTotp, onCancelTotp, onRestore, onOpenPortal,
+                        onOpenExternal,
+                        compact = true,
+                        onWebLogin = onWebLogin,
+                        onCancelWebLogin = onCancelWebLogin,
+                    )
+                }
+                Spacer(Modifier.height(26.dp))
+                Row(
+                    Modifier.align(Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FooterLink(tr("帮助中心", "Help center")) { onOpenExternal(FlinkLinks.Help) }
+                    Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
+                    FooterLink(tr("服务条款", "Terms of Service")) { onOpenExternal(FlinkLinks.Terms) }
+                    Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
+                    FooterLink(tr("隐私政策", "Privacy Policy")) { onOpenExternal(FlinkLinks.Privacy) }
                 }
             }
         }
