@@ -203,6 +203,22 @@ class DesktopRenderTest {
             renderAndAssertNonBlank(name, 1120, 744, shotsDir, content)
         }
 
+        // Concept 01/02 acceptance sizes (Yi 2026-12-22): the two
+        // concept pages at 1536x1024 and the 1280x800 check size,
+        // signed in with real-shaped fixture data.
+        val conceptCases: List<Triple<String, Int, Int>> = listOf(
+            Triple("concept-home-1536", 1536, 1024),
+            Triple("concept-account-1536", 1536, 1024),
+            Triple("concept-home-1280", 1280, 800),
+            Triple("concept-account-1280", 1280, 800),
+        )
+        for ((name, w, h) in conceptCases) {
+            val screen = if ("account" in name) Screen.Account else Screen.Home
+            renderAndAssertNonBlank(name, w, h, shotsDir) {
+                FlyLinkApp(skyArt = sky, initialScreen = screen, account = signedIn)
+            }
+        }
+
         // Smaller window (user resized / small display): key screens
         // must still draw instead of collapsing or crashing.
         val smallCases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
@@ -211,6 +227,7 @@ class DesktopRenderTest {
             "small-register" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
             "small-settings" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings) },
             "small-nodes" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = signedIn) },
+            "small-account" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedIn) },
         )
         for ((name, content) in smallCases) {
             renderAndAssertNonBlank(name, 960, 640, shotsDir, content)

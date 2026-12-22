@@ -48,13 +48,30 @@ object PortalConfig {
     const val REFRESH_TOKEN_VALIDITY_MS = 30L * 24 * 60 * 60 * 1000
 }
 
-/** Commercial / account destinations that stay in Portal (Phase 6 P0). */
+/**
+ * Commercial / account destinations that stay in Portal (Phase 6 P0).
+ * Paths verified 2026-12-22 against gccltd/flylink-web-portal source
+ * (portal-browser-session VIEWS + user-portal-page nav copy):
+ * dashboard = 概览 (account status, current plan, traffic),
+ * marketplace = 套餐商城, wallet = Coins 钱包, orders = 订单流水,
+ * redeem = 礼品卡领取, referrals = 推荐奖励, profile = 个人中心
+ * (merged account & security: account info, authenticators,
+ * passkeys). No credential, token or subscription link is ever
+ * appended to these URLs; the browser session signs in normally.
+ */
 enum class PortalDestination(val label: String, val path: String) {
-    PURCHASE_OR_RENEW("购买 / 续费", "/#portal=marketplace"),
-    RECHARGE("充值", "/#portal=wallet"),
-    ORDERS("订单", "/#portal=orders"),
+    /** 打开网页版用户中心: user-center home （概览）. */
+    USER_CENTER("打开网页版用户中心", "/#portal=dashboard"),
+    /** 首页 · 管理套餐: current subscription / plan management （概览
+     *  shows current plan + traffic; renewals continue to 商城）. */
+    MANAGE_PLAN("管理套餐", "/#portal=dashboard"),
+    PURCHASE_OR_RENEW("购买与续费", "/#portal=marketplace"),
+    RECHARGE("钱包充值", "/#portal=wallet"),
+    ORDERS("我的订单", "/#portal=orders"),
     GIFT_CARD("礼品卡", "/#portal=redeem"),
     REFERRAL("邀请好友", "/#portal=referrals"),
+    /** 账户安全: merged account & security page （个人中心）. */
+    ACCOUNT_SECURITY("账户安全", "/#portal=profile"),
     REGISTER("注册账号", "/web/register/"),
     LOGIN_HELP("登录 / 忘记密码", "/"),
     ;
