@@ -28,6 +28,10 @@ class SettingsStore(
         }
         val defaults = UiSettings()
         return UiSettings(
+            launchAtStartup = props.getProperty(KEY_LAUNCH_AT_STARTUP)?.toBooleanStrictOrNull()
+                ?: defaults.launchAtStartup,
+            killSwitch = props.getProperty(KEY_KILL_SWITCH)?.toBooleanStrictOrNull()
+                ?: defaults.killSwitch,
             autoConnect = props.getProperty(KEY_AUTO_CONNECT)?.toBooleanStrictOrNull()
                 ?: defaults.autoConnect,
             minimizeToTray = props.getProperty(KEY_MINIMIZE_TO_TRAY)?.toBooleanStrictOrNull()
@@ -68,6 +72,8 @@ class SettingsStore(
      */
     fun save(settings: UiSettings): Boolean {
         val props = Properties()
+        props.setProperty(KEY_LAUNCH_AT_STARTUP, settings.launchAtStartup.toString())
+        props.setProperty(KEY_KILL_SWITCH, settings.killSwitch.toString())
         props.setProperty(KEY_AUTO_CONNECT, settings.autoConnect.toString())
         props.setProperty(KEY_MINIMIZE_TO_TRAY, settings.minimizeToTray.toString())
         props.setProperty(
@@ -119,6 +125,8 @@ class SettingsStore(
     }
 
     private companion object {
+        const val KEY_LAUNCH_AT_STARTUP = "launchAtStartup"
+        const val KEY_KILL_SWITCH = "killSwitch"
         const val KEY_AUTO_CONNECT = "autoConnect"
         const val KEY_MINIMIZE_TO_TRAY = "minimizeToTray"
         const val KEY_LANGUAGE = "language"

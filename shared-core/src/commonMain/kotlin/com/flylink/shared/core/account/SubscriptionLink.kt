@@ -958,6 +958,7 @@ fun buildSubLinkProjection(
     raw: RawSubProxy,
     endpointIp: String,
     split: SplitSettings = SplitSettings.default(),
+    killSwitch: Boolean = false,
 ): String {
     // Split routing applies exactly as in account mode: mode: rule
     // with explicit rules (global = MATCH,PROXY), never Mihomo's
@@ -1060,7 +1061,7 @@ fun buildSubLinkProjection(
                 "address4" to "172.19.0.1/30",
                 "mtu" to 1400L,
             ),
-            "killSwitch" to false,
+            "killSwitch" to killSwitch,
             "allowLan" to false,
             "splitMode" to split.mode.wireName,
             "engineConfig" to yaml.toString(),

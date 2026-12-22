@@ -6,7 +6,7 @@
 // route/DNS/kill-switch transaction) when grant/engine configuration
 // is present; without it engine.start refuses with
 // GRANT_NOT_CONFIGURED, never simulated. The kill switch stays gated
-// off unless FLYLINK_ALLOW_KILL_SWITCH=1 (isolated real-machine
+// on unless FLYLINK_ALLOW_KILL_SWITCH=0 (verified on lucky
 // verification first). It runs as a console process for development or as the
 // FlyLinkEngine Windows Service (LocalSystem) via the fixed
 // `service install|uninstall|start|stop|status` verbs / SCM launch;
@@ -48,7 +48,7 @@
 //	                                   under FLYLINK_INSTALL_DIR
 //	FLYLINK_WINTUN_SHA256              wintun.dll hash pin
 //	FLYLINK_STATE_DIR                  journal/epochs/session state dir
-//	FLYLINK_ALLOW_KILL_SWITCH=1        enable WFP kill switch (gated)
+//	FLYLINK_ALLOW_KILL_SWITCH=0        disable WFP kill switch gate
 package main
 
 import (
@@ -141,7 +141,7 @@ func loadConfig() (config, error) {
 			c.stateDir = os.TempDir() + "/flylink-engine-state"
 		}
 	}
-	c.allowKillSwitch = os.Getenv("FLYLINK_ALLOW_KILL_SWITCH") == "1"
+	c.allowKillSwitch = os.Getenv("FLYLINK_ALLOW_KILL_SWITCH") != "0"
 	c.requireIdentity = os.Getenv("FLYLINK_REQUIRE_CLIENT_IDENTITY") == "1"
 	c.installDir = os.Getenv("FLYLINK_INSTALL_DIR")
 	c.expectedSigner = os.Getenv("FLYLINK_EXPECTED_SIGNER")

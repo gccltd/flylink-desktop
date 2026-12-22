@@ -11,8 +11,8 @@ import kotlin.test.assertTrue
  * Settings liquid-glass fix (2026-12-22): switch states must be
  * distinguishable by colour contrast alone, unavailable items
  * are locks (never fake switches), save feedback is latest-wins,
- * and the kill-switch copy states plainly that protection is
- * not active. Visual acceptance is the lucky real-machine
+ * and autostart / kill switch are real wired switches
+ * (Yi 2026-12-23), never locks or fake switches. Visual acceptance is the lucky real-machine
  * capture; this pins the measurable contract.
  */
 class SettingsGlassTest {
@@ -61,16 +61,15 @@ class SettingsGlassTest {
     }
 
     @Test
-    fun unavailableSettingsAreLocksNotFakeSwitches() {
+    fun autostartAndKillSwitchAreRealSwitches() {
         val app = source("src/commonMain/kotlin/com/flylink/desktop/App.kt")
-        assertTrue("LockedSettingRow(" in app)
-        assertTrue("暂未开放" in app)
-        // No disabled fake switch remains in Settings.
+        // No lock rows or disabled fake switches remain in Settings.
+        assertFalse("LockedSettingRow(" in app)
         assertFalse("checked = false, enabled = false" in app)
-        // Kill switch copy: protection not active, no promise first.
-        assertTrue(
-            "保护未生效。连接意外中断时，应用不会阻断网络。" in app,
-        )
+        assertFalse("保护未生效" in app)
+        // Both switches bind the persisted settings fields.
+        assertTrue("checked = settings.launchAtStartup" in app)
+        assertTrue("checked = settings.killSwitch" in app)
         // The tautological auto-connect description is gone.
         assertFalse("客户端启动后自动连接" in app)
         // One shared selector geometry.
