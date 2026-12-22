@@ -134,6 +134,11 @@ enum class FlinkIcon(internal val paths: List<String>, internal val filledPaths:
         "M12 16v-4",
         "M12 8h.01",
     )),
+    CircleHelp(listOf(
+        "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0",
+        "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3",
+        "M12 17h.01",
+    )),
     Package(listOf(
         "M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z",
         "M12 22V12",

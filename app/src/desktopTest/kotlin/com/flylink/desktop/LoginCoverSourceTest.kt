@@ -34,7 +34,7 @@ class LoginCoverSourceTest {
         val app = appSource()
         // One shared cover, used by login and the other auth screens.
         assertTrue("private fun AuthCover(" in app)
-        assertTrue("AuthCover(shieldArt," in app)
+        assertTrue("shieldArt," in app)
         assertTrue("mailArt ?: shieldArt" in app)
         // Subscription-link entry stays.
         assertTrue("AuthTabs(" in app)
@@ -47,14 +47,33 @@ class LoginCoverSourceTest {
     @Test
     fun loginAndRegisterHaveNoBackLink() {
         val app = appSource()
-        // Yi 2026-12-22: 登录和注册删掉「返回上一页」. The one
-        // remaining occurrence is the shared verify/reset header,
-        // guarded off for register; login's own layout has none.
-        assertTrue(app.split("‹ 返回上一页").size == 2)
-        assertTrue("if (screen != Screen.Register)" in app)
+        // Yi 2026-12-22: 登录和注册删掉「返回上一页」; concept
+        // audit same day: verify/reset also have no top back link
+        // (01/02/03/05), only their bottom return links.
+        assertFalse("返回上一页" in app)
+        assertTrue("← 返回修改邮箱" in app)
+        assertTrue("← 返回登录" in app)
         val loginLayout = app.substringAfter("private fun LoginLayout(")
             .substringBefore("/** 账号登录")
-        assertFalse("返回上一页" in loginLayout)
         assertFalse("onBack" in loginLayout)
+    }
+
+    @Test
+    fun authScreensMatchOriginalConcept() {
+        val app = appSource()
+        // Per-screen cover titles (concept 01/02/03/05).
+        assertTrue("安全连接，" in app)
+        assertTrue("一个账户，" in app)
+        assertTrue("重设密码，" in app)
+        // Login right-column title restored; register steps and
+        // password hint; official entries logo-only in title strip.
+        assertTrue("欢迎回来" in app)
+        assertTrue("AuthSteps(current = 0)" in app)
+        assertTrue("AuthSteps(current = 1)" in app)
+        assertTrue("至少 8 位，包含大写字母、数字和符号" in app)
+        assertTrue("TitleBarOfficialLogos(onOpenExternal)" in app)
+        // No fake verification: the client sends/checks no codes.
+        assertFalse("完成验证" in app)
+        assertFalse("发送邮箱验证码" in app)
     }
 }

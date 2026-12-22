@@ -605,10 +605,12 @@ fun main() {
             windowMaximized = mainWindowState.placement == WindowPlacement.Maximized,
             navRequest = navRequest,
             onNavRequestConsumed = { navRequest = null },
-            titleBarContent = {
+            titleBarDragContent = {
                 WindowDraggableArea(Modifier.weight(1f).fillMaxHeight()) {
                     Box(Modifier.fillMaxHeight())
                 }
+            },
+            titleBarContent = {
                 WindowControlButton(tr("最小化", "Minimize"), onClick = {
                     mainWindowState.isMinimized = true
                 }) { color ->
