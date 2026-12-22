@@ -499,14 +499,19 @@ jobs:
             -Value @('autoConnect=false', 'minimizeToTray=true') -Encoding ASCII
           $env:JAVA_TOOL_OPTIONS = '-Dskiko.renderApi=SOFTWARE'
           $gui = Start-Process -FilePath (Join-Path $env:ProgramFiles "FlyLink\FlyLink.exe") -PassThru
+          # Window is owned by the child JVM FlyLink.exe, not the
+          # launcher root, so look across all FlyLink processes.
           $deadline = (Get-Date).AddSeconds(90)
+          $guiTitle = ''
           while ((Get-Date) -lt $deadline -and -not $gui.HasExited) {
-            $gui.Refresh()
-            if ($gui.MainWindowTitle -eq 'FlinkVPN') { break }
+            $guiTitle = @(Get-Process FlyLink -ErrorAction SilentlyContinue |
+              ForEach-Object { $_.MainWindowTitle } |
+              Where-Object { $_ -eq 'FlinkVPN' } | Select-Object -First 1)
+            if ($guiTitle) { break }
             Start-Sleep -Milliseconds 500
           }
-          if ($gui.HasExited -or $gui.MainWindowTitle -ne 'FlinkVPN') {
-            throw "pre-upgrade GUI did not start (exited=$($gui.HasExited) title='$($gui.MainWindowTitle)')"
+          if ($gui.HasExited -or -not $guiTitle) {
+            throw "pre-upgrade GUI did not start (exited=$($gui.HasExited) title='$guiTitle')"
           }
           Write-Host "pre-upgrade GUI running: root pid $($gui.Id)"
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-upgrade.log"
