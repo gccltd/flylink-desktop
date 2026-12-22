@@ -154,8 +154,8 @@ class DesktopRenderTest {
             "nodes-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = subLink) },
             "account-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = subLink) },
             "register" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Register, shieldArt = shield, mailArt = mail) },
-            "verify" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.VerifyEmail) },
-            "reset" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.ResetPassword) },
+            "verify" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.VerifyEmail, shieldArt = shield, mailArt = mail) },
+            "reset" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.ResetPassword, shieldArt = shield, mailArt = mail) },
             "home" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, account = signedOut) },
             "home-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, account = signedIn) },
             "home-connected" to {
