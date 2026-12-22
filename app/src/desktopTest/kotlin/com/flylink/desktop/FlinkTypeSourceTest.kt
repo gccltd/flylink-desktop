@@ -89,18 +89,25 @@ class FlinkTypeSourceTest {
     fun tokensUseOnlyRealYaHeiWeightsAndZeroLetterSpacing() {
         for (token in FlinkType.all) {
             assertTrue(
-                token.fontWeight == FontWeight.Normal ||
-                    token.fontWeight == FontWeight.Bold,
-                "token weight must be 400 or 700, was ${token.fontWeight}",
+                token.fontWeight in listOf(
+                    FontWeight.Normal, FontWeight(600),
+                    FontWeight(650), FontWeight.Bold, FontWeight(750),
+                ),
+                "token weight off the稿 scale, was ${token.fontWeight}",
             )
-            assertEquals(0.sp, token.letterSpacing)
+            // Only the logotype carries -0.85 tracking (交互稿).
+            if (token === FlinkType.LogoWordmark) {
+                assertEquals((-0.85f).sp, token.letterSpacing)
+            } else {
+                assertEquals(0.sp, token.letterSpacing)
+            }
             assertTrue(token.fontFamily === FlinkType.family)
         }
     }
 
     @Test
     fun tokenSizesStayOnTheScale() {
-        val allowed = setOf(11f, 12f, 13f, 14f, 15f, 16f, 18f, 20f, 21f, 22f, 24f, 26f, 28f, 30f, 32f, 34f)
+        val allowed = setOf(11f, 12f, 13f, 14f, 15f, 16f, 17f, 18f, 20f, 21f, 22f, 24f, 26f, 28f, 30f, 32f, 34f)
         for (token in FlinkType.all) {
             assertTrue(
                 token.fontSize.value in allowed,
@@ -113,7 +120,7 @@ class FlinkTypeSourceTest {
 
     @Test
     fun sharedCandidateTablePrefersExplicitSystemFamilies() {
-        assertEquals("Microsoft YaHei UI", FlinkFontCandidates.forOs("Windows 11").first())
+        assertEquals("Segoe UI Variable Text", FlinkFontCandidates.forOs("Windows 11").first())
         assertEquals("PingFang SC", FlinkFontCandidates.forOs("Mac OS X").first())
         assertEquals("Noto Sans CJK SC", FlinkFontCandidates.forOs("Linux").first())
         assertEquals(

@@ -18,10 +18,10 @@ import java.awt.Window
  * so the main window is opaque now and the rounded corners come
  * from DWM instead:
  *
- *  - DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUNDSMALL while
- *    floating (Yi 2026-12-22: window arc lowered again — the
- *    small native radius, line wrap defines the edge),
- *    DWMWCP_DONOTROUND while maximized (square, flush to edges).
+ *  - DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND while
+ *    floating (arc increased, Yi 2026-12-22 evening; the line
+ *    wrap still defines the edge), DWMWCP_DONOTROUND while
+ *    maximized (square, flush to edges).
  *  - DWMWA_BORDER_COLOR = the app's light line colour so the
  *    native edge matches the glass stroke instead of the system
  *    accent.
@@ -54,7 +54,7 @@ internal const val DWMWCP_ROUNDSMALL = 3
 internal const val DWM_BORDER_COLORREF = 0x00F2E4D9
 
 internal fun dwmCornerPreference(maximized: Boolean): Int =
-    if (maximized) DWMWCP_DONOTROUND else DWMWCP_ROUNDSMALL
+    if (maximized) DWMWCP_DONOTROUND else DWMWCP_ROUND
 
 private val dwmApi: DwmApi? by lazy {
     try {

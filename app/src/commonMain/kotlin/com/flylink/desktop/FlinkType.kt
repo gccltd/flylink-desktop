@@ -30,6 +30,10 @@ expect fun flinkSystemFontFamily(): FontFamily
 object FlinkFontCandidates {
     fun forOs(osName: String): List<String> = when {
         osName.contains("win", ignoreCase = true) -> listOf(
+            // Interactive稿 stack (Yi 2026-12-22): Segoe UI
+            // Variable Text, then Segoe UI, then YaHei UI for CJK.
+            "Segoe UI Variable Text",
+            "Segoe UI",
             "Microsoft YaHei UI",
             "Microsoft YaHei",
             "SimSun",
@@ -80,13 +84,14 @@ object FlinkType {
         weight: FontWeight,
         line: Int,
         fontStyle: FontStyle = FontStyle.Normal,
+        letterSpacing: Float = 0f,
     ) = TextStyle(
         fontFamily = family,
         fontSize = size.sp,
         fontWeight = weight,
         fontStyle = fontStyle,
         lineHeight = line.sp,
-        letterSpacing = 0.sp,
+        letterSpacing = letterSpacing.sp,
         color = FlinkColors.Ink,
     )
 
@@ -102,7 +107,7 @@ object FlinkType {
     /** Signed-in account email heading (concept display size). */
     val AccountEmail = style(24, FontWeight.Bold, 30)
     /** "FlinkVPN" wordmark next to the F mark. */
-    val LogoWordmark = style(22, FontWeight.Bold, 28, FontStyle.Italic)
+    val LogoWordmark = style(21, FontWeight(750), 21, FontStyle.Italic, letterSpacing = -0.85f)
     /** Italic F inside the gradient logo mark. YaHei has no true
      * italic; the platform synthesises the slant, as before. */
     val LogoMark = style(22, FontWeight.Bold, 28, FontStyle.Italic)
@@ -115,8 +120,12 @@ object FlinkType {
     val Section = style(18, FontWeight.Bold, 24)
     val SectionSmall = style(16, FontWeight.Bold, 22)
     val CardTitle = style(16, FontWeight.Bold, 22)
-    val Nav = style(16, FontWeight.Normal, 22)
-    val NavSelected = style(16, FontWeight.Bold, 22)
+    val Nav = style(14, FontWeight.Normal, 20)
+    val NavSelected = style(14, FontWeight(650), 20)
+    /** Rail-bottom person (交互稿 .fs-person): email / sub / avatar. */
+    val PersonEmail = style(13, FontWeight(600), 18)
+    val PersonSub = style(12, FontWeight.Normal, 17)
+    val NavAvatar = style(17, FontWeight(650), 20)
     /** Node-list tab labels share the nav scale. */
     val Tab = Nav
     val TabSelected = NavSelected
@@ -154,5 +163,6 @@ object FlinkType {
         Body, BodyStrong, SmallButton, Link, LinkStrong, Label,
         Footer, Small, SmallStrong, Caption, CaptionStrong, Micro,
         CountryCode, CountryCodeCompact,
+        PersonEmail, PersonSub, NavAvatar,
     )
 }

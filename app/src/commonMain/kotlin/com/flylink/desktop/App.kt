@@ -10,6 +10,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.Arrangement as LayoutArrangement
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
@@ -607,8 +613,8 @@ fun FlyLinkApp(
             // Title strip over the sky: logo top-left (Yi red box),
             // host drag area + window controls on the right.
             Row(
-                Modifier.fillMaxWidth().height(40.dp)
-                    .padding(start = 16.dp),
+                Modifier.fillMaxWidth().height(55.dp)
+                    .padding(start = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LogoRow()
@@ -653,8 +659,13 @@ fun FlyLinkApp(
                     onRestore = onRestore,
                     onOpenPortal = onOpenPortal,
                 )
-                else -> Row(Modifier.fillMaxSize()) {
-                    SideNav(nav.current, account, navigate, onOpenExternal)
+                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                  // Rail column clamp(180, 20%, 216) (交互稿):
+                  // the 1120 window takes the full 216.
+                  val railWidth = (maxWidth.value * 0.20f)
+                      .coerceIn(180f, 216f)
+                  Row(Modifier.fillMaxSize()) {
+                    SideNav(nav.current, account, navigate, onOpenExternal, railWidth)
                     // Main content is opaque white (settings
                     // liquid-glass fix 2026-12-22): sky waves must
                     // never run through switches, dropdowns or body
@@ -723,6 +734,7 @@ fun FlyLinkApp(
                             else -> {}
                         }
                     }
+                  }
                 }
             }
             // Rule drawer: right-hand overlay over nav + page,
@@ -797,7 +809,7 @@ private fun LogoRow() {
     // cyan -> brand blue -> violet gradient as the badge/website,
     // not the plain-blue simplified mark.
     Row(verticalAlignment = Alignment.CenterVertically) {
-        BrandMark(32); Spacer(Modifier.width(8.dp))
+        BrandMark(25); Spacer(Modifier.width(9.dp))
         Text(
             "FlinkVPN",
             style = FlinkType.LogoWordmark.copy(
@@ -878,60 +890,23 @@ private fun PortalButton(text: String, onClick: () -> Unit) {
     ) { Text(text, style = FlinkType.SmallButton, color = FlinkColors.Brand) }
 }
 
-/** Input icons drawn in the same stroke style as the nav glyphs. */
+/** Input icons: Lucide glyphs (see FlinkIcons.kt). */
 private enum class FieldIcon { Mail, Lock, Eye, EyeOff, Code, Search, User }
 
 @Composable
 private fun FieldIconGlyph(icon: FieldIcon, color: Color = FlinkColors.Placeholder) {
-    Canvas(Modifier.size(20.dp)) {
-        val w = size.width; val h = size.height
-        val stroke = Stroke(width = 1.8f)
-        fun off(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(w * x, h * y)
+    FlinkIconGlyph(
         when (icon) {
-            FieldIcon.Mail -> {
-                drawRect(color, topLeft = off(0.08f, 0.24f),
-                    size = androidx.compose.ui.geometry.Size(w * 0.84f, h * 0.52f), style = stroke)
-                drawLine(color, off(0.08f, 0.26f), off(0.5f, 0.54f), strokeWidth = 1.8f)
-                drawLine(color, off(0.92f, 0.26f), off(0.5f, 0.54f), strokeWidth = 1.8f)
-            }
-            FieldIcon.Lock -> {
-                drawArc(color, startAngle = 180f, sweepAngle = 180f, useCenter = false,
-                    topLeft = off(0.3f, 0.12f),
-                    size = androidx.compose.ui.geometry.Size(w * 0.4f, h * 0.42f), style = stroke)
-                drawRect(color, topLeft = off(0.2f, 0.44f),
-                    size = androidx.compose.ui.geometry.Size(w * 0.6f, h * 0.44f), style = stroke)
-                drawCircle(color, radius = w * 0.06f, center = off(0.5f, 0.66f))
-            }
-            FieldIcon.Eye, FieldIcon.EyeOff -> {
-                val almond = Path().apply {
-                    moveTo(w * 0.06f, h * 0.5f)
-                    quadraticTo(w * 0.5f, h * 0.06f, w * 0.94f, h * 0.5f)
-                    quadraticTo(w * 0.5f, h * 0.94f, w * 0.06f, h * 0.5f)
-                    close()
-                }
-                drawPath(almond, color, style = stroke)
-                drawCircle(color, radius = w * 0.11f, center = off(0.5f, 0.5f), style = stroke)
-                if (icon == FieldIcon.EyeOff) {
-                    drawLine(color, off(0.14f, 0.88f), off(0.86f, 0.12f), strokeWidth = 1.8f)
-                }
-            }
-            FieldIcon.Code -> {
-                listOf(0.24f, 0.5f, 0.76f).forEach { x ->
-                    drawCircle(color, radius = w * 0.07f, center = off(x, 0.5f))
-                }
-            }
-            FieldIcon.Search -> {
-                drawCircle(color, radius = w * 0.27f, center = off(0.42f, 0.42f), style = stroke)
-                drawLine(color, off(0.63f, 0.63f), off(0.88f, 0.88f), strokeWidth = 2f)
-            }
-            FieldIcon.User -> {
-                drawCircle(color, radius = w * 0.17f, center = off(0.5f, 0.34f), style = stroke)
-                drawArc(color, startAngle = 200f, sweepAngle = 140f, useCenter = false,
-                    topLeft = off(0.16f, 0.52f),
-                    size = androidx.compose.ui.geometry.Size(w * 0.68f, h * 0.62f), style = stroke)
-            }
-        }
-    }
+            FieldIcon.Mail -> FlinkIcon.Mail
+            FieldIcon.Lock -> FlinkIcon.Lock
+            FieldIcon.Eye -> FlinkIcon.Eye
+            FieldIcon.EyeOff -> FlinkIcon.EyeOff
+            FieldIcon.Code -> FlinkIcon.Hash
+            FieldIcon.Search -> FlinkIcon.Search
+            FieldIcon.User -> FlinkIcon.UserRound
+        },
+        sizeDp = 20, color = color, strokeWidth = 1.9f,
+    )
 }
 
 /**
@@ -1166,26 +1141,7 @@ private fun AuthLayout(
                         }.padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Canvas(Modifier.size(18.dp)) {
-                            val r = size.minDimension / 2f
-                            drawCircle(FlinkColors.Secondary, radius = r - 1f, style = Stroke(width = 2f))
-                            drawLine(
-                                FlinkColors.Secondary,
-                                Offset(center.x - r + 1f, center.y),
-                                Offset(center.x + r - 1f, center.y),
-                                strokeWidth = 2f,
-                            )
-                            drawArc(
-                                FlinkColors.Secondary, -90f, 180f, false,
-                                topLeft = Offset(center.x - r / 2f, center.y - r + 1f),
-                                size = Size(r, (r - 1f) * 2f), style = Stroke(width = 2f),
-                            )
-                            drawArc(
-                                FlinkColors.Secondary, 90f, 180f, false,
-                                topLeft = Offset(center.x - r / 2f, center.y - r + 1f),
-                                size = Size(r, (r - 1f) * 2f), style = Stroke(width = 2f),
-                            )
-                        }
+                        FlinkIconGlyph(FlinkIcon.Languages, 18, FlinkColors.Secondary)
                         Spacer(Modifier.width(6.dp))
                         Text(
                             if (settings.language == UiLanguage.En) "中文" else "EN",
@@ -1570,20 +1526,7 @@ private fun SubLinkForm(
                     .background(FlinkColors.Connected),
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(Modifier.size(18.dp)) {
-                    drawLine(
-                        Color.White,
-                        Offset(size.width * 0.18f, size.height * 0.52f),
-                        Offset(size.width * 0.42f, size.height * 0.76f),
-                        strokeWidth = 2.6f,
-                    )
-                    drawLine(
-                        Color.White,
-                        Offset(size.width * 0.42f, size.height * 0.76f),
-                        Offset(size.width * 0.84f, size.height * 0.26f),
-                        strokeWidth = 2.6f,
-                    )
-                }
+                FlinkIconGlyph(FlinkIcon.Check, 18, Color.White, strokeWidth = 3f)
             }
             Spacer(Modifier.width(14.dp))
             Column {
@@ -1985,12 +1928,17 @@ private fun ResetForm(
 private fun SideNav(
     current: Screen, account: AccountUiState,
     onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit,
+    railWidthDp: Float = 216f,
 ) {
-    // Material scope (2026-12-22): no thick white inner frame.
-    // A soft wash sits behind the four nav rows only, the sky
-    // shows in the blank middle, and help/account rest on their
-    // own solid pill so waves never cross their text. One capsule
-    // slides between rows; content switches immediately.
+    // 交互稿 rail (Yi 2026-12-22 evening): column
+    // clamp(180,20%,216), padding 8/13/0, nav gap 9, rows
+    // 47 high / radius 26 / left padding 19 / gap 12 / 14px,
+    // bare Lucide 18px stroke 1.75. No container wrap: rows sit
+    // directly on the sky; ONE liquid-glass capsule slides
+    // between rows (~230ms spring easing, squeeze scale
+    // .975/1.075 mid-slide, top highlight follows the mouse on
+    // the selected row and recentres on leave). No shadow on
+    // the capsule — a shadow flickered/stacked (Yi 2026-12-22).
     val a11y = LocalUiAccessibility.current
     val items = listOf(
         Triple(NavIcon.Home, tr("连接首页", "Home"), Screen.Home),
@@ -1999,240 +1947,269 @@ private fun SideNav(
         Triple(NavIcon.Settings, tr("系统设置", "Settings"), Screen.Settings),
     )
     val selectedIndex = items.indexOfFirst { it.third == current }
-    val capsuleY = remember { Animatable((selectedIndex.coerceAtLeast(0) * 58).toFloat()) }
+    val step = 56f // 47 row + 9 gap
+    val capsuleY = remember {
+        Animatable((selectedIndex.coerceAtLeast(0) * step))
+    }
+    var slideFrom by remember { mutableStateOf(capsuleY.value) }
     LaunchedEffect(selectedIndex, a11y.reduceMotion) {
         if (selectedIndex >= 0) {
+            slideFrom = capsuleY.value
             capsuleY.animateTo(
-                (selectedIndex * 58).toFloat(),
-                animationSpec = tween(if (a11y.reduceMotion) 0 else 220),
+                selectedIndex * step,
+                animationSpec = tween(
+                    if (a11y.reduceMotion) 0 else 230,
+                    easing = CubicBezierEasing(0.18f, 0.88f, 0.34f, 1.1f),
+                ),
             )
         }
     }
+    // Highlight spot (fraction of capsule width), 交互稿 --spot.
+    var spot by remember { mutableStateOf(0.5f) }
     Column(
-        Modifier.width(200.dp).fillMaxHeight()
-            .padding(start = 12.dp, end = 10.dp, bottom = 12.dp),
+        Modifier.width(railWidthDp.dp).fillMaxHeight()
+            .padding(start = 13.dp, end = 13.dp, top = 8.dp),
     ) {
-        // No nav container wrap (Yi 2026-12-22 screenshot):
-        // rows sit directly on the sky; only the selected
-        // liquid-glass capsule carries a surface.
         Box(
             Modifier.fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
+                .pointerInput(selectedIndex, a11y.reduceMotion) {
+                    if (a11y.reduceMotion) return@pointerInput
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull()
+                            if (event.type == PointerEventType.Exit ||
+                                change == null || selectedIndex < 0
+                            ) {
+                                spot = 0.5f
+                            } else {
+                                val rowTop = selectedIndex * step * density
+                                val rowBottom = rowTop + 47f * density
+                                spot = if (change.position.y in rowTop..rowBottom) {
+                                    (change.position.x / size.width)
+                                        .coerceIn(0.05f, 0.95f)
+                                } else {
+                                    0.5f
+                                }
+                            }
+                        }
+                    }
+                },
         ) {
             if (selectedIndex >= 0) {
-                val stretch = if (a11y.reduceMotion) 1f else {
-                    1f + (kotlin.math.abs(selectedIndex * 58f - capsuleY.value) / 58f)
-                        .coerceIn(0f, 1f) * 0.07f
+                // Squeeze peaks mid-slide (交互稿 skin keyframes).
+                val target = selectedIndex * step
+                val span = kotlin.math.abs(target - slideFrom)
+                val progress = if (span < 0.5f) 1f else {
+                    ((capsuleY.value - slideFrom) / (target - slideFrom))
+                        .coerceIn(0f, 1f)
+                }
+                val squeeze = if (a11y.reduceMotion) 0f else {
+                    1f - kotlin.math.abs(2f * progress - 1f)
                 }
                 Box(
-                    Modifier.fillMaxWidth().height(48.dp)
+                    Modifier.fillMaxWidth().height(47.dp)
                         .offset(y = capsuleY.value.dp)
-                        .graphicsLayer { scaleY = stretch }
-                        // Liquid-glass selection, NO shadow:
-                        // translucent brand->white gradient +
-                        // complete light edge + top highlight.
-                        // A shadow here flickered/stacked over
-                        // the sky while sliding (Yi 2026-12-22).
-                        .clip(RoundedCornerShape(24.dp))
+                        .graphicsLayer {
+                            scaleX = 1f - 0.025f * squeeze
+                            scaleY = 1f + 0.075f * squeeze
+                        }
+                        .clip(RoundedCornerShape(26.dp))
                         .background(
                             if (a11y.solidSurfaces) {
                                 Brush.horizontalGradient(
                                     listOf(FlinkColors.SelectedBg, FlinkColors.SelectedBg),
                                 )
                             } else {
-                                Brush.horizontalGradient(
+                                Brush.linearGradient(
                                     listOf(
-                                        FlinkColors.Brand.copy(alpha = 0.20f),
-                                        Color.White.copy(alpha = 0.62f),
+                                        Color(0xFFC4DFFF).copy(alpha = 0.86f),
+                                        Color(0xFFE5F1FF).copy(alpha = 0.74f),
+                                        Color(0xFFD6EAFF).copy(alpha = 0.87f),
                                     ),
                                 )
                             },
                         )
                         .border(
                             1.dp,
-                            if (a11y.highContrast) FlinkColors.Brand else FlinkColors.CapsuleBorder,
-                            RoundedCornerShape(24.dp),
+                            if (a11y.highContrast) FlinkColors.Brand
+                            else Color(0xFFA3C6F6),
+                            RoundedCornerShape(26.dp),
                         ),
                 ) {
-                    // 1dp top inner highlight, complete edge: the
-                    // capsule never fades out at the right.
-                    Box(
-                        Modifier.fillMaxWidth().height(1.dp)
-                            .padding(horizontal = 18.dp)
-                            .background(Color.White.copy(alpha = 0.95f)),
-                    )
+                    // Mouse-following top highlight (no shadow).
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.84f),
+                                    Color.White.copy(alpha = 0f),
+                                ),
+                                center = Offset(size.width * spot, size.height * 0.12f),
+                                radius = size.width * 0.57f,
+                            ),
+                        )
+                        drawLine(
+                            Color.White.copy(alpha = 0.84f),
+                            Offset(size.width * 0.08f, 0.5f),
+                            Offset(size.width * 0.92f, 0.5f),
+                            strokeWidth = 1f,
+                        )
+                    }
                 }
             }
-            Column {
+            Column(verticalArrangement = LayoutArrangement.spacedBy(9.dp)) {
                 items.forEach { (icon, label, screen) ->
                     NavItem(icon, label, current == screen) { onNavigate(screen) }
                 }
             }
         }
         Spacer(Modifier.weight(1f))
-        Column(
+        // Help stays a plain row — no container wrap (Yi
+        // 2026-12-22 evening: 去掉帮助中心容器包裹感).
+        Text(
+            tr("帮助中心", "Help center"), color = FlinkColors.Secondary,
+            style = FlinkType.Footer,
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { onOpenExternal(FlinkLinks.Help) }
+                .padding(horizontal = 5.dp, vertical = 10.dp),
+        )
+        // .fs-person: top border line, padding 16/5/12, 34
+        // round white avatar with light edge, email 13/600,
+        // 个人账户 12 grey.
+        val personInteraction = remember { MutableInteractionSource() }
+        val personHovered by personInteraction.collectIsHoveredAsState()
+        Row(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(
-                    if (a11y.solidSurfaces) Color.White
-                    else Color.White.copy(alpha = 0.88f),
+                .drawWithContent {
+                    drawContent()
+                    // Top border line only (.fs-person).
+                    drawLine(
+                        Color(0xFFD4DFEC),
+                        Offset(0f, 0.5f), Offset(size.width, 0.5f),
+                        strokeWidth = 1f,
+                    )
+                }
+                .clip(
+                    RoundedCornerShape(
+                        topStart = 0.dp, topEnd = 0.dp,
+                        bottomStart = 14.dp, bottomEnd = 14.dp,
+                    ),
                 )
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .background(
+                    if (personHovered) Color.White.copy(alpha = 0.68f)
+                    else Color.Transparent,
+                )
+                .hoverable(personInteraction)
+                .clickable(interactionSource = personInteraction, indication = null) {
+                    onNavigate(if (account.signedIn) Screen.Account else Screen.Login)
+                }
+                .padding(start = 5.dp, end = 5.dp, top = 16.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                tr("帮助中心", "Help center"), color = FlinkColors.Secondary, style = FlinkType.Footer,
-                modifier = Modifier.clickable { onOpenExternal(FlinkLinks.Help) }
-                    .padding(vertical = 6.dp),
-            )
-            Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.Divider))
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .clickable {
-                        onNavigate(if (account.signedIn) Screen.Account else Screen.Login)
-                    }.padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                Modifier.size(34.dp).clip(CircleShape)
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFFD4DFEC), CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier.size(39.dp).clip(CircleShape).background(FlinkColors.SelectedBg),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        when {
-                            account.subLinkMode -> tr("订", "S")
-                            account.signedIn ->
-                                account.email?.firstOrNull()?.uppercase() ?: "F"
-                            else -> "F"
-                        },
-                        color = FlinkColors.Brand, style = FlinkType.CardTitle,
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(
-                        when {
-                            account.subLinkMode -> tr("订阅链接", "Subscription link")
-                            account.signedIn -> account.email ?: tr("已登录", "Signed in")
-                            account.phase == AccountPhase.RESTORING -> tr("正在恢复登录…", "Restoring sign-in…")
-                            else -> tr("未登录", "Not signed in")
-                        },
-                        style = FlinkType.SmallStrong,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        when {
-                            account.subLinkMode -> tr("订阅链接导入", "Imported subscription")
-                            account.signedIn -> tr("个人账户", "Personal account")
-                            else -> tr("点击登录 · 个人账户", "Sign in · Personal account")
-                        },
-                        color = FlinkColors.Secondary, style = FlinkType.Small,
-                    )
-                }
+                Text(
+                    when {
+                        account.subLinkMode -> tr("订", "S")
+                        account.signedIn ->
+                            account.email?.firstOrNull()?.uppercase() ?: "F"
+                        else -> "F"
+                    },
+                    color = Color(0xFF074AC1), style = FlinkType.NavAvatar,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    when {
+                        account.subLinkMode -> tr("订阅链接", "Subscription link")
+                        account.signedIn -> account.email ?: tr("已登录", "Signed in")
+                        account.phase == AccountPhase.RESTORING -> tr("正在恢复登录…", "Restoring sign-in…")
+                        else -> tr("未登录", "Not signed in")
+                    },
+                    style = FlinkType.PersonEmail,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    when {
+                        account.subLinkMode -> tr("订阅链接导入", "Imported subscription")
+                        account.signedIn -> tr("个人账户", "Personal account")
+                        else -> tr("点击登录 · 个人账户", "Sign in · Personal account")
+                    },
+                    color = FlinkColors.Secondary, style = FlinkType.PersonSub,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
 }
 
-/** Navigation icons drawn in one stroke style (20dp, 2dp stroke,
- * brand/muted) instead of mixed unicode glyphs from different
- * fonts — same visual language as the power-button glyph. */
+/** Navigation icons: bare Lucide glyphs, 18px stroke 1.75
+ * (交互稿); the glass capsule carries the surface, not a tile. */
 private enum class NavIcon { Home, Nodes, Account, Settings }
 
 @Composable
-private fun NavIconGlyph(icon: NavIcon, color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val w = size.width; val h = size.height
-        val stroke = Stroke(width = 2f)
+private fun NavIconGlyph(icon: NavIcon, color: Color, selected: Boolean) {
+    FlinkIconGlyph(
         when (icon) {
-            NavIcon.Home -> {
-                val roof = Path().apply {
-                    moveTo(w * 0.12f, h * 0.48f); lineTo(w * 0.5f, h * 0.14f)
-                    lineTo(w * 0.88f, h * 0.48f)
-                }
-                drawPath(roof, color, style = stroke)
-                drawRect(color, topLeft = androidx.compose.ui.geometry.Offset(w * 0.24f, h * 0.46f),
-                    size = androidx.compose.ui.geometry.Size(w * 0.52f, h * 0.4f), style = stroke)
-            }
-            NavIcon.Nodes -> {
-                drawCircle(color, radius = w * 0.36f, style = stroke)
-                drawCircle(color, radius = w * 0.07f)
-                drawLine(color, androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.14f),
-                    androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.86f), strokeWidth = 2f)
-                drawLine(color, androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.5f),
-                    androidx.compose.ui.geometry.Offset(w * 0.86f, h * 0.5f), strokeWidth = 2f)
-            }
-            NavIcon.Account -> {
-                drawCircle(color, radius = w * 0.17f,
-                    center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.34f), style = stroke)
-                drawArc(color, startAngle = 200f, sweepAngle = 140f, useCenter = false,
-                    topLeft = androidx.compose.ui.geometry.Offset(w * 0.16f, h * 0.52f),
-                    size = androidx.compose.ui.geometry.Size(w * 0.68f, h * 0.62f), style = stroke)
-            }
-            NavIcon.Settings -> {
-                drawCircle(color, radius = w * 0.16f, style = stroke)
-                for (i in 0 until 6) {
-                    val a = i * Math.PI / 3
-                    drawLine(color,
-                        androidx.compose.ui.geometry.Offset(
-                            w * 0.5f + (w * 0.26f * kotlin.math.cos(a)).toFloat(),
-                            h * 0.5f + (h * 0.26f * kotlin.math.sin(a)).toFloat()),
-                        androidx.compose.ui.geometry.Offset(
-                            w * 0.5f + (w * 0.4f * kotlin.math.cos(a)).toFloat(),
-                            h * 0.5f + (h * 0.4f * kotlin.math.sin(a)).toFloat()),
-                        strokeWidth = 2f)
-                }
-            }
-        }
-    }
+            NavIcon.Home -> FlinkIcon.House
+            NavIcon.Nodes -> FlinkIcon.Globe
+            NavIcon.Account -> FlinkIcon.UserRound
+            NavIcon.Settings -> FlinkIcon.Settings
+        },
+        sizeDp = 18, color = color, strokeWidth = 1.75f,
+    )
 }
 
 @Composable
 private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: () -> Unit) {
     // Transparent row over the single sliding capsule (SideNav).
-    // Hover is a local 100ms wash; geometry never shifts and the
-    // blue label/icon do not deform with the capsule.
+    // Hover = faint white wash, press = light blue (交互稿);
+    // geometry never shifts.
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
     val wash by animateColorAsState(
-        targetValue = if (hovered && !selected) {
-            Color.White.copy(alpha = 0.55f)
-        } else {
-            Color.Transparent
+        targetValue = when {
+            pressed -> Color(0xFFA4D0FF).copy(alpha = 0.25f)
+            hovered && !selected -> Color.White.copy(alpha = 0.68f)
+            else -> Color.Transparent
         },
         animationSpec = tween(100),
         label = "navHover",
     )
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 10.dp).height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
+        Modifier.fillMaxWidth().height(47.dp)
+            .clip(RoundedCornerShape(26.dp))
             .background(wash)
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(start = 16.dp),
+            .padding(start = 19.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NavIconGlyph(icon, if (selected) FlinkColors.Brand else FlinkColors.BodyDark)
+        NavIconGlyph(
+            icon,
+            if (selected) Color(0xFF074AC1) else Color(0xFF344963),
+            selected,
+        )
         Spacer(Modifier.width(12.dp))
-        Text(label, color = if (selected) FlinkColors.Brand else FlinkColors.BodyDark,
-            style = if (selected) FlinkType.NavSelected else FlinkType.Nav)
+        Text(
+            label,
+            color = if (selected) Color(0xFF074AC1) else Color(0xFF344963),
+            style = if (selected) FlinkType.NavSelected else FlinkType.Nav,
+        )
     }
 }
 
 @Composable
 private fun RefreshIcon(color: Color, sizeDp: Int = 18) {
-    Canvas(Modifier.size(sizeDp.dp)) {
-        val w = size.width; val h = size.height
-        drawArc(
-            color, startAngle = -40f, sweepAngle = 290f, useCenter = false,
-            topLeft = Offset(w * 0.14f, h * 0.14f),
-            size = Size(w * 0.72f, h * 0.72f),
-            style = Stroke(width = 2f),
-        )
-        val tip = Offset(w * 0.82f, h * 0.30f)
-        drawLine(color, tip, Offset(w * 0.62f, h * 0.26f), strokeWidth = 2f)
-        drawLine(color, tip, Offset(w * 0.84f, h * 0.52f), strokeWidth = 2f)
-    }
+    FlinkIconGlyph(FlinkIcon.RefreshCw, sizeDp, color, strokeWidth = 2f)
 }
 
 @Composable
@@ -2324,7 +2301,7 @@ private fun HomeScreen(
         HomeAtlasBackground(Modifier.fillMaxSize())
         Column(
             Modifier.fillMaxSize()
-                .padding(start = 36.dp, end = 36.dp, top = 32.dp, bottom = 40.dp),
+                .padding(start = 36.dp, end = 36.dp, top = 24.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2470,18 +2447,7 @@ private fun HomeScreen(
                                     .clickable(enabled = buttonEnabled) { onButtonClick() },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Canvas(Modifier.size((discDp * 0.36f).dp)) {
-                                    drawArc(
-                                        Color.White, startAngle = -55f, sweepAngle = 290f,
-                                        useCenter = false, style = Stroke(width = 6f),
-                                    )
-                                    drawLine(
-                                        Color.White,
-                                        start = Offset(size.width / 2, 2f),
-                                        end = Offset(size.width / 2, size.height * 0.45f),
-                                        strokeWidth = 6f,
-                                    )
-                                }
+                                FlinkIconGlyph(FlinkIcon.Power, (discDp * 0.36f).toInt(), Color.White, strokeWidth = 2.6f)
                             }
                         }
                     }
@@ -2515,7 +2481,7 @@ private fun HomeBottomFloat(
     onNavigate: (Screen) -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
 ) {
-    val shape = RoundedCornerShape(40.dp)
+    val shape = RoundedCornerShape(32.dp)
     BoxWithConstraints(
         Modifier.fillMaxWidth()
             .softShadow(shape)
@@ -2529,7 +2495,7 @@ private fun HomeBottomFloat(
                 ),
             )
             .border(1.dp, FlinkColors.GlassStroke, shape)
-            .padding(horizontal = 30.dp, vertical = 22.dp),
+            .padding(horizontal = 24.dp, vertical = 12.dp),
     ) {
         val nodeSide: @Composable () -> Unit = {
             Row(
@@ -2591,7 +2557,7 @@ private fun HomeBottomFloat(
                 Box(Modifier.weight(51f)) { nodeSide() }
                 Spacer(Modifier.width(24.dp))
                 Box(
-                    Modifier.width(1.dp).height(84.dp)
+                    Modifier.width(1.dp).height(64.dp)
                         .background(FlinkColors.Brand.copy(alpha = 0.18f)),
                 )
                 Spacer(Modifier.width(24.dp))
@@ -2705,7 +2671,7 @@ private fun HomeFloatPlan(
             null
         }
         if (fraction != null) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             RemainingBar(fraction, heightDp = 8)
         }
         Text(
@@ -2739,7 +2705,7 @@ private fun HomeFloatPlan(
             },
             color = FlinkColors.Secondary, style = FlinkType.Small,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 10.dp),
+            modifier = Modifier.padding(top = 6.dp),
         )
     }
 }
@@ -2777,21 +2743,7 @@ private fun NodeFlagChip(nodeName: String?, compact: Boolean = false, large: Boo
         if (code == null) {
             // No region metadata in the real name: neutral globe,
             // never a guessed flag.
-            Canvas(Modifier.size(if (compact) 17.dp else 20.dp)) {
-                val c = FlinkColors.Placeholder
-                val r = size.width * 0.44f
-                drawCircle(c, radius = r, center = center, style = Stroke(1.6f))
-                drawArc(
-                    c, -90f, 360f, false,
-                    topLeft = Offset(center.x - r * 0.45f, center.y - r),
-                    size = Size(r * 0.9f, r * 2),
-                    style = Stroke(1.3f),
-                )
-                drawLine(
-                    c, Offset(center.x - r, center.y),
-                    Offset(center.x + r, center.y), strokeWidth = 1.3f,
-                )
-            }
+            FlinkIconGlyph(FlinkIcon.Globe, if (compact) 17 else 20, FlinkColors.Muted)
             return@Box
         }
         if (code !in DRAWN_FLAG_CODES) {
@@ -3121,22 +3073,7 @@ private fun NodesScreen(
                         }
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                Canvas(Modifier.size(17.dp)) {
-                    val c = if (account.syncing) FlinkColors.Border else FlinkColors.Muted
-                    drawArc(
-                        c, -40f, 280f, false,
-                        topLeft = Offset(size.width * 0.12f, size.height * 0.12f),
-                        size = Size(size.width * 0.76f, size.height * 0.76f),
-                        style = Stroke(width = 1.8f),
-                    )
-                    val p = Path().apply {
-                        moveTo(size.width * 0.88f, size.height * 0.08f)
-                        lineTo(size.width * 0.92f, size.height * 0.34f)
-                        lineTo(size.width * 0.66f, size.height * 0.30f)
-                        close()
-                    }
-                    drawPath(p, c)
-                }
+                FlinkIconGlyph(FlinkIcon.RefreshCw, 17, if (account.syncing) FlinkColors.Border else FlinkColors.Muted, strokeWidth = 2.2f)
                 Spacer(Modifier.width(7.dp))
                 Text(
                     if (account.syncing) tr("同步中…", "Syncing…")
@@ -3225,20 +3162,7 @@ private fun NodesScreen(
                             Spacer(Modifier.width(6.dp))
                         }
                         if (i == 2) {
-                            Canvas(Modifier.size(16.dp)) {
-                                val c = if (tab == i) FlinkColors.Brand else FlinkColors.Muted
-                                drawCircle(c, radius = size.width * 0.42f, style = Stroke(1.6f))
-                                drawLine(
-                                    c, center,
-                                    Offset(center.x, center.y - size.height * 0.26f),
-                                    strokeWidth = 1.6f,
-                                )
-                                drawLine(
-                                    c, center,
-                                    Offset(center.x + size.width * 0.2f, center.y),
-                                    strokeWidth = 1.6f,
-                                )
-                            }
+                            FlinkIconGlyph(FlinkIcon.Clock, 16, if (tab == i) FlinkColors.Brand else FlinkColors.Muted)
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(
@@ -3256,20 +3180,53 @@ private fun NodesScreen(
                 Spacer(Modifier.width(30.dp))
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                OutlinedTextField(
-                    query, onQueryChange,
-                    placeholder = {
-                        Text(
-                            tr("搜索节点或地区", "Search node or region"),
-                            color = Color(0xFF7B8A9F), style = FlinkType.Body,
-                            maxLines = 1,
-                        )
-                    },
+                // Hand-built search field: Material's
+                // OutlinedTextField squeezed the placeholder
+                // into its 44dp height with default vertical
+                // padding, clipping/double-drawing the glyphs
+                // (占位重影, lucky 2026-12-22). BasicTextField +
+                // one placeholder Text, centred, no squeeze.
+                var searchFocused by remember { mutableStateOf(false) }
+                BasicTextField(
+                    value = query, onValueChange = onQueryChange,
                     singleLine = true,
                     textStyle = FlinkType.Body,
-                    leadingIcon = { FieldIconGlyph(FieldIcon.Search) },
-                    trailingIcon = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    cursorBrush = SolidColor(FlinkColors.Brand),
+                    modifier = Modifier.widthIn(min = 180.dp, max = 330.dp)
+                        .fillMaxWidth().height(44.dp)
+                        .focusRequester(searchFocus)
+                        .onFocusChanged { searchFocused = it.isFocused }
+                        .semantics {
+                            contentDescription =
+                                tr("搜索节点或地区", "Search node or region")
+                        },
+                    decorationBox = { innerTextField ->
+                        Row(
+                            Modifier.fillMaxSize()
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(Color.White)
+                                .border(
+                                    1.dp,
+                                    if (searchFocused) FlinkColors.Brand
+                                    else Color(0xFFDCE6F2),
+                                    RoundedCornerShape(11.dp),
+                                )
+                                .padding(start = 14.dp, end = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FieldIconGlyph(FieldIcon.Search)
+                            Spacer(Modifier.width(10.dp))
+                            Box(Modifier.weight(1f)) {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        tr("搜索节点或地区", "Search node or region"),
+                                        color = Color(0xFF7B8A9F),
+                                        style = FlinkType.Body,
+                                        maxLines = 1,
+                                    )
+                                }
+                                innerTextField()
+                            }
                             if (query.isNotEmpty()) {
                                 Box(
                                     Modifier.clip(CircleShape)
@@ -3280,20 +3237,7 @@ private fun NodesScreen(
                                         }
                                         .padding(6.dp),
                                 ) {
-                                    Canvas(Modifier.size(14.dp)) {
-                                        drawLine(
-                                            FlinkColors.Muted,
-                                            Offset(size.width * 0.2f, size.height * 0.2f),
-                                            Offset(size.width * 0.8f, size.height * 0.8f),
-                                            strokeWidth = 1.8f,
-                                        )
-                                        drawLine(
-                                            FlinkColors.Muted,
-                                            Offset(size.width * 0.8f, size.height * 0.2f),
-                                            Offset(size.width * 0.2f, size.height * 0.8f),
-                                            strokeWidth = 1.8f,
-                                        )
-                                    }
+                                    FlinkIconGlyph(FlinkIcon.X, 14, FlinkColors.Muted, strokeWidth = 2.4f)
                                 }
                                 Spacer(Modifier.width(4.dp))
                             }
@@ -3305,20 +3249,8 @@ private fun NodesScreen(
                             ) {
                                 Text("Ctrl F", color = FlinkColors.Muted, style = FlinkType.Micro)
                             }
-                            Spacer(Modifier.width(10.dp))
                         }
                     },
-                    shape = RoundedCornerShape(11.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = FlinkColors.Brand,
-                        unfocusedBorderColor = Color(0xFFDCE6F2),
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White,
-                        cursorColor = FlinkColors.Brand,
-                    ),
-                    modifier = Modifier.widthIn(min = 180.dp, max = 330.dp)
-                        .fillMaxWidth()
-                        .height(44.dp).focusRequester(searchFocus),
                 )
             }
             Spacer(Modifier.width(14.dp))
@@ -3329,21 +3261,7 @@ private fun NodesScreen(
                         .clickable { sortOpen = true }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
-                    Canvas(Modifier.size(15.dp)) {
-                        val c = FlinkColors.Muted
-                        drawLine(c, Offset(size.width * 0.35f, size.height * 0.15f),
-                            Offset(size.width * 0.35f, size.height * 0.85f), strokeWidth = 1.6f)
-                        drawLine(c, Offset(size.width * 0.18f, size.height * 0.32f),
-                            Offset(size.width * 0.35f, size.height * 0.13f), strokeWidth = 1.6f)
-                        drawLine(c, Offset(size.width * 0.52f, size.height * 0.32f),
-                            Offset(size.width * 0.35f, size.height * 0.13f), strokeWidth = 1.6f)
-                        drawLine(c, Offset(size.width * 0.68f, size.height * 0.15f),
-                            Offset(size.width * 0.68f, size.height * 0.85f), strokeWidth = 1.6f)
-                        drawLine(c, Offset(size.width * 0.51f, size.height * 0.68f),
-                            Offset(size.width * 0.68f, size.height * 0.87f), strokeWidth = 1.6f)
-                        drawLine(c, Offset(size.width * 0.85f, size.height * 0.68f),
-                            Offset(size.width * 0.68f, size.height * 0.87f), strokeWidth = 1.6f)
-                    }
+                    FlinkIconGlyph(FlinkIcon.ArrowUpDown, 15, FlinkColors.Muted)
                     Spacer(Modifier.width(6.dp))
                     Text(
                         listOf(
@@ -3356,12 +3274,7 @@ private fun NodesScreen(
                         maxLines = 1,
                     )
                     Spacer(Modifier.width(4.dp))
-                    Canvas(Modifier.size(12.dp)) {
-                        drawLine(FlinkColors.Muted, Offset(size.width * 0.2f, size.height * 0.35f),
-                            Offset(size.width * 0.5f, size.height * 0.65f), strokeWidth = 1.6f)
-                        drawLine(FlinkColors.Muted, Offset(size.width * 0.8f, size.height * 0.35f),
-                            Offset(size.width * 0.5f, size.height * 0.65f), strokeWidth = 1.6f)
-                    }
+                    FlinkIconGlyph(FlinkIcon.ChevronDown, 12, FlinkColors.Muted, strokeWidth = 2.4f)
                 }
                 DropdownMenu(
                     expanded = sortOpen, onDismissRequest = { sortOpen = false },
@@ -3764,23 +3677,7 @@ private fun NodesScreen(
                 // Desktop connection not open (or nothing in the
                 // subscription can connect): say so once here and
                 // hide the unusable connect button entirely.
-                Canvas(Modifier.size(19.dp)) {
-                    val amber = Color(0xFFE8930C)
-                    drawCircle(
-                        amber, radius = size.width * 0.44f, center = center,
-                        style = Stroke(width = 1.8f),
-                    )
-                    drawCircle(
-                        amber, radius = size.width * 0.06f,
-                        center = Offset(center.x, center.y - size.height * 0.20f),
-                    )
-                    drawLine(
-                        amber,
-                        Offset(center.x, center.y - size.height * 0.04f),
-                        Offset(center.x, center.y + size.height * 0.24f),
-                        strokeWidth = 2f,
-                    )
-                }
+                FlinkIconGlyph(FlinkIcon.Info, 19, Color(0xFFE8930C), strokeWidth = 2.2f)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     if (account.subLinkMode) {
@@ -3894,21 +3791,11 @@ private fun nodeNameColumn(name: String): String {
 
 @Composable
 private fun StarGlyph(filled: Boolean, sizeDp: Int) {
-    Canvas(Modifier.size(sizeDp.dp)) {
-        val cx = size.width / 2; val cy = size.height / 2
-        val outer = size.width * 0.48f; val inner = size.width * 0.20f
-        val star = Path()
-        for (i in 0 until 10) {
-            val r = if (i % 2 == 0) outer else inner
-            val a = -Math.PI / 2 + i * Math.PI / 5
-            val x = cx + (r * kotlin.math.cos(a)).toFloat()
-            val y = cy + (r * kotlin.math.sin(a)).toFloat()
-            if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
-        }
-        star.close()
-        if (filled) drawPath(star, FlinkColors.Brand)
-        else drawPath(star, Color(0xFF8A9BB0), style = Stroke(width = 1.6f))
-    }
+    FlinkIconGlyph(
+        FlinkIcon.Star, sizeDp,
+        if (filled) FlinkColors.Brand else Color(0xFF8A9BB0),
+        strokeWidth = 1.9f, filled = filled,
+    )
 }
 
 /** Tappable settings/account row: title, plain subtitle, chevron. */
@@ -3931,7 +3818,7 @@ private fun SettingActionRow(
                 modifier = Modifier.padding(top = 3.dp),
             )
         }
-        Text("›", style = FlinkType.Section, color = FlinkColors.Secondary)
+        FlinkIconGlyph(FlinkIcon.ChevronRight, 20, FlinkColors.Secondary)
     }
 }
 
@@ -4424,65 +4311,18 @@ private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, In
 
 @Composable
 private fun SettingIconGlyph(icon: SettingIcon) {
-    Canvas(Modifier.size(22.dp)) {
-        val w = size.width; val h = size.height
-        val color = FlinkColors.Secondary
-        val stroke = Stroke(width = 2f)
+    LiquidGlassIcon(
         when (icon) {
-            SettingIcon.Power -> {
-                drawArc(color, -55f, 290f, false, style = stroke)
-                drawLine(color, Offset(w / 2, h * 0.04f), Offset(w / 2, h * 0.46f), strokeWidth = 2f)
-            }
-            SettingIcon.Rocket -> {
-                drawLine(color, Offset(w * 0.18f, h * 0.82f), Offset(w * 0.82f, h * 0.18f), strokeWidth = 2f)
-                drawLine(color, Offset(w * 0.82f, h * 0.18f), Offset(w * 0.52f, h * 0.2f), strokeWidth = 2f)
-                drawLine(color, Offset(w * 0.82f, h * 0.18f), Offset(w * 0.8f, h * 0.48f), strokeWidth = 2f)
-                drawCircle(color, w * 0.08f, Offset(w * 0.3f, h * 0.7f), style = stroke)
-            }
-            SettingIcon.Tray -> {
-                drawRect(
-                    color, topLeft = Offset(w * 0.1f, h * 0.14f),
-                    size = Size(w * 0.8f, h * 0.56f), style = stroke,
-                )
-                drawLine(color, Offset(w * 0.1f, h * 0.86f), Offset(w * 0.9f, h * 0.86f), strokeWidth = 2f)
-            }
-            SettingIcon.Shield -> {
-                val shield = Path().apply {
-                    moveTo(w * 0.5f, h * 0.06f)
-                    lineTo(w * 0.86f, h * 0.2f)
-                    cubicTo(w * 0.86f, h * 0.58f, w * 0.7f, h * 0.84f, w * 0.5f, h * 0.95f)
-                    cubicTo(w * 0.3f, h * 0.84f, w * 0.14f, h * 0.58f, w * 0.14f, h * 0.2f)
-                    close()
-                }
-                drawPath(shield, color, style = stroke)
-            }
-            SettingIcon.Globe -> {
-                drawCircle(color, w * 0.42f, style = stroke)
-                drawLine(color, Offset(w * 0.08f, h / 2), Offset(w * 0.92f, h / 2), strokeWidth = 2f)
-                drawArc(
-                    color, -90f, 180f, false,
-                    topLeft = Offset(w * 0.29f, h * 0.08f),
-                    size = Size(w * 0.42f, h * 0.84f), style = stroke,
-                )
-                drawArc(
-                    color, 90f, 180f, false,
-                    topLeft = Offset(w * 0.29f, h * 0.08f),
-                    size = Size(w * 0.42f, h * 0.84f), style = stroke,
-                )
-            }
-            SettingIcon.Palette -> {
-                drawCircle(color, w * 0.42f, style = stroke)
-                listOf(0.36f to 0.34f, 0.62f to 0.3f, 0.68f to 0.56f).forEach { (x, y) ->
-                    drawCircle(color, w * 0.07f, Offset(w * x, h * y))
-                }
-            }
-            SettingIcon.Info -> {
-                drawCircle(color, w * 0.42f, style = stroke)
-                drawCircle(color, w * 0.06f, Offset(w / 2, h * 0.32f))
-                drawLine(color, Offset(w / 2, h * 0.46f), Offset(w / 2, h * 0.72f), strokeWidth = 2f)
-            }
-        }
-    }
+            SettingIcon.Power -> FlinkIcon.Power
+            SettingIcon.Rocket -> FlinkIcon.Rocket
+            SettingIcon.Tray -> FlinkIcon.PanelBottom
+            SettingIcon.Shield -> FlinkIcon.Shield
+            SettingIcon.Globe -> FlinkIcon.Languages
+            SettingIcon.Palette -> FlinkIcon.Palette
+            SettingIcon.Info -> FlinkIcon.Info
+        },
+        tileDp = 34, glyphDp = 20, tint = FlinkColors.Secondary,
+    )
 }
 
 /** Lock glyph for unavailable settings: drawn, not an emoji. */
@@ -4798,20 +4638,8 @@ private fun FlinkDropdown(
                 value, style = FlinkType.Footer, color = FlinkColors.Ink,
                 modifier = Modifier.weight(1f), maxLines = 1,
             )
-            Canvas(
-                Modifier.size(16.dp).graphicsLayer { rotationZ = chevron },
-            ) {
-                val w = size.width; val h = size.height
-                drawLine(
-                    FlinkColors.Secondary,
-                    Offset(w * 0.22f, h * 0.38f), Offset(w * 0.5f, h * 0.64f),
-                    strokeWidth = 2f,
-                )
-                drawLine(
-                    FlinkColors.Secondary,
-                    Offset(w * 0.5f, h * 0.64f), Offset(w * 0.78f, h * 0.38f),
-                    strokeWidth = 2f,
-                )
+            Box(Modifier.graphicsLayer { rotationZ = chevron }) {
+                FlinkIconGlyph(FlinkIcon.ChevronDown, 16, FlinkColors.Secondary, strokeWidth = 2.4f)
             }
         }
         DropdownMenu(
@@ -4975,30 +4803,7 @@ fun TrayPopupContent(
                                 .clickable { onOpenSettings() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Canvas(Modifier.size(20.dp)) {
-                                val c = center
-                                for (i in 0 until 8) {
-                                    val a = i * Math.PI / 4
-                                    drawLine(
-                                        FlinkColors.Secondary,
-                                        Offset(
-                                            c.x + (size.minDimension * 0.30f * kotlin.math.cos(a)).toFloat(),
-                                            c.y + (size.minDimension * 0.30f * kotlin.math.sin(a)).toFloat(),
-                                        ),
-                                        Offset(
-                                            c.x + (size.minDimension * 0.46f * kotlin.math.cos(a)).toFloat(),
-                                            c.y + (size.minDimension * 0.46f * kotlin.math.sin(a)).toFloat(),
-                                        ),
-                                        strokeWidth = 2.4f,
-                                    )
-                                }
-                                drawCircle(
-                                    FlinkColors.Secondary,
-                                    size.minDimension * 0.30f, c,
-                                    style = Stroke(width = 2.4f),
-                                )
-                                drawCircle(FlinkColors.Secondary, size.minDimension * 0.10f, c)
-                            }
+                            FlinkIconGlyph(FlinkIcon.Settings, 20, FlinkColors.Secondary)
                         }
                         Box(
                             Modifier.size(34.dp).clip(CircleShape)
@@ -5008,14 +4813,7 @@ fun TrayPopupContent(
                                 .clickable { onOpenMain() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Canvas(Modifier.size(20.dp)) {
-                                for (i in -1..1) {
-                                    drawCircle(
-                                        FlinkColors.Secondary, 2.2f,
-                                        Offset(center.x + i * size.width * 0.30f, center.y),
-                                    )
-                                }
-                            }
+                            FlinkIconGlyph(FlinkIcon.Ellipsis, 20, FlinkColors.Secondary)
                         }
                     }
                     }
@@ -5075,18 +4873,7 @@ fun TrayPopupContent(
                                         .clickable(enabled = buttonEnabled) { onPowerClick() },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Canvas(Modifier.size(38.dp)) {
-                                        drawArc(
-                                            Color.White, startAngle = -55f, sweepAngle = 290f,
-                                            useCenter = false, style = Stroke(width = 5f),
-                                        )
-                                        drawLine(
-                                            Color.White,
-                                            start = Offset(size.width / 2, 2f),
-                                            end = Offset(size.width / 2, size.height * 0.45f),
-                                            strokeWidth = 5f,
-                                        )
-                                    }
+                                    FlinkIconGlyph(FlinkIcon.Power, 38, Color.White, strokeWidth = 2.6f)
                                 }
                             }
                         }
@@ -5097,34 +4884,7 @@ fun TrayPopupContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (state == ConnectionState.Connected) {
-                            Canvas(Modifier.size(22.dp)) {
-                                val w = size.width; val h = size.height
-                                val shield = Path().apply {
-                                    moveTo(w * 0.5f, h * 0.06f)
-                                    lineTo(w * 0.86f, h * 0.20f)
-                                    lineTo(w * 0.86f, h * 0.52f)
-                                    quadraticTo(w * 0.86f, h * 0.82f, w * 0.5f, h * 0.96f)
-                                    quadraticTo(w * 0.14f, h * 0.82f, w * 0.14f, h * 0.52f)
-                                    lineTo(w * 0.14f, h * 0.20f)
-                                    close()
-                                }
-                                drawPath(
-                                    shield, FlinkColors.ConnectedText,
-                                    style = Stroke(width = 2.4f),
-                                )
-                                drawLine(
-                                    FlinkColors.ConnectedText,
-                                    Offset(w * 0.34f, h * 0.52f),
-                                    Offset(w * 0.46f, h * 0.64f),
-                                    strokeWidth = 2.6f,
-                                )
-                                drawLine(
-                                    FlinkColors.ConnectedText,
-                                    Offset(w * 0.46f, h * 0.64f),
-                                    Offset(w * 0.68f, h * 0.38f),
-                                    strokeWidth = 2.6f,
-                                )
-                            }
+                            FlinkIconGlyph(FlinkIcon.ShieldCheck, 22, FlinkColors.ConnectedText, strokeWidth = 2.2f)
                             Spacer(Modifier.width(7.dp))
                         }
                         Text(
@@ -5195,7 +4955,7 @@ fun TrayPopupContent(
                                 maxLines = 1,
                             )
                         }
-                        Text("›", style = FlinkType.Section, color = FlinkColors.Secondary)
+                        FlinkIconGlyph(FlinkIcon.ChevronRight, 20, FlinkColors.Secondary)
                     }
                     // Remaining data: real figures or honest empty state.
                     Spacer(Modifier.height(16.dp))
@@ -5266,21 +5026,7 @@ fun TrayPopupContent(
                                 .padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Canvas(Modifier.size(18.dp)) {
-                                val w = size.width; val h = size.height
-                                drawRect(
-                                    FlinkColors.BodyDark,
-                                    topLeft = Offset(w * 0.08f, h * 0.14f),
-                                    size = Size(w * 0.84f, h * 0.72f),
-                                    style = Stroke(width = 2.2f),
-                                )
-                                drawLine(
-                                    FlinkColors.BodyDark,
-                                    Offset(w * 0.08f, h * 0.36f),
-                                    Offset(w * 0.92f, h * 0.36f),
-                                    strokeWidth = 2.2f,
-                                )
-                            }
+                            FlinkIconGlyph(FlinkIcon.Monitor, 18, FlinkColors.BodyDark)
                             Spacer(Modifier.width(7.dp))
                             Text(tr("打开主窗口", "Open main window"), style = FlinkType.BodyStrong)
                         }
@@ -5291,45 +5037,7 @@ fun TrayPopupContent(
                                 .padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Canvas(Modifier.size(18.dp)) {
-                                val w = size.width; val h = size.height
-                                drawLine(
-                                    FlinkColors.BodyDark,
-                                    Offset(w * 0.42f, h * 0.12f),
-                                    Offset(w * 0.14f, h * 0.12f),
-                                    strokeWidth = 2.2f,
-                                )
-                                drawLine(
-                                    FlinkColors.BodyDark,
-                                    Offset(w * 0.14f, h * 0.12f),
-                                    Offset(w * 0.14f, h * 0.88f),
-                                    strokeWidth = 2.2f,
-                                )
-                                drawLine(
-                                    FlinkColors.BodyDark,
-                                    Offset(w * 0.14f, h * 0.88f),
-                                    Offset(w * 0.42f, h * 0.88f),
-                                    strokeWidth = 2.2f,
-                                )
-                                drawLine(
-                                    FlinkColors.BodyDark,
-                                    Offset(w * 0.34f, h * 0.5f),
-                                    Offset(w * 0.88f, h * 0.5f),
-                                    strokeWidth = 2.2f,
-                                )
-                                drawLine(
-                                    FlinkColors.BodyDark,
-                                    Offset(w * 0.68f, h * 0.30f),
-                                    Offset(w * 0.88f, h * 0.5f),
-                                    strokeWidth = 2.2f,
-                                )
-                                drawLine(
-                                    FlinkColors.BodyDark,
-                                    Offset(w * 0.88f, h * 0.5f),
-                                    Offset(w * 0.68f, h * 0.70f),
-                                    strokeWidth = 2.2f,
-                                )
-                            }
+                            FlinkIconGlyph(FlinkIcon.LogOut, 18, FlinkColors.BodyDark)
                             Spacer(Modifier.width(7.dp))
                             Text(tr("退出", "Exit"), style = FlinkType.BodyStrong)
                         }

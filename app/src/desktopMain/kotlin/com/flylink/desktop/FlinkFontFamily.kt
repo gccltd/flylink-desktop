@@ -36,8 +36,12 @@ actual fun flinkSystemFontFamily(): FontFamily {
     ) ?: return FontFamily.SansSerif
     return FontFamily(
         SystemFont(chosen, FontWeight.Normal, FontStyle.Normal),
+        SystemFont(chosen, FontWeight(600), FontStyle.Normal),
+        SystemFont(chosen, FontWeight(650), FontStyle.Normal),
         SystemFont(chosen, FontWeight.Bold, FontStyle.Normal),
+        SystemFont(chosen, FontWeight(750), FontStyle.Normal),
         SystemFont(chosen, FontWeight.Normal, FontStyle.Italic),
         SystemFont(chosen, FontWeight.Bold, FontStyle.Italic),
+        SystemFont(chosen, FontWeight(750), FontStyle.Italic),
     )
 }

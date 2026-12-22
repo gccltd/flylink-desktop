@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -124,21 +126,30 @@ private fun WindowControlButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    // Smaller, rounder (Yi 2026-12-22 evening): 42 wide hit
+    // area, hover wash is an inset 34x30 pill with 10dp
+    // corners instead of a full-height square block.
     Box(
-        Modifier.width(46.dp).fillMaxHeight()
-            .background(
-                when {
-                    close && hovered -> Color(0xFFE81123)
-                    hovered -> Color.White.copy(alpha = 0.45f)
-                    else -> Color.Transparent
-                },
-            )
+        Modifier.width(42.dp).fillMaxHeight()
             .hoverable(interaction)
             .semantics { contentDescription = label }
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        glyph(if (close && hovered) Color.White else FlinkColors.BodyDark)
+        Box(
+            Modifier.size(width = 34.dp, height = 30.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    when {
+                        close && hovered -> Color(0xFFE81123)
+                        hovered -> Color.White.copy(alpha = 0.55f)
+                        else -> Color.Transparent
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            glyph(if (close && hovered) Color.White else FlinkColors.BodyDark)
+        }
     }
 }
 
@@ -599,9 +610,7 @@ fun main() {
                 WindowControlButton(tr("最小化", "Minimize"), onClick = {
                     mainWindowState.isMinimized = true
                 }) { color ->
-                    Canvas(Modifier.size(12.dp)) {
-                        drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 1.6f)
-                    }
+                    FlinkIconGlyph(FlinkIcon.Minus, 10, color, strokeWidth = 2f)
                 }
                 WindowControlButton(
                     if (mainWindowState.placement == WindowPlacement.Maximized) {
@@ -618,20 +627,10 @@ fun main() {
                             }
                     },
                 ) { color ->
-                    Canvas(Modifier.size(12.dp)) {
-                        if (mainWindowState.placement == WindowPlacement.Maximized) {
-                            drawRect(color, topLeft = Offset(size.width * 0.22f, 0f), size = androidx.compose.ui.geometry.Size(size.width * 0.78f, size.height * 0.78f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-                            drawRect(color, topLeft = Offset(0f, size.height * 0.22f), size = androidx.compose.ui.geometry.Size(size.width * 0.78f, size.height * 0.78f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-                        } else {
-                            drawRect(color, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-                        }
-                    }
+                    FlinkIconGlyph(if (mainWindowState.placement == WindowPlacement.Maximized) FlinkIcon.Copy else FlinkIcon.Square, 10, color, strokeWidth = 2f)
                 }
                 WindowControlButton(tr("关闭", "Close"), close = true, onClick = { requestMainClose() }) { color ->
-                    Canvas(Modifier.size(12.dp)) {
-                        drawLine(color, Offset(0f, 0f), Offset(size.width, size.height), strokeWidth = 1.6f)
-                        drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = 1.6f)
-                    }
+                    FlinkIconGlyph(FlinkIcon.X, 10, color, strokeWidth = 2f)
                 }
             },
         )
