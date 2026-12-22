@@ -44,7 +44,7 @@ class NodeLatencyProbe(
         if (allowNonPublic) {
             // Test seam only: loopback fixtures, plain sockets.
             val addresses = try {
-                InetAddress.getAllByName(endpoint.server)
+                InetAddress.getAllByName(endpoint.server).toList()
             } catch (e: Exception) {
                 return NodeLatency.Failed
             }

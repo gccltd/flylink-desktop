@@ -409,17 +409,18 @@ private object NioDirect {
         val ni = runCatching {
             NetworkInterface.getByIndex(physical.index)
         }.getOrNull() ?: return
-        runCatching {
-            @Suppress("UNCHECKED_CAST")
-            val opt = jdk.net.ExtendedSocketOptions.SO_BINDTODEVICE
-                as java.net.SocketOption<NetworkInterface>
-            channel.setOption(opt, ni)
-        }
-        runCatching {
-            @Suppress("UNCHECKED_CAST")
-            val opt = jdk.net.ExtendedSocketOptions.IP_BOUND_IF
-                as java.net.SocketOption<NetworkInterface>
-            channel.setOption(opt, ni)
+        // SO_BINDTODEVICE (Linux) / IP_BOUND_IF (macOS) are not
+        // public ExtendedSocketOptions fields on every JDK, so
+        // look them up among the channel's supported options.
+        for (opt in channel.supportedOptions()) {
+            if (opt.name() == "SO_BINDTODEVICE" || opt.name() == "IP_BOUND_IF") {
+                runCatching {
+                    @Suppress("UNCHECKED_CAST")
+                    channel.setOption(
+                        opt as java.net.SocketOption<NetworkInterface>, ni,
+                    )
+                }
+            }
         }
     }
 }
