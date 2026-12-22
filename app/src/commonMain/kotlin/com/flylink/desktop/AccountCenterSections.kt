@@ -519,7 +519,7 @@ private fun PurchaseSection(
         val busy = center.busyAction != null
         // Buy/renew sells plans and data packs; gift-card offers
         // belong to the gift section below.
-        val buyOffers = buyOffers.filter { it.category != "giftcard" }
+        val buyOffers = center.offers.filter { it.category != "giftcard" }
         if (buyOffers.isEmpty()) {
             if (CenterSection.OFFERS in center.loading) {
                 LoadingText()
