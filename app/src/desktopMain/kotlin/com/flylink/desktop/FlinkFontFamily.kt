@@ -1,11 +1,10 @@
 package com.flylink.desktop
 
 import androidx.compose.ui.text.ExperimentalTextApi
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.platform.SystemFont
 import java.awt.GraphicsEnvironment
 import java.io.File
@@ -52,11 +51,12 @@ actual fun flinkSystemFontFamily(): FontFamily {
 @OptIn(ExperimentalTextApi::class)
 private fun bundledNotoSansSc(): FontFamily? = try {
     val file = bundledNotoSansScFile() ?: return null
+    // Platform Font registers each weight against the variable
+    // font file; Skia instantiates the wght axis per weight.
     fun face(weight: Int, style: FontStyle) = Font(
         file,
         FontWeight(weight),
         style,
-        FontVariation.Settings(FontWeight(weight), style),
     )
     FontFamily(
         face(400, FontStyle.Normal),
