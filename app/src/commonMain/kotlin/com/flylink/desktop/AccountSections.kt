@@ -138,7 +138,7 @@ internal fun PlanSummarySection(subscription: SubscriptionSnapshot?) {
                 )
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         when {
             subscription == null -> Text(
                 tr("正在同步订阅信息…", "Syncing subscription…"),
@@ -328,7 +328,7 @@ private fun WebServiceRow(
     Column {
         Row(
             Modifier.fillMaxWidth().clickable { onOpenPortal(entry.third) }
-                .padding(vertical = 15.dp),
+                .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WebServiceIconGlyph(entry.first)

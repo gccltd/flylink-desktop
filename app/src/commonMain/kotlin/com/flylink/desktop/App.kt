@@ -3751,7 +3751,7 @@ private fun AccountScreen(
                     modifier = Modifier.padding(top = 10.dp),
                 )
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(16.dp))
             if (account.subLinkMode) {
                 var confirmingClear by remember { mutableStateOf(false) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3965,13 +3965,13 @@ private fun AccountScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(18.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.ConceptDivider))
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(16.dp))
                 PlanSummarySection(account.subscription)
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(18.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.ConceptDivider))
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(16.dp))
                 WebServicesSection(twoColumns, onOpenPortal)
             } else {
                 Text(
@@ -4011,7 +4011,7 @@ private fun AccountScreen(
             // Yi 2026-12-21/22: account center also carries the
             // Telegram / website / GitHub capsules with real icons,
             // below the concept layout without breaking it.
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(12.dp))
             OfficialCapsules(onOpenExternal)
         }
     }
