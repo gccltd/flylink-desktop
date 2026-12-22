@@ -335,106 +335,24 @@ private fun WebServiceRow(
             Spacer(Modifier.width(16.dp))
             Text(entry.second, style = FlinkType.CardTitle)
             Spacer(Modifier.weight(1f))
-            Text("↗", style = FlinkType.Body, color = FlinkColors.Placeholder)
+            FlinkIconGlyph(FlinkIcon.ArrowUpRight, 18, FlinkColors.Placeholder)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.RowDivider))
     }
 }
 
-/** Blue line icons in one stroke style (concept 02). */
+/** Web-service icons: Lucide glyphs on liquid-glass tiles. */
 @Composable
 private fun WebServiceIconGlyph(icon: WebServiceIcon) {
-    Canvas(Modifier.size(26.dp)) {
-        val w = size.width; val h = size.height
-        val color = FlinkColors.Brand
-        val stroke = Stroke(width = 2f)
+    LiquidGlassIcon(
         when (icon) {
-            WebServiceIcon.Package -> {
-                val box = Path().apply {
-                    moveTo(w * 0.5f, h * 0.08f)
-                    lineTo(w * 0.88f, h * 0.28f)
-                    lineTo(w * 0.88f, h * 0.72f)
-                    lineTo(w * 0.5f, h * 0.92f)
-                    lineTo(w * 0.12f, h * 0.72f)
-                    lineTo(w * 0.12f, h * 0.28f)
-                    close()
-                }
-                drawPath(box, color, style = stroke)
-                drawLine(color, Offset(w * 0.12f, h * 0.28f), Offset(w * 0.5f, h * 0.48f), strokeWidth = 2f)
-                drawLine(color, Offset(w * 0.88f, h * 0.28f), Offset(w * 0.5f, h * 0.48f), strokeWidth = 2f)
-                drawLine(color, Offset(w * 0.5f, h * 0.48f), Offset(w * 0.5f, h * 0.92f), strokeWidth = 2f)
-            }
-            WebServiceIcon.Gift -> {
-                drawRect(
-                    color,
-                    topLeft = Offset(w * 0.14f, h * 0.34f),
-                    size = Size(w * 0.72f, h * 0.18f), style = stroke,
-                )
-                drawRect(
-                    color,
-                    topLeft = Offset(w * 0.2f, h * 0.52f),
-                    size = Size(w * 0.6f, h * 0.4f), style = stroke,
-                )
-                drawLine(color, Offset(w * 0.5f, h * 0.34f), Offset(w * 0.5f, h * 0.92f), strokeWidth = 2f)
-                drawArc(
-                    color, 180f, 180f, false,
-                    topLeft = Offset(w * 0.26f, h * 0.12f),
-                    size = Size(w * 0.22f, h * 0.24f), style = stroke,
-                )
-                drawArc(
-                    color, 180f, 180f, false,
-                    topLeft = Offset(w * 0.52f, h * 0.12f),
-                    size = Size(w * 0.22f, h * 0.24f), style = stroke,
-                )
-            }
-            WebServiceIcon.Wallet -> {
-                drawRect(
-                    color,
-                    topLeft = Offset(w * 0.08f, h * 0.22f),
-                    size = Size(w * 0.84f, h * 0.56f), style = stroke,
-                )
-                drawLine(color, Offset(w * 0.08f, h * 0.36f), Offset(w * 0.92f, h * 0.36f), strokeWidth = 2f)
-                drawCircle(color, w * 0.06f, Offset(w * 0.76f, h * 0.58f))
-            }
-            WebServiceIcon.Invite -> {
-                drawCircle(
-                    color, w * 0.17f, Offset(w * 0.4f, h * 0.32f),
-                    style = stroke,
-                )
-                drawArc(
-                    color, 180f, 180f, false,
-                    topLeft = Offset(w * 0.12f, h * 0.52f),
-                    size = Size(w * 0.56f, h * 0.52f), style = stroke,
-                )
-                drawLine(color, Offset(w * 0.82f, h * 0.58f), Offset(w * 0.82f, h * 0.86f), strokeWidth = 2f)
-                drawLine(color, Offset(w * 0.68f, h * 0.72f), Offset(w * 0.96f, h * 0.72f), strokeWidth = 2f)
-            }
-            WebServiceIcon.Orders -> {
-                drawRect(
-                    color,
-                    topLeft = Offset(w * 0.2f, h * 0.08f),
-                    size = Size(w * 0.6f, h * 0.84f), style = stroke,
-                )
-                listOf(0.34f, 0.52f, 0.7f).forEach { y ->
-                    drawLine(
-                        color,
-                        Offset(w * 0.34f, h * y), Offset(w * 0.66f, h * y),
-                        strokeWidth = 2f,
-                    )
-                }
-            }
-            WebServiceIcon.Shield -> {
-                val shield = Path().apply {
-                    moveTo(w * 0.5f, h * 0.06f)
-                    lineTo(w * 0.86f, h * 0.2f)
-                    cubicTo(w * 0.86f, h * 0.58f, w * 0.7f, h * 0.84f, w * 0.5f, h * 0.95f)
-                    cubicTo(w * 0.3f, h * 0.84f, w * 0.14f, h * 0.58f, w * 0.14f, h * 0.2f)
-                    close()
-                }
-                drawPath(shield, color, style = stroke)
-                drawLine(color, Offset(w * 0.36f, h * 0.5f), Offset(w * 0.47f, h * 0.62f), strokeWidth = 2f)
-                drawLine(color, Offset(w * 0.47f, h * 0.62f), Offset(w * 0.66f, h * 0.36f), strokeWidth = 2f)
-            }
-        }
-    }
+            WebServiceIcon.Package -> FlinkIcon.Package
+            WebServiceIcon.Gift -> FlinkIcon.Gift
+            WebServiceIcon.Wallet -> FlinkIcon.Wallet
+            WebServiceIcon.Invite -> FlinkIcon.UserPlus
+            WebServiceIcon.Orders -> FlinkIcon.ReceiptText
+            WebServiceIcon.Shield -> FlinkIcon.ShieldCheck
+        },
+        tileDp = 38, glyphDp = 22, tint = FlinkColors.Brand, emphasised = true,
+    )
 }

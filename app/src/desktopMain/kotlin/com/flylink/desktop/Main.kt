@@ -470,9 +470,7 @@ fun main() {
                 WindowControlButton(tr("最小化", "Minimize"), onClick = {
                     mainWindowState.isMinimized = true
                 }) { color ->
-                    Canvas(Modifier.size(12.dp)) {
-                        drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 1.6f)
-                    }
+                    FlinkIconGlyph(FlinkIcon.Minus, 12, color, strokeWidth = 2.4f)
                 }
                 WindowControlButton(
                     if (mainWindowState.placement == WindowPlacement.Maximized) {
@@ -489,20 +487,10 @@ fun main() {
                             }
                     },
                 ) { color ->
-                    Canvas(Modifier.size(12.dp)) {
-                        if (mainWindowState.placement == WindowPlacement.Maximized) {
-                            drawRect(color, topLeft = Offset(size.width * 0.22f, 0f), size = androidx.compose.ui.geometry.Size(size.width * 0.78f, size.height * 0.78f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-                            drawRect(color, topLeft = Offset(0f, size.height * 0.22f), size = androidx.compose.ui.geometry.Size(size.width * 0.78f, size.height * 0.78f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-                        } else {
-                            drawRect(color, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-                        }
-                    }
+                    FlinkIconGlyph(if (mainWindowState.placement == WindowPlacement.Maximized) FlinkIcon.Copy else FlinkIcon.Square, 12, color, strokeWidth = 2.2f)
                 }
                 WindowControlButton(tr("关闭", "Close"), close = true, onClick = { requestMainClose() }) { color ->
-                    Canvas(Modifier.size(12.dp)) {
-                        drawLine(color, Offset(0f, 0f), Offset(size.width, size.height), strokeWidth = 1.6f)
-                        drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = 1.6f)
-                    }
+                    FlinkIconGlyph(FlinkIcon.X, 12, color, strokeWidth = 2.4f)
                 }
             },
         )
