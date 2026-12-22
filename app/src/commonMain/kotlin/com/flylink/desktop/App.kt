@@ -21,6 +21,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -100,6 +101,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -526,6 +528,8 @@ fun FlyLinkApp(
     windowMaximized: Boolean = false,
     // Render-test / deep-link seam: open the rule drawer at start.
     initialRuleDrawerOpen: Boolean = false,
+    // Render-test seam: open the settings language dropdown.
+    initialDropdownOpen: Boolean = false,
 ) {
     // Language follows the persisted setting; switching in Settings
     // recomposes every tr() call site.
@@ -817,7 +821,7 @@ fun FlyLinkApp(
                                     navigate(Screen.Login)
                                 },
                             )
-                            Screen.Settings -> SettingsScreen(settings, onSettingsChange, settingsSaveUi, onRetrySettingsSave)
+                            Screen.Settings -> SettingsScreen(settings, onSettingsChange, settingsSaveUi, onRetrySettingsSave, initialDropdownOpen)
                             Screen.NoPlan -> NoPlanScreen(shieldArt, navigate, onOpenPortal)
                             else -> {}
                         }
@@ -3330,6 +3334,8 @@ private fun NodesScreen(
     }
     var sortMode by remember { mutableStateOf(0) }
     var sortOpen by remember { mutableStateOf(false) }
+    var sortTriggerWidth by remember { mutableStateOf(152.dp) }
+    val sortDensity = LocalDensity.current
     val manageFocus = remember { FocusRequester() }
     // Closing the rule drawer returns focus to 管理规则 and leaves
     // sort and scroll exactly as they were.
@@ -3482,6 +3488,11 @@ private fun NodesScreen(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .onSizeChanged {
+                            sortTriggerWidth = with(sortDensity) {
+                                it.width.toDp()
+                            }.coerceAtLeast(152.dp)
+                        }
                         .clickable { sortOpen = true }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
@@ -3502,7 +3513,7 @@ private fun NodesScreen(
                 }
                 DropdownMenu(
                     expanded = sortOpen, onDismissRequest = { sortOpen = false },
-                    modifier = Modifier.width(152.dp),
+                    modifier = Modifier.width(sortTriggerWidth),
                     shape = FlinkMenuShape, containerColor = Color.White,
                     border = BorderStroke(1.dp, FlinkColors.LineWrap),
                     tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
@@ -3513,38 +3524,10 @@ private fun NodesScreen(
                         tr("协议排序", "By protocol"),
                         tr("延迟优先", "Lowest latency"),
                     ).forEachIndexed { i, label ->
-                        val selected = i == sortMode
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (selected) FlinkColors.SelectedMenuBg
-                                            else Color.Transparent,
-                                        )
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        label,
-                                        style = if (selected) FlinkType.RowTitleStrong
-                                        else FlinkType.RowTitle,
-                                        color = if (selected) FlinkColors.Brand
-                                        else FlinkColors.Ink,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        if (selected) "✓" else "",
-                                        style = FlinkType.RowTitleStrong,
-                                        color = FlinkColors.Brand,
-                                        modifier = Modifier.width(20.dp),
-                                    )
-                                }
-                            },
+                        FlinkMenuItem(
+                            label = label,
+                            selected = i == sortMode,
                             onClick = { sortMode = i; sortOpen = false },
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    contentPadding = PaddingValues(0.dp),
                         )
                     }
                 }
@@ -4358,6 +4341,7 @@ private fun SettingsScreen(
     onSettingsChange: (UiSettings) -> Unit,
     saveUi: SettingsSaveUi = SettingsSaveUi(),
     onRetrySave: () -> Unit = {},
+    initialDropdownOpen: Boolean = false,
 ) {
     var updateHint by remember { mutableStateOf("") }
     var themeHint by remember { mutableStateOf("") }
@@ -4471,6 +4455,7 @@ private fun SettingsScreen(
             // choice is findable from either UI language.
             value = if (settings.language == UiLanguage.Zh) "简体中文" else "English",
             options = listOf("简体中文", "English"),
+            initialExpanded = initialDropdownOpen,
             error = saveUi.failedField == SettingsField.Language,
             onRetry = onRetrySave,
         ) { index ->
@@ -4697,7 +4682,9 @@ private fun SettingRow(
 private fun SettingDropdownRow(
     icon: SettingIcon, label: String, value: String,
     options: List<String>, error: Boolean = false,
-    onRetry: () -> Unit = {}, onSelect: (Int) -> Unit,
+    onRetry: () -> Unit = {},
+    initialExpanded: Boolean = false,
+    onSelect: (Int) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -4720,7 +4707,7 @@ private fun SettingDropdownRow(
                 modifier = Modifier.weight(1f),
             )
             // All three selectors share one width, right-aligned.
-            FlinkDropdown(value = value, options = options, label = label, onSelect = onSelect)
+            FlinkDropdown(value = value, options = options, label = label, initialExpanded = initialExpanded, onSelect = onSelect)
         }
         if (error) SaveErrorRow(onRetry)
     }
@@ -4821,6 +4808,61 @@ internal fun FlinkSwitch(
 }
 
 /**
+ * One dropdown menu row (Yi 2026-12-22): inset rounded
+ * light-blue wash on hover/press — never the Material grey
+ * square indication — selected keeps the transparent
+ * light-blue rounded row, blue label and right check.
+ * Unselected text is true-black RowTitle 600.
+ */
+@Composable
+private fun FlinkMenuItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    CompositionLocalProvider(LocalIndication provides null) {
+        DropdownMenuItem(
+            text = {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            when {
+                                selected -> FlinkColors.SelectedMenuBg
+                                hovered || pressed -> FlinkColors.SelectedBg
+                                else -> Color.Transparent
+                            },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        label,
+                        style = FlinkType.RowTitle,
+                        color = if (selected) FlinkColors.Brand
+                        else FlinkColors.Ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (selected) "✓" else "",
+                        style = FlinkType.RowTitleStrong,
+                        color = FlinkColors.Brand,
+                        modifier = Modifier.width(20.dp),
+                    )
+                }
+            },
+            onClick = onClick,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            contentPadding = PaddingValues(0.dp),
+            interactionSource = interaction,
+        )
+    }
+}
+
+/**
  * Selector: one shared 168x38 geometry, clear border, rotating
  * chevron (160ms), current value checked in the menu. Esc /
  * outside click dismiss without committing and focus returns to
@@ -4829,10 +4871,12 @@ internal fun FlinkSwitch(
 @Composable
 private fun FlinkDropdown(
     value: String, options: List<String>,
-    label: String = "", onSelect: (Int) -> Unit,
+    label: String = "",
+    initialExpanded: Boolean = false,
+    onSelect: (Int) -> Unit,
 ) {
     val a11y = LocalUiAccessibility.current
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(initialExpanded) }
     var focused by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -4900,45 +4944,14 @@ private fun FlinkDropdown(
             tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
         ) {
             options.forEachIndexed { index, option ->
-                val selected = option == value
-                DropdownMenuItem(
-                    text = {
-                        // Selected = 交互稿 row (Yi 2026-12-22):
-                        // light-blue rounded row inset from the
-                        // menu edge, blue semibold label, check
-                        // on the RIGHT.
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (selected) FlinkColors.SelectedMenuBg
-                                    else Color.Transparent,
-                                )
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                option,
-                                style = if (selected) FlinkType.RowTitleStrong
-                                else FlinkType.RowTitle,
-                                color = if (selected) FlinkColors.Brand
-                                else FlinkColors.Ink,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                if (selected) "✓" else "",
-                                style = FlinkType.RowTitleStrong, color = FlinkColors.Brand,
-                                modifier = Modifier.width(20.dp),
-                            )
-                        }
-                    },
+                FlinkMenuItem(
+                    label = option,
+                    selected = option == value,
                     onClick = {
                         expanded = false
                         focusRequester.requestFocus()
                         onSelect(index)
                     },
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    contentPadding = PaddingValues(0.dp),
                 )
             }
         }

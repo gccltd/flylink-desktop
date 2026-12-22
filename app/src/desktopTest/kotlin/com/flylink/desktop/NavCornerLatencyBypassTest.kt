@@ -162,6 +162,27 @@ class NavCornerLatencyBypassTest {
         assertTrue("Color.White" in popup)
     }
 
+    @Test
+    fun dropdownHoverInsetRoundedNoGreySquare() {
+        val item = app.substring(
+            app.indexOf("private fun FlinkMenuItem"),
+            app.indexOf("private fun FlinkDropdown"),
+        )
+        assertTrue("LocalIndication provides null" in item)
+        assertTrue("collectIsHoveredAsState" in item)
+        assertTrue("FlinkColors.SelectedBg" in item)
+        assertTrue("FlinkColors.SelectedMenuBg" in item)
+        assertTrue("RoundedCornerShape(10.dp)" in item)
+        assertTrue("style = FlinkType.RowTitle" in item)
+        assertTrue("FlinkColors.Ink" in item)
+        // Both menus share the row; outer shape/shadow/same width.
+        assertEquals(2, app.split("FlinkMenuItem(").size - 2)
+        assertTrue("shape = FlinkMenuShape" in app)
+        assertTrue("shadowElevation = FlinkShadow.Elevation" in app)
+        assertTrue("Modifier.width(168.dp)" in app)
+        assertTrue("Modifier.width(sortTriggerWidth)" in app)
+    }
+
     private fun candidate(
         name: String,
         display: String,

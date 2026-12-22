@@ -275,6 +275,12 @@ class DesktopRenderTest {
                     settings = UiSettings(fontSize = UiFontSize.Large),
                 )
             },
+            "settings-dropdown-open" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Settings,
+                    initialDropdownOpen = true,
+                )
+            },
             "settings-en" to {
                 FlyLinkApp(
                     skyArt = sky, initialScreen = Screen.Settings,
