@@ -52,8 +52,14 @@ class TrayMenuFontTest {
 
     @Test
     fun noCjkFontInstalledReturnsNull() {
-        assertNull(
+        // Segoe UI is in the 交互稿 stack now, so it is chosen;
+        // with neither Segoe nor a CJK family, null.
+        assertEquals(
+            "Segoe UI",
             chooseTrayFontFamily("Windows 11", setOf("Arial", "Segoe UI")),
+        )
+        assertNull(
+            chooseTrayFontFamily("Windows 11", setOf("Arial")),
         )
     }
 

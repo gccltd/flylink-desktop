@@ -37,8 +37,10 @@ class FlinkIconsSourceTest {
         assertTrue("fun LiquidGlassIcon" in icons)
         assertTrue("specular" in icons.lowercase() || "Specular" in icons)
         assertTrue(".shadow(" !in icons)
-        // Nav / settings / web-service icons use the glass tiles.
-        assertTrue(app.split("LiquidGlassIcon(").size - 1 >= 2)
+        // Settings / web-service icons use the glass tiles; nav
+        // rows are bare Lucide 18px stroke 1.75 (交互稿).
+        assertTrue(app.split("LiquidGlassIcon(").size - 1 >= 1)
+        assertTrue("sizeDp = 18, color = color, strokeWidth = 1.75f" in app)
         assertTrue("LiquidGlassIcon(" in account)
         // Licence + notices travel with the glyphs.
         assertTrue("ISC License" in licence)

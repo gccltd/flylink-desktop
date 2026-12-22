@@ -42,11 +42,11 @@ class LiquidGlassSourceTest {
         assertTrue("windowMaximized = mainWindowState.placement" in main)
         // Glass surfaces + capsule nav selection.
         assertTrue("fun Modifier.glassSurface" in app)
-        assertTrue("RoundedCornerShape(24.dp)" in app)
+        assertTrue("RoundedCornerShape(26.dp)" in app)
         // Single sliding liquid-glass capsule, no nav container
         // wrap, no capsule shadow (Yi 2026-12-22 tonight bundle).
         assertTrue("capsuleY.animateTo(" in app)
-        assertTrue("FlinkColors.Brand.copy(alpha = 0.20f)" in app)
+        assertTrue("0xFFC4DFFF" in app && "spot" in app)
         assertTrue(".glassSurface(20)" !in app)
         // Main panel opaque white (no glass over settings text).
         assertTrue(".background(Color.White)" in app)

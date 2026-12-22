@@ -71,7 +71,7 @@ class TonightBundleSourceTest {
         // No nav container wrap; liquid-glass sliding capsule.
         assertFalse(".glassSurface(20)" in app)
         assertTrue("No nav container wrap" in app)
-        assertTrue("FlinkColors.Brand.copy(alpha = 0.20f)" in app)
+        assertTrue("0xFFC4DFFF" in app && "clamp(180,20%,216)" in app)
         // Dropdown selected capsule + check right (both menus).
         assertTrue(
             app.split("RoundedCornerShape(999.dp)").size - 1 >= 2,
