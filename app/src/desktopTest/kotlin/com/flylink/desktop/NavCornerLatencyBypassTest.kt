@@ -165,7 +165,7 @@ class NavCornerLatencyBypassTest {
     @Test
     fun dropdownHoverInsetRoundedNoGreySquare() {
         val item = app.substring(
-            app.indexOf("private fun FlinkMenuItem"),
+            app.indexOf("fun FlinkMenuItem"),
             app.indexOf("private fun FlinkDropdown"),
         )
         assertTrue("LocalIndication provides NoIndication" in item)
