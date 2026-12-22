@@ -92,11 +92,12 @@ class TonightBundleSourceTest {
         assertEquals(
             2, app.split("FlinkColors.SelectedMenuBg").size - 1,
         )
-        // No 999dp dropdown capsule remains; the only two
-        // 999dp shapes left are the locked-setting pill
-        // (clip + border).
+        // No 999dp dropdown capsule remains; the only 999dp
+        // shapes left are the locked-setting pill (clip +
+        // border) and the Yi-approved "通过 FlinkVPN 登录"
+        // hairline capsule button (2026-12-22 concept).
         assertEquals(
-            2, app.split("RoundedCornerShape(999.dp)").size - 1,
+            3, app.split("RoundedCornerShape(999.dp)").size - 1,
         )
         // Line wrap on the opaque shell + main panel.
         assertTrue("FlinkColors.LineWrap" in app)

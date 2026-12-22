@@ -20,7 +20,7 @@ import java.time.Duration
 import java.util.Base64
 
 /**
- * Desktop web-login hand-off ("在用户中心登录", contract
+ * Desktop web-login hand-off ("通过 FlinkVPN 登录", contract
  * 2026-12-22): the browser signs in at the Portal, the user
  * explicitly confirms there, and the Portal redirects a one-time
  * code to a loopback listener on this machine. The desktop then
@@ -173,7 +173,7 @@ internal class LoopbackCallbackServer(
                         if (stray > maxStrayRequests) {
                             throw AccountException(
                                 AccountErrorKind.LOGIN_FAILED,
-                                "网页登录回调异常，请重新点“在用户中心登录”。",
+                                "网页登录回调异常，请重新点“通过 FlinkVPN 登录”。",
                             )
                         }
                         return@use
@@ -189,7 +189,7 @@ internal class LoopbackCallbackServer(
                         respond(client, 400, FAILURE_PAGE)
                         throw AccountException(
                             AccountErrorKind.LOGIN_FAILED,
-                            "网页登录回调校验失败，请重新点“在用户中心登录”。",
+                            "网页登录回调校验失败，请重新点“通过 FlinkVPN 登录”。",
                         )
                     }
                     respond(client, 200, SUCCESS_PAGE)
@@ -261,7 +261,7 @@ internal class LoopbackCallbackServer(
 
     private fun timeoutFailure() = AccountException(
         AccountErrorKind.LOGIN_FAILED,
-        "网页登录等待超时（5 分钟），请重新点“在用户中心登录”。",
+        "网页登录等待超时（5 分钟），请重新点“通过 FlinkVPN 登录”。",
     )
 
     private fun cancelledFailure() = AccountException(
@@ -286,7 +286,7 @@ internal class LoopbackCallbackServer(
             "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
                 "<title>FlinkVPN</title></head><body>" +
                 "<h1>登录未完成</h1><p>请回到 FlinkVPN 桌面客户端，" +
-                "重新点“在用户中心登录”。</p></body></html>"
+                "重新点“通过 FlinkVPN 登录”。</p></body></html>"
     }
 }
 
@@ -358,7 +358,7 @@ class HttpDesktopWebLoginGateway(
                 "state" to state,
             ),
             invalidKind = AccountErrorKind.LOGIN_FAILED,
-            invalidMessage = "网页登录已失效，请重新点“在用户中心登录”。",
+            invalidMessage = "网页登录已失效，请重新点“通过 FlinkVPN 登录”。",
         )
         val accountId = (root["accountId"] as? String)?.takeIf { it.isNotBlank() }
             ?: throw AccountException.protocol()

@@ -1,5 +1,6 @@
 package com.flylink.desktop
 
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -134,6 +135,17 @@ object FlinkType {
     val NodeName = style(16, FontWeight(500), 22)
     val NodeNameSelected = style(16, FontWeight(600), 22)
     val Button = style(16, FontWeight(600), 22)
+    /** "FlinkVPN" inside the 通过 FlinkVPN 登录 capsule:
+     *  italic wordmark at button text size; the caller adds
+     *  the brand gradient brush. SpanStyle because it sits
+     *  inside the black 通过/登录 annotated text. */
+    val LoginBrandSpan: SpanStyle
+        get() = SpanStyle(
+            fontFamily = family,
+            fontSize = 15.sp,
+            fontWeight = FontWeight(750),
+            fontStyle = FontStyle.Italic,
+        )
     val RowTitle = style(15, FontWeight(500), 21)
     val RowTitleStrong = style(15, FontWeight(600), 21)
 

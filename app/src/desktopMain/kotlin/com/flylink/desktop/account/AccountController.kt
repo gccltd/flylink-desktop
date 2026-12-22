@@ -50,7 +50,7 @@ class LocalConnectIntent(
  *   verified native endpoint, so sign-out is local and says so.
  * - A 401 triggers one refresh-and-retry; a failed refresh clears the
  *   stored session and lands on an honest "登录已过期" state.
- * - Web login ("在用户中心登录"): loopback + PKCE hand-off to the
+ * - Web login ("通过 FlinkVPN 登录"): loopback + PKCE hand-off to the
  *   Portal, redeemed for the backend's own revocable desktop
  *   session (authKind=web, remembered by default like the web
  *   sign-in). Refresh/revoke for that kind go to the desktop-login
@@ -635,7 +635,7 @@ class AccountController(
     }
 
     /**
-     * "在用户中心登录": open the Portal confirm page in the
+     * "通过 FlinkVPN 登录": open the Portal confirm page in the
      * browser and wait for the loopback callback (5min, cancellable),
      * then redeem and sign in with authKind=web, remembered by
      * default like the web sign-in. Runs on its own thread: the
