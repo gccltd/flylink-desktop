@@ -105,16 +105,19 @@ jobs:
         shell: bash
         env:
           # DesktopRenderTest writes PNG evidence here for concept
-          # comparison; uploaded as an artifact on Linux below.
+          # comparison; uploaded below as a per-OS artifact so the
+          # macOS (PingFang SC) and Windows renders can be used for
+          # visual acceptance, not just the Linux render.
           FLYLINK_UI_SHOTS: ${{ github.workspace }}/ui-shots
         run: ./gradlew :shared-core:desktopTest :shared-core:testAndroidHostTest :app:desktopTest :app:testAndroidHostTest --stacktrace
-      - name: Upload UI render shots (Linux)
-        if: runner.os == 'Linux' && always()
+      - name: Upload UI render shots (${{ runner.os }})
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: flylink-ui-shots
+          name: flylink-ui-shots-${{ runner.os }}
           path: ui-shots
-          if-no-files-found: ignore
+          if-no-files-found: warn
+          retention-days: 14
       # Real JVM -> Named Pipe -> real helper E2E. Windows only; on other
       # runners the integration test skips itself (a skip is not evidence).
       - name: Build formal Windows helper for pipe E2E
