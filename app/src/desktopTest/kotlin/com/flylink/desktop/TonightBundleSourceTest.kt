@@ -94,10 +94,11 @@ class TonightBundleSourceTest {
         )
         // No 999dp dropdown capsule remains; the only 999dp
         // shapes left are the locked-setting pill (clip +
-        // border) and the Yi-approved "通过 FlinkVPN 登录"
-        // hairline capsule button (2026-12-22 concept).
+        // border), the Yi-approved "通过 FlinkVPN 登录"
+        // hairline capsule (2026-12-22) and the 下载更新
+        // capsule in Settings > 关于/检查更新 (2026-12-23).
         assertEquals(
-            3, app.split("RoundedCornerShape(999.dp)").size - 1,
+            4, app.split("RoundedCornerShape(999.dp)").size - 1,
         )
         // Line wrap on the opaque shell + main panel.
         assertTrue("FlinkColors.LineWrap" in app)

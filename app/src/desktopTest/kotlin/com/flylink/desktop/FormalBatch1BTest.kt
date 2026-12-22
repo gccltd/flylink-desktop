@@ -341,7 +341,7 @@ class FormalBatch1BTest {
         // gradient capsule, true-black label with the version;
         // no new version reads 已是最新.
         assertTrue("下载更新 v\${result.version}" in app)
-        assertTrue("fun UpdateCapsuleButton" in app)
+        assertTrue("fun UpdateDownloadCapsule" in app)
         assertTrue("RoundedCornerShape(999.dp)" in app)
         assertTrue("已是最新" in app)
         assertTrue("关于/检查更新" in app)

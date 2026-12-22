@@ -4453,7 +4453,7 @@ private fun AccountScreen(
  * the login capsule's light-blue washes (dark tokens in dark).
  */
 @Composable
-private fun UpdateCapsuleButton(
+private fun UpdateDownloadCapsule(
     label: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -4706,7 +4706,7 @@ private fun SettingsScreen(
             }
             Spacer(Modifier.width(16.dp))
             when (val result = updateResult) {
-                is UpdateCheckResult.Available -> UpdateCapsuleButton(
+                is UpdateCheckResult.Available -> UpdateDownloadCapsule(
                     label = if (updateInstalling) {
                         tr("下载并校验中…", "Downloading and verifying…")
                     } else {
