@@ -68,9 +68,11 @@ object FlinkFontCandidates {
  * FlinkTypeSourceTest). Every Text, input, placeholder, menu item
  * and Material typography slot resolves to one of these.
  *
- * Concept weights are 400/500/600 (700 only for display
- * headings): the bundled Noto Sans SC variable font ships the
- * whole wght axis, so Chinese/Latin emphasis matches the稿
+ * Weights sit one step above the concept 400/500/600 (Yi
+ * 2026-12-22: thin strokes read grey even in true black, so
+ * body text is at least 500 and row/nav labels 600; 700 only
+ * for display headings): the bundled Noto Sans SC variable
+ * font ships the whole wght axis, so Chinese/Latin emphasis matches the稿
  * instead of YaHei Regular/Bold synthesis.
  *
  * Sizes sit on one scale (11/12/13/14/15/16/18/26/32/34) plus
@@ -123,17 +125,17 @@ object FlinkType {
     val Section = style(18, FontWeight.Bold, 24)
     val SectionSmall = style(16, FontWeight(600), 22)
     val CardTitle = style(16, FontWeight(600), 22)
-    val Nav = style(16, FontWeight(500), 22)
-    val NavSelected = style(16, FontWeight(600), 22)
+    val Nav = style(16, FontWeight(600), 22)
+    val NavSelected = style(16, FontWeight(650), 22)
     /** Rail-bottom person (交互稿 .fs-person): email / sub / avatar. */
     val PersonEmail = style(13, FontWeight(600), 18)
-    val PersonSub = style(12, FontWeight.Normal, 17)
+    val PersonSub = style(12, FontWeight(500), 17)
     val NavAvatar = style(17, FontWeight(650), 20)
     /** Node-list tab labels share the nav scale. */
     val Tab = Nav
     val TabSelected = NavSelected
-    val NodeName = style(16, FontWeight(500), 22)
-    val NodeNameSelected = style(16, FontWeight(600), 22)
+    val NodeName = style(16, FontWeight(600), 22)
+    val NodeNameSelected = style(16, FontWeight(650), 22)
     val Button = style(16, FontWeight(600), 22)
     /** "FlinkVPN" inside the 通过 FlinkVPN 登录 capsule:
      *  italic wordmark at button text size; the caller adds
@@ -146,24 +148,24 @@ object FlinkType {
             fontWeight = FontWeight(750),
             fontStyle = FontStyle.Italic,
         )
-    val RowTitle = style(15, FontWeight(500), 21)
+    val RowTitle = style(15, FontWeight(600), 21)
     val RowTitleStrong = style(15, FontWeight(600), 21)
 
     // Body and controls.
-    val Body = style(15, FontWeight.Normal, 22)
+    val Body = style(15, FontWeight(500), 22)
     val BodyStrong = style(15, FontWeight(600), 22)
     val SmallButton = style(15, FontWeight(600), 21)
     val Link = style(15, FontWeight(500), 21)
     val LinkStrong = style(15, FontWeight(600), 21)
     val Label = style(14, FontWeight(600), 20)
-    val Footer = style(14, FontWeight(500), 20)
+    val Footer = style(14, FontWeight(600), 20)
 
     // Small text. The tray menu font size aligns to Small (13).
-    val Small = style(13, FontWeight.Normal, 18)
+    val Small = style(13, FontWeight(500), 18)
     val SmallStrong = style(13, FontWeight.Bold, 18)
-    val Caption = style(13, FontWeight.Normal, 18)
+    val Caption = style(13, FontWeight(500), 18)
     val CaptionStrong = style(13, FontWeight.Bold, 18)
-    val Micro = style(12, FontWeight.Normal, 16)
+    val Micro = style(12, FontWeight(500), 16)
     /** Flag-fallback country code, normal and compact badge. */
     val CountryCode = style(13, FontWeight.Bold, 16)
     val CountryCodeCompact = style(11, FontWeight.Bold, 14)

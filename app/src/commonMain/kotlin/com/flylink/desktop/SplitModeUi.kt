@@ -344,7 +344,7 @@ internal fun SplitRuleDrawer(
         Box(
             Modifier.fillMaxSize()
                 .background(
-                    Color(0xFF5B6B82).copy(alpha = 0.20f * progress.value),
+                    Color.Black.copy(alpha = 0.20f * progress.value),
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -589,7 +589,7 @@ internal fun SplitRuleDrawer(
         if (confirmDiscard) {
             Box(
                 Modifier.fillMaxSize()
-                    .background(Color(0xFF5B6B82).copy(alpha = 0.28f))
+                    .background(Color.Black.copy(alpha = 0.28f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

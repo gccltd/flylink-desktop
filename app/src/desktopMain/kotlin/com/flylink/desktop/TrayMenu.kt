@@ -154,7 +154,7 @@ internal fun buildTrayPopupMenu(
             isEnabled = enabled
             isOpaque = true
             background = Color.WHITE
-            foreground = if (enabled) Color(0x1A, 0x23, 0x33) else Color(0x8A, 0x94, 0xA6)
+            foreground = if (enabled) Color(0x11, 0x11, 0x11) else Color(0x22, 0x22, 0x22)
             border = BorderFactory.createEmptyBorder(6, 18, 6, 18)
             addActionListener { listener() }
         }

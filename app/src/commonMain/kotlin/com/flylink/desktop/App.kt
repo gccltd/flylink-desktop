@@ -171,8 +171,12 @@ object FlinkColors {
     /** Brand gradient for the F mark / wordmark / primary actions. */
     val BrandGradient: Brush
         get() = Brush.linearGradient(listOf(BrandLight, Brand, BrandDeep))
-    val Ink = Color(0xFF14233C)
-    val Muted = Color(0xFF5B6B82)
+    // True-black text (Yi 2026-12-22): the old deep blue-grey
+    // ink + 400/500 weights still read grey on screen.
+    // Primary text #111111; secondary/placeholder #222222 —
+    // both unmistakably black, hierarchy by size/weight.
+    val Ink = Color(0xFF111111)
+    val Muted = Color(0xFF222222)
     val AuxBg = Color(0xFFEDF4FF)
     val Border = Color(0xFFD8E4F5)
     val Connected = Color(0xFF0BB07B)
@@ -181,9 +185,9 @@ object FlinkColors {
     // Concept-spec tokens (measured 2026-12-21) for every screen
     // except Nodes, whose shipped spec stays untouched: legacy
     // Muted/Border/AuxBg above remain the node page's values.
-    /** Secondary text. */ val Secondary = Color(0xFF51647F)
+    /** Secondary text (true black family). */ val Secondary = Color(0xFF222222)
     /** Placeholder / tertiary text and field icons. */
-    val Placeholder = Color(0xFF66788F)
+    val Placeholder = Color(0xFF222222)
     /** Input / control border. */ val ControlBorder = Color(0xFF8299B4)
     /** Light line wrapping rounded panels/cards (Yi 2026-12-21:
      *  rounded interfaces are outlined with a light line, shadow
@@ -199,8 +203,8 @@ object FlinkColors {
     /** Concept 01/02 hairline divider. */ val ConceptDivider = Color(0xFFE6EDF6)
     /** Sidebar + card divider. */ val Divider = Color(0xFFD9E4F2)
     /** In-card row divider / progress track. */ val RowDivider = Color(0xFFDCE6F2)
-    /** Body dark blue-grey (remember-me, dropdown text). */
-    val BodyDark = Color(0xFF263D5E)
+    /** Body text (remember-me, dropdown text): primary black. */
+    val BodyDark = Color(0xFF111111)
     /** Connected status text / badge. */ val ConnectedText = Color(0xFF00875D)
     val ConnectedBadgeBg = Color(0xFFE0F6EE)
     /** Failure status text. */ val DangerText = Color(0xFFCA453F)
@@ -502,6 +506,9 @@ fun FlyLinkApp(
             surface = Color.White,
             onBackground = FlinkColors.Ink,
             onSurface = FlinkColors.Ink,
+            onSurfaceVariant = FlinkColors.Secondary,
+            outline = FlinkColors.ControlBorder,
+            outlineVariant = FlinkColors.LineWrap,
         ),
         typography = flinkTypography(),
         // Concept radii: small buttons/dropdowns 8, inputs/nav 10,
@@ -974,7 +981,7 @@ private fun FlinkLoginButton(
             },
             contentColor = Color(0xFF111111),
             disabledContainerColor = Color.White,
-            disabledContentColor = Color(0xFF111111).copy(alpha = 0.55f),
+            disabledContentColor = Color(0xFF222222),
         ),
     ) {
         BrandMark(22)
@@ -986,7 +993,7 @@ private fun FlinkLoginButton(
                     "Waiting for browser confirmation…",
                 ),
                 style = FlinkType.RowTitle,
-                color = Color(0xFF111111).copy(alpha = 0.55f),
+                color = Color(0xFF222222),
             )
         } else {
             Text(
@@ -3271,12 +3278,12 @@ private fun NodesScreen(
                         }
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                FlinkIconGlyph(FlinkIcon.Gauge, 17, if (account.latencyTesting) FlinkColors.Border else FlinkColors.Muted, strokeWidth = 2.2f)
+                FlinkIconGlyph(FlinkIcon.Gauge, 17, if (account.latencyTesting) FlinkColors.Secondary else FlinkColors.Muted, strokeWidth = 2.2f)
                 Spacer(Modifier.width(7.dp))
                 Text(
                     if (account.latencyTesting) tr("测试中…", "Testing…")
                     else tr("延迟测试", "Test latency"),
-                    color = if (account.latencyTesting) FlinkColors.Border else FlinkColors.Muted,
+                    color = if (account.latencyTesting) FlinkColors.Secondary else FlinkColors.Muted,
                     style = FlinkType.Body,
                 )
             }
@@ -3295,12 +3302,12 @@ private fun NodesScreen(
                         }
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                FlinkIconGlyph(FlinkIcon.RefreshCw, 17, if (account.syncing) FlinkColors.Border else FlinkColors.Muted, strokeWidth = 2.2f)
+                FlinkIconGlyph(FlinkIcon.RefreshCw, 17, if (account.syncing) FlinkColors.Secondary else FlinkColors.Muted, strokeWidth = 2.2f)
                 Spacer(Modifier.width(7.dp))
                 Text(
                     if (account.syncing) tr("同步中…", "Syncing…")
                     else tr("同步订阅", "Sync subscription"),
-                    color = if (account.syncing) FlinkColors.Border else FlinkColors.Muted,
+                    color = if (account.syncing) FlinkColors.Secondary else FlinkColors.Muted,
                     style = FlinkType.Body,
                 )
             }
@@ -3623,7 +3630,7 @@ private fun NodesScreen(
                                     color = if (node.selectable) {
                                         FlinkColors.Ink
                                     } else {
-                                        Color(0xFF8A9BB0)
+                                        FlinkColors.Secondary
                                     },
                                 )
                             }
@@ -3636,7 +3643,7 @@ private fun NodesScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     color = when {
                                         highlighted -> FlinkColors.Brand
-                                        !node.selectable -> Color(0xFF8A9BB0)
+                                        !node.selectable -> FlinkColors.Secondary
                                         else -> FlinkColors.Ink
                                     },
                                     style = if (highlighted) {
@@ -3697,7 +3704,7 @@ private fun NodesScreen(
                                 color = if (node.selectable) {
                                     FlinkColors.Muted
                                 } else {
-                                    Color(0xFF8A9BB0)
+                                    FlinkColors.Secondary
                                 },
                                 maxLines = 1,
                                 modifier = Modifier.weight(0.95f),
@@ -4909,6 +4916,9 @@ fun TrayPopupContent(
             surface = Color.White,
             onBackground = FlinkColors.Ink,
             onSurface = FlinkColors.Ink,
+            onSurfaceVariant = FlinkColors.Secondary,
+            outline = FlinkColors.ControlBorder,
+            outlineVariant = FlinkColors.LineWrap,
         ),
         typography = flinkTypography(),
     ) {
