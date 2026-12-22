@@ -458,6 +458,33 @@ class AccountControllerTest {
             )
         }
     }
+
+    @Test
+    fun latencyTestFillsMeasuredResultsAndSkipsNoEndpoint() {
+        val api = FakeApi(
+            nodeEndpoints = mapOf(
+                "n1" to NodeEndpoint("vless", "jp.example.com", 443),
+            ),
+        )
+        val (ctl, awaitState) = controller(
+            api = api,
+            latencyProbe = { NodeLatency.Ok(123) },
+        )
+        ctl.login("yi@example.com", "pw", remember = true)
+        assertEquals(AccountPhase.SIGNED_IN, awaitState().phase)
+        ctl.testNodeLatency()
+        val deadline = System.currentTimeMillis() + 5_000
+        while (ctl.currentState().latencyTesting &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(20)
+        }
+        val state = ctl.currentState()
+        assertFalse(state.latencyTesting)
+        assertEquals<NodeLatency>(NodeLatency.Ok(123), state.nodeLatency["n1"])
+        // n2 has no probe endpoint: stays untested, never invented.
+        assertTrue(state.nodeLatency["n2"] == null)
+    }
 }
 
 class DpapiSecureStoreTest {
@@ -655,30 +682,4 @@ class DpapiSecureStoreTest {
         }
     }
 
-    @Test
-    fun latencyTestFillsMeasuredResultsAndSkipsNoEndpoint() {
-        val api = FakeApi(
-            nodeEndpoints = mapOf(
-                "n1" to NodeEndpoint("vless", "jp.example.com", 443),
-            ),
-        )
-        val (ctl, awaitState) = controller(
-            api = api,
-            latencyProbe = { NodeLatency.Ok(123) },
-        )
-        ctl.login("yi@example.com", "pw", remember = true)
-        assertEquals(AccountPhase.SIGNED_IN, awaitState().phase)
-        ctl.testNodeLatency()
-        val deadline = System.currentTimeMillis() + 5_000
-        while (ctl.currentState().latencyTesting &&
-            System.currentTimeMillis() < deadline
-        ) {
-            Thread.sleep(20)
-        }
-        val state = ctl.currentState()
-        assertFalse(state.latencyTesting)
-        assertEquals<NodeLatency>(NodeLatency.Ok(123), state.nodeLatency["n1"])
-        // n2 has no probe endpoint: stays untested, never invented.
-        assertTrue(state.nodeLatency["n2"] == null)
-    }
 }
