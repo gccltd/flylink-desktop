@@ -387,6 +387,27 @@ fun main() {
         // verified at 960x640): below this the toolbar/drawer stop
         // being usable, so the window simply does not shrink past it.
         LaunchedEffect(Unit) { window.minimumSize = Dimension(960, 640) }
+        // Returning from the web user center (or any browser trip)
+        // refreshes the account summary so home + account update
+        // together (concept 01/02 cross-page rule). Activations
+        // within 10s merge into one sync; the controller also
+        // drops repeats while a sync is in flight and discards
+        // stale results after logout/account switch by generation.
+        // Refresh never touches the live connection.
+        val lastFocusSyncMs = remember { mutableStateOf(0L) }
+        DisposableEffect(window) {
+            val listener = object : WindowAdapter() {
+                override fun windowActivated(e: WindowEvent) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastFocusSyncMs.value < 10_000L) return
+                    if (!accountRef.value.signedIn) return
+                    lastFocusSyncMs.value = now
+                    accountController.sync()
+                }
+            }
+            window.addWindowListener(listener)
+            onDispose { window.removeWindowListener(listener) }
+        }
         FlyLinkApp(
             state = snapshot.state,
             note = snapshot.note,
