@@ -8,7 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -39,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -209,13 +210,22 @@ internal fun SplitModeBar(
                     SplitMode.AUTO to tr("自动分流", "Auto split"),
                 ).forEach { (mode, label) ->
                     val selected = settings.mode == mode
+                    val segInteraction = remember { MutableInteractionSource() }
+                    val segHovered by segInteraction.collectIsHoveredAsState()
                     Box(
                         Modifier.height(36.dp).clip(RoundedCornerShape(9.dp))
                             .background(
-                                if (selected) FlinkColors.Brand
-                                else Color.Transparent,
+                                when {
+                                    selected -> FlinkColors.Brand
+                                    segHovered -> FlinkColors.RowHover
+                                    else -> Color.Transparent
+                                },
                             )
-                            .clickable {
+                            .hoverable(segInteraction)
+                            .clickable(
+                                interactionSource = segInteraction,
+                                indication = null,
+                            ) {
                                 if (!selected) {
                                     onChange(settings.copy(mode = mode))
                                 }
@@ -412,11 +422,8 @@ internal fun SplitRuleDrawer(
                         0,
                     )
                 }
-                .shadow(
-                    18.dp,
+                .softShadow(
                     RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
-                    ambientColor = FlinkColors.GlassShadow,
-                    spotColor = FlinkColors.GlassShadow,
                 )
                 .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
                 .background(Color.White)
@@ -641,6 +648,7 @@ internal fun SplitRuleDrawer(
                     },
                     modifier = Modifier.width(150.dp).height(46.dp),
                     shape = RoundedCornerShape(10.dp),
+                    elevation = flatButtonElevation(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FlinkColors.Brand,
                     ),
@@ -664,7 +672,7 @@ internal fun SplitRuleDrawer(
             ) {
                 Column(
                     Modifier.width(340.dp)
-                        .shadow(16.dp, RoundedCornerShape(16.dp))
+                        .softShadow(RoundedCornerShape(16.dp))
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.White)
                         .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(16.dp))
@@ -718,6 +726,7 @@ internal fun SplitRuleDrawer(
                             },
                             modifier = Modifier.height(42.dp),
                             shape = RoundedCornerShape(10.dp),
+                            elevation = flatButtonElevation(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = FlinkColors.Brand,
                             ),
