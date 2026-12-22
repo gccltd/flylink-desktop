@@ -1,20 +1,43 @@
 package com.flylink.desktop
 
 /**
- * Update-check result (formal batch 1B). The host really asks
- * GitHub for the latest release of gccltd/flylink-desktop and
- * reports exactly what came back: a newer version (link only —
- * nothing is downloaded or installed automatically), already
- * latest, no release published yet, or a failed check. It never
- * claims "latest" without a successful answer.
+ * Update check + upgrade via GitHub Releases of the public
+ * gccltd/flylink-desktop repo (Yi 2026-12-23): no self-hosted
+ * version-manifest server. The host asks releases/latest,
+ * compares versions, and — only when the user asks to upgrade —
+ * downloads the release's MSI asset to a temp directory,
+ * verifies its SHA-256 against the release asset digest and
+ * its Authenticode signature, and starts the installer only
+ * when both pass. Any failure installs nothing. No release
+ * published yet is reported as such, never as "latest".
  */
 sealed interface UpdateCheckResult {
-    data class Available(val version: String, val releaseUrl: String) :
-        UpdateCheckResult
+    data class Available(
+        val version: String,
+        val releaseUrl: String,
+        /** MSI asset of that release, when it carries one. */
+        val asset: UpdateAsset? = null,
+    ) : UpdateCheckResult
 
     data object UpToDate : UpdateCheckResult
     data object NoRelease : UpdateCheckResult
     data class Failed(val reason: String) : UpdateCheckResult
+}
+
+/** One downloadable release asset with its published digest. */
+data class UpdateAsset(
+    val name: String,
+    val downloadUrl: String,
+    /** Lowercase hex SHA-256 from the asset `digest` field;
+     * null when GitHub published none — then nothing installs. */
+    val sha256: String?,
+    val sizeBytes: Long = 0L,
+)
+
+/** Outcome of download + verify + launch; Failed = not installed. */
+sealed interface UpdateInstallResult {
+    data object Launched : UpdateInstallResult
+    data class Failed(val reason: String) : UpdateInstallResult
 }
 
 /** Numeric dotted-version compare; a leading v and any
@@ -41,6 +64,7 @@ fun updateResultForTag(
     currentVersion: String,
     tag: String?,
     releaseUrl: String?,
+    asset: UpdateAsset? = null,
 ): UpdateCheckResult {
     val version = tag?.trim()?.removePrefix("v")?.removePrefix("V")
     if (version.isNullOrEmpty()) {
@@ -51,6 +75,7 @@ fun updateResultForTag(
             version,
             releaseUrl?.takeIf { it.isNotBlank() }
                 ?: "https://github.com/gccltd/flylink-desktop/releases",
+            asset,
         )
     } else {
         UpdateCheckResult.UpToDate

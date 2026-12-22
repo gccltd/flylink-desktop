@@ -220,19 +220,111 @@ class FormalBatch1BTest {
     }
 
     @Test
-    fun updateCheckReallyTargetsGithubReleasesAndNeverDownloads() {
+    fun msiAssetParsedWithDigestAndSize() {
+        val body = """
+            {"tag_name":"v0.3.0","html_url":"https://example.invalid/r",
+             "assets":[
+              {"name":"notes.txt","size":10,
+               "browser_download_url":"https://example.invalid/notes.txt"},
+              {"name":"FlyLink-0.3.0.msi","size":12345,
+               "digest":"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+               "browser_download_url":"https://example.invalid/FlyLink-0.3.0.msi"}]}
+        """.trimIndent()
+        val asset = parseMsiAsset(body)
+        assertEquals("FlyLink-0.3.0.msi", asset?.name)
+        assertEquals(
+            "https://example.invalid/FlyLink-0.3.0.msi",
+            asset?.downloadUrl,
+        )
+        assertEquals("a".repeat(64), asset?.sha256)
+        assertEquals(12345L, asset?.sizeBytes)
+        assertEquals(null, parseMsiAsset("""{"assets":[]}"""))
+    }
+
+    @Test
+    fun installerVerifiesDigestAndSignatureBeforeLaunch() = runBlocking {
+        val dir = Files.createTempDirectory("flylink-update-test").toFile()
+        try {
+            val payload = "fake-msi-bytes".toByteArray()
+            val digest = java.security.MessageDigest
+                .getInstance("SHA-256").digest(payload)
+                .joinToString("") { "%02x".format(it) }
+            fun available(sha: String?) = UpdateCheckResult.Available(
+                "0.3.0", "https://example.invalid/r",
+                UpdateAsset(
+                    "FlyLink-0.3.0.msi",
+                    "https://example.invalid/FlyLink-0.3.0.msi",
+                    sha, payload.size.toLong(),
+                ),
+            )
+            var launched = 0
+            fun installer(status: String?) = UpdateInstaller(
+                osName = "Windows 11",
+                tempDir = dir,
+                download = { _, target -> target.writeBytes(payload) },
+                signatureStatus = { status },
+                launch = { launched++ },
+            )
+            assertEquals(
+                UpdateInstallResult.Launched,
+                installer("Valid").downloadVerifyAndLaunch(available(digest)),
+            )
+            assertEquals(1, launched)
+            // Digest mismatch: refuse, delete, never launch.
+            assertTrue(
+                installer("Valid")
+                    .downloadVerifyAndLaunch(available("b".repeat(64)))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(1, launched)
+            assertFalse(File(dir, "FlyLink-0.3.0.msi").exists())
+            // Signature not Valid: refuse.
+            assertTrue(
+                installer("NotSigned")
+                    .downloadVerifyAndLaunch(available(digest))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(1, launched)
+            // No published digest: refuse.
+            assertTrue(
+                installer("Valid")
+                    .downloadVerifyAndLaunch(available(null))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(1, launched)
+            // Non-Windows cannot verify an MSI signature: refuse.
+            val linux = UpdateInstaller(
+                osName = "Linux", tempDir = dir,
+                download = { _, target -> target.writeBytes(payload) },
+                signatureStatus = { "Valid" },
+                launch = { launched++ },
+            )
+            assertTrue(
+                linux.downloadVerifyAndLaunch(available(digest))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(1, launched)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun updateCheckReallyTargetsGithubReleasesAndVerifiesBeforeInstall() {
         val checker = mainSource("UpdateChecker.kt")
         assertTrue(
             "api.github.com/repos/gccltd/flylink-desktop/releases/latest"
                 in checker,
         )
-        // Check-only: no file writing / installer execution.
-        for (banned in listOf(
-            "ProcessBuilder", "Files.write", "FileOutputStream",
-            "Desktop.getDesktop().open",
-        )) {
-            assertFalse(banned in checker, "update check must not: $banned")
-        }
+        // Verification order: digest and signature checks both
+        // precede the installer launch in source.
+        val digestAt = checker.indexOf("SHA-256 mismatch")
+        val signatureAt = checker.indexOf("signature not valid")
+        val launchAt = checker.indexOf("launch(target)")
+        assertTrue(digestAt in 0 until launchAt, "digest before launch")
+        assertTrue(signatureAt in 0 until launchAt, "signature before launch")
+        assertTrue("Get-AuthenticodeSignature" in checker)
+        assertTrue("msiexec.exe" in checker)
         val app = mainSource("App.kt")
         // Settings offers all three theme choices.
         for (label in listOf("跟随系统", "浅色", "深色")) {
@@ -240,6 +332,13 @@ class FormalBatch1BTest {
         }
         assertFalse("当前版本只有浅色主题" in app)
         assertFalse("更新通过安装包发布，请从官网下载最新版" in app)
+        // Capsule download button (Yi 2026-12-23): hairline
+        // gradient capsule, true-black label with the version;
+        // no new version reads 已是最新.
+        assertTrue("下载更新 v\${result.version}" in app)
+        assertTrue("fun UpdateCapsuleButton" in app)
+        assertTrue("RoundedCornerShape(999.dp)" in app)
+        assertTrue("已是最新版本" in app)
     }
 
     private fun mainSource(name: String): String {

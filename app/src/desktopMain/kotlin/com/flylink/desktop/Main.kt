@@ -238,8 +238,10 @@ fun main() {
     }
     // Automatic update check once at launch (real GitHub
     // releases request); Settings shows the result and can
-    // re-check. Nothing downloads or installs by itself.
+    // re-check. Download/upgrade happens only on the user's
+    // tap, after digest + signature verification.
     val updateChecker = remember { UpdateChecker() }
+    val updateInstaller = remember { UpdateInstaller() }
     var initialUpdateResult by remember {
         mutableStateOf<UpdateCheckResult?>(null)
     }
@@ -584,6 +586,9 @@ fun main() {
             systemDark = systemDark,
             onCheckForUpdates = { updateChecker.check() },
             initialUpdateResult = initialUpdateResult,
+            onDownloadAndInstall = {
+                updateInstaller.downloadVerifyAndLaunch(it)
+            },
             onOpenExternal = ::openExternal,
             skyArt = skyArt,
             shieldArt = shieldArt,

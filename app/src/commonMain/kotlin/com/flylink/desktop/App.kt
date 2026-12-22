@@ -554,6 +554,13 @@ fun FlyLinkApp(
     // Result of the host's automatic check at launch, if any;
     // Settings shows it and the button re-checks on demand.
     initialUpdateResult: UpdateCheckResult? = null,
+    // Download the release MSI, verify digest + signature, and
+    // launch the upgrade only when both pass (host-owned).
+    onDownloadAndInstall: suspend (
+        UpdateCheckResult.Available,
+    ) -> UpdateInstallResult = {
+        UpdateInstallResult.Failed("installer not wired on this host")
+    },
     onOpenExternal: (String) -> Unit = {},
     skyArt: ImageBitmap? = null,
     shieldArt: ImageBitmap? = null,
@@ -917,7 +924,7 @@ fun FlyLinkApp(
                                     navigate(Screen.Login)
                                 },
                             )
-                            Screen.Settings -> SettingsScreen(settings, onSettingsChange, settingsSaveUi, onRetrySettingsSave, initialDropdownOpen, onCheckForUpdates, initialUpdateResult, onOpenExternal)
+                            Screen.Settings -> SettingsScreen(settings, onSettingsChange, settingsSaveUi, onRetrySettingsSave, initialDropdownOpen, onCheckForUpdates, initialUpdateResult, onDownloadAndInstall, onOpenExternal)
                             Screen.NoPlan -> NoPlanScreen(shieldArt, navigate, onOpenPortal)
                             else -> {}
                         }
@@ -4431,6 +4438,50 @@ private fun AccountScreen(
     }
 }
 
+/**
+ * "下载更新 vX.Y.Z" capsule (Yi 2026-12-23): same hairline
+ * capsule as the login 通过 FlinkVPN 登录 button — 999dp
+ * radius, surface fill, 1dp cyan -> brand blue -> violet
+ * gradient outline, true-black text; hover/pressed deepen to
+ * the login capsule's light-blue washes (dark tokens in dark).
+ */
+@Composable
+private fun UpdateCapsuleButton(
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val gradient = Brush.linearGradient(
+        listOf(Color(0xFF00D4FF), Color(0xFF006EFF), Color(0xFF6E00FF)),
+    )
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = Modifier.height(40.dp),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, gradient),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = when {
+                pressed && FlinkColors.isDark -> FlinkColors.SelectedBg
+                pressed -> Color(0xFFDCEAFF)
+                hovered && FlinkColors.isDark -> FlinkColors.RowHover
+                hovered -> Color(0xFFEFF5FF)
+                else -> FlinkColors.Surface
+            },
+            contentColor = FlinkColors.Ink,
+            disabledContainerColor = FlinkColors.Surface,
+            disabledContentColor = FlinkColors.Secondary,
+        ),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+    ) {
+        Text(label, style = FlinkType.RowTitle, color = FlinkColors.Ink)
+    }
+}
+
 @Composable
 private fun SettingsScreen(
     settings: UiSettings,
@@ -4442,12 +4493,21 @@ private fun SettingsScreen(
         UpdateCheckResult.Failed("update check not wired on this host")
     },
     initialUpdateResult: UpdateCheckResult? = null,
+    onDownloadAndInstall: suspend (
+        UpdateCheckResult.Available,
+    ) -> UpdateInstallResult = {
+        UpdateInstallResult.Failed("installer not wired on this host")
+    },
     onOpenExternal: (String) -> Unit = {},
 ) {
     var updateResult by remember(initialUpdateResult) {
         mutableStateOf(initialUpdateResult)
     }
     var updateChecking by remember { mutableStateOf(false) }
+    var updateInstalling by remember { mutableStateOf(false) }
+    var installResult by remember {
+        mutableStateOf<UpdateInstallResult?>(null)
+    }
     val updateScope = rememberCoroutineScope()
     // Single-page partitioned list (Yi 2026-12-21) on opaque
     // white. State language (2026-12-22): available-off is a
@@ -4618,21 +4678,75 @@ private fun SettingsScreen(
                     }.padding(horizontal = 10.dp, vertical = 8.dp),
             )
         }
-        // Honest result of the real GitHub releases check; a new
-        // version only links to its release page — nothing is
-        // downloaded or installed automatically.
+        // Honest result of the real GitHub releases check. A new
+        // version downloads only on the user's tap, and installs
+        // only after digest + signature verification passes.
         when (val result = updateResult) {
             null -> {}
-            is UpdateCheckResult.Available -> Text(
-                tr(
-                    "发现新版本 ${result.version}，点此前往下载页。",
-                    "Version ${result.version} is available; tap to open the download page.",
-                ),
-                style = FlinkType.Link, color = FlinkColors.Brand,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                    .clickable { onOpenExternal(result.releaseUrl) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+            is UpdateCheckResult.Available -> Column(
+                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                // Capsule download button (Yi 2026-12-23): with an
+                // MSI asset it downloads + verifies + upgrades;
+                // without one it opens the release page instead.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    UpdateCapsuleButton(
+                        label = if (updateInstalling) {
+                            tr(
+                                "下载并校验中…",
+                                "Downloading and verifying…",
+                            )
+                        } else {
+                            tr(
+                                "下载更新 v${result.version}",
+                                "Download update v${result.version}",
+                            )
+                        },
+                        enabled = !updateInstalling,
+                    ) {
+                        if (result.asset != null) {
+                            updateInstalling = true
+                            installResult = null
+                            updateScope.launch {
+                                installResult = onDownloadAndInstall(result)
+                                updateInstalling = false
+                            }
+                        } else {
+                            onOpenExternal(result.releaseUrl)
+                        }
+                    }
+                    if (result.asset != null) {
+                        Text(
+                            tr("前往下载页", "Open download page"),
+                            style = FlinkType.Link,
+                            color = FlinkColors.Brand,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onOpenExternal(result.releaseUrl)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                when (val install = installResult) {
+                    null -> {}
+                    UpdateInstallResult.Launched -> HintText(
+                        tr(
+                            "校验通过，正在启动升级安装。",
+                            "Verified; starting the upgrade installer.",
+                        ),
+                        FlinkColors.Ink,
+                    )
+                    is UpdateInstallResult.Failed -> HintText(
+                        tr(
+                            "下载或校验失败，未安装。请稍后重试或前往下载页手动升级。",
+                            "Download or verification failed; nothing was installed. Retry later or upgrade manually from the download page.",
+                        ),
+                        FlinkColors.DangerText,
+                    )
+                }
+            }
             UpdateCheckResult.UpToDate -> HintText(
                 tr(
                     "已是最新版本（$FlinkAppVersion）。",
