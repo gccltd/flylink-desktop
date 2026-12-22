@@ -128,18 +128,31 @@ $wxs = @"
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="已安装更高版本的 FlyLink。" />
     <!-- Upgrade/uninstall while the GUI is running (including
-         hidden in the tray, where WM_CLOSE only hides it): close
-         FlyLink.exe before files are replaced, terminating it if
-         it is still alive after the timeout, instead of failing
+         hidden in the tray, where WM_CLOSE only hides it): kill
+         FlyLink.exe before files are replaced instead of failing
          on locked files, scheduling a reboot, or leaving the old
          GUI running against new files (a later shortcut click
          would then wake the OLD version). GUI only: the
          FlyLinkEngine service and any live tunnel are separate
-         and keep running; GUI settings are persisted on change. -->
-    <util:CloseApplication Id="CloseFlyLinkGui" Target="FlyLink.exe"
-        CloseMessage="yes" ElevatedCloseMessage="yes" Timeout="5"
-        TerminateProcess="0" RebootPrompt="no"
-        Description="FlyLink 正在运行，升级时将关闭它。" />
+         and keep running; GUI settings are persisted on change.
+         NOT util:CloseApplication: its generated WixCloseApplications
+         action has no ignore-failure option, so a GUI it cannot
+         close (elevated, another session) fails the whole install
+         with MSI error 1722 (real-machine upgrade, 2026-12-22).
+         taskkill with Return="ignore" is best-effort only: no
+         process (exit 128), an elevated GUI the impersonated
+         action cannot kill, or a missing taskkill can never roll
+         the install back. The deferred elevated twin below covers
+         an elevated GUI before InstallFiles. Note the OLD package
+         being removed by MajorUpgrade still carries its own
+         CloseApplication; closing FlyLink from the tray before
+         this one upgrade avoids that path. -->
+    <CustomAction Id="CloseFlyLinkGui" Directory="SystemFolder"
+        ExeCommand="taskkill.exe /IM FlyLink.exe /T /F"
+        Execute="immediate" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="CloseFlyLinkGuiElevated" Directory="SystemFolder"
+        ExeCommand="taskkill.exe /IM FlyLink.exe /T /F"
+        Execute="deferred" Impersonate="no" Return="ignore" />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPCOMMENTS">开发构建。自签名测试包；SmartScreen 会弹出警告。非正式发布版。</Property>
     <!-- Public, command-line settable; Secure so it survives into the
@@ -177,9 +190,21 @@ $($componentRefs.ToString())
       <ComponentRef Id="cmp_shortcut_menu" />
       <ComponentRef Id="cmp_shortcut_desktop" />
     </Feature>
+    <!-- Install-user SID capture, both Return="ignore": with
+         Return="check" a capture failure rolled the whole install
+         back (MSI error 1722, real-machine upgrade 2026-12-22).
+         The impersonated action records the exact installing-user
+         SID but can be blocked writing install-user.sid when
+         ProgramData\FlyLinkEngine was created by the LocalSystem
+         service / an elevated install; the elevated twin resolves
+         the MSI LogonUser account and writes as SYSTEM, which
+         that ACL cannot block. Either succeeding is enough. -->
     <CustomAction Id="CaptureInstallUser" FileKey="$engineFileId"
         ExeCommand="service capture-user" Execute="deferred"
-        Impersonate="yes" Return="check" />
+        Impersonate="yes" Return="ignore" />
+    <CustomAction Id="CaptureInstallUserElevated" FileKey="$engineFileId"
+        ExeCommand="service capture-user-for &quot;[LogonUser]&quot;"
+        Execute="deferred" Impersonate="no" Return="ignore" />
     <!-- Deferred elevated action runs the helper verb that
          validates the URL and writes the service Environment. The
          command line is formatted from the Secure public property
@@ -190,8 +215,14 @@ $($componentRefs.ToString())
     <CustomAction Id="ApplyGrantKeysUrl" FileKey="$engineFileId"
         ExeCommand="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;"
         Execute="deferred" Impersonate="no" Return="check" />
+    <InstallUISequence>
+      <Custom Action="CloseFlyLinkGui" Before="InstallValidate" />
+    </InstallUISequence>
     <InstallExecuteSequence>
+      <Custom Action="CloseFlyLinkGui" Before="InstallInitialize" />
+      <Custom Action="CloseFlyLinkGuiElevated" Before="InstallFiles" />
       <Custom Action="CaptureInstallUser" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="CaptureInstallUserElevated" After="CaptureInstallUser">NOT REMOVE</Custom>
       <Custom Action="ApplyGrantKeysUrl" After="InstallServices">FLYLINK_GRANT_KEYS_URL AND NOT REMOVE</Custom>
     </InstallExecuteSequence>
     <UIRef Id="WixUI_Minimal" />

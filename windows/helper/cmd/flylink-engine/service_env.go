@@ -17,10 +17,12 @@ const (
 // serviceVerbs are the only argv this binary accepts. They are fixed
 // control verbs, never configuration: config/grant material stays
 // environment-only so it cannot leak through process lists. The one
-// exception is apply-grant-keys-url, whose single argument is the
-// public grant-keys origin the MSI installer chose (not a secret);
-// it is validated by provision.ValidateKeysURL before anything is
-// written, so argv cannot smuggle an arbitrary trust root.
+// exceptions are apply-grant-keys-url, whose single argument is the
+// public grant-keys origin the MSI installer chose (not a secret),
+// validated by provision.ValidateKeysURL before anything is
+// written so argv cannot smuggle an arbitrary trust root, and
+// capture-user-for, whose single argument is the MSI LogonUser
+// account name resolved to a SID for the pipe DACL.
 var serviceVerbs = map[string]bool{
 	"install":   true,
 	"uninstall": true,
@@ -33,7 +35,7 @@ var serviceVerbs = map[string]bool{
 }
 
 // cliAction is a validated service verb plus its single argument
-// (only apply-grant-keys-url carries one).
+// (only apply-grant-keys-url and capture-user-for carry one).
 type cliAction struct {
 	verb string
 	arg  string
@@ -50,10 +52,11 @@ func parseArgs(args []string) (cliAction, error) {
 		return cliAction{verb: args[1]}, nil
 	}
 	if len(args) == 3 && args[0] == "service" &&
-		args[1] == "apply-grant-keys-url" && args[2] != "" {
+		(args[1] == "apply-grant-keys-url" || args[1] == "capture-user-for") &&
+		args[2] != "" {
 		return cliAction{verb: args[1], arg: args[2]}, nil
 	}
-	return cliAction{}, fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user|apply-grant-keys-url <url|--clear>] " +
+	return cliAction{}, fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user|capture-user-for <account>|apply-grant-keys-url <url|--clear>] " +
 		"(no other args; config is environment-only)")
 }
 

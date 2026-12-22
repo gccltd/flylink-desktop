@@ -165,10 +165,18 @@ func main() {
 	}()
 	action, err := parseArgs(os.Args[1:])
 	verb := action.verb
-	if err == nil && verb == "capture-user" {
-		if err := captureInstallUser(); err != nil {
-			serviceLog("capture-user error: %v", err)
-			fmt.Fprintln(os.Stderr, err)
+	if err == nil && (verb == "capture-user" || verb == "capture-user-for") {
+		// MSI custom actions, both Return="ignore": a capture
+		// failure must never roll the install back (1722).
+		var capErr error
+		if verb == "capture-user" {
+			capErr = captureInstallUser()
+		} else {
+			capErr = captureInstallUserFor(action.arg)
+		}
+		if capErr != nil {
+			serviceLog("%s error: %v", verb, capErr)
+			fmt.Fprintln(os.Stderr, capErr)
 			os.Exit(1)
 		}
 		return
