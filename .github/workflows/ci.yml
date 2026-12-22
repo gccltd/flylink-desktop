@@ -375,9 +375,14 @@ jobs:
             $view.Close()
             return $pairs
           }
-          $props = Get-MsiPairs "SELECT Property, Value FROM Property"
-          $dirs = Get-MsiPairs "SELECT Directory, DefaultDir FROM Directory"
-          $shortcutMap = Get-MsiPairs "SELECT Shortcut, Name FROM Shortcut"
+          # Backtick-quoted identifiers: Property/Directory are
+          # MSI SQL reserved words; unquoted queries silently
+          # returned empty maps on the runner. Single-quoted
+          # pwsh strings keep the backticks literal.
+          $props = Get-MsiPairs 'SELECT `Property`, `Value` FROM `Property`'
+          $dirs = Get-MsiPairs 'SELECT `Directory`, `DefaultDir` FROM `Directory`'
+          $shortcutMap = Get-MsiPairs 'SELECT `Shortcut`, `Name` FROM `Shortcut`'
+          Write-Host "MSI-TABLES props=$($props.Count) dirs=$($dirs.Count) shortcuts=$($shortcutMap.Count)"
           $productName = $props["ProductName"]
           $upgradeCode = $props["UpgradeCode"]
           $menuDir = $dirs["ProgramMenuDir"]
