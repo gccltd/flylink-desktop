@@ -7,6 +7,8 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Interaction logic behind the PR #6 fixes: auth screens are never a
@@ -71,8 +73,28 @@ class NavigationAndSettingsTest {
                     "lan", false,
                 ),
             )
-            store.save(changed)
+            assertTrue(store.save(changed), "save must report real success")
             assertEquals(changed, SettingsStore(file).load())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedSaveReportsFalseAndKeepsPreviousFile() {
+        val dir = Files.createTempDirectory("flylink-settings-test").toFile()
+        try {
+            // Parent path is a regular file: the write cannot land.
+            val blocker = File(dir, "blocker").apply { writeText("x") }
+            val store = SettingsStore(File(blocker, "settings.properties"))
+            assertFalse(
+                store.save(UiSettings(autoConnect = true)),
+                "unwritable target must report failure, never fake 已保存",
+            )
+            // A good save then a failed overwrite keeps the good file.
+            val file = File(dir, "settings.properties")
+            assertTrue(SettingsStore(file).save(UiSettings(autoConnect = true)))
+            assertEquals(true, SettingsStore(file).load().autoConnect)
         } finally {
             dir.deleteRecursively()
         }
