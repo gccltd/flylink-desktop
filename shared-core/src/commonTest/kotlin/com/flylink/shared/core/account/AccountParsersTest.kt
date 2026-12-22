@@ -352,5 +352,24 @@ class AccountParsersTest {
         assertTrue(
             PortalDestination.REGISTER.url.endsWith("/web/register/"),
         )
+        // Eight concept entries (2026-12-22): user-center home and
+        // manage-plan land on the dashboard （概览: current plan +
+        // traffic), account security on the merged profile page.
+        // No destination may carry a credential or subscription link.
+        assertTrue(
+            PortalDestination.USER_CENTER.url.endsWith("#portal=dashboard"),
+        )
+        assertTrue(
+            PortalDestination.MANAGE_PLAN.url.endsWith("#portal=dashboard"),
+        )
+        assertTrue(
+            PortalDestination.ACCOUNT_SECURITY.url
+                .endsWith("#portal=profile"),
+        )
+        for (destination in PortalDestination.entries) {
+            assertTrue("token" !in destination.url.lowercase())
+            assertTrue("code=" !in destination.url)
+            assertTrue(destination.url.startsWith("https://web.flinkvpn.com"))
+        }
     }
 }

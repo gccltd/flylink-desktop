@@ -457,8 +457,14 @@ class AccountController(
     private fun combineNotice(warning: String?, other: String?): String? =
         listOfNotNull(warning, other).joinToString(" ").ifBlank { null }
 
-    /** Manual sync of subscription + nodes (also used after sign-in). */
+    /**
+     * Manual sync of subscription + nodes (also used after sign-in
+     * and on window re-activation after a web trip). Repeat calls
+     * while a sync is already in flight merge into that request
+     * instead of queueing duplicates.
+     */
     fun sync() {
+        if (state.syncing || state.subLinkImporting) return
         if (state.source == NodeSource.SUBSCRIPTION_LINK) {
             val stored = runCatching { store.loadSubLink() }.getOrNull()
                 ?: return
