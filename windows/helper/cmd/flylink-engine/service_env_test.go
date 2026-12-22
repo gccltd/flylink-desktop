@@ -25,6 +25,12 @@ func TestParseArgs(t *testing.T) {
 	}); err != nil || action.arg != "--clear" {
 		t.Fatalf("apply-grant-keys-url --clear: action=%+v err=%v", action, err)
 	}
+	// MSI elevated SID capture: exactly one LogonUser account argument.
+	if action, err := parseArgs([]string{
+		"service", "capture-user-for", `DESKTOP-1\yi`,
+	}); err != nil || action.verb != "capture-user-for" || action.arg != `DESKTOP-1\yi` {
+		t.Fatalf("capture-user-for: action=%+v err=%v", action, err)
+	}
 	for _, bad := range [][]string{
 		{"--config", "x"},
 		{"service"},
@@ -33,6 +39,9 @@ func TestParseArgs(t *testing.T) {
 		{"install"},
 		{"service", "apply-grant-keys-url"},
 		{"service", "apply-grant-keys-url", ""},
+		{"service", "capture-user-for"},
+		{"service", "capture-user-for", ""},
+		{"service", "capture-user-for", "yi", "extra"},
 		{"service", "apply-grant-keys-url", "http://127.0.0.1:8787/api/desktop/grant-keys", "extra"},
 	} {
 		if _, err := parseArgs(bad); err == nil {
