@@ -149,7 +149,7 @@ $wxs = @"
          this one upgrade avoids that path. -->
     <CustomAction Id="CloseFlyLinkGui" Directory="SystemFolder"
         ExeCommand="taskkill.exe /IM FlyLink.exe /T /F"
-        Execute="immediate" Impersonate="yes" Return="ignore" />
+        Execute="immediate" Return="ignore" />
     <CustomAction Id="CloseFlyLinkGuiElevated" Directory="SystemFolder"
         ExeCommand="taskkill.exe /IM FlyLink.exe /T /F"
         Execute="deferred" Impersonate="no" Return="ignore" />
@@ -166,6 +166,7 @@ $wxs = @"
         <Directory Id="ProgramMenuDir" Name="FlyLink" />
       </Directory>
       <Directory Id="DesktopFolder" Name="Desktop" />
+      <Directory Id="SystemFolder" Name="System32" />
     </Directory>
 $($components.ToString())
     <DirectoryRef Id="ProgramMenuDir">
@@ -216,7 +217,7 @@ $($componentRefs.ToString())
         ExeCommand="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;"
         Execute="deferred" Impersonate="no" Return="check" />
     <InstallUISequence>
-      <Custom Action="CloseFlyLinkGui" Before="InstallValidate" />
+      <Custom Action="CloseFlyLinkGui" Before="ExecuteAction" />
     </InstallUISequence>
     <InstallExecuteSequence>
       <Custom Action="CloseFlyLinkGui" Before="InstallInitialize" />
