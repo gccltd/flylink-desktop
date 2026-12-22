@@ -245,9 +245,9 @@ class DesktopRenderTest {
         }
 
         // Settings at the 1280x800 acceptance size.
-        renderAndAssertNonBlank("settings-1280", 1280, 800, shotsDir) {
+        renderAndAssertNonBlank("settings-1280", 1280, 800, shotsDir, content = {
             FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings)
-        }
+        })
 
         // Concept 01/02 acceptance sizes (Yi 2026-12-22): the two
         // concept pages at 1536x1024 and the 1280x800 check size,
@@ -260,9 +260,9 @@ class DesktopRenderTest {
         )
         for ((name, w, h) in conceptCases) {
             val screen = if ("account" in name) Screen.Account else Screen.Home
-            renderAndAssertNonBlank(name, w, h, shotsDir) {
+            renderAndAssertNonBlank(name, w, h, shotsDir, content = {
                 FlyLinkApp(skyArt = sky, initialScreen = screen, account = signedIn)
-            }
+            })
         }
 
         // Smaller window (user resized / small display): key screens
