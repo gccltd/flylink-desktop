@@ -168,7 +168,8 @@ class NavCornerLatencyBypassTest {
             app.indexOf("fun FlinkMenuItem"),
             app.indexOf("private fun FlinkDropdown"),
         )
-        assertTrue("LocalIndication provides NoIndication" in item)
+        assertTrue("DropdownMenuItem(" !in item)
+        assertTrue("indication = null" in item)
         assertTrue("collectIsHoveredAsState" in item)
         assertTrue("FlinkColors.SelectedBg" in item)
         assertTrue("FlinkColors.SelectedMenuBg" in item)
@@ -274,5 +275,11 @@ class NavCornerLatencyBypassTest {
         // No proxy-env dependence, no endpoint logging.
         assertFalse("HTTP_PROXY" in direct)
         assertFalse("println" in direct)
+    }
+
+    @Test
+    fun logoutLandsOnLoginScreen() {
+        assertTrue("wasSignedIn && !account.signedIn" in app)
+        assertTrue("nav = NavState(Screen.Login, returnTo = Screen.Home)" in app)
     }
 }
