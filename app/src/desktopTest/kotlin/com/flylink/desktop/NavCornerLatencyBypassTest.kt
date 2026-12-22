@@ -168,7 +168,8 @@ class NavCornerLatencyBypassTest {
             app.indexOf("fun FlinkMenuItem"),
             app.indexOf("private fun FlinkDropdown"),
         )
-        assertTrue("LocalIndication provides NoIndication" in item)
+        assertTrue("DropdownMenuItem(" !in item)
+        assertTrue("indication = null" in item)
         assertTrue("collectIsHoveredAsState" in item)
         assertTrue("FlinkColors.SelectedBg" in item)
         assertTrue("FlinkColors.SelectedMenuBg" in item)

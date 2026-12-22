@@ -21,12 +21,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.IndicationNodeFactory
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.ui.node.DelegatableNode
-import androidx.compose.ui.node.DrawModifierNode
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +54,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -4819,64 +4813,55 @@ internal fun FlinkSwitch(
  * light-blue rounded row, blue label and right check.
  * Unselected text is true-black RowTitle 600.
  */
-/** No-op indication: menu rows paint their own rounded wash. */
-private object NoIndication : IndicationNodeFactory {
-    override fun create(
-        interactionSource: InteractionSource,
-    ): DelegatableNode = object : Modifier.Node(), DrawModifierNode {
-        override fun ContentDrawScope.draw() {
-            drawContent()
-        }
-    }
-
-    override fun equals(other: Any?): Boolean = other === this
-    override fun hashCode(): Int = 0x4E6F496E
-}
-
 @Composable
 internal fun FlinkMenuItem(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    // Custom row, NOT Material DropdownMenuItem (Yi 2026-12-22
+    // screenshot): MenuItem paints its own square grey hover
+    // state-layer behind our inset rounded wash = two layers.
+    // Here the only hover/selected paint is the inset rounded
+    // light-blue fill; clickable indication is null.
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
-    CompositionLocalProvider(LocalIndication provides NoIndication) {
-        DropdownMenuItem(
-            text = {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            when {
-                                selected -> FlinkColors.SelectedMenuBg
-                                hovered || pressed -> FlinkColors.SelectedBg
-                                else -> Color.Transparent
-                            },
-                        )
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        label,
-                        style = FlinkType.RowTitle,
-                        color = if (selected) FlinkColors.Brand
-                        else FlinkColors.Ink,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        if (selected) "✓" else "",
-                        style = FlinkType.RowTitleStrong,
-                        color = FlinkColors.Brand,
-                        modifier = Modifier.width(20.dp),
-                    )
-                }
-            },
-            onClick = onClick,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            contentPadding = PaddingValues(0.dp),
-            interactionSource = interaction,
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    selected -> FlinkColors.SelectedMenuBg
+                    hovered || pressed -> FlinkColors.SelectedBg
+                    else -> Color.Transparent
+                },
+            )
+            .hoverable(interaction)
+            .clickable(
+                interactionSource = interaction, indication = null,
+                role = Role.Button,
+            ) { onClick() }
+            .semantics {
+                contentDescription = label
+                stateDescription = if (selected) "selected" else ""
+            }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = FlinkType.RowTitle,
+            color = if (selected) FlinkColors.Brand
+            else FlinkColors.Ink,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            if (selected) "✓" else "",
+            style = FlinkType.RowTitleStrong,
+            color = FlinkColors.Brand,
+            modifier = Modifier.width(20.dp),
         )
     }
 }
