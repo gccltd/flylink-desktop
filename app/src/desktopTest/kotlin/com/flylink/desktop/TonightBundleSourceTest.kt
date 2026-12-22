@@ -74,9 +74,21 @@ class TonightBundleSourceTest {
         assertFalse(".glassSurface(20)" in app)
         assertTrue("No nav container wrap" in app)
         assertTrue("0xFFC4DFFF" in app && "clamp(180,20%,216)" in app)
-        // Dropdown selected capsule + check right (both menus).
-        assertTrue(
-            app.split("RoundedCornerShape(999.dp)").size - 1 >= 2,
+        // Dropdowns per 交互稿 (Yi 2026-12-22): one rounded
+        // menu shape drives surface+border+shadow (no clipped
+        // corners), selected row is a light-blue rounded row
+        // with blue semibold label and check right, both menus.
+        assertEquals(
+            2, app.split("shape = FlinkMenuShape").size - 1,
+        )
+        assertEquals(
+            2, app.split("FlinkColors.SelectedMenuBg").size - 1,
+        )
+        // No 999dp dropdown capsule remains; the only two
+        // 999dp shapes left are the locked-setting pill
+        // (clip + border).
+        assertEquals(
+            2, app.split("RoundedCornerShape(999.dp)").size - 1,
         )
         // Line wrap on the opaque shell + main panel.
         assertTrue("FlinkColors.LineWrap" in app)

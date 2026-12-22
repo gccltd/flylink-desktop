@@ -189,6 +189,9 @@ object FlinkColors {
      *  stays weak — the line defines the edge, not the shadow). */
     val LineWrap = Color(0xFFCFDEF2)
     /** Selected nav fill / light blue. */ val SelectedBg = Color(0xFFEAF2FF)
+    /** Dropdown selected-row fill (交互稿): deeper light blue so
+     *  the blue semibold label + check read as selected. */
+    val SelectedMenuBg = Color(0xFFD9E8FF)
     /** Single hover wash for rows/segments (fill only, no shadow). */
     val RowHover = Color(0xFFF5F9FF)
     /** Concept 01/02 hairline divider. */ val ConceptDivider = Color(0xFFE6EDF6)
@@ -242,6 +245,16 @@ internal object FlinkShadow {
     val Color = Color(0xFF1A4FA0).copy(alpha = 0.11f)
     val Elevation = 7.dp
 }
+
+/**
+ * Dropdown menu container shape (交互稿, Yi 2026-12-22): ONE
+ * rounded shape drives the menu surface, its border AND its
+ * shadow. Before, the settings menu painted a square white
+ * background under a rounded border while the Material surface
+ * kept its own small-radius shape, so all four corners read
+ * clipped and the shadow broke at the corners.
+ */
+internal val FlinkMenuShape = RoundedCornerShape(14.dp)
 
 /** Apply the single soft shadow; floating layers only. */
 internal fun Modifier.softShadow(shape: Shape): Modifier =
@@ -3260,6 +3273,8 @@ private fun NodesScreen(
                 }
                 DropdownMenu(
                     expanded = sortOpen, onDismissRequest = { sortOpen = false },
+                    shape = FlinkMenuShape, containerColor = Color.White,
+                    border = BorderStroke(1.dp, FlinkColors.LineWrap),
                     tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
                 ) {
                     listOf(
@@ -3273,28 +3288,32 @@ private fun NodesScreen(
                             text = {
                                 Row(
                                     Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(
-                                            if (selected) FlinkColors.SelectedBg
+                                            if (selected) FlinkColors.SelectedMenuBg
                                             else Color.Transparent,
                                         )
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        label, style = FlinkType.Footer, color = FlinkColors.Ink,
+                                        label,
+                                        style = if (selected) FlinkType.RowTitleStrong
+                                        else FlinkType.RowTitle,
+                                        color = if (selected) FlinkColors.Brand
+                                        else FlinkColors.Ink,
                                         modifier = Modifier.weight(1f),
                                     )
                                     Text(
                                         if (selected) "✓" else "",
-                                        style = FlinkType.Footer,
+                                        style = FlinkType.RowTitleStrong,
                                         color = FlinkColors.Brand,
                                         modifier = Modifier.width(20.dp),
                                     )
                                 }
                             },
                             onClick = { sortMode = i; sortOpen = false },
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     contentPadding = PaddingValues(0.dp),
                         )
                     }
@@ -4608,37 +4627,40 @@ private fun FlinkDropdown(
                 expanded = false
                 focusRequester.requestFocus()
             },
-            modifier = Modifier.width(196.dp)
-                .background(Color.White)
-                .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(12.dp)),
+            modifier = Modifier.width(196.dp),
+            shape = FlinkMenuShape, containerColor = Color.White,
+            border = BorderStroke(1.dp, FlinkColors.LineWrap),
             tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
         ) {
             options.forEachIndexed { index, option ->
                 val selected = option == value
                 DropdownMenuItem(
                     text = {
-                        // Selected = light-blue capsule inset
-                        // from the menu edge, check on the
-                        // RIGHT (Yi 2026-12-22) — never a
-                        // full-row wash with the check on left.
+                        // Selected = 交互稿 row (Yi 2026-12-22):
+                        // light-blue rounded row inset from the
+                        // menu edge, blue semibold label, check
+                        // on the RIGHT.
                         Row(
                             Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (selected) FlinkColors.SelectedBg
+                                    if (selected) FlinkColors.SelectedMenuBg
                                     else Color.Transparent,
                                 )
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                option, style = FlinkType.Footer,
-                                color = FlinkColors.Ink,
+                                option,
+                                style = if (selected) FlinkType.RowTitleStrong
+                                else FlinkType.RowTitle,
+                                color = if (selected) FlinkColors.Brand
+                                else FlinkColors.Ink,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 if (selected) "✓" else "",
-                                style = FlinkType.Footer, color = FlinkColors.Brand,
+                                style = FlinkType.RowTitleStrong, color = FlinkColors.Brand,
                                 modifier = Modifier.width(20.dp),
                             )
                         }
@@ -4648,7 +4670,7 @@ private fun FlinkDropdown(
                         focusRequester.requestFocus()
                         onSelect(index)
                     },
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     contentPadding = PaddingValues(0.dp),
                 )
             }
