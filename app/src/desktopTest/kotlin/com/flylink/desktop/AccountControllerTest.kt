@@ -679,6 +679,6 @@ class DpapiSecureStoreTest {
         assertFalse(state.latencyTesting)
         assertEquals(NodeLatency.Ok(123), state.nodeLatency["n1"])
         // n2 has no probe endpoint: stays untested, never invented.
-        assertNull(state.nodeLatency["n2"])
+        assertTrue(state.nodeLatency["n2"] == null)
     }
 }
