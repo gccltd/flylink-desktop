@@ -455,6 +455,10 @@ fun FlyLinkApp(
     onToggleFavorite: (String) -> Unit = {},
     onUseNode: () -> Unit = onButtonClick,
     onOpenPortal: (PortalDestination) -> Unit = {},
+    // Web-login hand-off ("在用户中心登录"): opens the Portal
+    // confirm page in the browser and signs in on callback.
+    onWebLogin: () -> Unit = {},
+    onCancelWebLogin: () -> Unit = {},
     // Tray popup deep link: host sets a screen, app navigates there
     // and reports consumption so the same request is not replayed.
     navRequest: Screen? = null,
@@ -658,6 +662,8 @@ fun FlyLinkApp(
                     onCancelTotp = onCancelTotp,
                     onRestore = onRestore,
                     onOpenPortal = onOpenPortal,
+                    onWebLogin = onWebLogin,
+                    onCancelWebLogin = onCancelWebLogin,
                 )
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                   // Rail column clamp(180, 20%, 216) (交互稿):
@@ -879,10 +885,15 @@ private fun ErrorBanner(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PortalButton(text: String, onClick: () -> Unit) {
+private fun PortalButton(
+    text: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     Spacer(Modifier.height(12.dp))
     OutlinedButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.fillMaxWidth().height(48.dp),
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, FlinkColors.ControlBorder),
@@ -1044,6 +1055,8 @@ private fun AuthLayout(
     onCancelTotp: () -> Unit,
     onRestore: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
+    onWebLogin: () -> Unit = {},
+    onCancelWebLogin: () -> Unit = {},
 ) {
     if (screen == Screen.Login) {
         LoginLayout(
@@ -1061,6 +1074,8 @@ private fun AuthLayout(
             onCancelTotp = onCancelTotp,
             onRestore = onRestore,
             onOpenPortal = onOpenPortal,
+            onWebLogin = onWebLogin,
+            onCancelWebLogin = onCancelWebLogin,
         )
         return
     }
@@ -1154,6 +1169,8 @@ private fun AuthLayout(
                     Screen.Login -> LoginForm(
                         draft, account, onNavigate, onLogin, onSubmitTotp,
                         onCancelTotp, onRestore, onOpenPortal, onOpenExternal,
+                        onWebLogin = onWebLogin,
+                        onCancelWebLogin = onCancelWebLogin,
                     )
                     Screen.Register -> RegisterForm(draft, onNavigate, onOpenExternal, onOpenPortal)
                     Screen.VerifyEmail -> VerifyForm(draft, onNavigate, onOpenPortal)
@@ -1199,6 +1216,8 @@ private fun LoginLayout(
     onCancelTotp: () -> Unit,
     onRestore: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
+    onWebLogin: () -> Unit = {},
+    onCancelWebLogin: () -> Unit = {},
 ) {
     val subTab = draft.loginTab == 1 &&
         account.phase != AccountPhase.TOTP_REQUIRED
@@ -1358,6 +1377,8 @@ private fun LoginLayout(
                             onSubmitTotp, onCancelTotp, onRestore, onOpenPortal,
                             onOpenExternal,
                             compact = true,
+                            onWebLogin = onWebLogin,
+                            onCancelWebLogin = onCancelWebLogin,
                         )
                     }
                     Spacer(Modifier.height(26.dp))
@@ -1586,6 +1607,8 @@ private fun LoginForm(
     onOpenPortal: (PortalDestination) -> Unit,
     onOpenExternal: (String) -> Unit = {},
     compact: Boolean = false,
+    onWebLogin: () -> Unit = {},
+    onCancelWebLogin: () -> Unit = {},
 ) {
     var hint by remember { mutableStateOf("") }
     // Isolated mode signs in with the backend's iso-login test
@@ -1699,8 +1722,30 @@ private fun LoginForm(
         ) {
             TextButton(onClick = onRestore) { Text(tr("恢复登录", "Restore sign-in"), style = FlinkType.Link, color = FlinkColors.Brand) }
         }
-        PortalButton(tr("在用户中心登录", "Sign in in the user center")) {
-            onOpenPortal(PortalDestination.LOGIN_HELP)
+        // Web-login hand-off: browser confirm at the Portal, then
+        // the loopback callback signs this client in. While
+        // waiting, the button shows the waiting state and a
+        // cancel entry appears; isolated mode never reaches here
+        // (the whole block is production-only).
+        PortalButton(
+            if (account.webLoginWaiting) {
+                tr(
+                    "等待浏览器确认…请在用户中心点确认",
+                    "Waiting for browser confirmation…",
+                )
+            } else {
+                tr("在用户中心登录", "Sign in in the user center")
+            },
+            enabled = !account.webLoginWaiting &&
+                account.phase != AccountPhase.RESTORING,
+        ) { onWebLogin() }
+        if (account.webLoginWaiting) {
+            TextButton(onClick = onCancelWebLogin) {
+                Text(
+                    tr("取消网页登录", "Cancel web sign-in"),
+                    style = FlinkType.Link, color = FlinkColors.Brand,
+                )
+            }
         }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
             Text(tr("还没有账户？", "No account yet?"), style = FlinkType.Body, color = FlinkColors.Secondary)

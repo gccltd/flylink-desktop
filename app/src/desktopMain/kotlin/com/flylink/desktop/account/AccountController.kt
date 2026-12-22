@@ -3,6 +3,7 @@ package com.flylink.desktop.account
 import com.flylink.desktop.AccountPhase
 import com.flylink.desktop.AccountUiState
 import com.flylink.desktop.NodeSource
+import com.flylink.shared.core.account.AuthKind
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.NodePrefs
 import com.flylink.shared.core.account.PortalConfig
@@ -47,6 +48,15 @@ class LocalConnectIntent(
  *   verified native endpoint, so sign-out is local and says so.
  * - A 401 triggers one refresh-and-retry; a failed refresh clears the
  *   stored session and lands on an honest "登录已过期" state.
+ * - Web login ("在用户中心登录"): loopback + PKCE hand-off to the
+ *   Portal, redeemed for the backend's own revocable desktop
+ *   session (authKind=web, remembered by default like the web
+ *   sign-in). Refresh/revoke for that kind go to the desktop-login
+ *   endpoints, never to Cognito; a Cognito refresh token is never
+ *   presented there either. Logout revokes a web session
+ *   best-effort after the local clear. Password changes / web
+ *   sign-out do not revoke it (30d cap + reuse detection + logout
+ *   revoke are the controls). Isolated mode never offers it.
  * - Isolated mode (config.isolated): login is the backend's
  *   iso-login test account via [IsoLoginAuthGateway] — a ~1h token
  *   with no refresh token. Nothing is remembered (restore never
@@ -67,7 +77,12 @@ class AccountController(
     /** Non-null: isolation misconfigured; login/restore are blocked. */
     private val configError: String? = null,
     private val subLinkFetcher: SubLinkFetcher = HttpSubLinkFetcher(),
+    private val webLogin: DesktopWebLoginGateway =
+        HttpDesktopWebLoginGateway(config),
+    webLoginRunner: WebLoginRunner? = null,
 ) {
+    private val webLoginRunner: WebLoginRunner =
+        webLoginRunner ?: DesktopWebLoginFlow(webLogin)
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "flylink-account-controller").apply { isDaemon = true }
     }
@@ -100,6 +115,10 @@ class AccountController(
     private var accountId: String? = null
     private var email: String? = null
     private var rememberMe: Boolean = true
+    private var authKind: AuthKind = AuthKind.COGNITO
+    /** A web-login thread is alive (waiting or tearing down). */
+    @Volatile
+    private var webLoginActive: Boolean = false
     private var pendingTotp: AuthOutcome.TotpRequired? = null
     private var pendingRememberMe: Boolean = true
 
@@ -234,8 +253,8 @@ class AccountController(
                 )
             }
             try {
-                val tokens = auth.refresh(stored.refreshToken)
-                acceptTokens(tokens, stored.email, stored.rememberMe)
+                val tokens = refreshTokens(stored.authKind, stored.refreshToken)
+                acceptTokens(tokens, stored.email, stored.rememberMe, stored.authKind)
                 val id = api.accountId(accessToken!!)
                 if (gen != generation.get()) return@execute
                 finishSignIn(id, stored.email, stored.rememberMe, gen)
@@ -291,6 +310,8 @@ class AccountController(
             return
         }
         val gen = generation.incrementAndGet()
+        cancelWebLoginLocked()
+        revokeWebSessionAsync(authKind, refreshToken)
         // Switching accounts: drop every trace of the previous account
         // before the new login starts.
         clearMemorySession()
@@ -300,6 +321,7 @@ class AccountController(
                 phase = AccountPhase.SIGNING_IN,
                 source = NodeSource.ACCOUNT,
                 subLinkImporting = false,
+                webLoginWaiting = false,
                 email = null,
                 subscription = null,
                 nodes = emptyList(),
@@ -402,8 +424,24 @@ class AccountController(
             return
         }
         generation.incrementAndGet()
+        cancelWebLoginLocked()
         rawSubProxies = emptyMap()
         val remembered = email ?: state.rememberedEmail
+        // Capture the web session to revoke before the local
+        // clear: in-memory first, else the stored session (retry
+        // logout after a failed clear). Local logout never waits
+        // on the network; revoke is best-effort afterwards.
+        val storedForRevoke = if (refreshToken == null) {
+            runCatching { store.loadSession() }.getOrNull()
+        } else {
+            null
+        }
+        val revokeKind = if (refreshToken != null) {
+            authKind
+        } else {
+            storedForRevoke?.authKind ?: AuthKind.COGNITO
+        }
+        val revokeRefresh = refreshToken ?: storedForRevoke?.refreshToken
         clearMemorySession()
         pendingTotp = null
         val cleared = clearStoreVerified()
@@ -431,6 +469,7 @@ class AccountController(
                 hasSubLink = storedHasSubLink(),
             )
         }
+        revokeWebSessionAsync(revokeKind, revokeRefresh)
     }
 
     /**
@@ -513,6 +552,167 @@ class AccountController(
             }
     }
 
+    /**
+     * "在用户中心登录": open the Portal confirm page in the
+     * browser and wait for the loopback callback (5min, cancellable),
+     * then redeem and sign in with authKind=web, remembered by
+     * default like the web sign-in. Runs on its own thread: the
+     * wait must not block the single-threaded account executor.
+     * Isolated mode does not offer web login at all — it must
+     * never point at the production Portal.
+     */
+    fun loginWithWeb() {
+        if (configError != null) {
+            emit { it.copy(error = configError, notice = null) }
+            return
+        }
+        if (config.isolated) {
+            emit {
+                it.copy(
+                    error = "隔离模式不启用网页登录，请使用隔离账号登录。",
+                    notice = null,
+                )
+            }
+            return
+        }
+        val origin = config.portalWebOrigin
+        if (origin == null) {
+            emit {
+                it.copy(
+                    error = "用户中心地址未配置，网页登录不可用，" +
+                        "请先用邮箱和密码登录。",
+                    notice = null,
+                )
+            }
+            return
+        }
+        if (state.webLoginWaiting) return
+        if (webLoginActive) {
+            // Previous attempt cancelled but its thread has not
+            // finished tearing down; a second loopback/browser
+            // must not race it.
+            emit {
+                it.copy(
+                    notice = "正在取消上一次网页登录，请稍后再试。",
+                    error = null,
+                )
+            }
+            return
+        }
+        val gen = generation.incrementAndGet()
+        revokeWebSessionAsync(authKind, refreshToken)
+        clearMemorySession()
+        pendingTotp = null
+        rawSubProxies = emptyMap()
+        emit {
+            it.copy(
+                phase = AccountPhase.SIGNING_IN,
+                source = NodeSource.ACCOUNT,
+                subLinkImporting = false,
+                webLoginWaiting = true,
+                email = null,
+                subscription = null,
+                nodes = emptyList(),
+                nodePrefs = null,
+                lastSyncEpochMs = null,
+                error = null,
+                notice = "请在浏览器打开的用户中心确认登录，" +
+                    "确认后自动回到这里（5 分钟内有效）。",
+            )
+        }
+        webLoginActive = true
+        Thread({
+            try {
+                val session = webLoginRunner.run(origin, openUrl)
+                if (gen != generation.get()) {
+                    // Superseded (cancel / password login / logout)
+                    // while waiting: the redeemed session must not
+                    // linger server-side unowned.
+                    runCatching {
+                        session.tokens.refreshToken?.let(webLogin::revoke)
+                    }
+                    return@Thread
+                }
+                acceptTokens(session.tokens, session.email, true, AuthKind.WEB)
+                val id = api.accountId(accessToken!!)
+                if (id != session.accountId) {
+                    runCatching {
+                        session.tokens.refreshToken?.let(webLogin::revoke)
+                    }
+                    throw AccountException.protocol()
+                }
+                if (gen != generation.get()) {
+                    runCatching {
+                        session.tokens.refreshToken?.let(webLogin::revoke)
+                    }
+                    return@Thread
+                }
+                finishSignIn(id, session.email, true, gen)
+            } catch (e: AccountException) {
+                if (gen != generation.get()) return@Thread
+                clearMemorySession()
+                emit {
+                    it.copy(
+                        phase = AccountPhase.SIGNED_OUT,
+                        webLoginWaiting = false,
+                        rememberedEmail = it.rememberedEmail,
+                        error = e.message,
+                        notice = null,
+                    )
+                }
+            } catch (_: Exception) {
+                if (gen != generation.get()) return@Thread
+                clearMemorySession()
+                emit {
+                    it.copy(
+                        phase = AccountPhase.SIGNED_OUT,
+                        webLoginWaiting = false,
+                        error = "网页登录失败，请重试或用邮箱和密码登录。",
+                        notice = null,
+                    )
+                }
+            } finally {
+                webLoginActive = false
+            }
+        }, "flylink-web-login").apply { isDaemon = true }.start()
+    }
+
+    /** Cancel a waiting web-login attempt; the loopback closes. */
+    fun cancelWebLogin() {
+        if (!state.webLoginWaiting) return
+        generation.incrementAndGet()
+        cancelWebLoginLocked()
+        clearMemorySession()
+        emit {
+            it.copy(
+                phase = AccountPhase.SIGNED_OUT,
+                webLoginWaiting = false,
+                error = null,
+                notice = "已取消网页登录。",
+            )
+        }
+    }
+
+    private fun cancelWebLoginLocked() {
+        runCatching { webLoginRunner.cancel() }
+    }
+
+    /** Best-effort server revoke of a web session; never blocks UI. */
+    private fun revokeWebSessionAsync(kind: AuthKind, refresh: String?) {
+        if (kind != AuthKind.WEB || refresh.isNullOrBlank()) return
+        executor.execute {
+            runCatching { webLogin.revoke(refresh) }
+        }
+    }
+
+    /** Refresh dispatch: each authKind only to its own endpoint. */
+    private fun refreshTokens(kind: AuthKind, refresh: String): AuthTokens =
+        if (kind == AuthKind.WEB) {
+            webLogin.refresh(refresh)
+        } else {
+            auth.refresh(refresh)
+        }
+
 
     // --- subscription-link mode ---------------------------------------
     //
@@ -542,6 +742,7 @@ class AccountController(
             return
         }
         val gen = generation.incrementAndGet()
+        cancelWebLoginLocked()
         clearMemorySession()
         pendingTotp = null
         rawSubProxies = emptyMap()
@@ -835,12 +1036,18 @@ class AccountController(
 
     // --- internals -----------------------------------------------------
 
-    private fun acceptTokens(tokens: AuthTokens, userEmail: String, remember: Boolean) {
+    private fun acceptTokens(
+        tokens: AuthTokens,
+        userEmail: String,
+        remember: Boolean,
+        kind: AuthKind = AuthKind.COGNITO,
+    ) {
         accessToken = tokens.accessToken
         accessExpiresAtMs = nowMs() + tokens.expiresInSeconds * 1000
         tokens.refreshToken?.let { refreshToken = it }
         email = userEmail
         rememberMe = remember
+        authKind = kind
     }
 
     private fun finishSignIn(id: String, userEmail: String, remember: Boolean, gen: Long) {
@@ -880,6 +1087,7 @@ class AccountController(
             it.copy(
                 phase = AccountPhase.SIGNED_IN,
                 source = NodeSource.ACCOUNT,
+                webLoginWaiting = false,
                 hasSubLink = storedHasSubLink(),
                 email = userEmail,
                 rememberedEmail = userEmail,
@@ -922,12 +1130,16 @@ class AccountController(
                     refreshToken = refresh,
                     savedAtEpochMs = nowMs(),
                     rememberMe = true,
+                    authKind = authKind,
                 ),
             )
         }.isSuccess
         if (!saved) return false
         return runCatching { store.loadSession() }.getOrNull()
-            ?.let { it.accountId == id && it.refreshToken == refresh } == true
+            ?.let {
+                it.accountId == id && it.refreshToken == refresh &&
+                    it.authKind == authKind
+            } == true
     }
 
     private fun syncLocked(gen: Long) {
@@ -1092,9 +1304,9 @@ class AccountController(
     private fun refreshAccessToken(force: Boolean) {
         if (!force && accessToken != null && nowMs() < accessExpiresAtMs - 30_000) return
         val refresh = refreshToken ?: throw AccountException.sessionExpired()
-        val tokens = auth.refresh(refresh)
+        val tokens = refreshTokens(authKind, refresh)
         val userEmail = email ?: ""
-        acceptTokens(tokens, userEmail, rememberMe)
+        acceptTokens(tokens, userEmail, rememberMe, authKind)
         // Rotation: persist the newest refresh token when remembered.
         accountId?.let { persistSessionIfRemembered(it, userEmail, rememberMe) }
     }
@@ -1128,6 +1340,7 @@ class AccountController(
         refreshToken = null
         accountId = null
         email = null
+        authKind = AuthKind.COGNITO
     }
 
     companion object {

@@ -600,6 +600,8 @@ fun main() {
             onUseNode = { controller.useSelectedNode() },
             onToggleFavorite = accountController::toggleFavorite,
             onOpenPortal = accountController::openPortal,
+            onWebLogin = accountController::loginWithWeb,
+            onCancelWebLogin = accountController::cancelWebLogin,
             windowMaximized = mainWindowState.placement == WindowPlacement.Maximized,
             navRequest = navRequest,
             onNavRequestConsumed = { navRequest = null },

@@ -73,12 +73,19 @@ data class AccountUiState(
     val subLinkImporting: Boolean = false,
     /** Local HH:mm of the last sync, for the source bar. */
     val lastSyncLabel: String? = null,
+    /**
+     * A web-login hand-off is waiting for the browser confirm +
+     * loopback callback (phase SIGNING_IN). The login form shows
+     * the waiting state and a cancel entry; never true in
+     * isolated mode, where web login is not offered.
+     */
+    val webLoginWaiting: Boolean = false,
 ) {
     val signedIn: Boolean get() = phase == AccountPhase.SIGNED_IN
     val subLinkMode: Boolean
         get() = source == NodeSource.SUBSCRIPTION_LINK && signedIn
     val busy: Boolean
-        get() = syncing || subLinkImporting ||
+        get() = syncing || subLinkImporting || webLoginWaiting ||
             phase == AccountPhase.SIGNING_IN ||
             phase == AccountPhase.RESTORING
 }
