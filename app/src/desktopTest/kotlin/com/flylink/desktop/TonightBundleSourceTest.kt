@@ -71,7 +71,15 @@ class TonightBundleSourceTest {
         // No nav container wrap; liquid-glass sliding capsule.
         assertFalse(".glassSurface(20)" in app)
         assertTrue("No nav container wrap" in app)
-        assertTrue("0xFFC4DFFF" in app && "clamp(180,20%,216)" in app)
+        assertTrue("0xFFB9D9FF" in app && "clamp(180,20%,216)" in app)
+        // Liquid glass (six-group audit): capsule fill stays
+        // translucent (alpha <= 0.48), rim is a gradient stroke.
+        assertTrue("alpha = 0.42f" in app && "Rim/specular" in app)
+        assertFalse("alpha = 0.86f" in app)
+        // Dropdown: transparent light-blue selected row, menu
+        // width equals the 168dp trigger (aligned, not oversized).
+        assertTrue("0xFF7FB2FF).copy(alpha = 0.26f)" in app)
+        assertFalse("Modifier.width(196.dp)" in app)
         // Dropdowns per 交互稿 (Yi 2026-12-22): one rounded
         // menu shape drives surface+border+shadow (no clipped
         // corners), selected row is a light-blue rounded row

@@ -189,9 +189,10 @@ object FlinkColors {
      *  stays weak — the line defines the edge, not the shadow). */
     val LineWrap = Color(0xFFCFDEF2)
     /** Selected nav fill / light blue. */ val SelectedBg = Color(0xFFEAF2FF)
-    /** Dropdown selected-row fill (交互稿): deeper light blue so
-     *  the blue semibold label + check read as selected. */
-    val SelectedMenuBg = Color(0xFFD9E8FF)
+    /** Dropdown selected-row fill (交互稿, Yi 2026-12-22):
+     *  TRANSPARENT light blue over the white menu, blue semibold
+     *  label + check on the right — never a solid blue block. */
+    val SelectedMenuBg = Color(0xFF7FB2FF).copy(alpha = 0.26f)
     /** Single hover wash for rows/segments (fill only, no shadow). */
     val RowHover = Color(0xFFF5F9FF)
     /** Concept 01/02 hairline divider. */ val ConceptDivider = Color(0xFFE6EDF6)
@@ -2116,17 +2117,30 @@ private fun SideNav(
                             } else {
                                 Brush.linearGradient(
                                     listOf(
-                                        Color(0xFFC4DFFF).copy(alpha = 0.86f),
-                                        Color(0xFFE5F1FF).copy(alpha = 0.74f),
-                                        Color(0xFFD6EAFF).copy(alpha = 0.87f),
+                                        Color(0xFFB9D9FF).copy(alpha = 0.42f),
+                                        Color(0xFFFFFFFF).copy(alpha = 0.34f),
+                                        Color(0xFFCFE6FF).copy(alpha = 0.48f),
                                     ),
                                 )
                             },
                         )
                         .border(
                             1.dp,
-                            if (a11y.highContrast) FlinkColors.Brand
-                            else Color(0xFFA3C6F6),
+                            if (a11y.highContrast) {
+                                Brush.linearGradient(
+                                    listOf(FlinkColors.Brand, FlinkColors.Brand),
+                                )
+                            } else {
+                                // Rim/specular: bright top-left,
+                                // fading to faint blue bottom-right.
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.95f),
+                                        Color(0xFFA3C6F6).copy(alpha = 0.55f),
+                                        Color(0xFF7FB2FF).copy(alpha = 0.28f),
+                                    ),
+                                )
+                            },
                             RoundedCornerShape(26.dp),
                         ),
                 ) {
@@ -2143,9 +2157,17 @@ private fun SideNav(
                             ),
                         )
                         drawLine(
-                            Color.White.copy(alpha = 0.84f),
+                            Color.White.copy(alpha = 0.9f),
                             Offset(size.width * 0.08f, 0.5f),
                             Offset(size.width * 0.92f, 0.5f),
+                            strokeWidth = 1f,
+                        )
+                        // Bottom refraction edge: faint blue
+                        // return light, no shadow band.
+                        drawLine(
+                            Color(0xFF7FB2FF).copy(alpha = 0.35f),
+                            Offset(size.width * 0.12f, size.height - 0.5f),
+                            Offset(size.width * 0.88f, size.height - 0.5f),
                             strokeWidth = 1f,
                         )
                     }
@@ -3273,6 +3295,7 @@ private fun NodesScreen(
                 }
                 DropdownMenu(
                     expanded = sortOpen, onDismissRequest = { sortOpen = false },
+                    modifier = Modifier.width(152.dp),
                     shape = FlinkMenuShape, containerColor = Color.White,
                     border = BorderStroke(1.dp, FlinkColors.LineWrap),
                     tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
@@ -3293,7 +3316,7 @@ private fun NodesScreen(
                                             if (selected) FlinkColors.SelectedMenuBg
                                             else Color.Transparent,
                                         )
-                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
@@ -4627,7 +4650,7 @@ private fun FlinkDropdown(
                 expanded = false
                 focusRequester.requestFocus()
             },
-            modifier = Modifier.width(196.dp),
+            modifier = Modifier.width(168.dp),
             shape = FlinkMenuShape, containerColor = Color.White,
             border = BorderStroke(1.dp, FlinkColors.LineWrap),
             tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
@@ -4647,7 +4670,7 @@ private fun FlinkDropdown(
                                     if (selected) FlinkColors.SelectedMenuBg
                                     else Color.Transparent,
                                 )
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
