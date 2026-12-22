@@ -141,10 +141,56 @@ class DesktopRenderTest {
             "account" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedOut) },
             "account-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedIn) },
             "settings" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings) },
+            "settings-on" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Settings,
+                    settings = UiSettings(autoConnect = true),
+                )
+            },
+            "settings-saving" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Settings,
+                    settingsSaveUi = SettingsSaveUi(SettingsSaveStatus.Saving),
+                )
+            },
+            "settings-saved" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Settings,
+                    settingsSaveUi = SettingsSaveUi(SettingsSaveStatus.Saved),
+                )
+            },
+            "settings-save-failed" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Settings,
+                    settingsSaveUi = SettingsSaveUi(
+                        SettingsSaveStatus.Failed, SettingsField.AutoConnect,
+                    ),
+                )
+            },
+            "settings-en" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Settings,
+                    settings = UiSettings(language = UiLanguage.En),
+                )
+            },
+            "settings-high-contrast" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Settings,
+                    uiAccessibility = UiAccessibility(
+                        reduceMotion = true, highContrast = true,
+                        transparencyOff = true,
+                    ),
+                )
+            },
             "no-plan" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.NoPlan, shieldArt = shield) },
         )
         for ((name, content) in cases) {
             renderAndAssertNonBlank(name, 1120, 744, shotsDir, content)
+        }
+
+        // Settings at the 1280x800 acceptance size.
+        renderAndAssertNonBlank("settings-1280", 1280, 800, shotsDir) {
+            FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings)
         }
 
         // Smaller window (user resized / small display): key screens

@@ -49,7 +49,13 @@ import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.io.File
 import java.net.URI
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.skia.Image
 
 /**
@@ -151,14 +157,68 @@ fun main() {
     application {
     var windowVisible by remember { mutableStateOf(true) }
 
-    // Settings: loaded once, persisted on every change.
+    // Settings: loaded once, persisted on every change. Saves are
+    // async with real feedback: 保存中… while the write is in
+    // flight, 已保存 only after it succeeded, and on failure the
+    // UI rolls back to the last successful value with a row-level
+    // retry. Writes are serialised and latest-wins, so rapid
+    // toggling can never let an older write/status overwrite the
+    // newest choice.
     val settingsStore = remember { SettingsStore() }
     var settings by remember { mutableStateOf(settingsStore.load()) }
+    var lastSavedSettings by remember { mutableStateOf(settings) }
+    var settingsSaveUi by remember { mutableStateOf(SettingsSaveUi()) }
+    var failedSettingsAttempt by remember { mutableStateOf<UiSettings?>(null) }
+    val settingsSaveGate = remember { SettingsSaveGate() }
+    val settingsSaveMutex = remember { Mutex() }
+    val settingsSaveScope = remember {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
+    val uiAccessibility = remember { detectUiAccessibility() }
     LanguageState.current = settings.language
     // Latest settings for the engine intent (split mode), updated
     // synchronously on change like accountRef below, so picking a
     // mode then connecting in one go reads the new mode.
     val settingsRef = remember { mutableStateOf(settings) }
+    fun applySettingsChange(newSettings: UiSettings) {
+        val token = settingsSaveGate.begin()
+        settings = newSettings
+        settingsRef.value = newSettings
+        settingsSaveUi = SettingsSaveUi(SettingsSaveStatus.Saving)
+        settingsSaveScope.launch {
+            val saved = settingsSaveMutex.withLock {
+                settingsStore.save(newSettings)
+            }
+            // Compose state updates land on the Swing EDT.
+            javax.swing.SwingUtilities.invokeLater {
+                if (!settingsSaveGate.isLatest(token)) return@invokeLater
+                if (saved) {
+                    lastSavedSettings = newSettings
+                    failedSettingsAttempt = null
+                    settingsSaveUi = SettingsSaveUi(SettingsSaveStatus.Saved)
+                    settingsSaveScope.launch {
+                        delay(1500L)
+                        javax.swing.SwingUtilities.invokeLater {
+                            if (settingsSaveGate.isLatest(token) &&
+                                settingsSaveUi.status == SettingsSaveStatus.Saved
+                            ) {
+                                settingsSaveUi = SettingsSaveUi()
+                            }
+                        }
+                    }
+                } else {
+                    val restored = lastSavedSettings
+                    settings = restored
+                    settingsRef.value = restored
+                    failedSettingsAttempt = newSettings
+                    settingsSaveUi = SettingsSaveUi(
+                        SettingsSaveStatus.Failed,
+                        settingsFieldChanged(restored, newSettings),
+                    )
+                }
+            }
+        }
+    }
 
     // Engine state lives here, not inside the Window, so hide/restore
     // never recreates the controller or resets the snapshot.
@@ -390,11 +450,12 @@ fun main() {
             buttonEnabled = snapshot.buttonEnabled,
             onButtonClick = { controller.onButtonClick() },
             settings = settings,
-            onSettingsChange = {
-                settings = it
-                settingsRef.value = it
-                settingsStore.save(it)
+            onSettingsChange = { applySettingsChange(it) },
+            settingsSaveUi = settingsSaveUi,
+            onRetrySettingsSave = {
+                failedSettingsAttempt?.let { applySettingsChange(it) }
             },
+            uiAccessibility = uiAccessibility,
             onOpenExternal = ::openExternal,
             skyArt = skyArt,
             shieldArt = shieldArt,

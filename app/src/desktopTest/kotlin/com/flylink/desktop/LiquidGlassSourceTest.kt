@@ -6,11 +6,12 @@ import kotlin.test.assertTrue
 
 /**
  * Liquid-glass guard (Yi 2026-12-22): floating rounded window
- * shell, glass nav panel with capsule selection, glass cards over
- * the Atlas art, and the original hand-drawn F logo paths above
- * the nav. Visual acceptance is the lucky real-machine capture;
- * this only pins the source contract so a refactor cannot quietly
- * revert to flat white panels.
+ * shell, one sliding capsule in the nav, glass floating layers
+ * over the Atlas art, and the original hand-drawn F logo paths
+ * above the nav. Material scope fix (same day): the main
+ * content panel is opaque white so sky waves never cross body
+ * text or controls. Visual acceptance is the lucky real-machine
+ * capture; this only pins the source contract.
  */
 class LiquidGlassSourceTest {
 
@@ -37,7 +38,11 @@ class LiquidGlassSourceTest {
         // Glass surfaces + capsule nav selection.
         assertTrue("fun Modifier.glassSurface" in app)
         assertTrue("RoundedCornerShape(24.dp)" in app)
-        assertTrue(".glassSurface(20, elevation = 6)" in app)
+        // Single sliding capsule, solid fill + complete edge.
+        assertTrue("capsuleY.animateTo(" in app)
+        assertTrue(".background(FlinkColors.SelectedBg)" in app)
+        // Main panel opaque white (no glass over settings text).
+        assertTrue(".background(Color.White)" in app)
         // Original badge F paths, not a redrawn approximation.
         assertTrue("M368 318 Q560 282 812 268" in app)
         assertTrue("M446 518 Q580 496 696 488" in app)

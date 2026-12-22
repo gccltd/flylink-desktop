@@ -2,6 +2,9 @@ package com.flylink.desktop
 
 import com.flylink.shared.core.routing.SplitSettingsCodec
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 
 /**
@@ -43,7 +46,14 @@ class SettingsStore(
         )
     }
 
-    fun save(settings: UiSettings) {
+    /**
+     * Persist [settings]; returns true only after the new file is
+     * in place. Writes go to a temp file in the same directory and
+     * are moved over the target, so a failed/interrupted write
+     * never leaves a half-written settings file behind. The UI
+     * shows 已保存 only on true and rolls back on false.
+     */
+    fun save(settings: UiSettings): Boolean {
         val props = Properties()
         props.setProperty(KEY_AUTO_CONNECT, settings.autoConnect.toString())
         props.setProperty(KEY_MINIMIZE_TO_TRAY, settings.minimizeToTray.toString())
@@ -52,12 +62,31 @@ class SettingsStore(
             if (settings.language == UiLanguage.En) "en" else "zh",
         )
         props.setProperty(KEY_SPLIT, SplitSettingsCodec.encode(settings.split))
-        try {
-            file.parentFile?.mkdirs()
-            file.outputStream().use { props.store(it, "FlinkVPN desktop settings") }
+        var temp: File? = null
+        return try {
+            val parent = file.absoluteFile.parentFile
+            if (parent != null && !parent.isDirectory && !parent.mkdirs()) {
+                return false
+            }
+            temp = File(parent, file.name + ".tmp-" + System.nanoTime())
+            temp.outputStream().use { props.store(it, "FlinkVPN desktop settings") }
+            try {
+                Files.move(
+                    temp.toPath(), file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (e: AtomicMoveNotSupportedException) {
+                Files.move(
+                    temp.toPath(), file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            true
         } catch (e: Exception) {
-            // A failed save must not crash the UI; the in-memory value
-            // still applies for this session.
+            false
+        } finally {
+            temp?.takeIf { it.exists() }?.delete()
         }
     }
 

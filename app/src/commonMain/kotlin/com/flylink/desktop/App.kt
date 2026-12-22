@@ -5,7 +5,18 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +57,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -77,8 +90,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.offset
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -143,7 +159,7 @@ object FlinkColors {
     /** Brand gradient for the F mark / wordmark / primary actions. */
     val BrandGradient: Brush
         get() = Brush.linearGradient(listOf(BrandLight, Brand, BrandDeep))
-    val Ink = Color(0xFF07152D)
+    val Ink = Color(0xFF14233C)
     val Muted = Color(0xFF5B6B82)
     val AuxBg = Color(0xFFEDF4FF)
     val Border = Color(0xFFD8E4F5)
@@ -153,23 +169,33 @@ object FlinkColors {
     // Concept-spec tokens (measured 2026-12-21) for every screen
     // except Nodes, whose shipped spec stays untouched: legacy
     // Muted/Border/AuxBg above remain the node page's values.
-    /** Secondary text. */ val Secondary = Color(0xFF536985)
+    /** Secondary text. */ val Secondary = Color(0xFF51647F)
     /** Placeholder / tertiary text and field icons. */
-    val Placeholder = Color(0xFF7F8FA8)
-    /** Input / control border. */ val ControlBorder = Color(0xFFCEDBEC)
+    val Placeholder = Color(0xFF66788F)
+    /** Input / control border. */ val ControlBorder = Color(0xFF8299B4)
     /** Light line wrapping rounded panels/cards (Yi 2026-12-21:
      *  rounded interfaces are outlined with a light line, shadow
      *  stays weak — the line defines the edge, not the shadow). */
     val LineWrap = Color(0xFFCFDEF2)
     /** Selected nav fill / light blue. */ val SelectedBg = Color(0xFFEAF2FF)
     /** Sidebar + card divider. */ val Divider = Color(0xFFD9E4F2)
-    /** In-card row divider / progress track. */ val RowDivider = Color(0xFFE2EBF8)
+    /** In-card row divider / progress track. */ val RowDivider = Color(0xFFDCE6F2)
     /** Body dark blue-grey (remember-me, dropdown text). */
     val BodyDark = Color(0xFF263D5E)
     /** Connected status text / badge. */ val ConnectedText = Color(0xFF00875D)
     val ConnectedBadgeBg = Color(0xFFE0F6EE)
     /** Failure status text. */ val DangerText = Color(0xFFCA453F)
-    /** Switch off track. */ val SwitchOff = Color(0xFFCBD6E5)
+    /** Switch off track: solid blue-grey, >=3:1 on white so an
+     * available-but-off switch can never read as disabled pale
+     * grey (settings liquid-glass fix 2026-12-22). */
+    val SwitchOff = Color(0xFF657A98)
+    /** Locked / not-yet-available pill. */
+    val LockedBg = Color(0xFFEEF2F7)
+    val LockedBorder = Color(0xFFC9D4E2)
+    /** Settings row hover wash. */
+    val RowHover = Color(0xFFF5F9FF)
+    /** Nav capsule edge: complete light-blue outline, no fade. */
+    val CapsuleBorder = Color(0xFFBFD6F5)
     // Liquid glass (Yi 2026-12-22): translucent white fills over the
     // sky / Atlas art, a bright top highlight edge and a soft
     // brand-tinted shadow. Text stays on >=0.55 white so contrast
@@ -265,6 +291,50 @@ data class UiSettings(
     val split: SplitSettings = SplitSettings.default(),
 )
 
+/** Host accessibility preferences that change material/motion:
+ * reduced motion cancels elastic/long slides, high contrast or
+ * transparency-off forces solid surfaces. Detected by the desktop
+ * host from the OS; defaults keep the glass look. */
+data class UiAccessibility(
+    val reduceMotion: Boolean = false,
+    val highContrast: Boolean = false,
+    val transparencyOff: Boolean = false,
+) {
+    val solidSurfaces: Boolean get() = highContrast || transparencyOff
+}
+
+val LocalUiAccessibility = compositionLocalOf { UiAccessibility() }
+
+/** Real persistence feedback for settings: Saving only while the
+ * host write is in flight, Saved only after it succeeded, Failed
+ * after the value was rolled back to the last successful one. */
+enum class SettingsSaveStatus { Idle, Saving, Saved, Failed }
+
+enum class SettingsField { AutoConnect, MinimizeToTray, Language, Split, Other }
+
+data class SettingsSaveUi(
+    val status: SettingsSaveStatus = SettingsSaveStatus.Idle,
+    val failedField: SettingsField? = null,
+)
+
+/** Which setting a change touched, for row-level failure copy. */
+fun settingsFieldChanged(old: UiSettings, new: UiSettings): SettingsField = when {
+    old.autoConnect != new.autoConnect -> SettingsField.AutoConnect
+    old.minimizeToTray != new.minimizeToTray -> SettingsField.MinimizeToTray
+    old.language != new.language -> SettingsField.Language
+    old.split != new.split -> SettingsField.Split
+    else -> SettingsField.Other
+}
+
+/** Latest-wins gate for async settings saves: a slow older write
+ * completing after a newer change must not overwrite its status
+ * or roll the UI back. Pure logic, unit-tested. */
+class SettingsSaveGate {
+    private var sequence = 0L
+    fun begin(): Long = ++sequence
+    fun isLatest(token: Long): Boolean = token == sequence
+}
+
 /** Auth form draft, hoisted so switching login/register/reset and
  * going back never wipes what the user typed. Passwords stay in
  * memory only; nothing here is persisted. */
@@ -319,6 +389,9 @@ fun FlyLinkApp(
     initialLoginTab: Int = 0,
     settings: UiSettings = UiSettings(),
     onSettingsChange: (UiSettings) -> Unit = {},
+    settingsSaveUi: SettingsSaveUi = SettingsSaveUi(),
+    onRetrySettingsSave: () -> Unit = {},
+    uiAccessibility: UiAccessibility = UiAccessibility(),
     onOpenExternal: (String) -> Unit = {},
     skyArt: ImageBitmap? = null,
     shieldArt: ImageBitmap? = null,
@@ -373,6 +446,7 @@ fun FlyLinkApp(
     ) {
       CompositionLocalProvider(
         LocalTextStyle provides FlinkType.Body,
+        LocalUiAccessibility provides uiAccessibility,
       ) {
         var nav by remember { mutableStateOf(NavState(initialScreen)) }
         val draft = remember { AuthDraft().apply { loginTab = initialLoginTab } }
@@ -522,12 +596,18 @@ fun FlyLinkApp(
                 )
                 else -> Row(Modifier.fillMaxSize()) {
                     SideNav(nav.current, account, navigate, onOpenExternal)
-                    // White main panel; only the top-left small arc
-                    // (14dp, Yi 2026-12-21) reveals the sky background.
+                    // Main content is opaque white (settings
+                    // liquid-glass fix 2026-12-22): sky waves must
+                    // never run through switches, dropdowns or body
+                    // text. Glass stays on the shell/nav/floating
+                    // layers; home draws its own Atlas art inside.
                     Box(
                         Modifier.weight(1f).fillMaxHeight()
                             .padding(end = 12.dp, bottom = 12.dp)
-                            .glassSurface(20, strong = true, elevation = 6),
+                            .shadow(6.dp, RoundedCornerShape(20.dp), ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White)
+                            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(20.dp)),
                     ) {
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
@@ -574,7 +654,7 @@ fun FlyLinkApp(
                                     navigate(Screen.Login)
                                 },
                             )
-                            Screen.Settings -> SettingsScreen(settings, onSettingsChange)
+                            Screen.Settings -> SettingsScreen(settings, onSettingsChange, settingsSaveUi, onRetrySettingsSave)
                             Screen.NoPlan -> NoPlanScreen(shieldArt, navigate, onOpenPortal)
                             else -> {}
                         }
@@ -1816,69 +1896,142 @@ private fun SideNav(
     current: Screen, account: AccountUiState,
     onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit,
 ) {
+    // Material scope (2026-12-22): no thick white inner frame.
+    // A soft wash sits behind the four nav rows only, the sky
+    // shows in the blank middle, and help/account rest on their
+    // own solid pill so waves never cross their text. One capsule
+    // slides between rows; content switches immediately.
+    val a11y = LocalUiAccessibility.current
+    val items = listOf(
+        Triple(NavIcon.Home, tr("连接首页", "Home"), Screen.Home),
+        Triple(NavIcon.Nodes, tr("节点选择", "Nodes"), Screen.Nodes),
+        Triple(NavIcon.Account, tr("账户中心", "Account"), Screen.Account),
+        Triple(NavIcon.Settings, tr("系统设置", "Settings"), Screen.Settings),
+    )
+    val selectedIndex = items.indexOfFirst { it.third == current }
+    val capsuleY = remember { Animatable((selectedIndex.coerceAtLeast(0) * 58).toFloat()) }
+    LaunchedEffect(selectedIndex, a11y.reduceMotion) {
+        if (selectedIndex >= 0) {
+            capsuleY.animateTo(
+                (selectedIndex * 58).toFloat(),
+                animationSpec = tween(if (a11y.reduceMotion) 0 else 220),
+            )
+        }
+    }
     Column(
-        // Liquid-glass nav panel floating over the sky; the
-        // original horizontal logo lives in the title strip above
-        // the nav (Yi 2026-12-22). Width stays 200dp.
         Modifier.width(200.dp).fillMaxHeight()
-            .padding(start = 12.dp, end = 10.dp, bottom = 12.dp)
-            .glassSurface(20, elevation = 6)
-            .padding(horizontal = 12.dp, vertical = 14.dp),
+            .padding(start = 12.dp, end = 10.dp, bottom = 12.dp),
     ) {
-        NavItem(NavIcon.Home, tr("连接首页", "Home"), current == Screen.Home) { onNavigate(Screen.Home) }
-        NavItem(NavIcon.Nodes, tr("节点选择", "Nodes"), current == Screen.Nodes) { onNavigate(Screen.Nodes) }
-        NavItem(NavIcon.Account, tr("账户中心", "Account"), current == Screen.Account) { onNavigate(Screen.Account) }
-        NavItem(NavIcon.Settings, tr("系统设置", "Settings"), current == Screen.Settings) { onNavigate(Screen.Settings) }
-        Spacer(Modifier.weight(1f))
-        Text(
-            tr("帮助中心", "Help center"), color = FlinkColors.Secondary, style = FlinkType.Footer,
-            modifier = Modifier.clickable { onOpenExternal(FlinkLinks.Help) }
-                .padding(vertical = 6.dp),
-        )
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.Divider))
-        Spacer(Modifier.height(16.dp))
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                .clickable {
-                    onNavigate(if (account.signedIn) Screen.Account else Screen.Login)
-                }.padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    if (a11y.solidSurfaces) {
+                        Brush.verticalGradient(listOf(Color.White, Color.White))
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.82f),
+                                Color.White.copy(alpha = 0.38f),
+                            ),
+                        )
+                    },
+                )
+                .padding(horizontal = 12.dp, vertical = 14.dp),
         ) {
-            Box(
-                Modifier.size(39.dp).clip(CircleShape).background(FlinkColors.SelectedBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    when {
-                        account.subLinkMode -> tr("订", "S")
-                        account.signedIn ->
-                            account.email?.firstOrNull()?.uppercase() ?: "F"
-                        else -> "F"
-                    },
-                    color = FlinkColors.Brand, style = FlinkType.CardTitle,
-                )
+            if (selectedIndex >= 0) {
+                val stretch = if (a11y.reduceMotion) 1f else {
+                    1f + (kotlin.math.abs(selectedIndex * 58f - capsuleY.value) / 58f)
+                        .coerceIn(0f, 1f) * 0.07f
+                }
+                Box(
+                    Modifier.fillMaxWidth().height(48.dp)
+                        .offset(y = capsuleY.value.dp)
+                        .graphicsLayer { scaleY = stretch }
+                        .shadow(3.dp, RoundedCornerShape(24.dp), ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(FlinkColors.SelectedBg)
+                        .border(
+                            1.dp,
+                            if (a11y.highContrast) FlinkColors.Brand else FlinkColors.CapsuleBorder,
+                            RoundedCornerShape(24.dp),
+                        ),
+                ) {
+                    // 1dp top inner highlight, complete edge: the
+                    // capsule never fades out at the right.
+                    Box(
+                        Modifier.fillMaxWidth().height(1.dp)
+                            .padding(horizontal = 18.dp)
+                            .background(Color.White.copy(alpha = 0.95f)),
+                    )
+                }
             }
-            Spacer(Modifier.width(10.dp))
             Column {
-                Text(
-                    when {
-                        account.subLinkMode -> tr("订阅链接", "Subscription link")
-                        account.signedIn -> account.email ?: tr("已登录", "Signed in")
-                        account.phase == AccountPhase.RESTORING -> tr("正在恢复登录…", "Restoring sign-in…")
-                        else -> tr("未登录", "Not signed in")
-                    },
-                    style = FlinkType.SmallStrong,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                items.forEach { (icon, label, screen) ->
+                    NavItem(icon, label, current == screen) { onNavigate(screen) }
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    if (a11y.solidSurfaces) Color.White
+                    else Color.White.copy(alpha = 0.88f),
                 )
-                Text(
-                    when {
-                        account.subLinkMode -> tr("订阅链接导入", "Imported subscription")
-                        account.signedIn -> tr("个人账户", "Personal account")
-                        else -> tr("点击登录 · 个人账户", "Sign in · Personal account")
-                    },
-                    color = FlinkColors.Secondary, style = FlinkType.Small,
-                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(
+                tr("帮助中心", "Help center"), color = FlinkColors.Secondary, style = FlinkType.Footer,
+                modifier = Modifier.clickable { onOpenExternal(FlinkLinks.Help) }
+                    .padding(vertical = 6.dp),
+            )
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.Divider))
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        onNavigate(if (account.signedIn) Screen.Account else Screen.Login)
+                    }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(39.dp).clip(CircleShape).background(FlinkColors.SelectedBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        when {
+                            account.subLinkMode -> tr("订", "S")
+                            account.signedIn ->
+                                account.email?.firstOrNull()?.uppercase() ?: "F"
+                            else -> "F"
+                        },
+                        color = FlinkColors.Brand, style = FlinkType.CardTitle,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        when {
+                            account.subLinkMode -> tr("订阅链接", "Subscription link")
+                            account.signedIn -> account.email ?: tr("已登录", "Signed in")
+                            account.phase == AccountPhase.RESTORING -> tr("正在恢复登录…", "Restoring sign-in…")
+                            else -> tr("未登录", "Not signed in")
+                        },
+                        style = FlinkType.SmallStrong,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        when {
+                            account.subLinkMode -> tr("订阅链接导入", "Imported subscription")
+                            account.signedIn -> tr("个人账户", "Personal account")
+                            else -> tr("点击登录 · 个人账户", "Sign in · Personal account")
+                        },
+                        color = FlinkColors.Secondary, style = FlinkType.Small,
+                    )
+                }
             }
         }
     }
@@ -1939,29 +2092,26 @@ private fun NavIconGlyph(icon: NavIcon, color: Color) {
 
 @Composable
 private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: () -> Unit) {
-    // Liquid glass: selection is a full capsule — translucent
-    // brand-tinted fill, bright highlight stroke, soft shadow.
-    // Unselected items keep the same geometry so nothing shifts.
+    // Transparent row over the single sliding capsule (SideNav).
+    // Hover is a local 100ms wash; geometry never shifts and the
+    // blue label/icon do not deform with the capsule.
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val wash by animateColorAsState(
+        targetValue = if (hovered && !selected) {
+            Color.White.copy(alpha = 0.55f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(100),
+        label = "navHover",
+    )
     Row(
         Modifier.fillMaxWidth().padding(bottom = 10.dp).height(48.dp)
-            .then(
-                if (selected) {
-                    Modifier.shadow(6.dp, RoundedCornerShape(24.dp), ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    FlinkColors.Brand.copy(alpha = 0.20f),
-                                    Color.White.copy(alpha = 0.55f),
-                                ),
-                            ),
-                        )
-                        .border(1.dp, FlinkColors.GlassStroke, RoundedCornerShape(24.dp))
-                } else {
-                    Modifier.clip(RoundedCornerShape(24.dp))
-                },
-            )
-            .clickable { onClick() }
+            .clip(RoundedCornerShape(24.dp))
+            .background(wash)
+            .hoverable(interaction)
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
             .padding(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -3756,48 +3906,51 @@ private fun ServiceCard(
 }
 
 @Composable
-private fun SettingsScreen(settings: UiSettings, onSettingsChange: (UiSettings) -> Unit) {
+private fun SettingsScreen(
+    settings: UiSettings,
+    onSettingsChange: (UiSettings) -> Unit,
+    saveUi: SettingsSaveUi = SettingsSaveUi(),
+    onRetrySave: () -> Unit = {},
+) {
     var updateHint by remember { mutableStateOf("") }
     var themeHint by remember { mutableStateOf("") }
-    // Yi 2026-12-21: single-page partitioned list — section titles
-    // outside the rows, row dividers between rows, no multi-card
-    // stack. Order: 通用 -> 连接 -> 外观与语言 -> 关于. Autostart
-    // and Kill Switch stay honest disabled placeholders.
+    // Single-page partitioned list (Yi 2026-12-21) on opaque
+    // white. State language (2026-12-22): available-off is a
+    // solid blue-grey switch, on is brand blue, unavailable is a
+    // lock + 暂未开放 pill — never a pale fake switch. Save
+    // feedback sits in a stable slot at the title's right and
+    // only claims 已保存 after the host write really succeeded.
     Column(
         Modifier.fillMaxSize()
             .padding(horizontal = 44.dp, vertical = 36.dp)
             .verticalScroll(rememberScrollState()),
     ) {
-        PageTitle(tr("系统设置", "Settings"))
-        Text(
-            tr(
-                "开关修改后自动保存到本机，重启客户端仍然生效。",
-                "Changes save automatically on this device and survive restarts.",
-            ),
-            style = FlinkType.Small, color = FlinkColors.Secondary,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        Spacer(Modifier.height(28.dp))
+      Column(Modifier.widthIn(max = 880.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { PageTitle(tr("系统设置", "Settings")) }
+            SettingsSaveStatusPill(saveUi.status)
+        }
+        Spacer(Modifier.height(24.dp))
         Text(tr("通用", "General"), style = FlinkType.SectionSmall)
-        Spacer(Modifier.height(6.dp))
-        SettingRow(
+        Spacer(Modifier.height(4.dp))
+        LockedSettingRow(
             SettingIcon.Power,
             tr("开机时启动 FlinkVPN", "Launch FlinkVPN at startup"),
-            tr("当前版本暂不可用", "Not available in this version yet"),
-            checked = false, enabled = false,
-        ) {}
+            tr("当前版本暂未开放。", "Not available in this version yet."),
+        )
         RowDivider()
         SettingRow(
             SettingIcon.Rocket,
             tr("启动后自动连接", "Auto-connect at launch"),
-            tr("客户端启动后自动连接", "Connect automatically when the app starts"),
-            checked = settings.autoConnect, enabled = true,
+            description = null,
+            checked = settings.autoConnect,
+            error = saveUi.failedField == SettingsField.AutoConnect,
+            onRetry = onRetrySave,
         ) { onSettingsChange(settings.copy(autoConnect = it)) }
         RowDivider()
         SettingDropdownRow(
             SettingIcon.Tray,
             tr("关闭窗口时", "When closing the window"),
-            width = 167,
             value = if (settings.minimizeToTray) {
                 tr("最小化到托盘", "Minimize to tray")
             } else {
@@ -3807,28 +3960,28 @@ private fun SettingsScreen(settings: UiSettings, onSettingsChange: (UiSettings) 
                 tr("最小化到托盘", "Minimize to tray"),
                 tr("直接退出", "Exit the app"),
             ),
+            error = saveUi.failedField == SettingsField.MinimizeToTray,
+            onRetry = onRetrySave,
         ) { index ->
             onSettingsChange(settings.copy(minimizeToTray = index == 0))
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(24.dp))
         Text(tr("连接", "Connection"), style = FlinkType.SectionSmall)
-        Spacer(Modifier.height(6.dp))
-        SettingRow(
+        Spacer(Modifier.height(4.dp))
+        LockedSettingRow(
             SettingIcon.Shield,
             tr("断网保护（Kill Switch）", "Kill Switch"),
             tr(
-                "连接意外中断时阻断网络，避免流量裸奔。当前版本暂未开放，保持关闭。",
-                "Blocks traffic if the connection drops unexpectedly. Not available in this version yet; stays off.",
+                "保护未生效。连接意外中断时，应用不会阻断网络。",
+                "Protection is not active. If the connection drops unexpectedly, the app will not block network traffic.",
             ),
-            checked = false, enabled = false,
-        ) {}
-        Spacer(Modifier.height(28.dp))
+        )
+        Spacer(Modifier.height(24.dp))
         Text(tr("外观与语言", "Appearance & language"), style = FlinkType.SectionSmall)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         SettingDropdownRow(
             SettingIcon.Palette,
             tr("应用主题", "App theme"),
-            width = 141,
             value = tr("浅色", "Light"),
             options = listOf(tr("浅色", "Light")),
         ) {
@@ -3841,11 +3994,12 @@ private fun SettingsScreen(settings: UiSettings, onSettingsChange: (UiSettings) 
         SettingDropdownRow(
             SettingIcon.Globe,
             tr("界面语言", "Interface language"),
-            width = 141,
             // Language names stay in their own language so the
             // choice is findable from either UI language.
             value = if (settings.language == UiLanguage.Zh) "简体中文" else "English",
             options = listOf("简体中文", "English"),
+            error = saveUi.failedField == SettingsField.Language,
+            onRetry = onRetrySave,
         ) { index ->
             onSettingsChange(
                 settings.copy(
@@ -3854,17 +4008,18 @@ private fun SettingsScreen(settings: UiSettings, onSettingsChange: (UiSettings) 
             )
         }
         HintText(themeHint)
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(24.dp))
         Text(tr("关于", "About"), style = FlinkType.SectionSmall)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SettingIconGlyph(SettingIcon.Info)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(tr("FlinkVPN Windows", "FlinkVPN Windows"), style = FlinkType.RowTitle)
+                Text(tr("FlinkVPN Windows", "FlinkVPN Windows"), style = FlinkType.RowTitle, color = FlinkColors.Ink)
                 Text(
                     tr("版本 $FlinkAppVersion", "Version $FlinkAppVersion"),
                     style = FlinkType.Caption, color = FlinkColors.Secondary,
@@ -3873,21 +4028,55 @@ private fun SettingsScreen(settings: UiSettings, onSettingsChange: (UiSettings) 
             Text(
                 tr("检查更新", "Check for updates"),
                 style = FlinkType.Link, color = FlinkColors.Brand,
-                modifier = Modifier.clickable {
-                    updateHint = tr(
-                        "更新通过安装包发布，请从官网下载最新版。",
-                        "Updates ship as installers; download the latest from our website.",
-                    )
-                }.padding(vertical = 6.dp),
+                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        updateHint = tr(
+                            "更新通过安装包发布，请从官网下载最新版。",
+                            "Updates ship as installers; download the latest from our website.",
+                        )
+                    }.padding(horizontal = 10.dp, vertical = 8.dp),
             )
         }
         HintText(updateHint)
+      }
+    }
+}
+
+/** Stable-width save status at the title's right: the layout
+ * never jumps as it cycles 自动保存到本机 -> 保存中… -> 已保存. */
+@Composable
+private fun SettingsSaveStatusPill(status: SettingsSaveStatus) {
+    val (dot, label) = when (status) {
+        SettingsSaveStatus.Idle -> FlinkColors.Placeholder to
+            tr("自动保存到本机", "Saves to this device")
+        SettingsSaveStatus.Saving -> FlinkColors.Brand to
+            tr("保存中…", "Saving…")
+        SettingsSaveStatus.Saved -> FlinkColors.ConnectedText to
+            tr("已保存", "Saved")
+        SettingsSaveStatus.Failed -> FlinkColors.DangerText to
+            tr("保存失败", "Save failed")
+    }
+    Row(
+        Modifier.width(176.dp).height(32.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(FlinkColors.RowHover)
+            .border(1.dp, FlinkColors.CapsuleBorder, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(7.dp))
+        Text(label, style = FlinkType.Caption, color = FlinkColors.Secondary, maxLines = 1)
     }
 }
 
 @Composable
 private fun RowDivider() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.RowDivider))
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp)
+            .background(FlinkColors.RowDivider),
+    )
 }
 
 private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info }
@@ -3955,86 +4144,322 @@ private fun SettingIconGlyph(icon: SettingIcon) {
     }
 }
 
+/** Lock glyph for unavailable settings: drawn, not an emoji. */
 @Composable
-private fun SettingRow(
-    icon: SettingIcon, label: String, description: String,
-    checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit,
-) {
+private fun LockGlyph(color: Color) {
+    Canvas(Modifier.size(14.dp)) {
+        val w = size.width; val h = size.height
+        drawArc(
+            color, startAngle = 180f, sweepAngle = 180f, useCenter = false,
+            topLeft = Offset(w * 0.24f, h * 0.06f),
+            size = Size(w * 0.52f, h * 0.52f), style = Stroke(width = 2f),
+        )
+        drawRoundRect(
+            color,
+            topLeft = Offset(w * 0.14f, h * 0.42f),
+            size = Size(w * 0.72f, h * 0.5f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.12f, w * 0.12f),
+        )
+        drawCircle(Color.White, w * 0.09f, Offset(w / 2, h * 0.67f))
+    }
+}
+
+/** Unavailable setting: lock + 暂未开放, no click/hover feedback
+ * and no fake switch. The reason stays in the description. */
+@Composable
+private fun LockedSettingRow(icon: SettingIcon, label: String, description: String) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 68.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .semantics {
+                contentDescription = label + "，" +
+                    tr("暂未开放", "not yet available")
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SettingIconGlyph(icon)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                label, style = FlinkType.RowTitle,
-                color = if (enabled) FlinkColors.Ink else FlinkColors.Secondary,
-            )
+            Text(label, style = FlinkType.RowTitle, color = FlinkColors.Ink)
             Text(description, style = FlinkType.Caption, color = FlinkColors.Secondary)
         }
         Spacer(Modifier.width(16.dp))
-        FlinkSwitch(checked = checked, enabled = enabled, onChange = onChange)
+        Row(
+            Modifier.clip(RoundedCornerShape(999.dp))
+                .background(FlinkColors.LockedBg)
+                .border(1.dp, FlinkColors.LockedBorder, RoundedCornerShape(999.dp))
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LockGlyph(FlinkColors.Secondary)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                tr("暂未开放", "Not yet available"),
+                style = FlinkType.Caption, color = FlinkColors.Secondary, maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SaveErrorRow(onRetry: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 50.dp, end = 12.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            tr("保存失败，已恢复原设置", "Save failed; previous setting restored"),
+            style = FlinkType.Caption, color = FlinkColors.DangerText,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            tr("重试", "Retry"),
+            style = FlinkType.Link, color = FlinkColors.Brand,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                .clickable { onRetry() }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun SettingRow(
+    icon: SettingIcon, label: String, description: String?,
+    checked: Boolean, error: Boolean = false,
+    onRetry: () -> Unit = {}, onChange: (Boolean) -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val wash by animateColorAsState(
+        if (hovered) FlinkColors.RowHover else Color.Transparent,
+        animationSpec = tween(100), label = "settingRowHover",
+    )
+    Column {
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = if (description == null) 56.dp else 68.dp)
+                .clip(RoundedCornerShape(12.dp)).background(wash)
+                .hoverable(interaction)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingIconGlyph(icon)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(label, style = FlinkType.RowTitle, color = FlinkColors.Ink)
+                if (description != null) {
+                    Text(description, style = FlinkType.Caption, color = FlinkColors.Secondary)
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            Text(
+                if (checked) tr("已开启", "On") else tr("已关闭", "Off"),
+                style = FlinkType.Caption,
+                color = if (checked) FlinkColors.Brand else FlinkColors.Secondary,
+                modifier = Modifier.width(44.dp),
+                textAlign = TextAlign.End,
+            )
+            Spacer(Modifier.width(10.dp))
+            FlinkSwitch(checked = checked, enabled = true, label = label, onChange = onChange)
+        }
+        if (error) SaveErrorRow(onRetry)
     }
 }
 
 @Composable
 private fun SettingDropdownRow(
-    icon: SettingIcon, label: String, width: Int, value: String,
-    options: List<String>, onSelect: (Int) -> Unit,
+    icon: SettingIcon, label: String, value: String,
+    options: List<String>, error: Boolean = false,
+    onRetry: () -> Unit = {}, onSelect: (Int) -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SettingIconGlyph(icon)
-        Spacer(Modifier.width(16.dp))
-        Text(label, style = FlinkType.RowTitle, modifier = Modifier.weight(1f))
-        FlinkDropdown(width = width, value = value, options = options, onSelect = onSelect)
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val wash by animateColorAsState(
+        if (hovered) FlinkColors.RowHover else Color.Transparent,
+        animationSpec = tween(100), label = "settingDropdownHover",
+    )
+    Column {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(12.dp)).background(wash)
+                .hoverable(interaction)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingIconGlyph(icon)
+            Spacer(Modifier.width(16.dp))
+            Text(
+                label, style = FlinkType.RowTitle, color = FlinkColors.Ink,
+                modifier = Modifier.weight(1f),
+            )
+            // All three selectors share one width, right-aligned.
+            FlinkDropdown(value = value, options = options, label = label, onSelect = onSelect)
+        }
+        if (error) SaveErrorRow(onRetry)
     }
 }
 
-/** Concept switch: 42x24 capsule, 20dp white thumb. */
+/**
+ * Switch with an unambiguous state language: on = brand blue,
+ * thumb right; available-off = solid blue-grey #657A98, thumb
+ * left (position AND colour); disabled (split rules only) is
+ * pale and inert. Press stretches the thumb 3dp, release slides
+ * it in 180ms with one settle; Space/Enter toggle when focused
+ * and the focus ring is a solid brand outline.
+ */
 @Composable
-internal fun FlinkSwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+internal fun FlinkSwitch(
+    checked: Boolean, enabled: Boolean,
+    label: String = "", onChange: (Boolean) -> Unit,
+) {
+    val a11y = LocalUiAccessibility.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    val slideMs = if (a11y.reduceMotion) 0 else 180
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 20.dp else 0.dp,
+        animationSpec = tween(slideMs), label = "switchThumb",
+    )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (pressed && enabled && !a11y.reduceMotion) 25.dp else 22.dp,
+        animationSpec = tween(75), label = "switchStretch",
+    )
+    val track by animateColorAsState(
+        targetValue = when {
+            checked && enabled -> FlinkColors.Brand
+            enabled -> if (a11y.highContrast) Color(0xFF3D4E68) else FlinkColors.SwitchOff
+            else -> Color(0xFFD7DEE9)
+        },
+        animationSpec = tween(slideMs), label = "switchTrack",
+    )
     Box(
-        Modifier.size(width = 42.dp, height = 24.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(
-                when {
-                    checked -> FlinkColors.Brand
-                    enabled -> FlinkColors.SwitchOff
-                    else -> FlinkColors.SwitchOff.copy(alpha = 0.55f)
+        Modifier.size(width = 46.dp, height = 26.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(track)
+            .then(
+                if (hovered && enabled) {
+                    Modifier.background(Color.White.copy(alpha = 0.12f))
+                } else {
+                    Modifier
                 },
             )
-            .clickable(enabled = enabled) { onChange(!checked) }
+            .border(
+                width = if (focused && enabled) 2.dp else 1.dp,
+                color = when {
+                    focused && enabled -> FlinkColors.Brand
+                    enabled -> track
+                    else -> FlinkColors.LockedBorder
+                },
+                shape = RoundedCornerShape(13.dp),
+            )
+            .hoverable(interaction, enabled = enabled)
+            .onFocusChanged { focused = it.isFocused }
+            .toggleable(
+                value = checked, enabled = enabled,
+                interactionSource = interaction, indication = null,
+                role = Role.Switch,
+            ) { onChange(it) }
+            .onPreviewKeyEvent { event ->
+                if (enabled && event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.Spacebar || event.key == Key.Enter)
+                ) {
+                    onChange(!checked); true
+                } else {
+                    false
+                }
+            }
+            .semantics {
+                if (label.isNotEmpty()) contentDescription = label
+                stateDescription = if (checked) {
+                    tr("已开启", "on")
+                } else {
+                    tr("已关闭", "off")
+                }
+            }
             .padding(2.dp),
-        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.size(20.dp).clip(CircleShape).background(Color.White))
+        Box(
+            Modifier.offset(
+                x = thumbOffset - if (checked) (thumbWidth - 22.dp) else 0.dp,
+            )
+                .size(width = thumbWidth, height = 22.dp)
+                .shadow(2.dp, RoundedCornerShape(11.dp))
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color.White),
+        )
     }
 }
 
-/** Concept dropdown: 37dp tall, radius 8, 14sp dark text, chevron. */
+/**
+ * Selector: one shared 168x38 geometry, clear border, rotating
+ * chevron (160ms), current value checked in the menu. Esc /
+ * outside click dismiss without committing and focus returns to
+ * the trigger; Space/Enter/Down open it from the keyboard.
+ */
 @Composable
 private fun FlinkDropdown(
-    width: Int, value: String, options: List<String>, onSelect: (Int) -> Unit,
+    value: String, options: List<String>,
+    label: String = "", onSelect: (Int) -> Unit,
 ) {
+    val a11y = LocalUiAccessibility.current
     var expanded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val focusRequester = remember { FocusRequester() }
+    val chevron by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(if (a11y.reduceMotion) 0 else 160),
+        label = "dropdownChevron",
+    )
     Box {
         Row(
-            Modifier.width(width.dp).height(37.dp)
-                .clip(RoundedCornerShape(8.dp)).background(Color.White)
-                .border(1.dp, FlinkColors.ControlBorder, RoundedCornerShape(8.dp))
-                .clickable { expanded = true }
+            Modifier.width(168.dp).height(38.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (hovered || expanded) FlinkColors.RowHover else Color.White)
+                .border(
+                    width = if (focused || expanded) 2.dp else 1.dp,
+                    color = if (focused || expanded) {
+                        FlinkColors.Brand
+                    } else {
+                        FlinkColors.ControlBorder
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                )
+                .focusRequester(focusRequester)
+                .onFocusChanged { focused = it.isFocused }
+                .focusable(interactionSource = interaction)
+                .hoverable(interaction)
+                .clickable(interactionSource = interaction, indication = null) {
+                    expanded = true
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown &&
+                        (event.key == Key.Spacebar || event.key == Key.Enter ||
+                            event.key == Key.DirectionDown)
+                    ) {
+                        expanded = true; true
+                    } else {
+                        false
+                    }
+                }
+                .semantics {
+                    if (label.isNotEmpty()) contentDescription = label
+                    stateDescription = value
+                }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                value, style = FlinkType.Footer, color = FlinkColors.BodyDark,
+                value, style = FlinkType.Footer, color = FlinkColors.Ink,
                 modifier = Modifier.weight(1f), maxLines = 1,
             )
-            Canvas(Modifier.size(16.dp)) {
+            Canvas(
+                Modifier.size(16.dp).graphicsLayer { rotationZ = chevron },
+            ) {
                 val w = size.width; val h = size.height
                 drawLine(
                     FlinkColors.Secondary,
@@ -4048,13 +4473,41 @@ private fun FlinkDropdown(
                 )
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = {
+                expanded = false
+                focusRequester.requestFocus()
+            },
+            modifier = Modifier.width(168.dp)
+                .background(Color.White)
+                .border(1.dp, FlinkColors.ControlBorder, RoundedCornerShape(8.dp)),
+        ) {
             options.forEachIndexed { index, option ->
+                val selected = option == value
                 DropdownMenuItem(
-                    text = { Text(option, style = FlinkType.Footer, color = FlinkColors.BodyDark) },
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (selected) "✓" else "",
+                                style = FlinkType.Footer, color = FlinkColors.Brand,
+                                modifier = Modifier.width(20.dp),
+                            )
+                            Text(
+                                option, style = FlinkType.Footer,
+                                color = FlinkColors.Ink,
+                            )
+                        }
+                    },
                     onClick = {
                         expanded = false
+                        focusRequester.requestFocus()
                         onSelect(index)
+                    },
+                    modifier = if (selected) {
+                        Modifier.background(FlinkColors.SelectedBg)
+                    } else {
+                        Modifier
                     },
                 )
             }
