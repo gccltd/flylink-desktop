@@ -94,6 +94,36 @@ class SplitModeUiTest {
     }
 
     @Test
+    fun modeDescriptionsMatchConceptAndPolicy() {
+        assertEquals(
+            "全部流量走所选节点", splitModeDescription(SplitMode.GLOBAL).first,
+        )
+        assertEquals(
+            "按已启用的规则分流", splitModeDescription(SplitMode.RULE).first,
+        )
+        assertEquals(
+            "国内直连，国外走所选节点",
+            splitModeDescription(SplitMode.AUTO).first,
+        )
+        // Every mode has an English line too (bilingual UI).
+        for (mode in SplitMode.values()) {
+            assertTrue(splitModeDescription(mode).second.isNotBlank())
+        }
+    }
+
+    @Test
+    fun ruleDrawerWidthFollowsConceptClamp() {
+        // ~37% of the window, clamped to 380..560dp.
+        assertEquals(414, ruleDrawerWidthDp(1120))
+        assertEquals(560, ruleDrawerWidthDp(1536))
+        assertEquals(474, ruleDrawerWidthDp(1280))
+        assertEquals(380, ruleDrawerWidthDp(960))
+        // Narrow windows shrink the drawer, keeping a scrim strip.
+        assertEquals(352, ruleDrawerWidthDp(400))
+        assertTrue(ruleDrawerWidthDp(320) < 320)
+    }
+
+    @Test
     fun eachModeProjectsThroughTheEngine() {
         val global = projectToMihomo(
             SplitSettings.default().copy(mode = SplitMode.GLOBAL),

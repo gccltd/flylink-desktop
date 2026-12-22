@@ -383,6 +383,10 @@ fun main() {
         // and its soft shadow float over the desktop.
         transparent = true,
     ) {
+        // Smallest supported window (node-page concept 2026-12-22
+        // verified at 960x640): below this the toolbar/drawer stop
+        // being usable, so the window simply does not shrink past it.
+        LaunchedEffect(Unit) { window.minimumSize = Dimension(960, 640) }
         FlyLinkApp(
             state = snapshot.state,
             note = snapshot.note,
