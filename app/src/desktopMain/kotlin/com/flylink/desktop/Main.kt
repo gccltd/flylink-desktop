@@ -127,18 +127,21 @@ private fun WindowControlButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    // Smaller, rounder (Yi 2026-12-22 evening): 42 wide hit
-    // area, hover wash is an inset 34x30 pill with 10dp
-    // corners instead of a full-height square block.
+    // System caption size (Yi 2026-12-22, side-by-side with a
+    // native Windows window at 200%: native buttons are 46
+    // logical wide with 10 logical glyph ink; ours were 42
+    // wide with 5-8 ink and read visibly smaller). 46 wide
+    // hit area; hover wash keeps the rounder inset pill,
+    // scaled up to 38x34 with 10dp corners.
     Box(
-        Modifier.width(42.dp).fillMaxHeight()
+        Modifier.width(46.dp).fillMaxHeight()
             .hoverable(interaction)
             .semantics { contentDescription = label }
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(width = 34.dp, height = 30.dp)
+            Modifier.size(width = 38.dp, height = 34.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     when {
@@ -621,7 +624,7 @@ fun main() {
                 WindowControlButton(tr("最小化", "Minimize"), onClick = {
                     mainWindowState.isMinimized = true
                 }) { color ->
-                    FlinkIconGlyph(FlinkIcon.Minus, 10, color, strokeWidth = 2f)
+                    FlinkIconGlyph(FlinkIcon.Minus, 15, color, strokeWidth = 1.6f)
                 }
                 WindowControlButton(
                     if (mainWindowState.placement == WindowPlacement.Maximized) {
@@ -638,10 +641,15 @@ fun main() {
                             }
                     },
                 ) { color ->
-                    FlinkIconGlyph(if (mainWindowState.placement == WindowPlacement.Maximized) FlinkIcon.Copy else FlinkIcon.Square, 10, color, strokeWidth = 2f)
+                    FlinkIconGlyph(
+                        if (mainWindowState.placement == WindowPlacement.Maximized) FlinkIcon.Copy else FlinkIcon.Square,
+                        if (mainWindowState.placement == WindowPlacement.Maximized) 11 else 12,
+                        color,
+                        strokeWidth = 2f,
+                    )
                 }
                 WindowControlButton(tr("关闭", "Close"), close = true, onClick = { requestMainClose() }) { color ->
-                    FlinkIconGlyph(FlinkIcon.X, 10, color, strokeWidth = 2f)
+                    FlinkIconGlyph(FlinkIcon.X, 18, color, strokeWidth = 1.35f)
                 }
             },
         )
