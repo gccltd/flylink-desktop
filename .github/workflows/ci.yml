@@ -359,29 +359,40 @@ jobs:
           # ProductName drives installer UI + uninstall list;
           # shortcuts and the Start-menu folder carry it too.
           # UpgradeCode must stay the historical GUID or old
-          # FlyLink-named installs would double-install.
+          # FlyLink-named installs would double-install. Tables
+          # are read whole (no WHERE): MSI SQL identifier quoting
+          # made filtered Property/Directory queries return empty
+          # on the runner (CI run 51117601326).
           $installer = New-Object -ComObject WindowsInstaller.Installer
           $db = $installer.OpenDatabase($env:FLYLINK_MSI_PATH, 0)
-          function Get-MsiRows([string]$sql) {
+          function Get-MsiPairs([string]$sql) {
             $view = $db.OpenView($sql)
             $view.Execute()
-            $rows = @()
-            while ($rec = $view.Fetch()) { $rows += $rec.StringData(1) }
+            $pairs = @{}
+            while ($rec = $view.Fetch()) {
+              $pairs[$rec.StringData(1)] = $rec.StringData(2)
+            }
             $view.Close()
-            return $rows
+            return $pairs
           }
-          $productName = @(Get-MsiRows "SELECT Value FROM Property WHERE Property = 'ProductName'")[0]
-          $upgradeCode = @(Get-MsiRows "SELECT Value FROM Property WHERE Property = 'UpgradeCode'")[0]
-          $shortcuts = @(Get-MsiRows "SELECT Name FROM Shortcut")
-          $menuDir = @(Get-MsiRows "SELECT DefaultDir FROM Directory WHERE Directory = 'ProgramMenuDir'")[0]
+          $props = Get-MsiPairs "SELECT Property, Value FROM Property"
+          $dirs = Get-MsiPairs "SELECT Directory, DefaultDir FROM Directory"
+          $shortcutMap = Get-MsiPairs "SELECT Shortcut, Name FROM Shortcut"
+          $productName = $props["ProductName"]
+          $upgradeCode = $props["UpgradeCode"]
+          $menuDir = $dirs["ProgramMenuDir"]
+          $shortcuts = @($shortcutMap.Values | Where-Object { $_ })
           Write-Host "MSI-METADATA ProductName=$productName UpgradeCode=$upgradeCode shortcuts=$($shortcuts -join ',') menuDir=$menuDir"
           if ($productName -ne "FlinkVPN") { throw "MSI ProductName is not FlinkVPN: $productName" }
           if ($upgradeCode -ne "{AE643E6F-8CE9-45AB-B282-5650B74D3BC3}") {
             throw "UpgradeCode changed: $upgradeCode (old FlyLink installs would double-install)"
           }
+          if (@($shortcuts | Where-Object { $_ -match "FlinkVPN" }).Count -lt 2) {
+            throw "expected at least 2 FlinkVPN shortcuts: $($shortcuts -join ',')"
+          }
           foreach ($shortcut in $shortcuts) {
-            if ($shortcut -notmatch "FlinkVPN" -or $shortcut -match "\|FlyLink$") {
-              throw "shortcut name is not FlinkVPN: $shortcut"
+            if ($shortcut -eq "FlyLink" -or $shortcut -match "\|FlyLink$") {
+              throw "shortcut name is still FlyLink: $shortcut"
             }
           }
           if ($menuDir -notmatch "FlinkVPN") { throw "Start-menu folder is not FlinkVPN: $menuDir" }
