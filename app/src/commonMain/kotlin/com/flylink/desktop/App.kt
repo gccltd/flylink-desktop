@@ -1180,9 +1180,14 @@ private fun AuthLayout(
                 .clip(RoundedCornerShape(topStart = 14.dp))
                 .background(Color.White)
                 .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
-            contentAlignment = Alignment.Center,
+            // Top-aligned like concept 02/03/05: short verify/reset
+            // forms must not float to the vertical centre.
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Column(Modifier.width(420.dp).verticalScroll(rememberScrollState())) {
+            Column(
+                Modifier.width(420.dp).verticalScroll(rememberScrollState())
+                    .padding(top = 28.dp, bottom = 20.dp),
+            ) {
                 // No top back link on any auth screen (concept
                 // 01/02/03/05; Yi 2026-12-22 for login/register):
                 // verify/reset keep their bottom return links, so
@@ -1929,8 +1934,9 @@ private fun RegisterForm(
     // sends no code), so the primary button is that real action —
     // not a grey 注册 that only shows a hint, with the real entry
     // duplicated below it.
-    PrimaryButton(tr("在用户中心注册  →", "Register in the user center  →"), enabled = draft.agreeTerms) {
+    PrimaryButton(tr("在用户中心注册  →", "Register in the user center  →")) {
         hint = when {
+            !draft.agreeTerms -> tr("请先阅读并同意服务条款和隐私政策。", "Please read and agree to the Terms and Privacy Policy first.")
             !emailLooksValid(draft.email) -> tr("请先填写正确的邮箱地址。", "Enter a valid email address first.")
             draft.password.length < 8 ||
                 draft.password.none { it.isUpperCase() } ||
