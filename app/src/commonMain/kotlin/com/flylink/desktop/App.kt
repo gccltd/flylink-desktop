@@ -1933,7 +1933,7 @@ private fun SideNav(
     // 交互稿 rail (Yi 2026-12-22 evening): column
     // clamp(180,20%,216), padding 8/13/0, nav gap 9, rows
     // 47 high / radius 26 / left padding 19 / gap 12 / 14px,
-    // bare Lucide 18px stroke 1.75. No container wrap: rows sit
+    // bare Lucide 18px stroke 1.75. No nav container wrap: rows sit
     // directly on the sky; ONE liquid-glass capsule slides
     // between rows (~230ms spring easing, squeeze scale
     // .975/1.075 mid-slide, top highlight follows the mouse on
