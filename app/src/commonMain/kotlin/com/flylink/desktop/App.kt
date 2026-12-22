@@ -108,9 +108,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.toSpanStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -940,7 +939,7 @@ private fun PortalButton(
  * 2026-12-22, from the original logo): hairline capsule, white
  * fill, 1dp cyan -> blue -> violet gradient outline (same stops
  * as the F mark), original gradient F on the left, black 500
- * text with "FlinkVPN" in the gradient italic wordmark style.
+ * text with "FlinkVPN" in the gradient italic wordmark style (LoginBrand token).
  * Same width and 46dp height as the lowered primary login
  * button above it. Hover deepens to a light-blue wash; pressed
  * goes one step deeper (concept states). While waiting for the
@@ -977,7 +976,6 @@ private fun FlinkLoginButton(
             disabledContainerColor = Color.White,
             disabledContentColor = Color(0xFF111111).copy(alpha = 0.55f),
         ),
-        elevation = flatButtonElevation(),
     ) {
         BrandMark(22)
         Spacer(Modifier.width(10.dp))
@@ -997,11 +995,7 @@ private fun FlinkLoginButton(
                         append(tr("通过 ", "Sign in with "))
                     }
                     withStyle(
-                        SpanStyle(
-                            brush = gradient,
-                            fontWeight = FontWeight(800),
-                            fontStyle = FontStyle.Italic,
-                        ),
+                        FlinkType.LoginBrand.toSpanStyle().copy(brush = gradient),
                     ) { append("FlinkVPN") }
                     withStyle(SpanStyle(color = Color(0xFF111111))) {
                         append(tr(" 登录", ""))

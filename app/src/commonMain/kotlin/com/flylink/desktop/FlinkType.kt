@@ -134,6 +134,9 @@ object FlinkType {
     val NodeName = style(16, FontWeight(500), 22)
     val NodeNameSelected = style(16, FontWeight(600), 22)
     val Button = style(16, FontWeight(600), 22)
+    /** "FlinkVPN" inside the 通过 FlinkVPN 登录 capsule:
+     *  gradient italic wordmark at button text size. */
+    val LoginBrand = style(15, FontWeight(750), 21, FontStyle.Italic)
     val RowTitle = style(15, FontWeight(500), 21)
     val RowTitleStrong = style(15, FontWeight(600), 21)
 
@@ -161,7 +164,7 @@ object FlinkType {
         HeroTitle, AuthTitle, StatusTitle, AvatarInitial, PageTitle,
         AccountEmail, LogoWordmark, LogoMark, PlanName, Metric,
         Section, SectionSmall, CardTitle, Nav, NavSelected,
-        NodeName, NodeNameSelected, Button, RowTitle, RowTitleStrong,
+        NodeName, NodeNameSelected, Button, LoginBrand, RowTitle, RowTitleStrong,
         Body, BodyStrong, SmallButton, Link, LinkStrong, Label,
         Footer, Small, SmallStrong, Caption, CaptionStrong, Micro,
         CountryCode, CountryCodeCompact,
