@@ -225,6 +225,37 @@ fun main() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
     val uiAccessibility = remember { detectUiAccessibility() }
+    // Theme: OS appearance for UiTheme.System, re-detected while
+    // following the system so an OS switch repaints the app.
+    var systemDark by remember { mutableStateOf(detectSystemDark()) }
+    LaunchedEffect(settings.theme) {
+        if (settings.theme == UiTheme.System) {
+            while (true) {
+                systemDark = detectSystemDark()
+                delay(30_000L)
+            }
+        }
+    }
+    // Automatic update check once at launch (real GitHub
+    // releases request); Settings shows the result and can
+    // re-check. Download/upgrade happens only on the user's
+    // tap, after digest + signature verification.
+    val updateChecker = remember { UpdateChecker() }
+    val updateInstaller = remember { UpdateInstaller() }
+    var initialUpdateResult by remember {
+        mutableStateOf<UpdateCheckResult?>(null)
+    }
+    // Daily automatic check, governed by the secondary small
+    // switch in Settings; the capsule download button is the
+    // main action either way (Yi 2026-12-23).
+    LaunchedEffect(settings.autoUpdateCheck) {
+        if (settings.autoUpdateCheck) {
+            while (true) {
+                initialUpdateResult = updateChecker.check()
+                delay(24L * 60 * 60 * 1000)
+            }
+        }
+    }
     LanguageState.current = settings.language
     // Latest settings for the engine intent (split mode), updated
     // synchronously on change like accountRef below, so picking a
@@ -560,6 +591,12 @@ fun main() {
                 failedSettingsAttempt?.let { applySettingsChange(it) }
             },
             uiAccessibility = uiAccessibility,
+            systemDark = systemDark,
+            onCheckForUpdates = { updateChecker.check() },
+            initialUpdateResult = initialUpdateResult,
+            onDownloadAndInstall = {
+                updateInstaller.downloadVerifyAndLaunch(it)
+            },
             onOpenExternal = ::openExternal,
             skyArt = skyArt,
             shieldArt = shieldArt,

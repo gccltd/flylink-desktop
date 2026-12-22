@@ -97,7 +97,9 @@ class FlinkTypeSourceTest {
                 "token weight off the稿 scale, was ${token.fontWeight}",
             )
             // Only the logotype carries -0.85 tracking (交互稿).
-            if (token === FlinkType.LogoWordmark) {
+            // Tokens are getters now (theme-dynamic colour), so
+            // identify the wordmark by its tracking, not identity.
+            if (token.letterSpacing != 0.sp) {
                 // Wordmark boldened to 900 (Yi 2026-12-22).
                 assertEquals(FontWeight(900), token.fontWeight)
                 assertEquals((-0.85f).sp, token.letterSpacing)

@@ -364,7 +364,7 @@ internal fun SplitRuleDrawer(
                     RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
                 )
                 .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-                .background(Color.White)
+                .background(FlinkColors.Surface)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -600,7 +600,7 @@ internal fun SplitRuleDrawer(
                     Modifier.width(340.dp)
                         .softShadow(RoundedCornerShape(16.dp))
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White)
+                        .background(FlinkColors.Surface)
                         .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(16.dp))
                         .clickable(
                             interactionSource = remember {

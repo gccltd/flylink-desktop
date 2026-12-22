@@ -53,8 +53,9 @@ class LiquidGlassSourceTest {
         assertTrue("washHue.copy(alpha = washAlpha)" in app)
         assertTrue("0xFFB9D9FF" in app && "spot" in app && "Rim/specular" in app)
         assertTrue(".glassSurface(20)" !in app)
-        // Main panel opaque white (no glass over settings text).
-        assertTrue(".background(Color.White)" in app)
+        // Main panel opaque surface (white in light; no glass
+        // over settings text in either theme).
+        assertTrue(".background(FlinkColors.Surface)" in app)
         // Original badge F paths, not a redrawn approximation.
         assertTrue("M368 318 Q560 282 812 268" in app)
         assertTrue("M446 518 Q580 496 696 488" in app)

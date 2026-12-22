@@ -101,42 +101,42 @@ object FlinkType {
     )
 
     // Display / page headings.
-    val HeroTitle = style(34, FontWeight.Bold, 42)
-    val AuthTitle = style(32, FontWeight.Bold, 40)
+    val HeroTitle: TextStyle get() = style(34, FontWeight.Bold, 42)
+    val AuthTitle: TextStyle get() = style(32, FontWeight.Bold, 40)
     /** Home connection status word (concept display size). */
-    val StatusTitle = style(30, FontWeight.Bold, 38)
+    val StatusTitle: TextStyle get() = style(30, FontWeight.Bold, 38)
     /** Account avatar initial letter (concept display size). */
-    val AvatarInitial = style(28, FontWeight.Bold, 34)
+    val AvatarInitial: TextStyle get() = style(28, FontWeight.Bold, 34)
     /** Every main page title, nodes included — one size. */
-    val PageTitle = style(26, FontWeight.Bold, 34)
+    val PageTitle: TextStyle get() = style(26, FontWeight.Bold, 34)
     /** Signed-in account email heading (concept display size). */
-    val AccountEmail = style(24, FontWeight.Bold, 30)
+    val AccountEmail: TextStyle get() = style(24, FontWeight.Bold, 30)
     /** "FlinkVPN" wordmark next to the F mark. */
-    val LogoWordmark = style(21, FontWeight(900), 21, FontStyle.Italic, letterSpacing = -0.85f)
+    val LogoWordmark: TextStyle get() = style(21, FontWeight(900), 21, FontStyle.Italic, letterSpacing = -0.85f)
     /** Italic F inside the gradient logo mark. YaHei has no true
      * italic; the platform synthesises the slant, as before. */
-    val LogoMark = style(22, FontWeight.Bold, 28, FontStyle.Italic)
+    val LogoMark: TextStyle get() = style(22, FontWeight.Bold, 28, FontStyle.Italic)
     /** Plan name / unlimited label (concept display size). */
-    val PlanName = style(21, FontWeight.Bold, 27)
+    val PlanName: TextStyle get() = style(21, FontWeight.Bold, 27)
     /** Usage-ring percentage (concept display size). */
-    val Metric = style(20, FontWeight.Bold, 26)
+    val Metric: TextStyle get() = style(20, FontWeight.Bold, 26)
 
     // Sections and rows.
-    val Section = style(18, FontWeight.Bold, 24)
-    val SectionSmall = style(16, FontWeight(600), 22)
-    val CardTitle = style(16, FontWeight(600), 22)
-    val Nav = style(16, FontWeight(600), 22)
-    val NavSelected = style(16, FontWeight(650), 22)
+    val Section: TextStyle get() = style(18, FontWeight.Bold, 24)
+    val SectionSmall: TextStyle get() = style(16, FontWeight(600), 22)
+    val CardTitle: TextStyle get() = style(16, FontWeight(600), 22)
+    val Nav: TextStyle get() = style(16, FontWeight(600), 22)
+    val NavSelected: TextStyle get() = style(16, FontWeight(650), 22)
     /** Rail-bottom person (交互稿 .fs-person): email / sub / avatar. */
-    val PersonEmail = style(13, FontWeight(600), 18)
-    val PersonSub = style(12, FontWeight(500), 17)
-    val NavAvatar = style(17, FontWeight(650), 20)
+    val PersonEmail: TextStyle get() = style(13, FontWeight(600), 18)
+    val PersonSub: TextStyle get() = style(12, FontWeight(500), 17)
+    val NavAvatar: TextStyle get() = style(17, FontWeight(650), 20)
     /** Node-list tab labels share the nav scale. */
-    val Tab = Nav
-    val TabSelected = NavSelected
-    val NodeName = style(16, FontWeight(600), 22)
-    val NodeNameSelected = style(16, FontWeight(650), 22)
-    val Button = style(16, FontWeight(600), 22)
+    val Tab: TextStyle get() = Nav
+    val TabSelected: TextStyle get() = NavSelected
+    val NodeName: TextStyle get() = style(16, FontWeight(600), 22)
+    val NodeNameSelected: TextStyle get() = style(16, FontWeight(650), 22)
+    val Button: TextStyle get() = style(16, FontWeight(600), 22)
     /** "FlinkVPN" inside the 通过 FlinkVPN 登录 capsule:
      *  italic wordmark at button text size; the caller adds
      *  the brand gradient brush. SpanStyle because it sits
@@ -148,30 +148,30 @@ object FlinkType {
             fontWeight = FontWeight(750),
             fontStyle = FontStyle.Italic,
         )
-    val RowTitle = style(15, FontWeight(600), 21)
-    val RowTitleStrong = style(15, FontWeight(600), 21)
+    val RowTitle: TextStyle get() = style(15, FontWeight(600), 21)
+    val RowTitleStrong: TextStyle get() = style(15, FontWeight(600), 21)
 
     // Body and controls.
-    val Body = style(15, FontWeight(500), 22)
-    val BodyStrong = style(15, FontWeight(600), 22)
-    val SmallButton = style(15, FontWeight(600), 21)
-    val Link = style(15, FontWeight(500), 21)
-    val LinkStrong = style(15, FontWeight(600), 21)
-    val Label = style(14, FontWeight(600), 20)
-    val Footer = style(14, FontWeight(600), 20)
+    val Body: TextStyle get() = style(15, FontWeight(500), 22)
+    val BodyStrong: TextStyle get() = style(15, FontWeight(600), 22)
+    val SmallButton: TextStyle get() = style(15, FontWeight(600), 21)
+    val Link: TextStyle get() = style(15, FontWeight(500), 21)
+    val LinkStrong: TextStyle get() = style(15, FontWeight(600), 21)
+    val Label: TextStyle get() = style(14, FontWeight(600), 20)
+    val Footer: TextStyle get() = style(14, FontWeight(600), 20)
 
     // Small text. The tray menu font size aligns to Small (13).
-    val Small = style(13, FontWeight(500), 18)
-    val SmallStrong = style(13, FontWeight.Bold, 18)
-    val Caption = style(13, FontWeight(500), 18)
-    val CaptionStrong = style(13, FontWeight.Bold, 18)
-    val Micro = style(12, FontWeight(500), 16)
+    val Small: TextStyle get() = style(13, FontWeight(500), 18)
+    val SmallStrong: TextStyle get() = style(13, FontWeight.Bold, 18)
+    val Caption: TextStyle get() = style(13, FontWeight(500), 18)
+    val CaptionStrong: TextStyle get() = style(13, FontWeight.Bold, 18)
+    val Micro: TextStyle get() = style(12, FontWeight(500), 16)
     /** Flag-fallback country code, normal and compact badge. */
-    val CountryCode = style(13, FontWeight.Bold, 16)
-    val CountryCodeCompact = style(11, FontWeight.Bold, 14)
+    val CountryCode: TextStyle get() = style(13, FontWeight.Bold, 16)
+    val CountryCodeCompact: TextStyle get() = style(11, FontWeight.Bold, 14)
 
     /** Every token, for tests and the typography mapping audit. */
-    val all: List<TextStyle> = listOf(
+    val all: List<TextStyle> get() = listOf(
         HeroTitle, AuthTitle, StatusTitle, AvatarInitial, PageTitle,
         AccountEmail, LogoWordmark, LogoMark, PlanName, Metric,
         Section, SectionSmall, CardTitle, Nav, NavSelected,

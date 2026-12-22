@@ -63,6 +63,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -71,6 +72,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,6 +133,7 @@ import com.flylink.shared.core.account.maskEmail
 import com.flylink.shared.core.connectionFailureHint
 import com.flylink.shared.core.routing.SplitSettings
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Windows desktop UI, concept V1.0 confirmed by Yi 2026-12-19
@@ -166,82 +169,117 @@ import kotlinx.coroutines.delay
  * to drawn placeholders (render tests, non-desktop hosts).
  */
 object FlinkColors {
-    val Brand = Color(0xFF155CFF)
-    val BrandLight = Color(0xFF4D84FF)
-    val BrandDeep = Color(0xFF0B3DCC)
+    // Theme tokens (formal batch 1B): light values are EXACTLY the
+    // shipped true-black palette; dark only swaps token values.
+    // Reads go through snapshot state so flipping the palette
+    // recomposes every reader. Host resolves system/light/dark
+    // (see UiTheme) and calls applyDark before composition.
+    private var darkState by mutableStateOf(false)
+    val isDark: Boolean get() = darkState
+    fun applyDark(dark: Boolean) { darkState = dark }
+    private fun pick(light: Color, dark: Color): Color =
+        if (darkState) dark else light
+
+    val Brand: Color get() = Color(0xFF155CFF)
+    val BrandLight: Color get() = pick(Color(0xFF4D84FF), Color(0xFF6EA8FF))
+    val BrandDeep: Color get() = Color(0xFF0B3DCC)
     /** Light blue-grey page background behind white cards (concept). */
-    val PageBg = Color(0xFFF2F6FC)
+    val PageBg: Color get() = pick(Color(0xFFF2F6FC), Color(0xFF0B1220))
+    /** Card / panel surface: white in light, deep navy in dark. */
+    val Surface: Color get() = pick(Color.White, Color(0xFF111C2E))
+    val SurfaceStrong: Color get() = pick(Color.White, Color(0xFF16233A))
     /** Brand gradient for the F mark / wordmark / primary actions. */
     val BrandGradient: Brush
         get() = Brush.linearGradient(listOf(BrandLight, Brand, BrandDeep))
-    // True-black text (Yi 2026-12-22): the old deep blue-grey
-    // ink + 400/500 weights still read grey on screen.
-    // Primary text #111111; secondary/placeholder #222222 —
-    // both unmistakably black, hierarchy by size/weight.
-    val Ink = Color(0xFF111111)
-    val Muted = Color(0xFF222222)
-    val AuxBg = Color(0xFFEDF4FF)
-    val Border = Color(0xFFD8E4F5)
-    val Connected = Color(0xFF0BB07B)
-    val Danger = Color(0xFFE5484D)
-    val DangerBg = Color(0xFFFDECEC)
-    // Concept-spec tokens (measured 2026-12-21) for every screen
-    // except Nodes, whose shipped spec stays untouched: legacy
-    // Muted/Border/AuxBg above remain the node page's values.
-    /** Secondary text (true black family). */ val Secondary = Color(0xFF222222)
+    // True-black text (Yi 2026-12-22): primary #111111,
+    // secondary/placeholder #222222 in light. Dark mirrors to
+    // near-white so hierarchy survives on navy surfaces.
+    val Ink: Color get() = pick(Color(0xFF111111), Color(0xFFF2F6FC))
+    val Muted: Color get() = pick(Color(0xFF222222), Color(0xFFD7E3F4))
+    val AuxBg: Color get() = pick(Color(0xFFEDF4FF), Color(0xFF1B2A44))
+    val Border: Color get() = pick(Color(0xFFD8E4F5), Color(0xFF2A3D5C))
+    val Connected: Color get() = Color(0xFF0BB07B)
+    val Danger: Color get() = Color(0xFFE5484D)
+    val DangerBg: Color get() = pick(Color(0xFFFDECEC), Color(0xFF3A1D22))
+    /** Secondary text (true black family in light). */
+    val Secondary: Color get() = pick(Color(0xFF222222), Color(0xFFD7E3F4))
     /** Placeholder / tertiary text and field icons. */
-    val Placeholder = Color(0xFF222222)
-    /** Input / control border. */ val ControlBorder = Color(0xFF8299B4)
-    /** Light line wrapping rounded panels/cards (Yi 2026-12-21:
-     *  rounded interfaces are outlined with a light line, shadow
-     *  stays weak — the line defines the edge, not the shadow). */
-    val LineWrap = Color(0xFFCFDEF2)
-    /** Selected nav fill / light blue. */ val SelectedBg = Color(0xFFEAF2FF)
-    /** Dropdown selected-row fill (交互稿, Yi 2026-12-22):
-     *  TRANSPARENT light blue over the white menu, blue semibold
-     *  label + check on the right — never a solid blue block. */
-    val SelectedMenuBg = Color(0xFF7FB2FF).copy(alpha = 0.26f)
+    val Placeholder: Color get() = pick(Color(0xFF222222), Color(0xFFA9BCD4))
+    /** Input / control border. */
+    val ControlBorder: Color get() = pick(Color(0xFF8299B4), Color(0xFF5B7CA6))
+    /** Light line wrapping rounded panels/cards (Yi 2026-12-21). */
+    val LineWrap: Color get() = pick(Color(0xFFCFDEF2), Color(0xFF2A3D5C))
+    /** Selected nav fill / light blue. */
+    val SelectedBg: Color get() = pick(Color(0xFFEAF2FF), Color(0xFF1D3357))
+    /** Dropdown selected-row fill: transparent light blue. */
+    val SelectedMenuBg: Color get() = Color(0xFF7FB2FF).copy(alpha = 0.26f)
     /** Single hover wash for rows/segments (fill only, no shadow). */
-    val RowHover = Color(0xFFF5F9FF)
-    /** Concept 01/02 hairline divider. */ val ConceptDivider = Color(0xFFE6EDF6)
-    /** Sidebar + card divider. */ val Divider = Color(0xFFD9E4F2)
-    /** In-card row divider / progress track. */ val RowDivider = Color(0xFFDCE6F2)
-    /** Body text (remember-me, dropdown text): primary black. */
-    val BodyDark = Color(0xFF111111)
-    /** Connected status text / badge. */ val ConnectedText = Color(0xFF00875D)
-    val ConnectedBadgeBg = Color(0xFFE0F6EE)
-    /** Failure status text. */ val DangerText = Color(0xFFCA453F)
-    /** Switch off track: solid blue-grey, >=3:1 on white so an
-     * available-but-off switch can never read as disabled pale
-     * grey (settings liquid-glass fix 2026-12-22). */
-    val SwitchOff = Color(0xFF657A98)
+    val RowHover: Color get() = pick(Color(0xFFF5F9FF), Color(0xFF16233A))
+    /** Concept 01/02 hairline divider. */
+    val ConceptDivider: Color get() = pick(Color(0xFFE6EDF6), Color(0xFF22344F))
+    /** Sidebar + card divider. */
+    val Divider: Color get() = pick(Color(0xFFD9E4F2), Color(0xFF22344F))
+    /** In-card row divider / progress track. */
+    val RowDivider: Color get() = pick(Color(0xFFDCE6F2), Color(0xFF22344F))
+    /** Body text: primary black in light. */
+    val BodyDark: Color get() = pick(Color(0xFF111111), Color(0xFFF2F6FC))
+    /** Connected status text / badge. */
+    val ConnectedText: Color get() = pick(Color(0xFF00875D), Color(0xFF2BD69B))
+    val ConnectedBadgeBg: Color get() = pick(Color(0xFFE0F6EE), Color(0xFF123B2E))
+    /** Failure status text. */
+    val DangerText: Color get() = pick(Color(0xFFCA453F), Color(0xFFFF8A8A))
+    /** Switch off track: solid blue-grey, >=3:1 on the surface. */
+    val SwitchOff: Color get() = pick(Color(0xFF657A98), Color(0xFF5B7CA6))
     /** Locked / not-yet-available pill. */
-    val LockedBg = Color(0xFFEEF2F7)
-    val LockedBorder = Color(0xFFC9D4E2)
+    val LockedBg: Color get() = pick(Color(0xFFEEF2F7), Color(0xFF1B2A44))
+    val LockedBorder: Color get() = pick(Color(0xFFC9D4E2), Color(0xFF2A3D5C))
     /** Nav capsule edge: complete light-blue outline, no fade. */
-    val CapsuleBorder = Color(0xFFBFD6F5)
-    /** Deepened sky wash over title strip + sidebar (Yi
-     *  2026-12-22): a stronger light-blue layer over the sky art
-     *  so the rail/title read deeper against the white panel,
-     *  still translucent liquid glass; true-black text keeps
-     *  full contrast on it. */
-    val NavSkyDeep = Color(0xFF8FC4FF).copy(alpha = 0.46f)
-    val NavSkyDeepFade = Color(0xFFBFE0FF).copy(alpha = 0.18f)
-    val TitleSkyDeep = Color(0xFF8FC4FF).copy(alpha = 0.52f)
-    val TitleSkyDeepFade = Color(0xFFCFE9FF).copy(alpha = 0.22f)
-    // Liquid glass (Yi 2026-12-22): translucent white fills over the
-    // sky / Atlas art, a bright top highlight edge and a soft
-    // brand-tinted shadow. Text stays on >=0.55 white so contrast
-    // holds over the animated background.
-    val GlassFill = Color.White.copy(alpha = 0.55f)
-    val GlassFillStrong = Color.White.copy(alpha = 0.72f)
+    val CapsuleBorder: Color get() = pick(Color(0xFFBFD6F5), Color(0xFF33507A))
+    /** Sky wash over title strip + sidebar; deep navy in dark. */
+    val NavSkyDeep: Color get() = pick(
+        Color(0xFF8FC4FF).copy(alpha = 0.46f),
+        Color(0xFF0B1B33).copy(alpha = 0.72f),
+    )
+    val NavSkyDeepFade: Color get() = pick(
+        Color(0xFFBFE0FF).copy(alpha = 0.18f),
+        Color(0xFF0B1B33).copy(alpha = 0.45f),
+    )
+    val TitleSkyDeep: Color get() = pick(
+        Color(0xFF8FC4FF).copy(alpha = 0.52f),
+        Color(0xFF0B1B33).copy(alpha = 0.78f),
+    )
+    val TitleSkyDeepFade: Color get() = pick(
+        Color(0xFFCFE9FF).copy(alpha = 0.22f),
+        Color(0xFF0B1B33).copy(alpha = 0.50f),
+    )
+    // Liquid glass: translucent fills over the sky / Atlas art.
+    val GlassFill: Color get() = Surface.copy(alpha = 0.55f)
+    val GlassFillStrong: Color get() = Surface.copy(alpha = 0.72f)
     val GlassStroke: Brush
-        get() = Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.35f), Brand.copy(alpha = 0.18f)),
-        )
+        get() = if (darkState) {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.28f),
+                    Color.White.copy(alpha = 0.10f),
+                    Brand.copy(alpha = 0.30f),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.95f),
+                    Color.White.copy(alpha = 0.35f),
+                    Brand.copy(alpha = 0.18f),
+                ),
+            )
+        }
     /** Content background gradient (top -> bottom). */
     val PageGradient: Brush
-        get() = Brush.verticalGradient(listOf(Color(0xFFF9FBFE), Color(0xFFF4F7FC)))
+        get() = if (darkState) {
+            Brush.verticalGradient(listOf(Color(0xFF0D1626), Color(0xFF0B1220)))
+        } else {
+            Brush.verticalGradient(listOf(Color(0xFFF9FBFE), Color(0xFFF4F7FC)))
+        }
 }
 
 /** App version shown in Settings > About; keep in step with the
@@ -313,7 +351,7 @@ fun Modifier.glassSurface(radius: Int, strong: Boolean = false, floating: Boolea
         .clip(shape)
         .background(
             Brush.verticalGradient(
-                listOf(Color.White.copy(alpha = top), Color.White.copy(alpha = bottom)),
+                listOf(FlinkColors.Surface.copy(alpha = top), FlinkColors.Surface.copy(alpha = bottom)),
             ),
         )
         .border(1.dp, FlinkColors.GlassStroke, shape)
@@ -379,11 +417,28 @@ enum class UiFontSize(val scale: Float) {
     Large(1.12f),
 }
 
+/** App theme choice (formal batch 1B): follow the OS, or pin
+ * light / dark. Persisted by the host; System is the default so
+ * a fresh install matches the machine it runs on. */
+enum class UiTheme { System, Light, Dark }
+
+/** Resolve the choice against the host-detected OS appearance. */
+fun UiTheme.resolvesDark(systemDark: Boolean): Boolean = when (this) {
+    UiTheme.System -> systemDark
+    UiTheme.Light -> false
+    UiTheme.Dark -> true
+}
+
 data class UiSettings(
     val autoConnect: Boolean = false,
     val minimizeToTray: Boolean = true,
     val language: UiLanguage = UiLanguage.Zh,
     val fontChoice: UiFontSize = UiFontSize.Standard,
+    val theme: UiTheme = UiTheme.System,
+    /** Daily automatic update check (secondary small switch in
+     * Settings > About; the capsule download button stays the
+     * main action, Yi 2026-12-23). On by default. */
+    val autoUpdateCheck: Boolean = true,
     /** Split-routing mode + rules (node page); auto by default. */
     val split: SplitSettings = SplitSettings.default(),
 )
@@ -407,7 +462,7 @@ val LocalUiAccessibility = compositionLocalOf { UiAccessibility() }
  * after the value was rolled back to the last successful one. */
 enum class SettingsSaveStatus { Idle, Saving, Saved, Failed }
 
-enum class SettingsField { AutoConnect, MinimizeToTray, Language, FontSize, Split, Other }
+enum class SettingsField { AutoConnect, MinimizeToTray, Language, FontSize, Theme, AutoUpdateCheck, Split, Other }
 
 data class SettingsSaveUi(
     val status: SettingsSaveStatus = SettingsSaveStatus.Idle,
@@ -420,6 +475,8 @@ fun settingsFieldChanged(old: UiSettings, new: UiSettings): SettingsField = when
     old.minimizeToTray != new.minimizeToTray -> SettingsField.MinimizeToTray
     old.language != new.language -> SettingsField.Language
     old.fontChoice != new.fontChoice -> SettingsField.FontSize
+    old.theme != new.theme -> SettingsField.Theme
+    old.autoUpdateCheck != new.autoUpdateCheck -> SettingsField.AutoUpdateCheck
     old.split != new.split -> SettingsField.Split
     else -> SettingsField.Other
 }
@@ -490,6 +547,25 @@ fun FlyLinkApp(
     settingsSaveUi: SettingsSaveUi = SettingsSaveUi(),
     onRetrySettingsSave: () -> Unit = {},
     uiAccessibility: UiAccessibility = UiAccessibility(),
+    // Host-detected OS dark appearance; only consulted when the
+    // persisted theme choice is System.
+    systemDark: Boolean = false,
+    // Real update check (host performs the GitHub releases
+    // request). Default is an honest failure, never a fake
+    // "already latest", for hosts that do not wire it.
+    onCheckForUpdates: suspend () -> UpdateCheckResult = {
+        UpdateCheckResult.Failed("update check not wired on this host")
+    },
+    // Result of the host's automatic check at launch, if any;
+    // Settings shows it and the button re-checks on demand.
+    initialUpdateResult: UpdateCheckResult? = null,
+    // Download the release MSI, verify digest + signature, and
+    // launch the upgrade only when both pass (host-owned).
+    onDownloadAndInstall: suspend (
+        UpdateCheckResult.Available,
+    ) -> UpdateInstallResult = {
+        UpdateInstallResult.Failed("installer not wired on this host")
+    },
     onOpenExternal: (String) -> Unit = {},
     skyArt: ImageBitmap? = null,
     shieldArt: ImageBitmap? = null,
@@ -533,18 +609,34 @@ fun FlyLinkApp(
     // Language follows the persisted setting; switching in Settings
     // recomposes every tr() call site.
     LanguageState.current = settings.language
+    val darkTheme = settings.theme.resolvesDark(systemDark)
+    FlinkColors.applyDark(darkTheme)
     MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = FlinkColors.Brand,
-            onPrimary = Color.White,
-            background = FlinkColors.PageBg,
-            surface = Color.White,
-            onBackground = FlinkColors.Ink,
-            onSurface = FlinkColors.Ink,
-            onSurfaceVariant = FlinkColors.Secondary,
-            outline = FlinkColors.ControlBorder,
-            outlineVariant = FlinkColors.LineWrap,
-        ),
+        colorScheme = if (darkTheme) {
+            darkColorScheme(
+                primary = FlinkColors.BrandLight,
+                onPrimary = Color.White,
+                background = FlinkColors.PageBg,
+                surface = FlinkColors.Surface,
+                onBackground = FlinkColors.Ink,
+                onSurface = FlinkColors.Ink,
+                onSurfaceVariant = FlinkColors.Secondary,
+                outline = FlinkColors.ControlBorder,
+                outlineVariant = FlinkColors.LineWrap,
+            )
+        } else {
+            lightColorScheme(
+                primary = FlinkColors.Brand,
+                onPrimary = Color.White,
+                background = FlinkColors.PageBg,
+                surface = Color.White,
+                onBackground = FlinkColors.Ink,
+                onSurface = FlinkColors.Ink,
+                onSurfaceVariant = FlinkColors.Secondary,
+                outline = FlinkColors.ControlBorder,
+                outlineVariant = FlinkColors.LineWrap,
+            )
+        },
         typography = flinkTypography(),
         // Concept radii: small buttons/dropdowns 8, inputs/nav 10,
         // primary button 12, cards 20 light-line wrapped.
@@ -691,6 +783,12 @@ fun FlyLinkApp(
                     // of only the pale left edge of sky.png.
                     alignment = androidx.compose.ui.BiasAlignment(0.65f, 0f),
                 )
+                if (darkTheme) {
+                    Box(
+                        Modifier.fillMaxSize()
+                            .background(Color(0xFF060D1A).copy(alpha = 0.62f)),
+                    )
+                }
             }
         Column(Modifier.fillMaxSize()) {
             // Title strip over the sky: logo top-left (Yi red box),
@@ -777,7 +875,7 @@ fun FlyLinkApp(
                         Modifier.weight(1f).fillMaxHeight()
                             .padding(end = 12.dp, bottom = 12.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White)
+                            .background(FlinkColors.Surface)
                             .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(14.dp)),
                     ) {
                         when (nav.current) {
@@ -831,7 +929,7 @@ fun FlyLinkApp(
                                     navigate(Screen.Login)
                                 },
                             )
-                            Screen.Settings -> SettingsScreen(settings, onSettingsChange, settingsSaveUi, onRetrySettingsSave, initialDropdownOpen)
+                            Screen.Settings -> SettingsScreen(settings, onSettingsChange, settingsSaveUi, onRetrySettingsSave, initialDropdownOpen, onCheckForUpdates, initialUpdateResult, onDownloadAndInstall, onOpenExternal)
                             Screen.NoPlan -> NoPlanScreen(shieldArt, navigate, onOpenPortal)
                             else -> {}
                         }
@@ -1339,7 +1437,7 @@ private fun AuthLayout(
         Box(
             Modifier.weight(1f).fillMaxHeight()
                 .clip(RoundedCornerShape(topStart = 14.dp))
-                .background(Color.White)
+                .background(FlinkColors.Surface)
                 .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
             // Top-aligned like concept 02/03/05: short verify/reset
             // forms must not float to the vertical centre.
@@ -1424,7 +1522,7 @@ private fun LoginLayout(
         Box(
             Modifier.weight(1.02f).fillMaxHeight()
                 .clip(RoundedCornerShape(topStart = 14.dp))
-                .background(Color.White)
+                .background(FlinkColors.Surface)
                 .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
             contentAlignment = Alignment.Center,
         ) {
@@ -3524,7 +3622,7 @@ private fun NodesScreen(
                 DropdownMenu(
                     expanded = sortOpen, onDismissRequest = { sortOpen = false },
                     modifier = Modifier.width(sortTriggerWidth),
-                    shape = FlinkMenuShape, containerColor = Color.White,
+                    shape = FlinkMenuShape, containerColor = FlinkColors.Surface,
                     border = BorderStroke(1.dp, FlinkColors.LineWrap),
                     tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
                 ) {
@@ -4070,7 +4168,7 @@ private fun AccountScreen(
     // services are separated by hairlines only.
     BoxWithConstraints(
         Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
-            .background(Color.White),
+            .background(FlinkColors.Surface),
     ) {
         val twoColumns = maxWidth >= 720.dp
         Column(
@@ -4139,7 +4237,7 @@ private fun AccountScreen(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, FlinkColors.ControlBorder),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.White,
+                            containerColor = FlinkColors.Surface,
                             contentColor = FlinkColors.Brand,
                         ),
                     ) {
@@ -4157,7 +4255,7 @@ private fun AccountScreen(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, FlinkColors.ControlBorder),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.White,
+                            containerColor = FlinkColors.Surface,
                             contentColor = FlinkColors.Brand,
                         ),
                     ) {
@@ -4345,6 +4443,54 @@ private fun AccountScreen(
     }
 }
 
+/**
+ * "下载更新 vX.Y.Z" capsule (Yi 2026-12-23): same hairline
+ * capsule as the login 通过 FlinkVPN 登录 button — 999dp
+ * radius, surface fill, 1dp cyan -> brand blue -> violet
+ * gradient outline, brand-blue download glyph + label (the
+ * confirmed actual-settings concept, Yi 2026-12-23); hover/
+ * pressed deepen to
+ * the login capsule's light-blue washes (dark tokens in dark).
+ */
+@Composable
+private fun UpdateDownloadCapsule(
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val gradient = Brush.linearGradient(
+        listOf(Color(0xFF00D4FF), Color(0xFF006EFF), Color(0xFF6E00FF)),
+    )
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = Modifier.height(40.dp),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, gradient),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = when {
+                pressed && FlinkColors.isDark -> FlinkColors.SelectedBg
+                pressed -> Color(0xFFDCEAFF)
+                hovered && FlinkColors.isDark -> FlinkColors.RowHover
+                hovered -> Color(0xFFEFF5FF)
+                else -> FlinkColors.Surface
+            },
+            contentColor = FlinkColors.Brand,
+            disabledContainerColor = FlinkColors.Surface,
+            disabledContentColor = FlinkColors.Secondary,
+        ),
+        contentPadding = PaddingValues(horizontal = 18.dp),
+    ) {
+        FlinkIconGlyph(FlinkIcon.Download, 16, FlinkColors.Brand)
+        Spacer(Modifier.width(7.dp))
+        Text(label, style = FlinkType.RowTitle, color = FlinkColors.Brand)
+    }
+}
+
 @Composable
 private fun SettingsScreen(
     settings: UiSettings,
@@ -4352,9 +4498,26 @@ private fun SettingsScreen(
     saveUi: SettingsSaveUi = SettingsSaveUi(),
     onRetrySave: () -> Unit = {},
     initialDropdownOpen: Boolean = false,
+    onCheckForUpdates: suspend () -> UpdateCheckResult = {
+        UpdateCheckResult.Failed("update check not wired on this host")
+    },
+    initialUpdateResult: UpdateCheckResult? = null,
+    onDownloadAndInstall: suspend (
+        UpdateCheckResult.Available,
+    ) -> UpdateInstallResult = {
+        UpdateInstallResult.Failed("installer not wired on this host")
+    },
+    onOpenExternal: (String) -> Unit = {},
 ) {
-    var updateHint by remember { mutableStateOf("") }
-    var themeHint by remember { mutableStateOf("") }
+    var updateResult by remember(initialUpdateResult) {
+        mutableStateOf(initialUpdateResult)
+    }
+    var updateChecking by remember { mutableStateOf(false) }
+    var updateInstalling by remember { mutableStateOf(false) }
+    var installResult by remember {
+        mutableStateOf<UpdateInstallResult?>(null)
+    }
+    val updateScope = rememberCoroutineScope()
     // Single-page partitioned list (Yi 2026-12-21) on opaque
     // white. State language (2026-12-22): available-off is a
     // solid blue-grey switch, on is brand blue, unavailable is a
@@ -4426,12 +4589,27 @@ private fun SettingsScreen(
         SettingDropdownRow(
             SettingIcon.Palette,
             tr("应用主题", "App theme"),
-            value = tr("浅色", "Light"),
-            options = listOf(tr("浅色", "Light")),
-        ) {
-            themeHint = tr(
-                "当前版本只有浅色主题。",
-                "Only the light theme is available in this version.",
+            value = when (settings.theme) {
+                UiTheme.System -> tr("跟随系统", "Follow system")
+                UiTheme.Light -> tr("浅色", "Light")
+                UiTheme.Dark -> tr("深色", "Dark")
+            },
+            options = listOf(
+                tr("跟随系统", "Follow system"),
+                tr("浅色", "Light"),
+                tr("深色", "Dark"),
+            ),
+            error = saveUi.failedField == SettingsField.Theme,
+            onRetry = onRetrySave,
+        ) { index ->
+            onSettingsChange(
+                settings.copy(
+                    theme = when (index) {
+                        1 -> UiTheme.Light
+                        2 -> UiTheme.Dark
+                        else -> UiTheme.System
+                    },
+                ),
             )
         }
         RowDivider()
@@ -4475,37 +4653,132 @@ private fun SettingsScreen(
                 ),
             )
         }
-        HintText(themeHint, FlinkColors.Ink)
         Spacer(Modifier.height(24.dp))
-        Text(tr("关于", "About"), style = FlinkType.SectionSmall)
+        // Bottom update area per the confirmed actual-settings
+        // concept (Yi 2026-12-23): 关于/检查更新, one row —
+        // refresh tile, 检查更新 + version state, capsule
+        // download button as the main action, daily auto-check
+        // small switch secondary on the same row. Nothing else
+        // on the page moves.
+        Text(
+            tr("关于/检查更新", "About / Updates"),
+            style = FlinkType.SectionSmall,
+        )
         Spacer(Modifier.height(4.dp))
+        RowDivider()
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SettingIconGlyph(SettingIcon.Info)
+            SettingIconGlyph(SettingIcon.Update)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(tr("FlinkVPN Windows", "FlinkVPN Windows"), style = FlinkType.RowTitle, color = FlinkColors.Ink)
                 Text(
-                    tr("版本 $FlinkAppVersion", "Version $FlinkAppVersion"),
+                    tr("检查更新", "Check for updates"),
+                    style = FlinkType.RowTitle, color = FlinkColors.Ink,
+                )
+                Text(
+                    when (val result = updateResult) {
+                        is UpdateCheckResult.Available -> tr(
+                            "当前版本 v$FlinkAppVersion · 发现新版本 v${result.version} 可用。",
+                            "Current v$FlinkAppVersion · v${result.version} is available.",
+                        )
+                        UpdateCheckResult.UpToDate -> tr(
+                            "当前版本 v$FlinkAppVersion · 已是最新。",
+                            "Current v$FlinkAppVersion · already the latest.",
+                        )
+                        UpdateCheckResult.NoRelease -> tr(
+                            "当前版本 v$FlinkAppVersion · 暂无正式发布。",
+                            "Current v$FlinkAppVersion · no release published yet.",
+                        )
+                        is UpdateCheckResult.Failed -> tr(
+                            "当前版本 v$FlinkAppVersion · 检查失败，请重试。",
+                            "Current v$FlinkAppVersion · check failed, try again.",
+                        )
+                        null -> tr(
+                            "当前版本 v$FlinkAppVersion",
+                            "Current version v$FlinkAppVersion",
+                        )
+                    },
                     style = FlinkType.Caption, color = FlinkColors.Ink,
                 )
             }
-            Text(
-                tr("检查更新", "Check for updates"),
-                style = FlinkType.Link, color = FlinkColors.Brand,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                    .clickable {
-                        updateHint = tr(
-                            "更新通过安装包发布，请从官网下载最新版。",
-                            "Updates ship as installers; download the latest from our website.",
+            Spacer(Modifier.width(16.dp))
+            when (val result = updateResult) {
+                is UpdateCheckResult.Available -> UpdateDownloadCapsule(
+                    label = if (updateInstalling) {
+                        tr("下载并校验中…", "Downloading and verifying…")
+                    } else {
+                        tr(
+                            "下载更新 v${result.version}",
+                            "Download update v${result.version}",
                         )
-                    }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    },
+                    enabled = !updateInstalling,
+                ) {
+                    if (result.asset != null) {
+                        updateInstalling = true
+                        installResult = null
+                        updateScope.launch {
+                            installResult = onDownloadAndInstall(result)
+                            updateInstalling = false
+                        }
+                    } else {
+                        onOpenExternal(result.releaseUrl)
+                    }
+                }
+                else -> Text(
+                    if (updateChecking) {
+                        tr("检查中…", "Checking…")
+                    } else {
+                        tr("检查更新", "Check for updates")
+                    },
+                    style = FlinkType.Link, color = FlinkColors.Brand,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !updateChecking) {
+                            updateChecking = true
+                            updateScope.launch {
+                                updateResult = onCheckForUpdates()
+                                updateChecking = false
+                            }
+                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+            Spacer(Modifier.width(18.dp))
+            Text(
+                tr("每日自动检查", "Daily auto-check"),
+                style = FlinkType.Caption, color = FlinkColors.Ink,
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.graphicsLayer(scaleX = 0.85f, scaleY = 0.85f)) {
+                FlinkSwitch(
+                    checked = settings.autoUpdateCheck,
+                    enabled = true,
+                    label = tr("每日自动检查", "Daily auto-check"),
+                ) { onSettingsChange(settings.copy(autoUpdateCheck = it)) }
+            }
+        }
+        when (val install = installResult) {
+            null -> {}
+            UpdateInstallResult.Launched -> HintText(
+                tr(
+                    "校验通过，正在启动升级安装。",
+                    "Verified; starting the upgrade installer.",
+                ),
+                FlinkColors.Ink,
+            )
+            is UpdateInstallResult.Failed -> HintText(
+                tr(
+                    "下载或校验失败，未安装。请稍后重试或前往下载页手动升级。",
+                    "Download or verification failed; nothing was installed. Retry later or upgrade manually from the download page.",
+                ),
+                FlinkColors.DangerText,
             )
         }
-        HintText(updateHint, FlinkColors.Ink)
+        if (saveUi.failedField == SettingsField.AutoUpdateCheck) {
+            SaveErrorRow(onRetrySave)
+        }
       }
     }
 }
@@ -4547,7 +4820,7 @@ private fun RowDivider() {
     )
 }
 
-private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info, Font }
+private enum class SettingIcon { Power, Rocket, Tray, Shield, Globe, Palette, Info, Font, Update }
 
 @Composable
 private fun SettingIconGlyph(icon: SettingIcon) {
@@ -4561,6 +4834,7 @@ private fun SettingIconGlyph(icon: SettingIcon) {
             SettingIcon.Palette -> FlinkIcon.Palette
             SettingIcon.Info -> FlinkIcon.Info
             SettingIcon.Font -> FlinkIcon.Type
+            SettingIcon.Update -> FlinkIcon.RefreshCw
         },
         tileDp = 34, glyphDp = 20, tint = FlinkColors.Ink,
     )
@@ -4954,7 +5228,7 @@ private fun FlinkDropdown(
                 focusRequester.requestFocus()
             },
             modifier = Modifier.width(168.dp),
-            shape = FlinkMenuShape, containerColor = Color.White,
+            shape = FlinkMenuShape, containerColor = FlinkColors.Surface,
             border = BorderStroke(1.dp, FlinkColors.LineWrap),
             tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
         ) {
@@ -5045,7 +5319,17 @@ fun TrayPopupContent(
     fontScale: Float = 1f,
 ) {
     MaterialTheme(
-        colorScheme = lightColorScheme(
+        colorScheme = (if (FlinkColors.isDark) darkColorScheme(
+            primary = FlinkColors.BrandLight,
+            onPrimary = Color.White,
+            background = FlinkColors.Surface,
+            surface = FlinkColors.Surface,
+            onBackground = FlinkColors.Ink,
+            onSurface = FlinkColors.Ink,
+            onSurfaceVariant = FlinkColors.Secondary,
+            outline = FlinkColors.ControlBorder,
+            outlineVariant = FlinkColors.LineWrap,
+        ) else lightColorScheme(
             primary = FlinkColors.Brand,
             onPrimary = Color.White,
             background = Color.White,
@@ -5055,7 +5339,7 @@ fun TrayPopupContent(
             onSurfaceVariant = FlinkColors.Secondary,
             outline = FlinkColors.ControlBorder,
             outlineVariant = FlinkColors.LineWrap,
-        ),
+        )),
         typography = flinkTypography(),
     ) {
         val baseDensity = LocalDensity.current
@@ -5066,13 +5350,13 @@ fun TrayPopupContent(
                 baseDensity.fontScale * fontScale,
             ),
         ) {
-            // Opaque white card edge-to-edge (Yi 2026-12-22): no
-            // translucent glass, no transparent margin — the
+            // Opaque surface card edge-to-edge (Yi 2026-12-22):
+            // no translucent glass, no transparent margin — the
             // window behind must never show through the popup.
-            Box(Modifier.fillMaxSize().background(Color.White)) {
+            Box(Modifier.fillMaxSize().background(FlinkColors.Surface)) {
                 Column(
                     Modifier.fillMaxSize()
-                        .background(Color.White)
+                        .background(FlinkColors.Surface)
                         .border(1.dp, FlinkColors.ControlBorder),
                 ) {
                     // Sky header band behind the logo row; body white.

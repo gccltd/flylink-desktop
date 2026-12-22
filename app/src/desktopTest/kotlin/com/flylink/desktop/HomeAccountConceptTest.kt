@@ -58,7 +58,7 @@ class HomeAccountConceptTest {
         // White integrated page, masked email. The blue
         // 打开网页版用户中心 button was removed (Yi 2026-12-22);
         // web-service entries + sign-out stay.
-        assertTrue("background(Color.White)" in app)
+        assertTrue("background(FlinkColors.Surface)" in app)
         assertTrue("maskEmail(it)" in app)
         assertTrue("打开网页版用户中心" !in app)
         assertTrue("Open web user center" !in app)

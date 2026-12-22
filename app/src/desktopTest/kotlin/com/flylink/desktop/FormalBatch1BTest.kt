@@ -1,0 +1,381 @@
+package com.flylink.desktop
+
+import androidx.compose.ui.graphics.Color
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+
+/**
+ * Formal batch 1B guards: real GitHub releases update check
+ * (newer / latest / no release yet / failure — never a fake
+ * "latest", never auto-download) and theme system/light/dark
+ * (persisted, OS-detected, dark tokens swap without touching
+ * the shipped true-black light palette).
+ */
+class FormalBatch1BTest {
+
+    @Test
+    fun versionCompareHandlesTagsAndPadding() {
+        assertTrue(compareVersions("v0.2.0", "0.1.0") > 0)
+        assertTrue(compareVersions("0.1.0", "0.2.0") < 0)
+        assertEquals(0, compareVersions("v0.1.0", "0.1"))
+        assertEquals(0, compareVersions("0.1.0", "0.1.0"))
+        assertTrue(compareVersions("1.0.0", "0.9.9") > 0)
+        assertTrue(compareVersions("0.1.1-beta", "0.1.0") > 0)
+    }
+
+    @Test
+    fun tagResultIsHonest() {
+        val available = updateResultForTag(
+            "0.1.0", "v0.2.0",
+            "https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.0",
+        )
+        assertEquals(
+            UpdateCheckResult.Available(
+                "0.2.0",
+                "https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.0",
+            ),
+            available,
+        )
+        assertEquals(
+            UpdateCheckResult.UpToDate,
+            updateResultForTag("0.1.0", "v0.1.0", null),
+        )
+        assertTrue(
+            updateResultForTag("0.1.0", null, null)
+                is UpdateCheckResult.Failed,
+        )
+    }
+
+    @Test
+    fun checkerMapsHttpOutcomesWithoutFakingLatest() = runBlocking {
+        fun checker(fetch: suspend () -> Pair<Int, String>) =
+            UpdateChecker(currentVersion = "0.1.0", fetch = fetch)
+        // No release published yet: GitHub answers 404.
+        assertEquals(
+            UpdateCheckResult.NoRelease,
+            checker { 404 to """{"message":"Not Found"}""" }.check(),
+        )
+        assertEquals(
+            UpdateCheckResult.Available(
+                "0.3.0",
+                "https://github.com/gccltd/flylink-desktop/releases/tag/v0.3.0",
+            ),
+            checker {
+                200 to """{"tag_name":"v0.3.0","html_url":"https://github.com/gccltd/flylink-desktop/releases/tag/v0.3.0"}"""
+            }.check(),
+        )
+        assertEquals(
+            UpdateCheckResult.UpToDate,
+            checker { 200 to """{"tag_name":"v0.1.0"}""" }.check(),
+        )
+        assertTrue(
+            checker { 500 to "boom" }.check()
+                is UpdateCheckResult.Failed,
+        )
+        assertTrue(
+            checker { throw RuntimeException("offline") }.check()
+                is UpdateCheckResult.Failed,
+        )
+    }
+
+    @Test
+    fun themeResolutionAndFieldChange() {
+        assertTrue(UiTheme.System.resolvesDark(systemDark = true))
+        assertFalse(UiTheme.System.resolvesDark(systemDark = false))
+        assertFalse(UiTheme.Light.resolvesDark(systemDark = true))
+        assertTrue(UiTheme.Dark.resolvesDark(systemDark = false))
+        assertEquals(UiTheme.System, UiSettings().theme)
+        assertEquals(
+            SettingsField.Theme,
+            settingsFieldChanged(
+                UiSettings(),
+                UiSettings(theme = UiTheme.Dark),
+            ),
+        )
+    }
+
+    @Test
+    fun themePersistsAndCorruptValueFallsBackToSystem() {
+        val dir = Files.createTempDirectory("flylink-theme-test").toFile()
+        try {
+            val file = File(dir, "settings.properties")
+            for (theme in UiTheme.entries) {
+                assertTrue(SettingsStore(file).save(UiSettings(theme = theme)))
+                assertEquals(theme, SettingsStore(file).load().theme)
+            }
+            file.writeText("theme=purple\n")
+            assertEquals(UiTheme.System, SettingsStore(file).load().theme)
+            assertTrue(
+                SettingsStore(file)
+                    .save(UiSettings(autoUpdateCheck = false)),
+            )
+            assertFalse(SettingsStore(file).load().autoUpdateCheck)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun systemDarkDetectionPerOs() {
+        // Windows AppsUseLightTheme: 0 dark, 1 light, missing light.
+        assertTrue(
+            detectSystemDark(
+                osName = "Windows 11", env = emptyMap(),
+                registryValue = { _, name ->
+                    if (name == "AppsUseLightTheme") "0x0" else null
+                },
+                commandOutput = { null },
+            ),
+        )
+        assertFalse(
+            detectSystemDark(
+                osName = "Windows 11", env = emptyMap(),
+                registryValue = { _, _ -> "0x1" },
+                commandOutput = { null },
+            ),
+        )
+        assertFalse(
+            detectSystemDark(
+                osName = "Windows 11", env = emptyMap(),
+                registryValue = { _, _ -> null },
+                commandOutput = { null },
+            ),
+        )
+        // macOS AppleInterfaceStyle.
+        assertTrue(
+            detectSystemDark(
+                osName = "Mac OS X", env = emptyMap(),
+                registryValue = { _, _ -> null },
+                commandOutput = { "Dark\n" },
+            ),
+        )
+        assertFalse(
+            detectSystemDark(
+                osName = "Mac OS X", env = emptyMap(),
+                registryValue = { _, _ -> null },
+                commandOutput = { null },
+            ),
+        )
+        // Linux GNOME color-scheme, then gtk-theme fallback.
+        assertTrue(
+            detectSystemDark(
+                osName = "Linux", env = emptyMap(),
+                registryValue = { _, _ -> null },
+                commandOutput = { cmd ->
+                    if ("color-scheme" in cmd) "'prefer-dark'" else null
+                },
+            ),
+        )
+        assertTrue(
+            detectSystemDark(
+                osName = "Linux", env = emptyMap(),
+                registryValue = { _, _ -> null },
+                commandOutput = { cmd ->
+                    if ("gtk-theme" in cmd) "'Yaru-dark'" else null
+                },
+            ),
+        )
+        assertFalse(
+            detectSystemDark(
+                osName = "Linux", env = emptyMap(),
+                registryValue = { _, _ -> null },
+                commandOutput = { "'prefer-light'" },
+            ),
+        )
+        // Acceptance override wins on every OS.
+        assertTrue(
+            detectSystemDark(
+                osName = "Windows 11",
+                env = mapOf("FLYLINK_THEME" to "dark"),
+                registryValue = { _, _ -> "0x1" },
+                commandOutput = { null },
+            ),
+        )
+    }
+
+    @Test
+    fun darkTokensSwapAndLightStaysTrueBlack() {
+        try {
+            FlinkColors.applyDark(false)
+            assertEquals(Color(0xFF111111), FlinkColors.Ink)
+            assertEquals(Color(0xFF222222), FlinkColors.Secondary)
+            assertEquals(Color.White, FlinkColors.Surface)
+            assertEquals(Color(0xFFF2F6FC), FlinkColors.PageBg)
+            assertEquals(Color(0xFF111111), FlinkType.Body.color)
+
+            FlinkColors.applyDark(true)
+            assertTrue(FlinkColors.isDark)
+            assertEquals(Color(0xFFF2F6FC), FlinkColors.Ink)
+            assertEquals(Color(0xFF111C2E), FlinkColors.Surface)
+            assertEquals(Color(0xFF0B1220), FlinkColors.PageBg)
+            // Type tokens follow the palette, not a captured black.
+            assertEquals(FlinkColors.Ink, FlinkType.Body.color)
+            // Brand/status identity survives both themes.
+            assertEquals(Color(0xFF155CFF), FlinkColors.Brand)
+            assertEquals(Color(0xFF0BB07B), FlinkColors.Connected)
+        } finally {
+            FlinkColors.applyDark(false)
+        }
+        assertEquals(Color(0xFF111111), FlinkColors.Ink)
+    }
+
+    @Test
+    fun msiAssetParsedWithDigestAndSize() {
+        val body = """
+            {"tag_name":"v0.3.0","html_url":"https://example.invalid/r",
+             "assets":[
+              {"name":"notes.txt","size":10,
+               "browser_download_url":"https://example.invalid/notes.txt"},
+              {"name":"FlyLink-0.3.0.msi","size":12345,
+               "digest":"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+               "browser_download_url":"https://example.invalid/FlyLink-0.3.0.msi"}]}
+        """.trimIndent()
+        val asset = parseMsiAsset(body)
+        assertEquals("FlyLink-0.3.0.msi", asset?.name)
+        assertEquals(
+            "https://example.invalid/FlyLink-0.3.0.msi",
+            asset?.downloadUrl,
+        )
+        assertEquals("a".repeat(64), asset?.sha256)
+        assertEquals(12345L, asset?.sizeBytes)
+        assertEquals(null, parseMsiAsset("""{"assets":[]}"""))
+    }
+
+    @Test
+    fun installerVerifiesDigestAndSignatureBeforeLaunch() = runBlocking {
+        val dir = Files.createTempDirectory("flylink-update-test").toFile()
+        try {
+            val payload = "fake-msi-bytes".toByteArray()
+            val digest = java.security.MessageDigest
+                .getInstance("SHA-256").digest(payload)
+                .joinToString("") { "%02x".format(it) }
+            fun available(sha: String?) = UpdateCheckResult.Available(
+                "0.3.0", "https://example.invalid/r",
+                UpdateAsset(
+                    "FlyLink-0.3.0.msi",
+                    "https://example.invalid/FlyLink-0.3.0.msi",
+                    sha, payload.size.toLong(),
+                ),
+            )
+            var launched = 0
+            fun installer(status: String?) = UpdateInstaller(
+                osName = "Windows 11",
+                tempDir = dir,
+                download = { _, target -> target.writeBytes(payload) },
+                signatureStatus = { status },
+                launch = { launched++ },
+            )
+            assertEquals(
+                UpdateInstallResult.Launched,
+                installer("Valid").downloadVerifyAndLaunch(available(digest)),
+            )
+            assertEquals(1, launched)
+            // Digest mismatch: refuse, delete, never launch.
+            assertTrue(
+                installer("Valid")
+                    .downloadVerifyAndLaunch(available("b".repeat(64)))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(1, launched)
+            assertFalse(File(dir, "FlyLink-0.3.0.msi").exists())
+            // Signature not Valid: refuse.
+            assertTrue(
+                installer("NotSigned")
+                    .downloadVerifyAndLaunch(available(digest))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(1, launched)
+            // No published digest: refuse.
+            assertTrue(
+                installer("Valid")
+                    .downloadVerifyAndLaunch(available(null))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(1, launched)
+            // Non-Windows cannot verify an MSI signature: refuse.
+            val linux = UpdateInstaller(
+                osName = "Linux", tempDir = dir,
+                download = { _, target -> target.writeBytes(payload) },
+                signatureStatus = { "Valid" },
+                launch = { launched++ },
+            )
+            assertTrue(
+                linux.downloadVerifyAndLaunch(available(digest))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(1, launched)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun updateCheckReallyTargetsGithubReleasesAndVerifiesBeforeInstall() {
+        val checker = mainSource("UpdateChecker.kt")
+        assertTrue(
+            "api.github.com/repos/gccltd/flylink-desktop/releases/latest"
+                in checker,
+        )
+        // Verification order: digest and signature checks both
+        // precede the installer launch in source.
+        val digestAt = checker.indexOf("SHA-256 mismatch")
+        val signatureAt = checker.indexOf("signature not valid")
+        val launchAt = checker.indexOf("launch(target)")
+        assertTrue(digestAt in 0 until launchAt, "digest before launch")
+        assertTrue(signatureAt in 0 until launchAt, "signature before launch")
+        assertTrue("Get-AuthenticodeSignature" in checker)
+        assertTrue("msiexec.exe" in checker)
+        val app = mainSource("App.kt")
+        // Settings offers all three theme choices.
+        for (label in listOf("跟随系统", "浅色", "深色")) {
+            assertTrue(label in app, "theme option missing: $label")
+        }
+        assertFalse("当前版本只有浅色主题" in app)
+        assertFalse("更新通过安装包发布，请从官网下载最新版" in app)
+        // Capsule download button (Yi 2026-12-23): hairline
+        // gradient capsule, true-black label with the version;
+        // no new version reads 已是最新.
+        assertTrue("下载更新 v\${result.version}" in app)
+        assertTrue("fun UpdateDownloadCapsule" in app)
+        assertTrue("RoundedCornerShape(999.dp)" in app)
+        assertTrue("已是最新" in app)
+        assertTrue("关于/检查更新" in app)
+        assertTrue("发现新版本 v" in app)
+        // Daily auto-check is a secondary small switch below the
+        // capsule main action, never a replacement for it.
+        assertTrue(UiSettings().autoUpdateCheck)
+        val capsuleAt = app.indexOf("下载更新 v")
+        val switchAt = app.indexOf("每日自动检查")
+        assertTrue(capsuleAt in 0 until switchAt, "capsule before switch")
+        assertEquals(
+            SettingsField.AutoUpdateCheck,
+            settingsFieldChanged(
+                UiSettings(),
+                UiSettings(autoUpdateCheck = false),
+            ),
+        )
+    }
+
+    private fun mainSource(name: String): String {
+        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
+        while (dir != null) {
+            for (base in listOf(File(dir, "app/src"), File(dir, "src"))) {
+                if (File(base, "commonMain").isDirectory) {
+                    val found = listOf("commonMain", "desktopMain")
+                        .map { File(base, it) }
+                        .filter { it.isDirectory }
+                        .flatMap { it.walkTopDown() }
+                        .firstOrNull { it.name == name }
+                    if (found != null) return found.readText()
+                }
+            }
+            dir = dir.parentFile
+        }
+        error("could not locate $name")
+    }
+}
