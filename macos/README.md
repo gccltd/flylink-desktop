@@ -6,3 +6,27 @@
 现状：架构 R1.2.2 已定 Swift Native Host + Compose UI、Envelope 唯一
 Wire Schema；PacketTunnel packetFlow 未实测，Apple entitlement 未获批。
 entitlement 与签名到位前不承诺分发，不假装完成。
+
+## DMG 测试包（正式化第一批 C）
+
+CI `macos-dmg` job 在 macOS runner 上用 Compose Desktop
+`packageDmg` 真出 DMG（`app/build.gradle.kts` 的 `macOS` 块：
+bundleID `com.flinkvpn.desktop`、最低系统 11.0），并把随包
+licenses/SBOM 校验进包：
+
+- `macos/ci/stage-licenses.sh`：把 `release/licenses/` 的
+  GPL-3.0 / Wintun / Lucide（ISC+MIT）/ Noto Sans SC OFL /
+  THIRD_PARTY_NOTICES 暂存到 `app/resources/macos-<arch>/licenses/`，
+  生成 SPDX 2.3 `sbom.spdx.json`（清单如实只列随包的 Lucide 图标
+  与 Noto 字体；GPL/Wintun 文本为通知完整性随包，Windows 的
+  Mihomo/Wintun 二进制不进 macOS 包），生成后回读校验。
+- `macos/ci/verify-bundle.sh`：校验 .app 可执行文件、bundleID，
+  且包内 licenses 与 `release/licenses/` 逐字节一致、SBOM 可解析。
+  CI 对 app image 与 DMG 内挂载出的 .app 各验一遍。
+- DMG 作为 7 天测试 artifact 上传，不是公开发布。
+
+诚实边界：本批不做 Developer ID CA 签名、不做公证
+（notarization），Gatekeeper 首次打开会警告；包内没有
+PacketTunnel/引擎，不能当可用的 macOS VPN 客户端分发。
+Windows MSI 同批补齐 Lucide/Noto 随包（`windows/ci/Stage-Engine.ps1`
+暂存 + SBOM 条目 + CI 安装后校验清单）。

@@ -349,9 +349,64 @@ jobs:
       - name: Build unified MSI 0.1.0 (WiX, auto-registers FlyLinkEngine)
         shell: pwsh
         run: |
-          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlyLink-0.1.0.msi"
+          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-0.1.0.msi"
           & windows/ci/Build-Msi.ps1 -AppImageDir $env:FLYLINK_APP_IMAGE -Version "0.1.0" -OutMsi $out
           Add-Content $env:GITHUB_ENV "FLYLINK_MSI_PATH=$out"
+      - name: Verify MSI metadata (ProductName FlinkVPN, UpgradeCode unchanged)
+        shell: pwsh
+        run: |
+          # Display name is FlinkVPN (Yi 2026-12-23, logo name):
+          # ProductName drives installer UI + uninstall list;
+          # shortcuts and the Start-menu folder carry it too.
+          # UpgradeCode must stay the historical GUID or old
+          # FlyLink-named installs would double-install. Tables
+          # are read whole (no WHERE): MSI SQL identifier quoting
+          # made filtered Property/Directory queries return empty
+          # on the runner (CI run 51117601326).
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.OpenDatabase($env:FLYLINK_MSI_PATH, 0)
+          function Get-MsiPairs([string]$sql) {
+            # [void] casts matter: COM Execute/Close return values
+            # otherwise pollute the function output, turning the
+            # returned hashtable into an array whose string index
+            # is always null (props/dirs/shortcuts all counted 3).
+            $view = $db.OpenView($sql)
+            [void]$view.Execute()
+            $pairs = @{}
+            while ($rec = $view.Fetch()) {
+              $pairs[$rec.StringData(1)] = $rec.StringData(2)
+            }
+            [void]$view.Close()
+            return $pairs
+          }
+          # Backtick-quoted identifiers: Property/Directory are
+          # MSI SQL reserved words; unquoted queries silently
+          # returned empty maps on the runner. Single-quoted
+          # pwsh strings keep the backticks literal.
+          $props = Get-MsiPairs 'SELECT `Property`, `Value` FROM `Property`'
+          $dirs = Get-MsiPairs 'SELECT `Directory`, `DefaultDir` FROM `Directory`'
+          $shortcutMap = Get-MsiPairs 'SELECT `Shortcut`, `Name` FROM `Shortcut`'
+          Write-Host "MSI-TABLES props=$($props.Count) dirs=$($dirs.Count) shortcuts=$($shortcutMap.Count)"
+          $productName = $props["ProductName"]
+          $upgradeCode = $props["UpgradeCode"]
+          $menuDir = $dirs["ProgramMenuDir"]
+          $shortcuts = @($shortcutMap.Values | Where-Object { $_ })
+          Write-Host "MSI-METADATA ProductName=$productName UpgradeCode=$upgradeCode shortcuts=$($shortcuts -join ',') menuDir=$menuDir"
+          if ($productName -ne "FlinkVPN") { throw "MSI ProductName is not FlinkVPN: $productName" }
+          if ($upgradeCode -ne "{AE643E6F-8CE9-45AB-B282-5650B74D3BC3}") {
+            throw "UpgradeCode changed: $upgradeCode (old FlyLink installs would double-install)"
+          }
+          if (@($shortcuts | Where-Object { $_ -match "FlinkVPN" }).Count -lt 2) {
+            throw "expected at least 2 FlinkVPN shortcuts: $($shortcuts -join ',')"
+          }
+          foreach ($shortcut in $shortcuts) {
+            if ($shortcut -eq "FlyLink" -or $shortcut -match "\|FlyLink$") {
+              throw "shortcut name is still FlyLink: $shortcut"
+            }
+          }
+          if ($menuDir -notmatch "FlinkVPN") { throw "Start-menu folder is not FlinkVPN: $menuDir" }
+          Write-Host "MSI-METADATA-OK: ProductName/shortcuts/menu = FlinkVPN, UpgradeCode unchanged"
+          Add-Content $env:GITHUB_STEP_SUMMARY "MSI metadata: ProductName=FlinkVPN, UpgradeCode unchanged"
       - name: Sign MSI (self-signed test cert)
         shell: pwsh
         env:
@@ -391,8 +446,8 @@ jobs:
       - name: Upload MSI test artifact (7 days, test only, not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: flylink-msi-test-unified-0.1.0
-          path: app/build/compose/binaries/main/msi/FlyLink-0.1.0.msi
+          name: flinkvpn-msi-test-unified-0.1.0
+          path: app/build/compose/binaries/main/msi/FlinkVPN-0.1.0.msi
           if-no-files-found: error
           retention-days: 7
       - name: Install MSI on runner + verify payload + auto-registered service
@@ -446,12 +501,41 @@ jobs:
             throw "installed wintun.dll hash mismatch: $wh"
           }
           Write-Host "ENGINE-PIN-OK: installed mihomo/wintun hashes match pins"
-          foreach ($name in @("GPL-3.0.txt", "Wintun-LICENSE.txt", "THIRD_PARTY_NOTICES.txt", "sbom.spdx.json")) {
+          foreach ($name in @("GPL-3.0.txt", "Wintun-LICENSE.txt", "LUCIDE-LICENSE.txt", "NOTO-SANS-SC-OFL.txt", "THIRD_PARTY_NOTICES.txt", "sbom.spdx.json")) {
             $f = Get-ChildItem $installDir -Recurse -Filter $name | Select-Object -First 1
             if (-not $f) { throw "license file missing in install dir: $name" }
             Write-Host "license file OK: $($f.FullName)"
           }
-          Write-Host "LICENSES-OK: GPL/Wintun/notices/SBOM installed"
+          Write-Host "LICENSES-OK: GPL/Wintun/Lucide/Noto-OFL/notices/SBOM installed"
+          # Display name FlinkVPN everywhere the user sees it:
+          # uninstall list (single entry, no FlyLink), Start-menu
+          # folder + shortcut, desktop shortcut, service display.
+          $entries = @(Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
+            ForEach-Object { Get-ItemProperty $_.PSPath } |
+            Where-Object { $_.DisplayName -in @("FlinkVPN", "FlyLink") })
+          if ($entries.Count -ne 1 -or $entries[0].DisplayName -ne "FlinkVPN") {
+            throw "uninstall list entries unexpected: $($entries.DisplayName -join ',')"
+          }
+          $menuLnk = @(
+            (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlinkVPN\FlinkVPN.lnk"),
+            (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\FlinkVPN\FlinkVPN.lnk")
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $menuLnk) { throw "Start-menu FlinkVPN shortcut not found" }
+          $deskLnk = @(
+            (Join-Path $env:PUBLIC "Desktop\FlinkVPN.lnk"),
+            (Join-Path $env:USERPROFILE "Desktop\FlinkVPN.lnk")
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $deskLnk) { throw "desktop FlinkVPN shortcut not found" }
+          foreach ($old in @(
+            (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlyLink\FlyLink.lnk"),
+            (Join-Path $env:PUBLIC "Desktop\FlyLink.lnk"),
+            (Join-Path $env:USERPROFILE "Desktop\FlyLink.lnk"))) {
+            if (Test-Path $old) { throw "old FlyLink shortcut still present: $old" }
+          }
+          if ($svc.DisplayName -ne "FlinkVPN Engine") {
+            throw "service display name is not FlinkVPN Engine: $($svc.DisplayName)"
+          }
+          Write-Host "DISPLAY-NAME-OK: uninstall list + Start menu + desktop + service = FlinkVPN, no FlyLink entry"
           # Unified-build markers: account UI (#10/#12) in jars.
           $markers = @(
             "com/flylink/desktop/account/AccountController.class",
@@ -486,7 +570,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "createDistributable 0.1.1 failed" }
           $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
             Select-Object -First 1
-          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlyLink-0.1.1.msi"
+          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-0.1.1.msi"
           & windows/ci/Build-Msi.ps1 -AppImageDir $exe.Directory.FullName -Version "0.1.1" -OutMsi $out
           Add-Content $env:GITHUB_ENV "FLYLINK_MSI_UPGRADE_PATH=$out"
       - name: Install 0.1.1 over 0.1.0 + verify version and service
@@ -522,10 +606,13 @@ jobs:
           if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec upgrade timed out after 300s" }
           Write-Host "msiexec upgrade exit: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) { throw "MSI upgrade failed" }
-          $entry = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
+          $entries = @(Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
             ForEach-Object { Get-ItemProperty $_.PSPath } |
-            Where-Object { $_.DisplayName -eq "FlyLink" } | Select-Object -First 1
-          if (-not $entry) { throw "uninstall registry entry for FlyLink not found" }
+            Where-Object { $_.DisplayName -in @("FlinkVPN", "FlyLink") })
+          if ($entries.Count -ne 1 -or $entries[0].DisplayName -ne "FlinkVPN") {
+            throw "uninstall entries after upgrade unexpected: $($entries.DisplayName -join ',')"
+          }
+          $entry = $entries[0]
           Write-Host "registry DisplayVersion=$($entry.DisplayVersion)"
           if ($entry.DisplayVersion -ne "0.1.1") { throw "upgrade did not land: $($entry.DisplayVersion)" }
           $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
@@ -590,6 +677,61 @@ jobs:
               Start-Process msiexec.exe -ArgumentList @("/x", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart") -Wait | Out-Null
             }
           }
+      - name: Old FlyLink-named install upgrades to FlinkVPN (no double install)
+        shell: pwsh
+        run: |
+          # Prove the rename upgrade path for real: build an
+          # old-name package (same UpgradeCode, ProductName
+          # FlyLink, like pre-rename test builds), install it,
+          # then install the FlinkVPN 0.1.1 MSI over it. Exactly
+          # one uninstall entry (FlinkVPN) may remain.
+          $oldMsi = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlyLink-oldname-0.1.0.msi"
+          $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
+            Select-Object -First 1
+          & windows/ci/Build-Msi.ps1 -AppImageDir $exe.Directory.FullName -Version "0.1.0" -OutMsi $oldMsi -ProductName "FlyLink"
+          function Install-Msi([string]$path, [string]$logName) {
+            $log = Join-Path $env:GITHUB_WORKSPACE $logName
+            $p = Start-Process msiexec.exe -ArgumentList @("/i", $path, "/quiet", "/norestart", "/L*v", $log) -PassThru
+            if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec install timed out: $path" }
+            if ($p.ExitCode -notin 0, 3010) { throw "msiexec install failed ($($p.ExitCode)): $path" }
+          }
+          function Get-Entries {
+            @(Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
+              ForEach-Object { Get-ItemProperty $_.PSPath } |
+              Where-Object { $_.DisplayName -in @("FlinkVPN", "FlyLink") })
+          }
+          try {
+            Install-Msi $oldMsi "msi-oldname-install.log"
+            $e = @(Get-Entries)
+            if ($e.Count -ne 1 -or $e[0].DisplayName -ne "FlyLink") {
+              throw "old-name install entry unexpected: $($e.DisplayName -join ',')"
+            }
+            Write-Host "OLDNAME-INSTALL-OK: DisplayName=FlyLink version=$($e[0].DisplayVersion)"
+            Install-Msi $env:FLYLINK_MSI_UPGRADE_PATH "msi-oldname-upgrade.log"
+            $e = @(Get-Entries)
+            if ($e.Count -ne 1) {
+              throw "double install after rename upgrade: $($e.DisplayName -join ',')"
+            }
+            if ($e[0].DisplayName -ne "FlinkVPN" -or $e[0].DisplayVersion -ne "0.1.1") {
+              throw "rename upgrade entry unexpected: $($e[0].DisplayName) $($e[0].DisplayVersion)"
+            }
+            $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
+            if (-not $svc -or $svc.Status -ne "Running") {
+              throw "FlyLinkEngine not running after rename upgrade"
+            }
+            if ($svc.DisplayName -ne "FlinkVPN Engine") {
+              throw "service display name after rename upgrade: $($svc.DisplayName)"
+            }
+            $oldMenu = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlyLink\FlyLink.lnk"
+            if (Test-Path $oldMenu) { throw "old FlyLink Start-menu shortcut survived rename upgrade" }
+            Write-Host "RENAME-UPGRADE-OK: FlyLink 0.1.0 -> FlinkVPN 0.1.1, single entry, no double install"
+            Add-Content $env:GITHUB_STEP_SUMMARY "Rename upgrade: old FlyLink install upgraded in place to FlinkVPN, single entry"
+          } finally {
+            foreach ($path in @($env:FLYLINK_MSI_UPGRADE_PATH, $oldMsi)) {
+              $p = Start-Process msiexec.exe -ArgumentList @("/x", $path, "/quiet", "/norestart") -PassThru
+              [void]$p.WaitForExit(300000)
+            }
+          }
       - name: Upload MSI install/upgrade/uninstall logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -600,5 +742,79 @@ jobs:
             msi-upgrade.log
             msi-uninstall.log
             msi-invalid-grant-keys.log
+            msi-oldname-install.log
+            msi-oldname-upgrade.log
           if-no-files-found: ignore
+          retention-days: 7
+
+  # macOS DMG test package (formal batch 1C): Compose Desktop
+  # jpackage DMG really built on the macOS runner, bundled
+  # licenses/SBOM verified inside both the .app image and the DMG,
+  # uploaded as a short-lived TEST artifact. Unsigned and NOT
+  # notarized (no Developer ID CA signing in this batch): Gatekeeper
+  # warns on first open. No PacketTunnel/engine is bundled yet and
+  # this is not a public release. See macos/README.md.
+  macos-dmg:
+    name: macOS DMG test package (build/verify licenses+SBOM)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android platform 36 (runner-preinstalled SDK)
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKM=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager* 2>/dev/null | head -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0"
+      - name: Stage bundled licenses + SBOM (Lucide/Noto/GPL/Wintun/notices)
+        shell: bash
+        run: |
+          bash macos/ci/stage-licenses.sh
+          echo "macOS staging: licenses + SBOM staged (unsigned, not notarized)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build DMG (Compose Desktop packageDmg)
+        shell: bash
+        run: ./gradlew :app:packageDmg --stacktrace
+      - name: Locate DMG + app image, size + SHA-256
+        shell: bash
+        run: |
+          DMG=$(find app/build/compose/binaries/main/dmg -name '*.dmg' | head -1)
+          APP=$(find app/build/compose/binaries/main/app -maxdepth 1 -name '*.app' | head -1)
+          test -n "$DMG" || { echo "DMG not found"; find app/build/compose/binaries -maxdepth 4 | head -50; exit 1; }
+          test -n "$APP" || { echo "app image not found"; find app/build/compose/binaries -maxdepth 4 | head -50; exit 1; }
+          echo "DMG=$DMG APP=$APP arch=$(uname -m)"
+          ls -lh "$DMG"
+          shasum -a 256 "$DMG"
+          echo "FLYLINK_DMG=$DMG" >> "$GITHUB_ENV"
+          echo "FLYLINK_APP=$APP" >> "$GITHUB_ENV"
+          echo "DMG: $DMG | arch $(uname -m) | unsigned, not notarized (test package)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify app image bundle (licenses/SBOM byte-identical)
+        shell: bash
+        run: bash macos/ci/verify-bundle.sh "$FLYLINK_APP"
+      - name: Verify DMG contents (mount read-only, verify app inside)
+        shell: bash
+        run: |
+          MNT=$(mktemp -d /tmp/flylink-dmg.XXXXXX)
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$FLYLINK_DMG"
+          trap 'hdiutil detach "$MNT" || true' EXIT
+          ls -la "$MNT"
+          APP_IN_DMG=$(find "$MNT" -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP_IN_DMG" || { echo "no .app inside DMG"; exit 1; }
+          bash macos/ci/verify-bundle.sh "$APP_IN_DMG"
+          echo "DMG-VERIFY-OK: app inside DMG carries licenses + SBOM"
+      - name: Signing status (honest - unsigned, not notarized)
+        shell: bash
+        run: |
+          codesign -dv "$FLYLINK_APP" 2>&1 || echo "codesign: no signature (expected, test package)"
+          echo "SIGNING: unsigned / not notarized by design in this batch; Gatekeeper will warn" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload DMG test artifact (7 days, test only, not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: flylink-macos-dmg-test-0.1.0
+          path: app/build/compose/binaries/main/dmg/*.dmg
+          if-no-files-found: error
           retention-days: 7

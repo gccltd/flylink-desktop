@@ -13,6 +13,15 @@
 # desktop shortcuts, and keeps the historical upgradeUuid so this
 # MSI upgrades the jpackage test packages in place.
 #
+# Display name is FlinkVPN (Yi 2026-12-23, matching the logo):
+# ProductName/installer UI, Start-menu folder, shortcut names and
+# the uninstall-list entry all read FlinkVPN. The UpgradeCode is
+# UNCHANGED and MajorUpgrade stays on, so a FlinkVPN MSI upgrades
+# an old FlyLink-named install in place instead of double-installing
+# (CI proves this by installing a -ProductName FlyLink build first).
+# Internal identities do not change: FlyLink.exe, the FlyLinkEngine
+# service name, the install folder and component GUIDs stay as-is.
+#
 # Kill Switch is NOT enabled by installation: the helper gate stays
 # off unless FLYLINK_ALLOW_KILL_SWITCH=1 is set after isolated
 # real-machine verification.
@@ -33,7 +42,11 @@
 param(
     [Parameter(Mandatory)][string]$AppImageDir,
     [Parameter(Mandatory)][string]$Version,
-    [Parameter(Mandatory)][string]$OutMsi
+    [Parameter(Mandatory)][string]$OutMsi,
+    # Display name only (ProductName/shortcuts/menu/uninstall list).
+    # Default FlinkVPN; CI passes FlyLink solely to build an
+    # old-name package proving the upgrade path. Never ship that.
+    [string]$ProductName = "FlinkVPN"
 )
 $ErrorActionPreference = 'Stop'
 $upgradeUuid = "ae643e6f-8ce9-45ab-b282-5650b74d3bc3"
@@ -95,8 +108,8 @@ foreach ($file in $files) {
         $engineFileId = $fileId
         [void]$components.AppendLine(@"
         <ServiceInstall Id="FlyLinkEngineInstall" Name="FlyLinkEngine"
-            DisplayName="FlyLink Engine"
-            Description="FlyLink 特权引擎辅助程序（Named Pipe IPC、Wintun）。由 FlyLink 桌面应用安装；请勿手动启动。"
+            DisplayName="$ProductName Engine"
+            Description="$ProductName 特权引擎辅助程序（Named Pipe IPC、Wintun）。由 $ProductName 桌面应用安装；请勿手动启动。"
             Type="ownProcess" Start="auto" ErrorControl="normal"
             Account="LocalSystem" Vital="yes" />
         <ServiceControl Id="FlyLinkEngineControl" Name="FlyLinkEngine"
@@ -116,17 +129,17 @@ $wxs = @"
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
      xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
-  <Product Id="*" Name="FlyLink" Language="2052" Version="$Version"
+  <Product Id="*" Name="$ProductName" Language="2052" Version="$Version"
       Manufacturer="FlinkVPN" UpgradeCode="$upgradeUuid">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
         InstallPrivileges="elevated" Platform="x64"
-        Description="FlyLink 桌面客户端（开发构建，自签名测试包）" />
+        Description="$ProductName 桌面客户端（开发构建，自签名测试包）" />
     <!-- AllowSameVersionUpgrades: test packages all carry version
          0.1.0, and without this every reinstall stacked another
          product entry instead of upgrading in place (18 duplicate
          FlyLink entries found on the test machine 2026-12-22). -->
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
-        DowngradeErrorMessage="已安装更高版本的 FlyLink。" />
+        DowngradeErrorMessage="已安装更高版本的 $ProductName。" />
     <!-- Upgrade/uninstall while the GUI is running (including
          hidden in the tray, where WM_CLOSE only hides it): kill
          FlyLink.exe before files are replaced instead of failing
@@ -163,7 +176,7 @@ $wxs = @"
         <Directory Id="INSTALLFOLDER" Name="FlyLink" />
       </Directory>
       <Directory Id="ProgramMenuFolder">
-        <Directory Id="ProgramMenuDir" Name="FlyLink" />
+        <Directory Id="ProgramMenuDir" Name="$ProductName" />
       </Directory>
       <Directory Id="DesktopFolder" Name="Desktop" />
       <Directory Id="SystemFolder" Name="System32" />
@@ -171,7 +184,7 @@ $wxs = @"
 $($components.ToString())
     <DirectoryRef Id="ProgramMenuDir">
       <Component Id="cmp_shortcut_menu" Guid="$(DeterministicGuid 'shortcut-menu')" Win64="yes">
-        <Shortcut Id="shortcut_menu" Name="FlyLink" Description="FlyLink 桌面客户端"
+        <Shortcut Id="shortcut_menu" Name="$ProductName" Description="$ProductName 桌面客户端"
             Target="[INSTALLFOLDER]FlyLink.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\FlyLink" Name="installed"
             Type="integer" Value="1" KeyPath="yes" />
@@ -180,7 +193,7 @@ $($components.ToString())
     </DirectoryRef>
     <DirectoryRef Id="DesktopFolder">
       <Component Id="cmp_shortcut_desktop" Guid="$(DeterministicGuid 'shortcut-desktop')" Win64="yes">
-        <Shortcut Id="shortcut_desktop" Name="FlyLink" Description="FlyLink 桌面客户端"
+        <Shortcut Id="shortcut_desktop" Name="$ProductName" Description="$ProductName 桌面客户端"
             Target="[INSTALLFOLDER]FlyLink.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\FlyLink" Name="desktopShortcut"
             Type="integer" Value="1" KeyPath="yes" />
