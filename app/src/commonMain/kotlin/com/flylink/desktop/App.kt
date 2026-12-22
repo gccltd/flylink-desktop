@@ -51,6 +51,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -466,6 +467,9 @@ fun FlyLinkApp(
     // Host-owned window chrome (drag area + min/max/close) rendered
     // in the sky title strip; null in render tests / non-desktop.
     titleBarContent: (@Composable RowScope.() -> Unit)? = null,
+    // Host drag area, split from the window controls so the auth
+    // logo entries can sit between drag area and controls.
+    titleBarDragContent: (@Composable RowScope.() -> Unit)? = null,
     // Maximized: square and flush (DWM corner preference off);
     // floating: native DWM rounded corners around this shell.
     windowMaximized: Boolean = false,
@@ -622,10 +626,22 @@ fun FlyLinkApp(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LogoRow()
-                if (titleBarContent != null) {
-                    titleBarContent()
+                if (titleBarDragContent != null) {
+                    titleBarDragContent()
                 } else {
                     Spacer(Modifier.weight(1f))
+                }
+                // Yi 2026-12-22: the three official entries move to
+                // the window title strip, logo only (no text), on
+                // the auth screens, left of the window controls;
+                // they used to squeeze the login footer out of the
+                // 1120x744 window.
+                if (nav.current.isAuth) {
+                    TitleBarOfficialLogos(onOpenExternal)
+                    Spacer(Modifier.width(14.dp))
+                }
+                if (titleBarContent != null) {
+                    titleBarContent()
                 }
             }
             // Isolation is never silent: a persistent banner names
@@ -941,7 +957,7 @@ private fun FlinkTextField(
         shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = FlinkColors.Brand,
-            unfocusedBorderColor = FlinkColors.ControlBorder,
+            unfocusedBorderColor = FlinkColors.Border,
             focusedTextColor = FlinkColors.Ink,
             unfocusedTextColor = FlinkColors.Ink,
             focusedPlaceholderColor = FlinkColors.Placeholder,
@@ -985,7 +1001,7 @@ private fun FlinkPasswordField(
         shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = FlinkColors.Brand,
-            unfocusedBorderColor = FlinkColors.ControlBorder,
+            unfocusedBorderColor = FlinkColors.Border,
             focusedTextColor = FlinkColors.Ink,
             unfocusedTextColor = FlinkColors.Ink,
             focusedPlaceholderColor = FlinkColors.Placeholder,
@@ -1037,14 +1053,22 @@ private fun ArtOrFallback(art: ImageBitmap?, modifier: Modifier) {
 // ---------- auth ----------
 
 /**
- * Early auth cover (concept 01, restored 2026-12-22): sky shows
- * through, complete glass-shield art bleeds to the panel edges
- * (no card, no rounded clip), title centred above it. Shared by
- * login (both 账号登录 / 订阅链接 tabs) and register/verify/reset
- * so the cover can never drift between auth screens again.
+ * Early auth cover (concept 01/02/03/05, restored 2026-12-22):
+ * sky shows through, complete glass art bleeds to the panel
+ * edges (no card, no rounded clip), title centred above it.
+ * Title/subtitle/art follow the concept screen — login shield
+ * 安全连接，隐私优先。/ register+verify envelope 一个账户，轻松管理。/
+ * reset envelope 重设密码，找回账户。— sharing one component so
+ * the cover can never drift between auth screens again.
  */
 @Composable
-private fun AuthCover(art: ImageBitmap?, modifier: Modifier = Modifier) {
+private fun AuthCover(
+    art: ImageBitmap?,
+    titleLead: String,
+    titleAccent: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+) {
     Box(modifier) {
         ArtOrFallback(
             art,
@@ -1064,19 +1088,21 @@ private fun AuthCover(art: ImageBitmap?, modifier: Modifier = Modifier) {
                 },
         )
         Column(Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 24.dp)) {
-            Spacer(Modifier.height(20.dp))
+            // Concept hero sits ~123dp from the window top
+            // (55 title strip + 68 here).
+            Spacer(Modifier.height(44.dp))
             Text(
                 buildAnnotatedString {
-                    append(tr("安全连接，", "Secure connection, "))
+                    append(titleLead)
                     withStyle(SpanStyle(color = FlinkColors.Brand)) {
-                        append(tr("隐私优先。", "privacy first."))
+                        append(titleAccent)
                     }
                 },
                 style = FlinkType.HeroTitle,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                tr("登录后即可查看真实套餐、同步并选择节点。", "Sign in to see your real plan, sync and pick a node."),
+                subtitle,
                 style = FlinkType.Body, color = FlinkColors.Secondary, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
             )
@@ -1129,8 +1155,25 @@ private fun AuthLayout(
     }
     Row(Modifier.fillMaxSize()) {
         AuthCover(
-            if (screen == Screen.Register || screen == Screen.VerifyEmail) mailArt ?: shieldArt else shieldArt,
-            Modifier.width(548.dp).fillMaxHeight(),
+            // Concept art: envelope for register/verify/reset,
+            // shield only for login.
+            mailArt ?: shieldArt,
+            titleLead = if (screen == Screen.ResetPassword) {
+                tr("重设密码，", "Reset password, ")
+            } else {
+                tr("一个账户，", "One account, ")
+            },
+            titleAccent = if (screen == Screen.ResetPassword) {
+                tr("找回账户。", "recover it.")
+            } else {
+                tr("轻松管理。", "easy to manage.")
+            },
+            subtitle = if (screen == Screen.ResetPassword) {
+                tr("在用户中心重设密码后，回到这里登录。", "Reset it in the user center, then sign in here.")
+            } else {
+                tr("验证邮箱后，即可选购套餐、管理订阅。", "Verify your email to pick a plan and manage your subscription.")
+            },
+            modifier = Modifier.width(548.dp).fillMaxHeight(),
         )
         Box(
             Modifier.weight(1f).fillMaxHeight()
@@ -1139,44 +1182,17 @@ private fun AuthLayout(
                 .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Column(Modifier.width(400.dp).verticalScroll(rememberScrollState())) {
-                // Register has no back link (Yi 2026-12-22, same as
-                // login); verify/reset keep it so they are never a
-                // dead end, with the form draft preserved.
+            Column(Modifier.width(420.dp).verticalScroll(rememberScrollState())) {
+                // No top back link on any auth screen (concept
+                // 01/02/03/05; Yi 2026-12-22 for login/register):
+                // verify/reset keep their bottom return links, so
+                // no screen is a dead end.
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (screen != Screen.Register) {
-                        TextButton(onClick = onBack) {
-                            Text(tr("‹ 返回上一页", "‹ Back"), style = FlinkType.Link, color = FlinkColors.Brand)
-                        }
-                    }
                     Spacer(Modifier.weight(1f))
-                    // Concept EN switch (globe + EN), wired to the same
-                    // persisted language setting as Settings.
-                    Row(
-                        Modifier.clickable {
-                            onSettingsChange(
-                                settings.copy(
-                                    language = if (settings.language == UiLanguage.En) {
-                                        UiLanguage.Zh
-                                    } else {
-                                        UiLanguage.En
-                                    },
-                                ),
-                            )
-                        }.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FlinkIconGlyph(FlinkIcon.Languages, 18, FlinkColors.Secondary)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            if (settings.language == UiLanguage.En) "中文" else "EN",
-                            style = FlinkType.BodyStrong,
-                            color = FlinkColors.Ink,
-                        )
-                    }
+                    AuthLanguageSwitch(settings, onSettingsChange)
                 }
                 when (screen) {
                     Screen.Login -> LoginForm(
@@ -1189,17 +1205,8 @@ private fun AuthLayout(
                     Screen.VerifyEmail -> VerifyForm(draft, onNavigate, onOpenPortal)
                     else -> ResetForm(draft, onNavigate, onOpenPortal)
                 }
-                Spacer(Modifier.height(26.dp))
-                Row(
-                    Modifier.align(Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FooterLink(tr("帮助中心", "Help center")) { onOpenExternal(FlinkLinks.Help) }
-                    Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
-                    FooterLink(tr("服务条款", "Terms of Service")) { onOpenExternal(FlinkLinks.Terms) }
-                    Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
-                    FooterLink(tr("隐私政策", "Privacy Policy")) { onOpenExternal(FlinkLinks.Privacy) }
-                }
+                Spacer(Modifier.height(22.dp))
+                AuthFooter(onOpenExternal, Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
@@ -1236,9 +1243,16 @@ private fun LoginLayout(
         account.phase != AccountPhase.TOTP_REQUIRED
     Row(Modifier.fillMaxSize()) {
         // Left: early complete shield cover (concept 01). Weight
-        // (not fixed 548dp) so the 452dp form still fits at the
+        // (not fixed 548dp) so the 420dp form still fits at the
         // 960dp minimum window; at 1120dp this is ~548dp.
-        AuthCover(shieldArt, Modifier.weight(0.98f).fillMaxHeight())
+        // Form column 420dp matches the concept column width.
+        AuthCover(
+            shieldArt,
+            titleLead = tr("安全连接，", "Secure connection, "),
+            titleAccent = tr("隐私优先。", "privacy first."),
+            subtitle = tr("登录后即可查看套餐、选择节点。", "Sign in to see your plan and pick a node."),
+            modifier = Modifier.weight(0.98f).fillMaxHeight(),
+        )
         // Right: language, tabs, form, footer links. No back link
         // on login (Yi 2026-12-22, same as register).
         Box(
@@ -1249,37 +1263,23 @@ private fun LoginLayout(
             contentAlignment = Alignment.Center,
         ) {
             Column(
-                Modifier.width(452.dp)
+                Modifier.width(420.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 20.dp),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Spacer(Modifier.weight(1f))
-                    Text(
-                        if (settings.language == UiLanguage.En) "中文" else "EN",
-                        style = FlinkType.BodyStrong, color = FlinkColors.Ink,
-                        modifier = Modifier.clickable {
-                            onSettingsChange(
-                                settings.copy(
-                                    language = if (settings.language == UiLanguage.En) {
-                                        UiLanguage.Zh
-                                    } else {
-                                        UiLanguage.En
-                                    },
-                                ),
-                            )
-                        }.padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
+                    AuthLanguageSwitch(settings, onSettingsChange)
                 }
                 if (account.phase != AccountPhase.TOTP_REQUIRED) {
                     AuthTabs(
                         subTab = subTab,
                         onSelect = { draft.loginTab = it },
                     )
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(16.dp))
                 }
                 if (subTab) {
                     SubLinkForm(
@@ -1294,22 +1294,12 @@ private fun LoginLayout(
                         draft, account, onNavigate, onLogin,
                         onSubmitTotp, onCancelTotp, onRestore, onOpenPortal,
                         onOpenExternal,
-                        compact = true,
                         onWebLogin = onWebLogin,
                         onCancelWebLogin = onCancelWebLogin,
                     )
                 }
-                Spacer(Modifier.height(26.dp))
-                Row(
-                    Modifier.align(Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FooterLink(tr("帮助中心", "Help center")) { onOpenExternal(FlinkLinks.Help) }
-                    Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
-                    FooterLink(tr("服务条款", "Terms of Service")) { onOpenExternal(FlinkLinks.Terms) }
-                    Text("  |  ", color = FlinkColors.Secondary, style = FlinkType.Footer)
-                    FooterLink(tr("隐私政策", "Privacy Policy")) { onOpenExternal(FlinkLinks.Privacy) }
-                }
+                Spacer(Modifier.height(22.dp))
+                AuthFooter(onOpenExternal, Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
@@ -1390,7 +1380,7 @@ private fun SubLinkForm(
         shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = FlinkColors.Brand,
-            unfocusedBorderColor = FlinkColors.ControlBorder,
+            unfocusedBorderColor = FlinkColors.Border,
             focusedTextColor = FlinkColors.Ink,
             unfocusedTextColor = FlinkColors.Ink,
             focusedPlaceholderColor = FlinkColors.Placeholder,
@@ -1499,10 +1489,161 @@ private fun SubLinkForm(
     }
 }
 
+/** Concept EN switch: globe + EN, same on every auth screen. */
+@Composable
+private fun AuthLanguageSwitch(
+    settings: UiSettings,
+    onSettingsChange: (UiSettings) -> Unit,
+) {
+    Row(
+        Modifier.clickable {
+            onSettingsChange(
+                settings.copy(
+                    language = if (settings.language == UiLanguage.En) {
+                        UiLanguage.Zh
+                    } else {
+                        UiLanguage.En
+                    },
+                ),
+            )
+        }.padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FlinkIconGlyph(FlinkIcon.Globe, 16, FlinkColors.Secondary)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            if (settings.language == UiLanguage.En) "中文" else "EN",
+            style = FlinkType.Small,
+            color = FlinkColors.Ink,
+        )
+    }
+}
+
+/** Concept footer: ? 帮助中心 | 服务条款 | 隐私政策, wide gaps, 13px. */
+@Composable
+private fun AuthFooter(onOpenExternal: (String) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.clickable { onOpenExternal(FlinkLinks.Help) }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FlinkIconGlyph(FlinkIcon.CircleHelp, 15, FlinkColors.Secondary)
+            Spacer(Modifier.width(5.dp))
+            Text(tr("帮助中心", "Help center"), color = FlinkColors.Secondary, style = FlinkType.Small)
+        }
+        Text("    |    ", color = FlinkColors.Secondary, style = FlinkType.Small)
+        FooterLink(tr("服务条款", "Terms of Service")) { onOpenExternal(FlinkLinks.Terms) }
+        Text("    |    ", color = FlinkColors.Secondary, style = FlinkType.Small)
+        FooterLink(tr("隐私政策", "Privacy Policy")) { onOpenExternal(FlinkLinks.Privacy) }
+    }
+}
+
+/** Concept checkbox: ~16dp visual, light border (Material default
+ *  is a 20dp box with a dark outline). */
+@Composable
+private fun AuthCheckbox(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Checkbox(
+        checked, onCheckedChange,
+        modifier = Modifier.size(34.dp)
+            .graphicsLayer(scaleX = 0.8f, scaleY = 0.8f),
+        colors = CheckboxDefaults.colors(
+            checkedColor = FlinkColors.Brand,
+            uncheckedColor = Color(0xFFB9C9DE),
+            checkmarkColor = Color.White,
+        ),
+    )
+}
+
+/** Concept 02/03 steps: numbered circles joined by lines,
+ *  current step brand-blue, done steps check, todo grey. */
+@Composable
+private fun AuthSteps(current: Int) {
+    val labels = listOf(
+        tr("填写信息", "Details"),
+        tr("验证邮箱", "Verify email"),
+        tr("完成", "Done"),
+    )
+    Row(
+        Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        labels.forEachIndexed { i, label ->
+            if (i > 0) {
+                Box(
+                    Modifier.weight(1f).height(1.dp)
+                        .background(FlinkColors.Divider),
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            Box(
+                Modifier.size(20.dp).clip(CircleShape)
+                    .background(
+                        when {
+                            i < current -> FlinkColors.SelectedBg
+                            i == current -> FlinkColors.Brand
+                            else -> FlinkColors.LockedBg
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (i < current) {
+                    FlinkIconGlyph(FlinkIcon.Check, 12, FlinkColors.Brand, strokeWidth = 3f)
+                } else {
+                    Text(
+                        "${i + 1}",
+                        style = FlinkType.Micro,
+                        color = if (i == current) Color.White else FlinkColors.Secondary,
+                    )
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                style = if (i == current) FlinkType.SmallStrong else FlinkType.Small,
+                color = if (i == current) FlinkColors.Brand else FlinkColors.Secondary,
+            )
+            if (i < labels.lastIndex) Spacer(Modifier.width(10.dp))
+        }
+    }
+}
+
+/** Title-strip official entries, logo only (Yi 2026-12-22):
+ *  Telegram / original gradient F / GitHub, no text. */
+@Composable
+private fun TitleBarOfficialLogos(onOpenExternal: (String) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.55f))
+                .border(1.dp, FlinkColors.LineWrap, CircleShape)
+                .clickable { onOpenExternal(FlinkLinks.Telegram) },
+            contentAlignment = Alignment.Center,
+        ) { TelegramIcon() }
+        Box(
+            Modifier.size(34.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.55f))
+                .border(1.dp, FlinkColors.LineWrap, CircleShape)
+                .clickable { onOpenExternal(FlinkLinks.Website) },
+            contentAlignment = Alignment.Center,
+        ) { BrandMark(20) }
+        Box(
+            Modifier.size(34.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.55f))
+                .border(1.dp, FlinkColors.LineWrap, CircleShape)
+                .clickable { onOpenExternal(FlinkLinks.GitHub) },
+            contentAlignment = Alignment.Center,
+        ) { GitHubIcon() }
+    }
+}
+
 @Composable
 private fun FooterLink(text: String, onClick: () -> Unit) {
     Text(
-        text, color = FlinkColors.Secondary, style = FlinkType.Footer,
+        text, color = FlinkColors.Secondary, style = FlinkType.Small,
         modifier = Modifier.clickable { onClick() }.padding(vertical = 4.dp),
     )
 }
@@ -1523,7 +1664,6 @@ private fun LoginForm(
     onRestore: () -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
     onOpenExternal: (String) -> Unit = {},
-    compact: Boolean = false,
     onWebLogin: () -> Unit = {},
     onCancelWebLogin: () -> Unit = {},
 ) {
@@ -1531,9 +1671,9 @@ private fun LoginForm(
     // Isolated mode signs in with the backend's iso-login test
     // username (not an email, never a production account).
     val isolated = account.isolatedMode
-    if (!compact) {
-        Text(tr("欢迎回来", "Welcome back"), style = FlinkType.AuthTitle)
-    }
+    // Concept 01 right-column title; the subscription tab added
+    // later sits above it and must not replace it.
+    Text(tr("欢迎回来", "Welcome back"), style = FlinkType.AuthTitle)
     Text(
         if (isolated) {
             tr("使用隔离测试账号登录（用户名 + 密码，非生产账号）", "Sign in with the isolated test account (username + password, not production)")
@@ -1541,7 +1681,7 @@ private fun LoginForm(
             tr("使用邮箱和密码登录 FlinkVPN", "Sign in to FlinkVPN with email and password")
         },
         style = FlinkType.Body, color = FlinkColors.Secondary,
-        modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
+        modifier = Modifier.padding(top = 6.dp, bottom = 18.dp),
     )
     account.error?.let { ErrorBanner(it, Modifier.padding(bottom = 12.dp)) }
     account.notice?.let {
@@ -1580,7 +1720,7 @@ private fun LoginForm(
         if (isolated) tr("请输入隔离用户名", "Enter isolated username") else tr("请输入邮箱地址", "Enter email address"),
         if (isolated) FieldIcon.User else FieldIcon.Mail,
     )
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(14.dp))
     FieldLabel(tr("密码", "Password"))
     FlinkPasswordField(draft.password, { draft.password = it }, tr("请输入密码", "Enter password"))
     if (isolated) {
@@ -1593,8 +1733,8 @@ private fun LoginForm(
             modifier = Modifier.padding(top = 12.dp, bottom = 14.dp),
         )
     } else {
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(draft.rememberMe, { draft.rememberMe = it }); Text(tr("记住登录", "Remember me"), style = FlinkType.Body, color = FlinkColors.BodyDark)
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            AuthCheckbox(draft.rememberMe) { draft.rememberMe = it }; Text(tr("记住我", "Remember me"), style = FlinkType.Body, color = FlinkColors.BodyDark)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { onNavigate(Screen.ResetPassword) }) { Text(tr("忘记密码？", "Forgot password?"), style = FlinkType.Link, color = FlinkColors.Brand) }
         }
@@ -1605,7 +1745,7 @@ private fun LoginForm(
                 tr("重启后需重新登录；不保存密码。", "Sign in again after restart. Password is never saved.")
             },
             color = FlinkColors.Secondary, style = FlinkType.Small,
-            modifier = Modifier.padding(bottom = 14.dp),
+            modifier = Modifier.padding(bottom = 10.dp),
         )
     }
     val signingIn = account.phase == AccountPhase.SIGNING_IN
@@ -1637,7 +1777,7 @@ private fun LoginForm(
         if (account.rememberedEmail != null &&
             account.phase == AccountPhase.SIGNED_OUT
         ) {
-            TextButton(onClick = onRestore) { Text(tr("恢复登录", "Restore sign-in"), style = FlinkType.Link, color = FlinkColors.Brand) }
+            Text(tr("恢复登录", "Restore sign-in"), style = FlinkType.Link, color = FlinkColors.Brand, modifier = Modifier.clickable { onRestore() }.padding(vertical = 4.dp))
         }
         // Web-login hand-off: browser confirm at the Portal, then
         // the loopback callback signs this client in. While
@@ -1664,12 +1804,12 @@ private fun LoginForm(
                 )
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.Center) {
             Text(tr("还没有账户？", "No account yet?"), style = FlinkType.Body, color = FlinkColors.Secondary)
             Text(tr("  立即注册", "  Register now"), color = FlinkColors.Brand, style = FlinkType.LinkStrong,
                 modifier = Modifier.clickable { onNavigate(Screen.Register) })
         }
-        OfficialCapsules(onOpenExternal)
+        // Official entries live in the title strip now (logo only).
     }
 }
 
@@ -1711,7 +1851,7 @@ private fun CapsuleButton(modifier: Modifier, label: String, onClick: () -> Unit
         when {
             label.startsWith("Telegram") -> TelegramIcon()
             label.startsWith("GitHub") -> GitHubIcon()
-            else -> FlinkFIcon()
+            else -> BrandMark(20)
         }
         Spacer(Modifier.width(6.dp))
         Text(label, style = FlinkType.Small, color = FlinkColors.BodyDark, maxLines = 1)
@@ -1754,48 +1894,30 @@ private fun GitHubIcon() {
 }
 
 @Composable
-private fun FlinkFIcon() {
-    Canvas(Modifier.size(20.dp)) {
-        val w = size.width; val h = size.height
-        drawRoundRect(
-            brush = Brush.linearGradient(listOf(FlinkColors.BrandLight, FlinkColors.BrandDeep)),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.28f, w * 0.28f),
-        )
-        val f = Path().apply {
-            moveTo(w * 0.34f, h * 0.78f)
-            lineTo(w * 0.44f, h * 0.22f)
-            lineTo(w * 0.76f, h * 0.22f)
-            lineTo(w * 0.72f, h * 0.36f)
-            lineTo(w * 0.54f, h * 0.36f)
-            lineTo(w * 0.50f, h * 0.48f)
-            lineTo(w * 0.68f, h * 0.48f)
-            lineTo(w * 0.65f, h * 0.61f)
-            lineTo(w * 0.47f, h * 0.61f)
-            lineTo(w * 0.43f, h * 0.78f)
-            close()
-        }
-        drawPath(f, Color.White)
-    }
-}
-
-@Composable
 private fun RegisterForm(
     draft: AuthDraft, onNavigate: (Screen) -> Unit,
     onOpenExternal: (String) -> Unit, onOpenPortal: (PortalDestination) -> Unit,
 ) {
     var hint by remember { mutableStateOf("") }
     Text(tr("创建账户", "Create account"), style = FlinkType.AuthTitle)
-    Text(tr("填写信息 → 验证邮箱 → 注册完成", "Details → Verify email → Done"), style = FlinkType.Body, color = FlinkColors.Secondary, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
+    // Concept 02 steps (numbered circles + lines).
+    AuthSteps(current = 0)
     FieldLabel(tr("电子邮箱", "Email"))
     FlinkTextField(draft.email, { draft.email = it }, tr("请输入邮箱地址", "Enter email address"), FieldIcon.Mail)
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
     FieldLabel(tr("设置密码", "Set password"))
-    FlinkPasswordField(draft.password, { draft.password = it }, tr("请设置密码", "Set a password"))
-    Spacer(Modifier.height(18.dp))
+    FlinkPasswordField(draft.password, { draft.password = it }, tr("请输入密码", "Enter password"))
+    // Concept hint; same policy the user center enforces.
+    Text(
+        tr("至少 8 位，包含大写字母、数字和符号", "At least 8 characters with an uppercase letter, a number, and a symbol"),
+        style = FlinkType.Small, color = FlinkColors.Secondary,
+        modifier = Modifier.padding(top = 8.dp),
+    )
+    Spacer(Modifier.height(16.dp))
     FieldLabel(tr("确认密码", "Confirm password"))
     FlinkPasswordField(draft.confirmPassword, { draft.confirmPassword = it }, tr("请再次输入密码", "Enter password again"))
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(draft.agreeTerms, { draft.agreeTerms = it })
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AuthCheckbox(draft.agreeTerms) { draft.agreeTerms = it }
         Text(tr("我已阅读并同意", "I have read and agree to "), style = FlinkType.Small)
         Text(tr("《服务条款》", "Terms of Service"), color = FlinkColors.Brand, style = FlinkType.Small,
             modifier = Modifier.clickable { onOpenExternal(FlinkLinks.Terms) })
@@ -1803,19 +1925,27 @@ private fun RegisterForm(
         Text(tr("《隐私政策》", "Privacy Policy"), color = FlinkColors.Brand, style = FlinkType.Small,
             modifier = Modifier.clickable { onOpenExternal(FlinkLinks.Privacy) })
     }
-    PrimaryButton(tr("注册  →", "Register  →"), enabled = draft.agreeTerms) {
+    // Registration really happens in the user center (this client
+    // sends no code), so the primary button is that real action —
+    // not a grey 注册 that only shows a hint, with the real entry
+    // duplicated below it.
+    PrimaryButton(tr("在用户中心注册  →", "Register in the user center  →"), enabled = draft.agreeTerms) {
         hint = when {
             !emailLooksValid(draft.email) -> tr("请先填写正确的邮箱地址。", "Enter a valid email address first.")
-            draft.password.isEmpty() -> tr("请先设置密码。", "Set a password first.")
+            draft.password.length < 8 ||
+                draft.password.none { it.isUpperCase() } ||
+                draft.password.none { it.isDigit() } ||
+                draft.password.all { it.isLetterOrDigit() } ->
+                tr("密码至少 8 位，包含大写字母、数字和符号。", "Password: at least 8 characters with an uppercase letter, a number, and a symbol.")
             draft.password != draft.confirmPassword -> tr("两次输入的密码不一致，请检查。", "Passwords do not match. Please check.")
-            else -> tr("注册在用户中心完成，客户端不会发送验证码。注册后回到这里用同一邮箱登录。", "Registration happens in the user center; this client sends no code. Register there, then sign in here with the same email.")
+            else -> ""
         }
+        if (hint.isEmpty()) onOpenPortal(PortalDestination.REGISTER)
     }
     HintText(hint)
-    PortalButton(tr("在用户中心注册", "Register in the user center")) { onOpenPortal(PortalDestination.REGISTER) }
-    Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center) {
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.Center) {
         Text(tr("已有账户？", "Already have an account?"), style = FlinkType.Body, color = FlinkColors.Secondary)
-        Text(tr("  直接登录", "  Sign in"), color = FlinkColors.Brand, style = FlinkType.LinkStrong,
+        Text(tr("  立即登录", "  Sign in now"), color = FlinkColors.Brand, style = FlinkType.LinkStrong,
             modifier = Modifier.clickable { onNavigate(Screen.Login) })
     }
 }
@@ -1825,35 +1955,25 @@ private fun VerifyForm(
     draft: AuthDraft, onNavigate: (Screen) -> Unit,
     onOpenPortal: (PortalDestination) -> Unit,
 ) {
-    var hint by remember { mutableStateOf("") }
     Text(tr("验证邮箱", "Verify email"), style = FlinkType.AuthTitle)
-    // Honest: no code has been sent by this build, so do not claim one was.
+    // Concept 03 steps; the 6-box code entry itself is NOT faked:
+    // this client neither sends nor checks codes, verification
+    // happens during user-center registration.
+    AuthSteps(current = 1)
     Text(
         tr("邮箱验证在用户中心注册时完成，客户端不发送也不校验验证码。", "Email verification happens during user-center registration; this client neither sends nor checks codes."),
-        color = FlinkColors.Secondary, style = FlinkType.Body, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp),
+        color = FlinkColors.Secondary, style = FlinkType.Body, modifier = Modifier.padding(bottom = 22.dp),
     )
-    FieldLabel(tr("验证码", "Verification code"))
-    FlinkTextField(
-        draft.verifyCode,
-        { if (it.length <= 6 && it.all(Char::isDigit)) draft.verifyCode = it },
-        tr("6 位验证码", "6-digit code"), FieldIcon.Code,
-    )
-    Spacer(Modifier.height(20.dp))
-    PrimaryButton(tr("完成验证", "Complete verification")) {
-        hint = if (draft.verifyCode.length != 6) {
-            tr("请输入 6 位验证码。", "Enter the 6-digit code.")
-        } else {
-            tr("验证码不能在这里校验，也没有完成验证。请在用户中心注册和验证邮箱后登录。", "Codes cannot be verified here and nothing was verified. Register and verify in the user center, then sign in.")
-        }
+    PrimaryButton(tr("在用户中心注册  →", "Register in the user center  →")) {
+        onOpenPortal(PortalDestination.REGISTER)
     }
-    HintText(hint)
-    PortalButton(tr("在用户中心注册", "Register in the user center")) { onOpenPortal(PortalDestination.REGISTER) }
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-        TextButton(onClick = {
-            hint = tr("客户端不会发送验证码。请在用户中心注册。", "This client sends no code. Please register in the user center.")
-        }) { Text(tr("重新发送验证码", "Resend code"), style = FlinkType.Link, color = FlinkColors.Brand) }
-        Spacer(Modifier.weight(1f))
-        TextButton(onClick = { onNavigate(Screen.Register) }) { Text(tr("返回修改邮箱", "Back to edit email"), style = FlinkType.Link, color = FlinkColors.Brand) }
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.Center) {
+        Text(
+            tr("← 返回修改邮箱", "← Back to edit email"),
+            style = FlinkType.Link, color = FlinkColors.Brand,
+            modifier = Modifier.clickable { onNavigate(Screen.Register) }
+                .padding(vertical = 4.dp),
+        )
     }
 }
 
@@ -1864,23 +1984,34 @@ private fun ResetForm(
 ) {
     var hint by remember { mutableStateOf("") }
     Text(tr("重置密码", "Reset password"), style = FlinkType.AuthTitle)
-    Text(tr("重置密码在用户中心完成，这里带你过去。", "Password reset happens in the user center; we will take you there."), style = FlinkType.Body, color = FlinkColors.Secondary, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
+    // Concept 05 fields (code + new password) are NOT faked: reset
+    // really happens in the user center, so one honest primary
+    // action takes the user there (previously two duplicate
+    // buttons, the first of which only showed a hint).
+    Text(
+        tr("重置密码在用户中心完成，这里带你过去。", "Password reset happens in the user center; we will take you there."),
+        style = FlinkType.Body, color = FlinkColors.Secondary,
+        modifier = Modifier.padding(top = 8.dp, bottom = 24.dp),
+    )
     FieldLabel(tr("电子邮箱", "Email"))
-    FlinkTextField(draft.email, { draft.email = it }, tr("请输入邮箱地址", "Enter email address"), FieldIcon.Mail)
+    FlinkTextField(draft.email, { draft.email = it }, tr("请输入注册邮箱", "Enter registered email"), FieldIcon.Mail)
     Spacer(Modifier.height(20.dp))
-    PrimaryButton(tr("去用户中心重置密码", "Reset password in the user center")) {
-        // Only a real backend result may claim success; reset runs
-        // in the user center, so say so and stay on this page.
-        hint = if (!emailLooksValid(draft.email)) {
-            tr("请先填写正确的邮箱地址。", "Enter a valid email address first.")
+    PrimaryButton(tr("去用户中心重置密码  →", "Reset password in the user center  →")) {
+        if (!emailLooksValid(draft.email)) {
+            hint = tr("请先填写正确的邮箱地址。", "Enter a valid email address first.")
         } else {
-            tr("密码还没有被重置。请点下方按钮，在用户中心重置密码后登录。", "Your password has not been reset yet. Use the button below to reset it in the user center, then sign in.")
+            hint = ""
+            onOpenPortal(PortalDestination.LOGIN_HELP)
         }
     }
     HintText(hint)
-    PortalButton(tr("在用户中心重置密码", "Reset password in the user center")) { onOpenPortal(PortalDestination.LOGIN_HELP) }
-    TextButton(onClick = { onNavigate(Screen.Login) }) {
-        Text(tr("返回登录", "Back to sign in"), style = FlinkType.Link, color = FlinkColors.Brand)
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.Center) {
+        Text(
+            tr("← 返回登录", "← Back to sign in"),
+            style = FlinkType.Link, color = FlinkColors.Brand,
+            modifier = Modifier.clickable { onNavigate(Screen.Login) }
+                .padding(vertical = 4.dp),
+        )
     }
 }
 
