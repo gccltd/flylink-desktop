@@ -3278,23 +3278,24 @@ private fun NodesScreen(
                                             if (selected) FlinkColors.SelectedBg
                                             else Color.Transparent,
                                         )
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        label, style = FlinkType.Body,
+                                        label, style = FlinkType.Footer, color = FlinkColors.Ink,
                                         modifier = Modifier.weight(1f),
                                     )
                                     Text(
                                         if (selected) "✓" else "",
-                                        style = FlinkType.Body,
+                                        style = FlinkType.Footer,
                                         color = FlinkColors.Brand,
                                         modifier = Modifier.width(20.dp),
                                     )
                                 }
                             },
                             onClick = { sortMode = i; sortOpen = false },
-                            modifier = Modifier.padding(horizontal = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(0.dp),
                         )
                     }
                 }
@@ -4607,7 +4608,7 @@ private fun FlinkDropdown(
                 expanded = false
                 focusRequester.requestFocus()
             },
-            modifier = Modifier.width(188.dp)
+            modifier = Modifier.width(196.dp)
                 .background(Color.White)
                 .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(12.dp)),
             tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
@@ -4627,7 +4628,7 @@ private fun FlinkDropdown(
                                     if (selected) FlinkColors.SelectedBg
                                     else Color.Transparent,
                                 )
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -4647,7 +4648,8 @@ private fun FlinkDropdown(
                         focusRequester.requestFocus()
                         onSelect(index)
                     },
-                    modifier = Modifier.padding(horizontal = 6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(0.dp),
                 )
             }
         }

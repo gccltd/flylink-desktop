@@ -30,11 +30,13 @@ expect fun flinkSystemFontFamily(): FontFamily
 object FlinkFontCandidates {
     fun forOs(osName: String): List<String> = when {
         osName.contains("win", ignoreCase = true) -> listOf(
-            // Interactive稿 stack (Yi 2026-12-22): Segoe UI
-            // Variable Text, then Segoe UI, then YaHei UI for CJK.
+            // Concept稿 Chinese is Noto Sans SC (Yi 2026-12-22);
+            // bundled on desktop, system copy first here so the
+            // fallback table matches when the bundle is absent.
+            "Noto Sans SC",
+            "Microsoft YaHei UI",
             "Segoe UI Variable Text",
             "Segoe UI",
-            "Microsoft YaHei UI",
             "Microsoft YaHei",
             "SimSun",
             "NSimSun",
@@ -65,10 +67,10 @@ object FlinkFontCandidates {
  * FlinkTypeSourceTest). Every Text, input, placeholder, menu item
  * and Material typography slot resolves to one of these.
  *
- * Weights are only 400 (Normal) and 700 (Bold): those are the
- * two real weights Microsoft YaHei ships, so nothing is
- * synthesised and Chinese/Latin emphasis matches. Selection and
- * emphasis are shown with Bold plus colour/fill, never 500/600.
+ * Concept weights are 400/500/600 (700 only for display
+ * headings): the bundled Noto Sans SC variable font ships the
+ * whole wght axis, so Chinese/Latin emphasis matches the稿
+ * instead of YaHei Regular/Bold synthesis.
  *
  * Sizes sit on one scale (11/12/13/14/15/16/18/26/32/34) plus
  * named concept display sizes (AvatarInitial 28, AccountEmail
@@ -118,10 +120,10 @@ object FlinkType {
 
     // Sections and rows.
     val Section = style(18, FontWeight.Bold, 24)
-    val SectionSmall = style(16, FontWeight.Bold, 22)
-    val CardTitle = style(16, FontWeight.Bold, 22)
-    val Nav = style(14, FontWeight.Normal, 20)
-    val NavSelected = style(14, FontWeight(650), 20)
+    val SectionSmall = style(16, FontWeight(600), 22)
+    val CardTitle = style(16, FontWeight(600), 22)
+    val Nav = style(16, FontWeight(500), 22)
+    val NavSelected = style(16, FontWeight(600), 22)
     /** Rail-bottom person (交互稿 .fs-person): email / sub / avatar. */
     val PersonEmail = style(13, FontWeight(600), 18)
     val PersonSub = style(12, FontWeight.Normal, 17)
@@ -129,20 +131,20 @@ object FlinkType {
     /** Node-list tab labels share the nav scale. */
     val Tab = Nav
     val TabSelected = NavSelected
-    val NodeName = style(16, FontWeight.Normal, 22)
-    val NodeNameSelected = style(16, FontWeight.Bold, 22)
-    val Button = style(16, FontWeight.Bold, 22)
-    val RowTitle = style(15, FontWeight.Normal, 21)
-    val RowTitleStrong = style(15, FontWeight.Bold, 21)
+    val NodeName = style(16, FontWeight(500), 22)
+    val NodeNameSelected = style(16, FontWeight(600), 22)
+    val Button = style(16, FontWeight(600), 22)
+    val RowTitle = style(15, FontWeight(500), 21)
+    val RowTitleStrong = style(15, FontWeight(600), 21)
 
     // Body and controls.
     val Body = style(15, FontWeight.Normal, 22)
-    val BodyStrong = style(15, FontWeight.Bold, 22)
-    val SmallButton = style(15, FontWeight.Bold, 21)
-    val Link = style(15, FontWeight.Normal, 21)
-    val LinkStrong = style(15, FontWeight.Bold, 21)
-    val Label = style(14, FontWeight.Bold, 20)
-    val Footer = style(14, FontWeight.Normal, 20)
+    val BodyStrong = style(15, FontWeight(600), 22)
+    val SmallButton = style(15, FontWeight(600), 21)
+    val Link = style(15, FontWeight(500), 21)
+    val LinkStrong = style(15, FontWeight(600), 21)
+    val Label = style(14, FontWeight(600), 20)
+    val Footer = style(14, FontWeight(500), 20)
 
     // Small text. The tray menu font size aligns to Small (13).
     val Small = style(13, FontWeight.Normal, 18)

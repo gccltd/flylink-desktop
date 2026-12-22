@@ -62,6 +62,7 @@ import javax.swing.event.PopupMenuListener
  */
 internal fun trayFontCandidates(osName: String): List<String> = when {
     osName.contains("win", ignoreCase = true) -> listOf(
+        "Noto Sans SC",
         "Microsoft YaHei UI",
         "Microsoft YaHei",
         "SimSun",
@@ -84,6 +85,16 @@ internal fun chooseTrayFontFamily(
 }
 
 internal fun trayMenuFont(): Font {
+    // Register the bundled Noto Sans SC so the tray menu uses
+    // the same family as the app (Yi 2026-12-22), not YaHei.
+    try {
+        bundledNotoSansScFile()?.let { file ->
+            GraphicsEnvironment.getLocalGraphicsEnvironment()
+                .registerFont(Font.createFont(Font.TRUETYPE_FONT, file))
+        }
+    } catch (e: Exception) {
+        // Fall through to installed CJK families below.
+    }
     val available = try {
         GraphicsEnvironment.getLocalGraphicsEnvironment()
             .availableFontFamilyNames.toSet()

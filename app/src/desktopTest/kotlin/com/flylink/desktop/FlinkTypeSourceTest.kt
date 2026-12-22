@@ -86,11 +86,11 @@ class FlinkTypeSourceTest {
     }
 
     @Test
-    fun tokensUseOnlyRealYaHeiWeightsAndZeroLetterSpacing() {
+    fun tokensUseConceptWeightsAndZeroLetterSpacing() {
         for (token in FlinkType.all) {
             assertTrue(
                 token.fontWeight in listOf(
-                    FontWeight.Normal, FontWeight(600),
+                    FontWeight.Normal, FontWeight(500), FontWeight(600),
                     FontWeight(650), FontWeight.Bold, FontWeight(750),
                 ),
                 "token weight off the稿 scale, was ${token.fontWeight}",
@@ -120,7 +120,7 @@ class FlinkTypeSourceTest {
 
     @Test
     fun sharedCandidateTablePrefersExplicitSystemFamilies() {
-        assertEquals("Segoe UI Variable Text", FlinkFontCandidates.forOs("Windows 11").first())
+        assertEquals("Noto Sans SC", FlinkFontCandidates.forOs("Windows 11").first())
         assertEquals("PingFang SC", FlinkFontCandidates.forOs("Mac OS X").first())
         assertEquals("Noto Sans CJK SC", FlinkFontCandidates.forOs("Linux").first())
         assertEquals(
@@ -129,7 +129,7 @@ class FlinkTypeSourceTest {
         )
         // Tray menu is the exception: AWT has no font fallback, so
         // its Windows list is CJK-first and Segoe-free (tofu fix).
-        assertEquals("Microsoft YaHei UI", trayFontCandidates("Windows 11").first())
+        assertEquals("Noto Sans SC", trayFontCandidates("Windows 11").first())
         assertTrue(trayFontCandidates("Windows 11").none { it.contains("Segoe") })
     }
 }
