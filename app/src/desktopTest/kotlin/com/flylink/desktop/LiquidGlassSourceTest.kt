@@ -20,9 +20,9 @@ class LiquidGlassSourceTest {
         var dir: File? = File(System.getProperty("user.dir")).absoluteFile
         while (dir != null) {
             val f = File(dir, rel)
-            if (f.isFile) return f.readText()
+            if (f.isFile) return f.readText().replace("\r\n", "\n")
             val appF = File(dir, "app/$rel")
-            if (appF.isFile) return appF.readText()
+            if (appF.isFile) return appF.readText().replace("\r\n", "\n")
             dir = dir.parentFile
         }
         error("could not locate $rel")
@@ -42,8 +42,14 @@ class LiquidGlassSourceTest {
         assertTrue("windowMaximized = mainWindowState.placement" in main)
         // Glass surfaces + capsule nav selection.
         assertTrue("fun Modifier.glassSurface" in app)
-        assertTrue("RoundedCornerShape(24.dp)" in app)
-        assertTrue(".glassSurface(20, elevation = 6)" in app)
+        assertTrue("RoundedCornerShape(26.dp)" in app)
+        // Single sliding liquid-glass capsule, no nav container
+        // wrap, no capsule shadow (Yi 2026-12-22 tonight bundle).
+        assertTrue("capsuleY.animateTo(" in app)
+        assertTrue("0xFFC4DFFF" in app && "spot" in app)
+        assertTrue(".glassSurface(20)" !in app)
+        // Main panel opaque white (no glass over settings text).
+        assertTrue(".background(Color.White)" in app)
         // Original badge F paths, not a redrawn approximation.
         assertTrue("M368 318 Q560 282 812 268" in app)
         assertTrue("M446 518 Q580 496 696 488" in app)

@@ -532,20 +532,20 @@ internal fun FlyLinkTray(
 }
 
 private fun brandTrayImage(): BufferedImage {
-    val size = 64
-    val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
-    val g = image.createGraphics()
-    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-    g.color = Color(0x15, 0x5C, 0xFF)
-    g.fillRoundRect(0, 0, size, size, 16, 16)
-    g.color = Color.WHITE
-    g.font = Font(Font.SANS_SERIF, Font.BOLD, 40)
-    val metrics = g.fontMetrics
-    g.drawString(
-        "F",
-        (size - metrics.stringWidth("F")) / 2,
-        (size - metrics.height) / 2 + metrics.ascent,
-    )
-    g.dispose()
-    return image
+    // Official FlinkVPN gradient F (site favicon.svg / mark.svg,
+    // Yi 2026-12-22) — never the old pure-blue tile + white "F".
+    // Bundled as a classpath resource generated from that source.
+    try {
+        val stream = object {}.javaClass
+            .getResourceAsStream("/icon/flinkvpn-64.png")
+        if (stream != null) {
+            stream.use {
+                val img = javax.imageio.ImageIO.read(it)
+                if (img != null) return img
+            }
+        }
+    } catch (e: Exception) {
+        // Fall through to the transparent placeholder below.
+    }
+    return BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB)
 }

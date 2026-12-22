@@ -32,9 +32,10 @@ class HomeAccountConceptTest {
     @Test
     fun homeSingleFloatAndStateHints() {
         val app = source("src/commonMain/kotlin/com/flylink/desktop/App.kt")
-        // Single float, 51/49 split, radius 40, light-blue fill.
+        // Single float, 51/49 split, radius 32 (compressed
+        // height, Yi red box 2026-12-22), light-blue fill.
         assertTrue("HomeBottomFloat" in app)
-        assertTrue("RoundedCornerShape(40.dp)" in app)
+        assertTrue("RoundedCornerShape(32.dp)" in app)
         assertTrue("weight(51f)" in app && "weight(49f)" in app)
         assertTrue("0xFFDCEBFF" in app)
         // State-table hints, no standing generic copy rendered.

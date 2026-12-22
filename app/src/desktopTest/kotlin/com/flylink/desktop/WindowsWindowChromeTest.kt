@@ -31,7 +31,9 @@ class WindowsWindowChromeTest {
 
     @Test
     fun dwmCornerPreferenceRoundsFloatingAndSquaresMaximized() {
+        // Arc increased again (Yi 2026-12-22 evening): full round.
         assertEquals(DWMWCP_ROUND, dwmCornerPreference(maximized = false))
+        assertEquals(2, DWMWCP_ROUND)
         assertEquals(DWMWCP_DONOTROUND, dwmCornerPreference(maximized = true))
         assertEquals(33, DWMWA_WINDOW_CORNER_PREFERENCE)
         assertEquals(34, DWMWA_BORDER_COLOR)

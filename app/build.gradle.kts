@@ -118,6 +118,16 @@ compose.desktop {
                 // upgrades. NEVER change this: a new UUID would install
                 // side-by-side instead of upgrading in place.
                 upgradeUuid = "ae643e6f-8ce9-45ab-b282-5650b74d3bc3"
+                // Official FlinkVPN gradient-F icon (Yi 2026-12-22):
+                // generated multi-size ico (16-256) from the site
+                // source gccltd/gccwebos-site public/favicon.svg
+                // (= public/assets/growth/mark.svg), kept beside it
+                // as app/icon/flinkvpn-source-favicon.svg. Without
+                // this jpackage ships its default icon on the exe,
+                // shortcuts and taskbar.
+                iconFile.set(
+                    project.layout.projectDirectory.file("icon/flinkvpn.ico"),
+                )
             }
         }
     }

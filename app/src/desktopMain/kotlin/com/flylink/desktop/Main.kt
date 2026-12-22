@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +29,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.foundation.window.WindowDraggableArea
@@ -51,7 +54,13 @@ import java.awt.event.WindowEvent
 import java.io.File
 import java.net.URI
 import javax.swing.SwingUtilities
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.skia.Image
 
 /**
@@ -117,21 +126,30 @@ private fun WindowControlButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    // Smaller, rounder (Yi 2026-12-22 evening): 42 wide hit
+    // area, hover wash is an inset 34x30 pill with 10dp
+    // corners instead of a full-height square block.
     Box(
-        Modifier.width(46.dp).fillMaxHeight()
-            .background(
-                when {
-                    close && hovered -> Color(0xFFE81123)
-                    hovered -> Color.White.copy(alpha = 0.45f)
-                    else -> Color.Transparent
-                },
-            )
+        Modifier.width(42.dp).fillMaxHeight()
             .hoverable(interaction)
             .semantics { contentDescription = label }
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        glyph(if (close && hovered) Color.White else FlinkColors.BodyDark)
+        Box(
+            Modifier.size(width = 34.dp, height = 30.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    when {
+                        close && hovered -> Color(0xFFE81123)
+                        hovered -> Color.White.copy(alpha = 0.55f)
+                        else -> Color.Transparent
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            glyph(if (close && hovered) Color.White else FlinkColors.BodyDark)
+        }
     }
 }
 
@@ -182,14 +200,68 @@ fun main() {
     application {
     var windowVisible by remember { mutableStateOf(true) }
 
-    // Settings: loaded once, persisted on every change.
+    // Settings: loaded once, persisted on every change. Saves are
+    // async with real feedback: 保存中… while the write is in
+    // flight, 已保存 only after it succeeded, and on failure the
+    // UI rolls back to the last successful value with a row-level
+    // retry. Writes are serialised and latest-wins, so rapid
+    // toggling can never let an older write/status overwrite the
+    // newest choice.
     val settingsStore = remember { SettingsStore() }
     var settings by remember { mutableStateOf(settingsStore.load()) }
+    var lastSavedSettings by remember { mutableStateOf(settings) }
+    var settingsSaveUi by remember { mutableStateOf(SettingsSaveUi()) }
+    var failedSettingsAttempt by remember { mutableStateOf<UiSettings?>(null) }
+    val settingsSaveGate = remember { SettingsSaveGate() }
+    val settingsSaveMutex = remember { Mutex() }
+    val settingsSaveScope = remember {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
+    val uiAccessibility = remember { detectUiAccessibility() }
     LanguageState.current = settings.language
     // Latest settings for the engine intent (split mode), updated
     // synchronously on change like accountRef below, so picking a
     // mode then connecting in one go reads the new mode.
     val settingsRef = remember { mutableStateOf(settings) }
+    fun applySettingsChange(newSettings: UiSettings) {
+        val token = settingsSaveGate.begin()
+        settings = newSettings
+        settingsRef.value = newSettings
+        settingsSaveUi = SettingsSaveUi(SettingsSaveStatus.Saving)
+        settingsSaveScope.launch {
+            val saved = settingsSaveMutex.withLock {
+                settingsStore.save(newSettings)
+            }
+            // Compose state updates land on the Swing EDT.
+            javax.swing.SwingUtilities.invokeLater {
+                if (!settingsSaveGate.isLatest(token)) return@invokeLater
+                if (saved) {
+                    lastSavedSettings = newSettings
+                    failedSettingsAttempt = null
+                    settingsSaveUi = SettingsSaveUi(SettingsSaveStatus.Saved)
+                    settingsSaveScope.launch {
+                        delay(1500L)
+                        javax.swing.SwingUtilities.invokeLater {
+                            if (settingsSaveGate.isLatest(token) &&
+                                settingsSaveUi.status == SettingsSaveStatus.Saved
+                            ) {
+                                settingsSaveUi = SettingsSaveUi()
+                            }
+                        }
+                    }
+                } else {
+                    val restored = lastSavedSettings
+                    settings = restored
+                    settingsRef.value = restored
+                    failedSettingsAttempt = newSettings
+                    settingsSaveUi = SettingsSaveUi(
+                        SettingsSaveStatus.Failed,
+                        settingsFieldChanged(restored, newSettings),
+                    )
+                }
+            }
+        }
+    }
 
     // Engine state lives here, not inside the Window, so hide/restore
     // never recreates the controller or resets the snapshot.
@@ -318,6 +390,11 @@ fun main() {
     }
 
     val skyArt = remember { loadArt("/art/sky.png") }
+    // Official gradient-F window icon (site favicon.svg source,
+    // Yi 2026-12-22) for taskbar / Alt-Tab on both windows.
+    val windowIcon = remember {
+        loadArt("/icon/flinkvpn-256.png")?.let { BitmapPainter(it) }
+    }
     val shieldArt = remember { loadArt("/art/shield.jpg") }
     val mailArt = remember { loadArt("/art/mail.jpg") }
 
@@ -428,6 +505,7 @@ fun main() {
     }
     Window(
         onCloseRequest = { requestMainClose() },
+        icon = windowIcon,
         title = if (backendConfig.isolated) tr("FlinkVPN（隔离模式）", "FlinkVPN (isolated)") else "FlinkVPN",
         state = mainWindowState,
         visible = windowVisible,
@@ -488,11 +566,12 @@ fun main() {
             buttonEnabled = snapshot.buttonEnabled,
             onButtonClick = { controller.onButtonClick() },
             settings = settings,
-            onSettingsChange = {
-                settings = it
-                settingsRef.value = it
-                settingsStore.save(it)
+            onSettingsChange = { applySettingsChange(it) },
+            settingsSaveUi = settingsSaveUi,
+            onRetrySettingsSave = {
+                failedSettingsAttempt?.let { applySettingsChange(it) }
             },
+            uiAccessibility = uiAccessibility,
             onOpenExternal = ::openExternal,
             skyArt = skyArt,
             shieldArt = shieldArt,
@@ -531,9 +610,7 @@ fun main() {
                 WindowControlButton(tr("最小化", "Minimize"), onClick = {
                     mainWindowState.isMinimized = true
                 }) { color ->
-                    Canvas(Modifier.size(12.dp)) {
-                        drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 1.6f)
-                    }
+                    FlinkIconGlyph(FlinkIcon.Minus, 10, color, strokeWidth = 2f)
                 }
                 WindowControlButton(
                     if (mainWindowState.placement == WindowPlacement.Maximized) {
@@ -550,20 +627,10 @@ fun main() {
                             }
                     },
                 ) { color ->
-                    Canvas(Modifier.size(12.dp)) {
-                        if (mainWindowState.placement == WindowPlacement.Maximized) {
-                            drawRect(color, topLeft = Offset(size.width * 0.22f, 0f), size = androidx.compose.ui.geometry.Size(size.width * 0.78f, size.height * 0.78f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-                            drawRect(color, topLeft = Offset(0f, size.height * 0.22f), size = androidx.compose.ui.geometry.Size(size.width * 0.78f, size.height * 0.78f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-                        } else {
-                            drawRect(color, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-                        }
-                    }
+                    FlinkIconGlyph(if (mainWindowState.placement == WindowPlacement.Maximized) FlinkIcon.Copy else FlinkIcon.Square, 10, color, strokeWidth = 2f)
                 }
                 WindowControlButton(tr("关闭", "Close"), close = true, onClick = { requestMainClose() }) { color ->
-                    Canvas(Modifier.size(12.dp)) {
-                        drawLine(color, Offset(0f, 0f), Offset(size.width, size.height), strokeWidth = 1.6f)
-                        drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = 1.6f)
-                    }
+                    FlinkIconGlyph(FlinkIcon.X, 10, color, strokeWidth = 2f)
                 }
             },
         )
@@ -579,6 +646,7 @@ fun main() {
     // creates a fresh window at the stored popup state/position.
     if (trayAvailable && trayPopupVisible) Window(
         onCloseRequest = { hideTrayPopup() },
+        icon = windowIcon,
         title = "FlinkVPN",
         state = trayPopupState,
         undecorated = true,
