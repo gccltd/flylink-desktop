@@ -2175,15 +2175,28 @@ private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: ()
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
-    val wash by animateColorAsState(
+    // Alpha-only wash (Yi 2026-12-22 grey flash): animating
+    // colour to Color.Transparent interpolates RGB toward
+    // black, so the row flashed grey then white. Keep the
+    // last wash hue and fade only its alpha — one surface,
+    // exactly like the 交互稿 lens + hover wash.
+    var washHue by remember { mutableStateOf(Color.White) }
+    LaunchedEffect(pressed, hovered, selected) {
+        when {
+            pressed -> washHue = Color(0xFFA4D0FF)
+            hovered && !selected -> washHue = Color.White
+        }
+    }
+    val washAlpha by animateFloatAsState(
         targetValue = when {
-            pressed -> Color(0xFFA4D0FF).copy(alpha = 0.25f)
-            hovered && !selected -> Color.White.copy(alpha = 0.68f)
-            else -> Color.Transparent
+            pressed -> 0.25f
+            hovered && !selected -> 0.68f
+            else -> 0f
         },
         animationSpec = tween(100),
         label = "navHover",
     )
+    val wash = washHue.copy(alpha = washAlpha)
     Row(
         Modifier.fillMaxWidth().height(47.dp)
             .clip(RoundedCornerShape(26.dp))
@@ -4284,7 +4297,7 @@ private fun SettingRow(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val wash by animateColorAsState(
-        if (hovered) FlinkColors.RowHover else Color.Transparent,
+        if (hovered) FlinkColors.RowHover else FlinkColors.RowHover.copy(alpha = 0f),
         animationSpec = tween(100), label = "settingRowHover",
     )
     Column {
@@ -4328,7 +4341,7 @@ private fun SettingDropdownRow(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val wash by animateColorAsState(
-        if (hovered) FlinkColors.RowHover else Color.Transparent,
+        if (hovered) FlinkColors.RowHover else FlinkColors.RowHover.copy(alpha = 0f),
         animationSpec = tween(100), label = "settingDropdownHover",
     )
     Column {

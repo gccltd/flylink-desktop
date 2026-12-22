@@ -46,6 +46,10 @@ class LiquidGlassSourceTest {
         // Single sliding liquid-glass capsule, no nav container
         // wrap, no capsule shadow (Yi 2026-12-22 tonight bundle).
         assertTrue("capsuleY.animateTo(" in app)
+        // Nav wash fades alpha only: colour animation to
+        // Color.Transparent interpolates RGB toward black and
+        // flashed the row grey then white (Yi 2026-12-22).
+        assertTrue("washHue.copy(alpha = washAlpha)" in app)
         assertTrue("0xFFC4DFFF" in app && "spot" in app)
         assertTrue(".glassSurface(20)" !in app)
         // Main panel opaque white (no glass over settings text).
