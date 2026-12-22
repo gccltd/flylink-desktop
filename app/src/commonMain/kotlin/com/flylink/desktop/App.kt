@@ -4830,7 +4830,7 @@ private object NoIndication : IndicationNodeFactory {
     }
 
     override fun equals(other: Any?): Boolean = other === this
-    override fun hashCode(): Int = System.identityHashCode(this)
+    override fun hashCode(): Int = 0x4E6F496E
 }
 
 @Composable
