@@ -155,7 +155,7 @@ class NavCornerLatencyBypassTest {
         // Popup card: gradient wordmark, true-black status,
         // real node/remaining, open-main/exit.
         val popup = app.substring(app.indexOf("fun TrayPopupContent"))
-        assertTrue("LogoWordmark(21)" in popup)
+        assertTrue("LogoRow()" in popup)
         assertTrue("color = FlinkColors.Ink, maxLines = 1" in popup)
         assertTrue("剩余流量" in popup)
         assertTrue("打开主窗口" in popup)
@@ -168,7 +168,7 @@ class NavCornerLatencyBypassTest {
             app.indexOf("private fun FlinkMenuItem"),
             app.indexOf("private fun FlinkDropdown"),
         )
-        assertTrue("LocalIndication provides null" in item)
+        assertTrue("LocalIndication provides NoIndication" in item)
         assertTrue("collectIsHoveredAsState" in item)
         assertTrue("FlinkColors.SelectedBg" in item)
         assertTrue("FlinkColors.SelectedMenuBg" in item)

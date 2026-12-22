@@ -21,7 +21,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.IndicationInstance
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -4814,6 +4817,17 @@ internal fun FlinkSwitch(
  * light-blue rounded row, blue label and right check.
  * Unselected text is true-black RowTitle 600.
  */
+/** No-op indication: menu rows paint their own rounded wash. */
+private object NoIndication : Indication {
+    override fun create(
+        interactionSource: MutableInteractionSource,
+    ): IndicationInstance = object : IndicationInstance {
+        override fun ContentDrawScope.drawIndication() {
+            drawContent()
+        }
+    }
+}
+
 @Composable
 private fun FlinkMenuItem(
     label: String,
@@ -4823,7 +4837,7 @@ private fun FlinkMenuItem(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
-    CompositionLocalProvider(LocalIndication provides null) {
+    CompositionLocalProvider(LocalIndication provides NoIndication) {
         DropdownMenuItem(
             text = {
                 Row(
@@ -5071,9 +5085,7 @@ fun TrayPopupContent(
                         }
                     // Header: brand mark + wordmark, settings, more.
                     Row(Modifier.fillMaxSize().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BrandMark(30)
-                        Spacer(Modifier.width(8.dp))
-                        LogoWordmark(21)
+                        LogoRow()
                         Spacer(Modifier.weight(1f))
                         Box(
                             Modifier.size(34.dp).clip(CircleShape)

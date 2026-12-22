@@ -45,6 +45,7 @@ import com.flylink.desktop.grant.CngDeviceKeyStore
 import com.flylink.desktop.grant.ConnectIntent
 import com.flylink.desktop.grant.FileDeviceIdStore
 import com.flylink.desktop.grant.HttpGrantBackend
+import com.flylink.shared.core.ConnectionState
 import com.flylink.shared.core.account.BackendConfigResult
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.parseBackendConfig
