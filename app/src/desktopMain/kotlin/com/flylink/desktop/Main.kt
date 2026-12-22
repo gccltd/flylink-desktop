@@ -559,7 +559,7 @@ fun main() {
             onSync = accountController::sync,
             onSelectNode = accountController::selectNode,
             onUseNode = { controller.useSelectedNode() },
-            onToggleFavorite = accountController::toggleFavorite,
+            onTestLatency = accountController::testNodeLatency,
             onOpenPortal = accountController::openPortal,
             onWebLogin = accountController::loginWithWeb,
             onCancelWebLogin = accountController::cancelWebLogin,

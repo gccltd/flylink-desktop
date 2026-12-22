@@ -235,6 +235,56 @@ class AccountParsersTest {
     }
 
     @Test
+    fun clashEndpointsAreRetainedForLatencyProbeOnly() {
+        val yaml = """
+            proxies:
+              - name: 日本 01
+                type: vless
+                server: jp1.example.com
+                port: 443
+                uuid: secret-uuid
+              - {name: 新加坡 01, type: hysteria2, server: sg1.example.com, port: 8443, password: x}
+              - name: 无端口 01
+                type: ss
+                server: np.example.com
+              - name: 坏端口 01
+                type: ss
+                server: bp.example.com
+                port: 99999
+        """.trimIndent()
+        val parsed = parseSubscriptionNodesWithEndpoints(yaml)
+        assertEquals(4, parsed.nodes.size)
+        val jp = parsed.endpointsByNodeId[parsed.nodes[0].id]!!
+        assertEquals("vless", jp.protocol)
+        assertEquals("jp1.example.com", jp.server)
+        assertEquals(443, jp.port)
+        val sg = parsed.endpointsByNodeId[parsed.nodes[1].id]!!
+        assertEquals(8443, sg.port)
+        // Missing/invalid port: no endpoint, never a guessed one.
+        assertFalse(parsed.nodes[2].id in parsed.endpointsByNodeId)
+        assertFalse(parsed.nodes[3].id in parsed.endpointsByNodeId)
+        // Endpoint identity never leaks into logs via toString.
+        assertFalse(jp.toString().contains("jp1.example.com"))
+    }
+
+    @Test
+    fun uriEndpointsParseHostPortAndIpv6() {
+        val text = "vless://uuid@jp.example.com:443?security=tls#JP\n" +
+            "ss://pw@[2001:db8::1]:8388#V6\n" +
+            "vless://uuid@noport.example.com#NP\n"
+        val parsed = parseSubscriptionNodesWithEndpoints(text)
+        assertEquals(3, parsed.nodes.size)
+        assertEquals(
+            443,
+            parsed.endpointsByNodeId[parsed.nodes[0].id]?.port,
+        )
+        val v6 = parsed.endpointsByNodeId[parsed.nodes[1].id]!!
+        assertEquals("2001:db8::1", v6.server)
+        assertEquals(8388, v6.port)
+        assertFalse(parsed.nodes[2].id in parsed.endpointsByNodeId)
+    }
+
+    @Test
     fun reconcileReportsVanishedSelection() {
         val a = NodeItem("node-a", "A", "vless", supported = true, info = false)
         val b = NodeItem("node-b", "B", "ss", supported = true, info = false)

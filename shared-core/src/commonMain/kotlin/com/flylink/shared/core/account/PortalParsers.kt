@@ -245,6 +245,39 @@ private fun flowMapFields(text: String): Map<String, String> {
 }
 
 /**
+ * One node's dial endpoint (protocol/server/port) for the latency
+ * probe (Yi 2026-12-22). Memory only: never persisted, never logged,
+ * never shown, never sent anywhere except the direct probe to the
+ * node itself. Credentials are not part of it; the display model
+ * ([NodeItem]) still carries no server/port.
+ */
+class NodeEndpoint(
+    val protocol: String,
+    val server: String,
+    val port: Int,
+) {
+    override fun toString(): String =
+        "NodeEndpoint(protocol=$protocol, server=[REDACTED], port=$port)"
+}
+
+/** Display nodes plus their probe endpoints, keyed by node id. */
+class SubscriptionNodes(
+    val nodes: List<NodeItem>,
+    val endpointsByNodeId: Map<String, NodeEndpoint>,
+)
+
+private fun endpointOf(
+    protocol: String,
+    server: String?,
+    portRaw: String?,
+): NodeEndpoint? {
+    val host = server?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val port = portRaw?.trim()?.toIntOrNull()
+        ?.takeIf { it in 1..65535 } ?: return null
+    return NodeEndpoint(protocol, host, port)
+}
+
+/**
  * Extract display nodes from a Clash YAML subscription artifact
  * (`proxies:` list, block or flow style). Only name/type/server/port (plus an explicit stable
  * node id when present) are read; credentials in the artifact never enter the display model
@@ -252,10 +285,16 @@ private fun flowMapFields(text: String): Map<String, String> {
  * artifact has no recognisable proxies — callers surface that honestly
  * instead of showing example nodes.
  */
-fun parseClashNodes(yaml: String): List<NodeItem> {
-    if (yaml.length > 4_000_000) return emptyList()
+fun parseClashNodes(yaml: String): List<NodeItem> =
+    parseClashNodesWithEndpoints(yaml).nodes
+
+fun parseClashNodesWithEndpoints(yaml: String): SubscriptionNodes {
+    if (yaml.length > 4_000_000) {
+        return SubscriptionNodes(emptyList(), emptyMap())
+    }
     val lines = yaml.split('\n')
     val nodes = ArrayList<NodeItem>()
+    val endpoints = LinkedHashMap<String, NodeEndpoint>()
     var inProxies = false
     var current: MutableMap<String, String>? = null
     var childIndent: Int? = null
@@ -266,7 +305,7 @@ fun parseClashNodes(yaml: String): List<NodeItem> {
         val name = fields["name"]?.takeIf { it.isNotBlank() } ?: return
         val protocol = (fields["type"] ?: "").lowercase()
         if (protocol.isBlank()) return
-        nodes += NodeItem(
+        val node = NodeItem(
             id = nodeFingerprint(
                 listOf(name, protocol, fields["server"] ?: "", fields["port"] ?: ""),
             ),
@@ -278,6 +317,10 @@ fun parseClashNodes(yaml: String): List<NodeItem> {
             // 128) or the explicit stable id; never the fingerprint.
             grantNodeId = grantNodeIdFor(explicitNodeId(fields), name),
         )
+        nodes += node
+        endpointOf(protocol, fields["server"], fields["port"])?.let {
+            if (node.id !in endpoints) endpoints[node.id] = it
+        }
     }
 
     for (rawLine in lines) {
@@ -336,7 +379,11 @@ fun parseClashNodes(yaml: String): List<NodeItem> {
     flush()
     // De-duplicate identical fingerprints, keep server order.
     val seen = HashSet<String>()
-    return nodes.filter { seen.add(it.id) }
+    val deduped = nodes.filter { seen.add(it.id) }
+    return SubscriptionNodes(
+        deduped,
+        endpoints.filterKeys { id -> deduped.any { it.id == id } },
+    )
 }
 
 /**
@@ -344,9 +391,15 @@ fun parseClashNodes(yaml: String): List<NodeItem> {
  * issues Clash YAML for clientTarget=clash; this only recognises the
  * display name/protocol, never the credential material in the URI.
  */
-fun parseUriListNodes(text: String): List<NodeItem> {
-    if (text.length > 4_000_000) return emptyList()
+fun parseUriListNodes(text: String): List<NodeItem> =
+    parseUriListNodesWithEndpoints(text).nodes
+
+fun parseUriListNodesWithEndpoints(text: String): SubscriptionNodes {
+    if (text.length > 4_000_000) {
+        return SubscriptionNodes(emptyList(), emptyMap())
+    }
     val nodes = ArrayList<NodeItem>()
+    val endpoints = LinkedHashMap<String, NodeEndpoint>()
     for (raw in text.split('\n')) {
         val line = raw.trim()
         val schemeEnd = line.indexOf("://")
@@ -357,7 +410,7 @@ fun parseUriListNodes(text: String): List<NodeItem> {
         val name = percentDecode(fragment).takeIf { it.isNotBlank() } ?: continue
         val authority = line.substring(schemeEnd + 3).substringBefore('#')
             .substringBefore('?').substringAfter('@')
-        nodes += NodeItem(
+        val node = NodeItem(
             id = nodeFingerprint(listOf(name, protocol, authority)),
             name = name.take(128),
             protocol = protocol,
@@ -365,16 +418,44 @@ fun parseUriListNodes(text: String): List<NodeItem> {
             info = isInfoNodeName(name),
             grantNodeId = grantNodeIdFor(null, name),
         )
+        nodes += node
+        // Authority is host:port (bracketed IPv6 allowed); a missing
+        // or unparsable port means no probe endpoint, never a guess.
+        val hostPort = authority.substringBefore('/')
+        val (host, portRaw) = if (hostPort.startsWith("[")) {
+            val close = hostPort.indexOf(']')
+            if (close > 0) {
+                hostPort.substring(1, close) to
+                    hostPort.substring(close + 1).removePrefix(":")
+            } else {
+                hostPort to ""
+            }
+        } else {
+            hostPort.substringBeforeLast(':', "") to
+                hostPort.substringAfterLast(':', "")
+        }
+        endpointOf(protocol, host, portRaw)?.let {
+            if (node.id !in endpoints) endpoints[node.id] = it
+        }
         if (nodes.size >= 512) break
     }
     val seen = HashSet<String>()
-    return nodes.filter { seen.add(it.id) }
+    val deduped = nodes.filter { seen.add(it.id) }
+    return SubscriptionNodes(
+        deduped,
+        endpoints.filterKeys { id -> deduped.any { it.id == id } },
+    )
 }
 
-fun parseSubscriptionNodes(artifact: String): List<NodeItem> {
-    val clash = parseClashNodes(artifact)
-    if (clash.isNotEmpty()) return clash
-    return parseUriListNodes(artifact)
+fun parseSubscriptionNodes(artifact: String): List<NodeItem> =
+    parseSubscriptionNodesWithEndpoints(artifact).nodes
+
+fun parseSubscriptionNodesWithEndpoints(
+    artifact: String,
+): SubscriptionNodes {
+    val clash = parseClashNodesWithEndpoints(artifact)
+    if (clash.nodes.isNotEmpty()) return clash
+    return parseUriListNodesWithEndpoints(artifact)
 }
 
 private fun percentDecode(text: String): String {

@@ -24,10 +24,10 @@ private class UnitPortal : PortalApi {
     var nodeFailure = false; var subFailure=false
     override fun accountId(accessToken: String) = "unit"
     override fun subscription(accessToken: String, nowEpochMs: Long) = if(subFailure) throw AccountException.network() else plan
-    override fun nodes(accessToken:String, nowEpochMs:Long, fallbackPlanId:String?):List<NodeItem> {
+    override fun nodes(accessToken:String, nowEpochMs:Long, fallbackPlanId:String?):SubscriptionNodes {
         attempts++
         if (nodeFailure) throw AccountException.network()
-        return offered
+        return SubscriptionNodes(offered, emptyMap())
     }
 }
 private class UnitAuth : AuthGateway {

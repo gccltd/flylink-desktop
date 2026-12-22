@@ -23,6 +23,25 @@ enum class NodeSource {
 }
 
 /**
+ * One node's measured latency (Yi 2026-12-22: 收藏列改为延迟列).
+ * Every value is a real probe result or an honest non-result —
+ * never an estimate. Absent from the map = not tested yet (—).
+ */
+sealed interface NodeLatency {
+    /** Probe in flight. */
+    data object Testing : NodeLatency
+
+    /** Real round trip in milliseconds. */
+    data class Ok(val ms: Long) : NodeLatency
+
+    /** No answer within the probe timeout. */
+    data object Timeout : NodeLatency
+
+    /** Probe failed (refused / DNS / unreachable). */
+    data object Failed : NodeLatency
+}
+
+/**
  * Immutable account snapshot fed to the UI. Subscription/nodes are
  * always real server data or honest empty states — never examples.
  * In subscription-link mode [phase] is SIGNED_IN with [email] and
@@ -37,6 +56,10 @@ data class AccountUiState(
     val subscription: SubscriptionSnapshot? = null,
     val nodes: List<NodeItem> = emptyList(),
     val nodePrefs: NodePrefs? = null,
+    /** Measured latency per node id; absent = not tested (—). */
+    val nodeLatency: Map<String, NodeLatency> = emptyMap(),
+    /** A latency test run is in flight. */
+    val latencyTesting: Boolean = false,
     val syncing: Boolean = false,
     val lastSyncEpochMs: Long? = null,
     /** Plain-language error (login / sync), shown verbatim. */

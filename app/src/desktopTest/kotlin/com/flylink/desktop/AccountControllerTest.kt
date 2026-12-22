@@ -12,7 +12,9 @@ import com.flylink.shared.core.account.BackendConfigResult
 import com.flylink.shared.core.account.MemorySecureSessionStore
 import com.flylink.shared.core.account.PortalDestination
 import com.flylink.shared.core.account.parseBackendConfig
+import com.flylink.shared.core.account.NodeEndpoint
 import com.flylink.shared.core.account.NodeItem
+import com.flylink.shared.core.account.SubscriptionNodes
 import com.flylink.shared.core.account.NodePrefs
 import com.flylink.shared.core.account.PlanState
 import com.flylink.shared.core.account.SecureSessionStore
@@ -75,6 +77,7 @@ private class FakeApi(
         NodeItem("n1", "日本 01", "vless", supported = true, info = false),
         NodeItem("n2", "新加坡 01", "ss", supported = true, info = false),
     ),
+    var nodeEndpoints: Map<String, NodeEndpoint> = emptyMap(),
     var fail401Once: Boolean = false,
     var nodesFailure: AccountException? = null,
 ) : PortalApi {
@@ -100,9 +103,9 @@ private class FakeApi(
         accessToken: String,
         nowEpochMs: Long,
         fallbackPlanId: String?,
-    ): List<NodeItem> {
+    ): SubscriptionNodes {
         nodesFailure?.let { throw it }
-        return nodeList
+        return SubscriptionNodes(nodeList, nodeEndpoints)
     }
 }
 
@@ -149,6 +152,7 @@ class AccountControllerTest {
         auth: FakeAuth = FakeAuth(),
         api: FakeApi = FakeApi(),
         store: SecureSessionStore = MemorySecureSessionStore(),
+        latencyProbe: (NodeEndpoint) -> NodeLatency = { NodeLatency.Ok(42) },
     ): Pair<AccountController, () -> AccountUiState> {
         val latch = CountDownLatch(1)
         var latest = AccountUiState()
@@ -158,6 +162,7 @@ class AccountControllerTest {
             store = store,
             openUrl = {},
             nowMs = { 1_700_000_000_000L },
+            latencyProbe = latencyProbe,
             onState = {
                 latest = it
                 if (!it.busy && it.phase != AccountPhase.RESTORING) {
@@ -453,6 +458,33 @@ class AccountControllerTest {
             )
         }
     }
+
+    @Test
+    fun latencyTestFillsMeasuredResultsAndSkipsNoEndpoint() {
+        val api = FakeApi(
+            nodeEndpoints = mapOf(
+                "n1" to NodeEndpoint("vless", "jp.example.com", 443),
+            ),
+        )
+        val (ctl, awaitState) = controller(
+            api = api,
+            latencyProbe = { NodeLatency.Ok(123) },
+        )
+        ctl.login("yi@example.com", "pw", remember = true)
+        assertEquals(AccountPhase.SIGNED_IN, awaitState().phase)
+        ctl.testNodeLatency()
+        val deadline = System.currentTimeMillis() + 5_000
+        while (ctl.currentState().latencyTesting &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(20)
+        }
+        val state = ctl.currentState()
+        assertFalse(state.latencyTesting)
+        assertEquals<NodeLatency?>(NodeLatency.Ok(123), state.nodeLatency["n1"])
+        // n2 has no probe endpoint: stays untested, never invented.
+        assertTrue(state.nodeLatency["n2"] == null)
+    }
 }
 
 class DpapiSecureStoreTest {
@@ -649,4 +681,5 @@ class DpapiSecureStoreTest {
             dir.deleteRecursively()
         }
     }
+
 }
