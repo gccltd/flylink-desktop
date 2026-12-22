@@ -998,9 +998,12 @@ class AccountController(
                 lastSyncEpochMs = now,
                 lastSyncLabel = syncTimeLabel(now),
                 error = null,
+                // No import receipt ("已导入 N 个节点…"): Yi
+                // 2026-12-22 — that count is internal bookkeeping,
+                // and the stale notice leaked onto the account
+                // login form. Home/nodes already show the real
+                // node list and count. Only real warnings surface.
                 notice = saveWarning ?: when {
-                    isImport ->
-                        "已导入 ${imported.nodes.size} 个节点，选择节点后点连接。"
                     reconciled.selectionVanished ->
                         "上次选择的节点「${reconciled.vanishedNodeName ?: "未知"}」" +
                             "已失效，已为你切换到可用节点。"

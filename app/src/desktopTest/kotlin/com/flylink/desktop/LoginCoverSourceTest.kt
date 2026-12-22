@@ -59,6 +59,21 @@ class LoginCoverSourceTest {
     }
 
     @Test
+    fun loginFormShowsNoSubLinkReceipt() {
+        val app = appSource()
+        // Yi 2026-12-22: the stale "已导入 N 个节点" import receipt
+        // must not surface on the account login form. The notice is
+        // gated to account-source state (SubLinkForm mirrors it);
+        // the controller no longer mints the receipt at all.
+        val loginForm = app.substringAfter("private fun LoginForm(")
+            .substringBefore("private fun TitleBarLogoButton(")
+        assertTrue(
+            "if (account.source != NodeSource.SUBSCRIPTION_LINK)" in loginForm,
+        )
+        assertFalse("已导入" in app)
+    }
+
+    @Test
     fun authScreensMatchOriginalConcept() {
         val app = appSource()
         // Per-screen cover titles (concept 01/02/03/05).
