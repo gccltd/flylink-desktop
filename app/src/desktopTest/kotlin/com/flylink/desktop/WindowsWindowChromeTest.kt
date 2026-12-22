@@ -31,7 +31,9 @@ class WindowsWindowChromeTest {
 
     @Test
     fun dwmCornerPreferenceRoundsFloatingAndSquaresMaximized() {
-        assertEquals(DWMWCP_ROUND, dwmCornerPreference(maximized = false))
+        // Arc lowered again (Yi 2026-12-22): small native radius.
+        assertEquals(DWMWCP_ROUNDSMALL, dwmCornerPreference(maximized = false))
+        assertEquals(3, DWMWCP_ROUNDSMALL)
         assertEquals(DWMWCP_DONOTROUND, dwmCornerPreference(maximized = true))
         assertEquals(33, DWMWA_WINDOW_CORNER_PREFERENCE)
         assertEquals(34, DWMWA_BORDER_COLOR)

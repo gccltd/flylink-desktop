@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.foundation.window.WindowDraggableArea
@@ -378,6 +379,11 @@ fun main() {
     }
 
     val skyArt = remember { loadArt("/art/sky.png") }
+    // Official gradient-F window icon (site favicon.svg source,
+    // Yi 2026-12-22) for taskbar / Alt-Tab on both windows.
+    val windowIcon = remember {
+        loadArt("/icon/flinkvpn-256.png")?.let { BitmapPainter(it) }
+    }
     val shieldArt = remember { loadArt("/art/shield.jpg") }
     val mailArt = remember { loadArt("/art/mail.jpg") }
 
@@ -488,6 +494,7 @@ fun main() {
     }
     Window(
         onCloseRequest = { requestMainClose() },
+        icon = windowIcon,
         title = if (backendConfig.isolated) tr("FlinkVPN（隔离模式）", "FlinkVPN (isolated)") else "FlinkVPN",
         state = mainWindowState,
         visible = windowVisible,
@@ -640,6 +647,7 @@ fun main() {
     // creates a fresh window at the stored popup state/position.
     if (trayAvailable && trayPopupVisible) Window(
         onCloseRequest = { hideTrayPopup() },
+        icon = windowIcon,
         title = "FlinkVPN",
         state = trayPopupState,
         undecorated = true,

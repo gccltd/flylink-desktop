@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="300 220 640 640" role="img" aria-label="FlinkVPN">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#00d4ff"/>
+      <stop offset="0.45" stop-color="#006eff"/>
+      <stop offset="1" stop-color="#6e00ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#g)" d="M368 318 Q560 282 812 268 Q878 284 892 330 Q884 392 812 430 Q640 444 520 446 Q462 478 420 486 Q356 448 340 388 Q342 344 368 318 Z"/>
+  <path fill="url(#g)" d="M446 518 Q580 496 696 488 Q748 512 758 552 Q742 610 664 638 Q596 650 548 652 Q516 716 492 780 Q446 796 402 776 Q378 742 398 684 Q424 596 446 518 Z"/>
+</svg>
