@@ -85,10 +85,37 @@ enum class PortalDestination(val label: String, val path: String) {
 }
 
 /**
+ * How the persisted refresh token was issued, which decides where
+ * it may be presented for renewal:
+ * - [COGNITO]: native email/password SRP login; refresh goes to
+ *   Cognito REFRESH_TOKEN_AUTH.
+ * - [WEB]: "在用户中心登录" web-login hand-off; the refresh token is
+ *   the backend's own revocable desktop session (`fldtr_…`), never
+ *   a Cognito token, and refresh/revoke go to
+ *   `/api/write/v1/desktop-login/{refresh,revoke}`. Presenting one
+ *   kind to the other endpoint must never happen.
+ */
+enum class AuthKind(val wire: String) {
+    COGNITO("cognito"),
+    WEB("web"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): AuthKind? =
+            entries.firstOrNull { it.wire == value }
+    }
+}
+
+/**
  * A persisted session. Deliberately has no password field: the password
  * is used for the SRP exchange in memory and never stored. Only the
- * Cognito refresh token is persisted, and only inside the platform
- * secure store (DPAPI on Windows).
+ * refresh token is persisted, and only inside the platform secure
+ * store (DPAPI on Windows).
+ *
+ * v2 adds [authKind]. A v1 record (written before web login existed)
+ * decodes as [AuthKind.COGNITO] — the only kind v1 could hold. An
+ * unknown version or authKind fails closed (null) instead of
+ * guessing which endpoint the refresh token belongs to.
  */
 class StoredSession(
     val email: String,
@@ -96,18 +123,21 @@ class StoredSession(
     val refreshToken: String,
     val savedAtEpochMs: Long,
     val rememberMe: Boolean,
+    val authKind: AuthKind = AuthKind.COGNITO,
 ) {
     override fun toString(): String =
-        "StoredSession(email=${maskEmail(email)}, refreshToken=[REDACTED])"
+        "StoredSession(email=${maskEmail(email)}, authKind=${authKind.wire}, " +
+            "refreshToken=[REDACTED])"
 
     fun encode(): String = Json.encode(
         mapOf(
-            "v" to 1L,
+            "v" to 2L,
             "email" to email,
             "accountId" to accountId,
             "refreshToken" to refreshToken,
             "savedAtEpochMs" to savedAtEpochMs,
             "rememberMe" to rememberMe,
+            "authKind" to authKind.wire,
         ),
     )
 
@@ -118,12 +148,23 @@ class StoredSession(
             val accountId = root["accountId"] as? String ?: return null
             val refresh = root["refreshToken"] as? String ?: return null
             if (email.isBlank() || accountId.isBlank() || refresh.isBlank()) return null
+            val version = (root["v"] as? Number)?.toLong() ?: 1L
+            val authKind = when (version) {
+                // v1 predates web login; its refresh token is
+                // Cognito's by construction, whatever else is in
+                // the record.
+                1L -> AuthKind.COGNITO
+                2L -> AuthKind.fromWire(root["authKind"] as? String)
+                    ?: return null
+                else -> return null
+            }
             return StoredSession(
                 email = email,
                 accountId = accountId,
                 refreshToken = refresh,
                 savedAtEpochMs = (root["savedAtEpochMs"] as? Number)?.toLong() ?: 0L,
                 rememberMe = root["rememberMe"] as? Boolean ?: true,
+                authKind = authKind,
             )
         }
     }

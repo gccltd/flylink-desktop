@@ -294,6 +294,43 @@ class AccountParsersTest {
         assertFalse(session.toString().contains("refresh-secret-value"))
         assertNull(StoredSession.decode("{}"))
         assertNull(StoredSession.decode("junk"))
+        // Default kind is cognito and persists as v2.
+        assertEquals(AuthKind.COGNITO, decoded.authKind)
+        assertTrue(encoded.contains("\"v\":2"))
+        assertTrue(encoded.contains("\"authKind\":\"cognito\""))
+    }
+
+    @Test
+    fun storedSessionAuthKindV1CompatAndWebRoundTrip() {
+        // v1 record (pre-web-login): decodes as cognito.
+        val v1 = "{\"v\":1,\"email\":\"yi@example.com\"," +
+            "\"accountId\":\"acc-1\",\"refreshToken\":\"r1\"," +
+            "\"savedAtEpochMs\":123,\"rememberMe\":true}"
+        assertEquals(AuthKind.COGNITO, StoredSession.decode(v1)!!.authKind)
+        // Web session round-trips its kind.
+        val web = StoredSession(
+            email = "yi@example.com",
+            accountId = "acc-1",
+            refreshToken = "fldtr_" + "a".repeat(43),
+            savedAtEpochMs = 456L,
+            rememberMe = true,
+            authKind = AuthKind.WEB,
+        )
+        val decodedWeb = StoredSession.decode(web.encode())!!
+        assertEquals(AuthKind.WEB, decodedWeb.authKind)
+        assertEquals(web.refreshToken, decodedWeb.refreshToken)
+        // Unknown kind / future version fail closed, never guess
+        // which endpoint a refresh token belongs to.
+        assertNull(
+            StoredSession.decode(
+                web.encode().replace("\"web\"", "\"other\""),
+            ),
+        )
+        assertNull(
+            StoredSession.decode(
+                web.encode().replace("\"v\":2", "\"v\":3"),
+            ),
+        )
     }
 
     @Test

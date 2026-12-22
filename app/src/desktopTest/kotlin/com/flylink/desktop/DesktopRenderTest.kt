@@ -136,6 +136,19 @@ class DesktopRenderTest {
         val cases: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
             "login" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = signedOut) },
             "login-totp" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, shieldArt = shield, mailArt = mail, account = totp) },
+            // Web-login hand-off waiting state: browser confirm
+            // pending, button shows waiting + cancel entry.
+            "login-web-waiting" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Login,
+                    shieldArt = shield, mailArt = mail,
+                    account = signedOut.copy(
+                        phase = AccountPhase.SIGNING_IN,
+                        webLoginWaiting = true,
+                        notice = "请在浏览器打开的用户中心确认登录，确认后自动回到这里（5 分钟内有效）。",
+                    ),
+                )
+            },
             "login-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Login, initialLoginTab = 1, shieldArt = shield, mailArt = mail, account = signedOut.copy(hasSubLink = true)) },
             "home-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Home, account = subLink) },
             "nodes-sub-link" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Nodes, account = subLink) },
