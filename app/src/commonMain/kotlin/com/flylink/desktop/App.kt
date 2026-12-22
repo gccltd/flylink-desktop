@@ -108,6 +108,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -470,7 +472,7 @@ fun FlyLinkApp(
     onToggleFavorite: (String) -> Unit = {},
     onUseNode: () -> Unit = onButtonClick,
     onOpenPortal: (PortalDestination) -> Unit = {},
-    // Web-login hand-off ("在用户中心登录"): opens the Portal
+    // Web-login hand-off ("通过 FlinkVPN 登录"): opens the Portal
     // confirm page in the browser and signs in on callback.
     onWebLogin: () -> Unit = {},
     onCancelWebLogin: () -> Unit = {},
@@ -877,10 +879,15 @@ private fun Card(
 }
 
 @Composable
-private fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun PrimaryButton(
+    text: String,
+    enabled: Boolean = true,
+    heightDp: Int = 52,
+    onClick: () -> Unit,
+) {
     Button(
         onClick = onClick, enabled = enabled,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
+        modifier = Modifier.fillMaxWidth().height(heightDp.dp),
         shape = RoundedCornerShape(12.dp),
         elevation = flatButtonElevation(),
         colors = ButtonDefaults.buttonColors(containerColor = FlinkColors.Brand),
@@ -926,6 +933,84 @@ private fun PortalButton(
         border = BorderStroke(1.dp, FlinkColors.ControlBorder),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = FlinkColors.Brand),
     ) { Text(text, style = FlinkType.SmallButton, color = FlinkColors.Brand) }
+}
+
+/**
+ * "通过 FlinkVPN 登录" web-login button (Yi-approved concept
+ * 2026-12-22, from the original logo): hairline capsule, white
+ * fill, 1dp cyan -> blue -> violet gradient outline (same stops
+ * as the F mark), original gradient F on the left, black 500
+ * text with "FlinkVPN" in the gradient italic wordmark style.
+ * Same width and 46dp height as the lowered primary login
+ * button above it. Hover deepens to a light-blue wash; pressed
+ * goes one step deeper (concept states). While waiting for the
+ * browser confirmation the capsule keeps its shape and shows
+ * the waiting text, disabled.
+ */
+@Composable
+private fun FlinkLoginButton(
+    waiting: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val gradient = Brush.linearGradient(
+        listOf(Color(0xFF00D4FF), Color(0xFF006EFF), Color(0xFF6E00FF)),
+    )
+    Spacer(Modifier.height(12.dp))
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = Modifier.fillMaxWidth().height(46.dp),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, gradient),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = when {
+                pressed -> Color(0xFFDCEAFF)
+                hovered -> Color(0xFFEFF5FF)
+                else -> Color.White
+            },
+            contentColor = Color(0xFF111111),
+            disabledContainerColor = Color.White,
+            disabledContentColor = Color(0xFF111111).copy(alpha = 0.55f),
+        ),
+        elevation = flatButtonElevation(),
+    ) {
+        BrandMark(22)
+        Spacer(Modifier.width(10.dp))
+        if (waiting) {
+            Text(
+                tr(
+                    "等待浏览器确认…请在用户中心点确认",
+                    "Waiting for browser confirmation…",
+                ),
+                style = FlinkType.RowTitle,
+                color = Color(0xFF111111).copy(alpha = 0.55f),
+            )
+        } else {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color(0xFF111111))) {
+                        append(tr("通过 ", "Sign in with "))
+                    }
+                    withStyle(
+                        SpanStyle(
+                            brush = gradient,
+                            fontWeight = FontWeight(800),
+                            fontStyle = FontStyle.Italic,
+                        ),
+                    ) { append("FlinkVPN") }
+                    withStyle(SpanStyle(color = Color(0xFF111111))) {
+                        append(tr(" 登录", ""))
+                    }
+                },
+                style = FlinkType.RowTitle,
+            )
+        }
+    }
 }
 
 /** Input icons: Lucide glyphs (see FlinkIcons.kt). */
@@ -1688,7 +1773,7 @@ private fun LoginForm(
             tr("6 位验证码", "6-digit code"), FieldIcon.Code,
         )
         Spacer(Modifier.height(20.dp))
-        PrimaryButton(tr("验证并登录", "Verify and sign in"), enabled = draft.totpCode.length == 6) {
+        PrimaryButton(tr("验证并登录", "Verify and sign in"), enabled = draft.totpCode.length == 6, heightDp = 46) {
             val submitted = draft.totpCode
             draft.totpCode = ""
             onSubmitTotp(submitted)
@@ -1737,9 +1822,12 @@ private fun LoginForm(
         }
     }
     val signingIn = account.phase == AccountPhase.SIGNING_IN
+    // Login buttons lowered to 46dp (Yi 2026-12-22, concept
+    // button was 52): primary and the FlinkVPN capsule match.
     PrimaryButton(
         if (signingIn) tr("登录中…", "Signing in…") else tr("登录  →", "Sign in  →"),
         enabled = !signingIn && account.phase != AccountPhase.RESTORING,
+        heightDp = 46,
     ) {
         hint = when {
             isolated && draft.email.isBlank() -> tr("请先填写隔离用户名。", "Enter the isolated username first.")
@@ -1772,15 +1860,8 @@ private fun LoginForm(
         // waiting, the button shows the waiting state and a
         // cancel entry appears; isolated mode never reaches here
         // (the whole block is production-only).
-        PortalButton(
-            if (account.webLoginWaiting) {
-                tr(
-                    "等待浏览器确认…请在用户中心点确认",
-                    "Waiting for browser confirmation…",
-                )
-            } else {
-                tr("在用户中心登录", "Sign in in the user center")
-            },
+        FlinkLoginButton(
+            waiting = account.webLoginWaiting,
             enabled = !account.webLoginWaiting &&
                 account.phase != AccountPhase.RESTORING,
         ) { onWebLogin() }
