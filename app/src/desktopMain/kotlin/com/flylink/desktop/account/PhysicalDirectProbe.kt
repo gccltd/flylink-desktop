@@ -19,7 +19,7 @@ import java.security.SecureRandom
 /**
  * Direct-to-node probing that bypasses any TUN / proxy routing
  * (Yi 2026-12-22). The raw sockets in NodeLatencyProbe never read
- * HTTP_PROXY-style environment variables, but a TUN interface
+ * proxy environment variables, but a TUN interface
  * (Clash / FlyLink itself) captures packets at the routing layer,
  * so an unbound probe measures local -> current tunnel -> node.
  *
@@ -134,16 +134,17 @@ internal fun isPublicUnicast(address: InetAddress): Boolean {
     if (address is Inet4Address) {
         val a = b[0].toInt() and 0xFF
         val c = b[1].toInt() and 0xFF
+        val d = b[2].toInt() and 0xFF
         return when {
             a == 0 || a == 10 || a == 127 -> false
             a == 100 && c in 64..127 -> false // CGNAT / Tailscale
             a == 169 && c == 254 -> false
             a == 172 && c in 16..31 -> false
             a == 192 && c == 168 -> false
-            a == 192 && c == 0 -> false
+            a == 192 && c == 0 && d <= 2 -> false
             a == 198 && (c == 18 || c == 19) -> false // fake-IP
-            a == 198 && c == 51 -> false
-            a == 203 && c == 0 -> false
+            a == 198 && c == 51 && d == 100 -> false
+            a == 203 && c == 0 && d == 113 -> false
             a >= 224 -> false
             else -> true
         }
