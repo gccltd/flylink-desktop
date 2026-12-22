@@ -109,7 +109,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.toSpanStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -995,7 +994,7 @@ private fun FlinkLoginButton(
                         append(tr("通过 ", "Sign in with "))
                     }
                     withStyle(
-                        FlinkType.LoginBrand.toSpanStyle().copy(brush = gradient),
+                        FlinkType.LoginBrandSpan.copy(brush = gradient),
                     ) { append("FlinkVPN") }
                     withStyle(SpanStyle(color = Color(0xFF111111))) {
                         append(tr(" 登录", ""))

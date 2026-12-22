@@ -46,7 +46,7 @@ class FlinkLoginButtonSourceTest {
         assertTrue("tr(\"通过 \", \"Sign in with \")" in app)
         assertTrue("append(\"FlinkVPN\")" in app)
         assertTrue("tr(\" 登录\", \"\")" in app)
-        assertTrue("FlinkType.LoginBrand.toSpanStyle()" in app)
+        assertTrue("FlinkType.LoginBrandSpan" in app)
         // Waiting state keeps the capsule, disabled.
         assertTrue("waiting = account.webLoginWaiting" in app)
         assertTrue("等待浏览器确认…请在用户中心点确认" in app)
