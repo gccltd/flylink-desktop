@@ -9,9 +9,11 @@ import java.awt.GraphicsEnvironment
 
 /**
  * Desktop actual: ONE explicit installed system family for the
- * whole app, chosen from the shared [FlinkFontCandidates] table
- * (the same table the Swing tray menu uses) — Microsoft YaHei UI
- * on Windows, PingFang SC on macOS, Noto Sans CJK SC on Linux.
+ * whole app, chosen from the [FlinkFontCandidates] table —
+ * Segoe UI Variable Text on Windows (Skia falls back to YaHei
+ * for CJK; the Swing tray menu cannot, so it picks YaHei UI
+ * first instead), PingFang SC on macOS, Noto Sans CJK SC on
+ * Linux.
  * Regular + Bold (+ italic variants for the logo mark) are
  * registered so weight/style matching stays inside that family
  * for Latin and Chinese alike instead of the SansSerif generic

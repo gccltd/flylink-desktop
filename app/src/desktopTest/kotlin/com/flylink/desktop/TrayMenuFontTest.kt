@@ -25,7 +25,12 @@ class TrayMenuFontTest {
 
     @Test
     fun windowsPrefersYaHeiUi() {
-        val available = setOf("Arial", "Microsoft YaHei UI", "SimSun")
+        // Segoe present too (every Win11): it must NOT win — it has
+        // no CJK glyphs and AWT does no fallback (Yi tofu shot).
+        val available = setOf(
+            "Arial", "Segoe UI Variable Text", "Segoe UI",
+            "Microsoft YaHei UI", "SimSun",
+        )
         assertEquals(
             "Microsoft YaHei UI",
             chooseTrayFontFamily("Windows 11", available),
@@ -52,11 +57,14 @@ class TrayMenuFontTest {
 
     @Test
     fun noCjkFontInstalledReturnsNull() {
-        // Segoe UI is in the 交互稿 stack now, so it is chosen;
-        // with neither Segoe nor a CJK family, null.
-        assertEquals(
-            "Segoe UI",
-            chooseTrayFontFamily("Windows 11", setOf("Arial", "Segoe UI")),
+        // Segoe alone is not enough: no CJK glyphs, no AWT
+        // fallback — null keeps the logical default instead of
+        // painting tofu with an explicit Segoe font.
+        assertNull(
+            chooseTrayFontFamily(
+                "Windows 11",
+                setOf("Arial", "Segoe UI Variable Text", "Segoe UI"),
+            ),
         )
         assertNull(
             chooseTrayFontFamily("Windows 11", setOf("Arial")),

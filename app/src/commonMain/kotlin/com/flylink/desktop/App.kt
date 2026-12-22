@@ -4776,9 +4776,14 @@ fun TrayPopupContent(
         typography = flinkTypography(),
     ) {
         CompositionLocalProvider(LocalTextStyle provides FlinkType.Body) {
-            Box(Modifier.fillMaxSize().padding(10.dp)) {
+            // Opaque white card edge-to-edge (Yi 2026-12-22): no
+            // translucent glass, no transparent margin — the
+            // window behind must never show through the popup.
+            Box(Modifier.fillMaxSize().background(Color.White)) {
                 Column(
-                    Modifier.fillMaxSize().glassSurface(22, strong = true, floating = true),
+                    Modifier.fillMaxSize()
+                        .background(Color.White)
+                        .border(1.dp, FlinkColors.GlassStroke),
                 ) {
                     // Sky header band behind the logo row; body white.
                     Box(Modifier.fillMaxWidth().height(74.dp)) {

@@ -53,9 +53,11 @@ class WindowsWindowChromeTest {
         val tray = source("src/desktopMain/kotlin/com/flylink/desktop/TrayMenu.kt")
         val chrome =
             source("src/desktopMain/kotlin/com/flylink/desktop/WindowsWindowChrome.kt")
-        // Main window opaque; only the tray popup is transparent
-        // and it is composed only while open (close = dispose).
-        assertEquals(1, main.split("transparent = true").size - 1)
+        // No transparent window at all: main window and tray
+        // popup are both opaque (Yi 2026-12-22: previous window
+        // showed through the popup); popup composed only while
+        // open (close = dispose).
+        assertEquals(0, main.split("transparent = true").size - 1)
         assertTrue("if (trayAvailable && trayPopupVisible) Window(" in main)
         assertTrue("visible = trayPopupVisible" !in main)
         // Tray-menu invoker disposed with the menu, not hidden.
