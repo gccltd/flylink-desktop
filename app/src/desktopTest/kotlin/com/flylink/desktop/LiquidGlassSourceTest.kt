@@ -43,9 +43,11 @@ class LiquidGlassSourceTest {
         // Glass surfaces + capsule nav selection.
         assertTrue("fun Modifier.glassSurface" in app)
         assertTrue("RoundedCornerShape(24.dp)" in app)
-        // Single sliding capsule, solid fill + complete edge.
+        // Single sliding liquid-glass capsule, no nav container
+        // wrap, no capsule shadow (Yi 2026-12-22 tonight bundle).
         assertTrue("capsuleY.animateTo(" in app)
-        assertTrue(".background(FlinkColors.SelectedBg)" in app)
+        assertTrue("FlinkColors.Brand.copy(alpha = 0.20f)" in app)
+        assertTrue(".glassSurface(20)" !in app)
         // Main panel opaque white (no glass over settings text).
         assertTrue(".background(Color.White)" in app)
         // Original badge F paths, not a redrawn approximation.

@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.scale
@@ -181,6 +182,8 @@ object FlinkColors {
      *  stays weak — the line defines the edge, not the shadow). */
     val LineWrap = Color(0xFFCFDEF2)
     /** Selected nav fill / light blue. */ val SelectedBg = Color(0xFFEAF2FF)
+    /** Single hover wash for rows/segments (fill only, no shadow). */
+    val RowHover = Color(0xFFF5F9FF)
     /** Concept 01/02 hairline divider. */ val ConceptDivider = Color(0xFFE6EDF6)
     /** Sidebar + card divider. */ val Divider = Color(0xFFD9E4F2)
     /** In-card row divider / progress track. */ val RowDivider = Color(0xFFDCE6F2)
@@ -196,8 +199,6 @@ object FlinkColors {
     /** Locked / not-yet-available pill. */
     val LockedBg = Color(0xFFEEF2F7)
     val LockedBorder = Color(0xFFC9D4E2)
-    /** Settings row hover wash. */
-    val RowHover = Color(0xFFF5F9FF)
     /** Nav capsule edge: complete light-blue outline, no fade. */
     val CapsuleBorder = Color(0xFFBFD6F5)
     // Liquid glass (Yi 2026-12-22): translucent white fills over the
@@ -210,7 +211,6 @@ object FlinkColors {
         get() = Brush.verticalGradient(
             listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.35f), Brand.copy(alpha = 0.18f)),
         )
-    val GlassShadow = Color(0xFF1A4FA0).copy(alpha = 0.22f)
     /** Content background gradient (top -> bottom). */
     val PageGradient: Brush
         get() = Brush.verticalGradient(listOf(Color(0xFFF9FBFE), Color(0xFFF4F7FC)))
@@ -219,16 +219,51 @@ object FlinkColors {
 /** App version shown in Settings > About; keep in step with the
  * packageVersion default in app/build.gradle.kts (MSI 0.1.0). */
 /**
- * Liquid-glass surface: soft shadow, translucent gradient fill
- * (brighter at the top edge, like light catching glass) and a
- * highlight stroke. The sky / Atlas art behind stays visible.
+ * The ONE soft shadow (Yi 2026-12-22): a single brand-tinted
+ * colour at low alpha and a single elevation, used ONLY by
+ * truly floating layers — window shell, rule drawer, confirm
+ * dialog, tray popup, home/node bottom floats, dropdown menus.
+ * Inner planes (main panel, nav capsule, cards, power ring,
+ * buttons, switch thumb) cast no shadow at all; a light line
+ * border or fill defines their edge. Hover/selected states
+ * change fill/border only, never shadow or geometry. Stacked
+ * per-component shadows (18/14/12/10/6/3/2dp at alpha 0.22)
+ * read as several dark bands, worst down the window's left
+ * edge; this token replaces all of them.
  */
-fun Modifier.glassSurface(radius: Int, strong: Boolean = false, elevation: Int = 8): Modifier {
+internal object FlinkShadow {
+    val Color = Color(0xFF1A4FA0).copy(alpha = 0.11f)
+    val Elevation = 7.dp
+}
+
+/** Apply the single soft shadow; floating layers only. */
+internal fun Modifier.softShadow(shape: Shape): Modifier =
+    this.shadow(
+        FlinkShadow.Elevation, shape,
+        ambientColor = FlinkShadow.Color, spotColor = FlinkShadow.Color,
+    )
+
+/** Buttons are inner planes: flat in every state, hover included. */
+@Composable
+internal fun flatButtonElevation() = ButtonDefaults.buttonElevation(
+    defaultElevation = 0.dp, pressedElevation = 0.dp,
+    focusedElevation = 0.dp, hoveredElevation = 0.dp,
+    disabledElevation = 0.dp,
+)
+
+/**
+ * Liquid-glass surface: translucent gradient fill (brighter at
+ * the top edge, like light catching glass) and a highlight
+ * stroke. The sky / Atlas art behind stays visible. Flat by
+ * default; only a truly floating layer passes floating = true
+ * to take the single soft shadow.
+ */
+fun Modifier.glassSurface(radius: Int, strong: Boolean = false, floating: Boolean = false): Modifier {
     val shape = RoundedCornerShape(radius.dp)
     val top = if (strong) 0.78f else 0.62f
     val bottom = if (strong) 0.62f else 0.42f
     return this
-        .shadow(elevation.dp, shape, ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
+        .then(if (floating) Modifier.softShadow(shape) else Modifier)
         .clip(shape)
         .background(
             Brush.verticalGradient(
@@ -546,9 +581,12 @@ fun FlyLinkApp(
                     if (windowMaximized) {
                         Modifier
                     } else {
+                        // Line wrap defines the edge (Yi
+                        // 2026-12-22); DWM supplies the small
+                        // native corner + matching border colour.
                         Modifier.border(
                             1.dp,
-                            FlinkColors.GlassStroke,
+                            FlinkColors.LineWrap,
                             RoundedCornerShape(0.dp),
                         )
                     },
@@ -625,10 +663,9 @@ fun FlyLinkApp(
                     Box(
                         Modifier.weight(1f).fillMaxHeight()
                             .padding(end = 12.dp, bottom = 12.dp)
-                            .shadow(6.dp, RoundedCornerShape(20.dp), ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color.White)
-                            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(20.dp)),
+                            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(14.dp)),
                     ) {
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
@@ -780,17 +817,16 @@ private fun Card(
     background: Brush? = null,
     content: @Composable () -> Unit,
 ) {
-    // Yi 2026-12-21: rounded card wrapped in a light line,
-    // radius 20, weak shadow — line defines the edge.
+    // Yi 2026-12-21/22: rounded card wrapped in a light line,
+    // radius 20, NO shadow — the line defines the edge.
     Column(
         if (background != null) {
-            modifier.shadow(6.dp, RoundedCornerShape(radius.dp), ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
-                .clip(RoundedCornerShape(radius.dp))
+            modifier.clip(RoundedCornerShape(radius.dp))
                 .background(background)
                 .border(1.dp, FlinkColors.GlassStroke, RoundedCornerShape(radius.dp))
         } else {
             // Liquid-glass card: Atlas / sky shows through.
-            modifier.glassSurface(radius, elevation = 6)
+            modifier.glassSurface(radius)
         }.padding(contentPadding),
     ) { content() }
 }
@@ -801,9 +837,7 @@ private fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> 
         onClick = onClick, enabled = enabled,
         modifier = Modifier.fillMaxWidth().height(52.dp),
         shape = RoundedCornerShape(12.dp),
-        elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = 2.dp, pressedElevation = 1.dp, disabledElevation = 0.dp,
-        ),
+        elevation = flatButtonElevation(),
         colors = ButtonDefaults.buttonColors(containerColor = FlinkColors.Brand),
     ) { Text(text, style = FlinkType.Button, color = Color.White) }
 }
@@ -1978,21 +2012,11 @@ private fun SideNav(
         Modifier.width(200.dp).fillMaxHeight()
             .padding(start = 12.dp, end = 10.dp, bottom = 12.dp),
     ) {
+        // No nav container wrap (Yi 2026-12-22 screenshot):
+        // rows sit directly on the sky; only the selected
+        // liquid-glass capsule carries a surface.
         Box(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(
-                    if (a11y.solidSurfaces) {
-                        Brush.verticalGradient(listOf(Color.White, Color.White))
-                    } else {
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.82f),
-                                Color.White.copy(alpha = 0.38f),
-                            ),
-                        )
-                    },
-                )
                 .padding(horizontal = 12.dp, vertical = 14.dp),
         ) {
             if (selectedIndex >= 0) {
@@ -2004,9 +2028,26 @@ private fun SideNav(
                     Modifier.fillMaxWidth().height(48.dp)
                         .offset(y = capsuleY.value.dp)
                         .graphicsLayer { scaleY = stretch }
-                        .shadow(3.dp, RoundedCornerShape(24.dp), ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
+                        // Liquid-glass selection, NO shadow:
+                        // translucent brand->white gradient +
+                        // complete light edge + top highlight.
+                        // A shadow here flickered/stacked over
+                        // the sky while sliding (Yi 2026-12-22).
                         .clip(RoundedCornerShape(24.dp))
-                        .background(FlinkColors.SelectedBg)
+                        .background(
+                            if (a11y.solidSurfaces) {
+                                Brush.horizontalGradient(
+                                    listOf(FlinkColors.SelectedBg, FlinkColors.SelectedBg),
+                                )
+                            } else {
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        FlinkColors.Brand.copy(alpha = 0.20f),
+                                        Color.White.copy(alpha = 0.62f),
+                                    ),
+                                )
+                            },
+                        )
                         .border(
                             1.dp,
                             if (a11y.highContrast) FlinkColors.Brand else FlinkColors.CapsuleBorder,
@@ -2399,7 +2440,6 @@ private fun HomeScreen(
                     ) {
                         Box(
                             Modifier.size((discDp * 1.07f).dp).clip(CircleShape)
-                                .shadow(10.dp, CircleShape, ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
                                 .background(
                                     Brush.verticalGradient(
                                         listOf(Color.White.copy(alpha = 0.92f), Color.White.copy(alpha = 0.70f)),
@@ -2478,7 +2518,7 @@ private fun HomeBottomFloat(
     val shape = RoundedCornerShape(40.dp)
     BoxWithConstraints(
         Modifier.fillMaxWidth()
-            .shadow(14.dp, shape, ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
+            .softShadow(shape)
             .clip(shape)
             .background(
                 Brush.verticalGradient(
@@ -3323,16 +3363,43 @@ private fun NodesScreen(
                             Offset(size.width * 0.5f, size.height * 0.65f), strokeWidth = 1.6f)
                     }
                 }
-                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                DropdownMenu(
+                    expanded = sortOpen, onDismissRequest = { sortOpen = false },
+                    tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
+                ) {
                     listOf(
                         tr("默认排序", "Default order"),
                         tr("名称排序", "By name"),
                         tr("协议排序", "By protocol"),
                         tr("收藏优先", "Favorites first"),
                     ).forEachIndexed { i, label ->
+                        val selected = i == sortMode
                         DropdownMenuItem(
-                            text = { Text(label, style = FlinkType.Body) },
+                            text = {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            if (selected) FlinkColors.SelectedBg
+                                            else Color.Transparent,
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        label, style = FlinkType.Body,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        if (selected) "✓" else "",
+                                        style = FlinkType.Body,
+                                        color = FlinkColors.Brand,
+                                        modifier = Modifier.width(20.dp),
+                                    )
+                                }
+                            },
                             onClick = { sortMode = i; sortOpen = false },
+                            modifier = Modifier.padding(horizontal = 6.dp),
                         )
                     }
                 }
@@ -3477,14 +3544,23 @@ private fun NodesScreen(
                     val favorite = prefs != null && node.id in prefs.favoriteIds
                     val usable = node.usable
                     val region = nodeRegion(node.name)
+                    val rowInteraction = remember { MutableInteractionSource() }
+                    val rowHovered by rowInteraction.collectIsHoveredAsState()
                     Column {
                         Row(
                             Modifier.fillMaxWidth().height(52.dp)
                                 .background(
-                                    if (highlighted) FlinkColors.SelectedBg
-                                    else Color.Transparent,
+                                    when {
+                                        highlighted -> FlinkColors.SelectedBg
+                                        rowHovered && usable -> FlinkColors.RowHover
+                                        else -> Color.Transparent
+                                    },
                                 )
-                                .clickable(enabled = usable) {
+                                .hoverable(rowInteraction, enabled = usable)
+                                .clickable(
+                                    interactionSource = rowInteraction,
+                                    indication = null, enabled = usable,
+                                ) {
                                     pendingId = node.id
                                 },
                             verticalAlignment = Alignment.CenterVertically,
@@ -3636,11 +3712,7 @@ private fun NodesScreen(
         Spacer(Modifier.height(12.dp))
         Row(
             Modifier.fillMaxWidth()
-                .shadow(
-                    6.dp, RoundedCornerShape(16.dp),
-                    ambientColor = FlinkColors.GlassShadow,
-                    spotColor = FlinkColors.GlassShadow,
-                )
+                .softShadow(RoundedCornerShape(16.dp))
                 .clip(RoundedCornerShape(16.dp))
                 .background(
                     Brush.horizontalGradient(
@@ -3740,10 +3812,7 @@ private fun NodesScreen(
                     enabled = canUse,
                     modifier = Modifier.width(160.dp).height(44.dp),
                     shape = RoundedCornerShape(12.dp),
-                    elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 2.dp, pressedElevation = 1.dp,
-                        disabledElevation = 0.dp,
-                    ),
+                    elevation = flatButtonElevation(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FlinkColors.Brand,
                         disabledContainerColor = Color(0xFFC7D3E3),
@@ -4035,6 +4104,7 @@ private fun AccountScreen(
                             },
                             modifier = Modifier.height(44.dp),
                             shape = RoundedCornerShape(10.dp),
+                            elevation = flatButtonElevation(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = FlinkColors.Danger,
                                 contentColor = Color.White,
@@ -4111,6 +4181,7 @@ private fun AccountScreen(
                         onClick = { onOpenPortal(PortalDestination.USER_CENTER) },
                         modifier = Modifier.height(52.dp),
                         shape = RoundedCornerShape(12.dp),
+                        elevation = flatButtonElevation(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FlinkColors.Brand,
                             contentColor = Color.White,
@@ -4656,9 +4727,9 @@ internal fun FlinkSwitch(
                 x = thumbOffset - if (checked) (thumbWidth - 22.dp) else 0.dp,
             )
                 .size(width = thumbWidth, height = 22.dp)
-                .shadow(2.dp, RoundedCornerShape(11.dp))
                 .clip(RoundedCornerShape(11.dp))
-                .background(Color.White),
+                .background(Color.White)
+                .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(11.dp)),
         )
     }
 }
@@ -4749,23 +4820,38 @@ private fun FlinkDropdown(
                 expanded = false
                 focusRequester.requestFocus()
             },
-            modifier = Modifier.width(168.dp)
+            modifier = Modifier.width(188.dp)
                 .background(Color.White)
-                .border(1.dp, FlinkColors.ControlBorder, RoundedCornerShape(8.dp)),
+                .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(12.dp)),
+            tonalElevation = 0.dp, shadowElevation = FlinkShadow.Elevation,
         ) {
             options.forEachIndexed { index, option ->
                 val selected = option == value
                 DropdownMenuItem(
                     text = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Selected = light-blue capsule inset
+                        // from the menu edge, check on the
+                        // RIGHT (Yi 2026-12-22) — never a
+                        // full-row wash with the check on left.
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (selected) FlinkColors.SelectedBg
+                                    else Color.Transparent,
+                                )
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                option, style = FlinkType.Footer,
+                                color = FlinkColors.Ink,
+                                modifier = Modifier.weight(1f),
+                            )
                             Text(
                                 if (selected) "✓" else "",
                                 style = FlinkType.Footer, color = FlinkColors.Brand,
                                 modifier = Modifier.width(20.dp),
-                            )
-                            Text(
-                                option, style = FlinkType.Footer,
-                                color = FlinkColors.Ink,
                             )
                         }
                     },
@@ -4774,11 +4860,7 @@ private fun FlinkDropdown(
                         focusRequester.requestFocus()
                         onSelect(index)
                     },
-                    modifier = if (selected) {
-                        Modifier.background(FlinkColors.SelectedBg)
-                    } else {
-                        Modifier
-                    },
+                    modifier = Modifier.padding(horizontal = 6.dp),
                 )
             }
         }
@@ -4868,7 +4950,7 @@ fun TrayPopupContent(
         CompositionLocalProvider(LocalTextStyle provides FlinkType.Body) {
             Box(Modifier.fillMaxSize().padding(10.dp)) {
                 Column(
-                    Modifier.fillMaxSize().glassSurface(22, strong = true, elevation = 12),
+                    Modifier.fillMaxSize().glassSurface(22, strong = true, floating = true),
                 ) {
                     // Sky header band behind the logo row; body white.
                     Box(Modifier.fillMaxWidth().height(74.dp)) {
