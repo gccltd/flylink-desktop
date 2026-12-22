@@ -50,6 +50,7 @@ class TonightBundleSourceTest {
         assertTrue("iconFile.set(" in gradle)
         // One window now: tray popup card removed (left click opens app).
         assertEquals(1, main.split("icon = windowIcon").size - 1)
+        assertEquals(1, main.split("icon = windowIcon").size - 1)
         assertTrue("/icon/flinkvpn-256.png" in main)
         assertTrue("/icon/flinkvpn-64.png" in tray)
         // No pure-blue tile tray icon any more.
