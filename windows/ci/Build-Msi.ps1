@@ -1,4 +1,8 @@
-# Build the unified MSI with WiX v3 from the Compose app image.
+﻿# Build the unified MSI with WiX v3 from the Compose app image.
+# Installer UI is Simplified Chinese: Product Language=2052 and
+# light -cultures:zh-cn pull WiX UI strings from the zh-cn .wxl;
+# custom strings below are Chinese. Keep this file UTF-8 (BOM) so
+# Windows PowerShell 5.1 also reads the Chinese literals correctly.
 #
 # Why not jpackage's MSI: jpackage cannot register a Windows Service
 # and cannot sign FlyLink.exe inside the package. This script
@@ -92,7 +96,7 @@ foreach ($file in $files) {
         [void]$components.AppendLine(@"
         <ServiceInstall Id="FlyLinkEngineInstall" Name="FlyLinkEngine"
             DisplayName="FlyLink Engine"
-            Description="FlyLink privileged engine helper (Named Pipe IPC, Wintun). Installed by the FlyLink desktop app; do not start manually."
+            Description="FlyLink 特权引擎辅助程序（Named Pipe IPC、Wintun）。由 FlyLink 桌面应用安装；请勿手动启动。"
             Type="ownProcess" Start="auto" ErrorControl="normal"
             Account="LocalSystem" Vital="yes" />
         <ServiceControl Id="FlyLinkEngineControl" Name="FlyLinkEngine"
@@ -112,17 +116,17 @@ $wxs = @"
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
      xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
-  <Product Id="*" Name="FlyLink" Language="1033" Version="$Version"
+  <Product Id="*" Name="FlyLink" Language="2052" Version="$Version"
       Manufacturer="FlinkVPN" UpgradeCode="$upgradeUuid">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
         InstallPrivileges="elevated" Platform="x64"
-        Description="FlyLink desktop client (development build, self-signed test package)" />
+        Description="FlyLink 桌面客户端（开发构建，自签名测试包）" />
     <!-- AllowSameVersionUpgrades: test packages all carry version
          0.1.0, and without this every reinstall stacked another
          product entry instead of upgrading in place (18 duplicate
          FlyLink entries found on the test machine 2026-12-22). -->
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
-        DowngradeErrorMessage="A newer version of FlyLink is already installed." />
+        DowngradeErrorMessage="已安装更高版本的 FlyLink。" />
     <!-- Upgrade/uninstall while the GUI is running (including
          hidden in the tray, where WM_CLOSE only hides it): close
          FlyLink.exe before files are replaced, terminating it if
@@ -135,9 +139,9 @@ $wxs = @"
     <util:CloseApplication Id="CloseFlyLinkGui" Target="FlyLink.exe"
         CloseMessage="yes" ElevatedCloseMessage="yes" Timeout="5"
         TerminateProcess="0" RebootPrompt="no"
-        Description="FlyLink is running and will be closed for the upgrade." />
+        Description="FlyLink 正在运行，升级时将关闭它。" />
     <MediaTemplate EmbedCab="yes" />
-    <Property Id="ARPCOMMENTS">Development build. Self-signed test package; SmartScreen will warn. Not a public release.</Property>
+    <Property Id="ARPCOMMENTS">开发构建。自签名测试包；SmartScreen 会弹出警告。非正式发布版。</Property>
     <!-- Public, command-line settable; Secure so it survives into the
          elevated deferred phase. Empty = production grant-keys. -->
     <Property Id="FLYLINK_GRANT_KEYS_URL" Secure="yes" />
@@ -153,7 +157,7 @@ $wxs = @"
 $($components.ToString())
     <DirectoryRef Id="ProgramMenuDir">
       <Component Id="cmp_shortcut_menu" Guid="$(DeterministicGuid 'shortcut-menu')" Win64="yes">
-        <Shortcut Id="shortcut_menu" Name="FlyLink" Description="FlyLink desktop client"
+        <Shortcut Id="shortcut_menu" Name="FlyLink" Description="FlyLink 桌面客户端"
             Target="[INSTALLFOLDER]FlyLink.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\FlyLink" Name="installed"
             Type="integer" Value="1" KeyPath="yes" />
@@ -162,7 +166,7 @@ $($components.ToString())
     </DirectoryRef>
     <DirectoryRef Id="DesktopFolder">
       <Component Id="cmp_shortcut_desktop" Guid="$(DeterministicGuid 'shortcut-desktop')" Win64="yes">
-        <Shortcut Id="shortcut_desktop" Name="FlyLink" Description="FlyLink desktop client"
+        <Shortcut Id="shortcut_desktop" Name="FlyLink" Description="FlyLink 桌面客户端"
             Target="[INSTALLFOLDER]FlyLink.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\FlyLink" Name="desktopShortcut"
             Type="integer" Value="1" KeyPath="yes" />
@@ -203,7 +207,7 @@ if ($outDir) { New-Item -ItemType Directory -Force $outDir | Out-Null }
 & candle.exe -nologo -arch x64 -ext WixUtilExtension -ext WixUIExtension `
     -out (Join-Path $workDir "FlyLink.wixobj") $wxsPath
 if ($LASTEXITCODE -ne 0) { throw "candle failed" }
-& light.exe -nologo -ext WixUtilExtension -ext WixUIExtension `
+& light.exe -nologo -cultures:zh-cn -ext WixUtilExtension -ext WixUIExtension `
     -out $OutMsi (Join-Path $workDir "FlyLink.wixobj")
 if ($LASTEXITCODE -ne 0) { throw "light failed" }
 $msi = Get-Item $OutMsi
