@@ -71,7 +71,7 @@ class LoginCoverSourceTest {
         assertTrue("AuthSteps(current = 0)" in app)
         assertTrue("AuthSteps(current = 1)" in app)
         assertTrue("至少 8 位，包含大写字母、数字和符号" in app)
-        assertTrue("TitleBarOfficialLogos(onOpenExternal)" in app)
+        assertTrue("TitleBarOfficialIcons" in app)
         // No fake verification: the client sends/checks no codes.
         assertFalse("完成验证" in app)
         assertFalse("发送邮箱验证码" in app)

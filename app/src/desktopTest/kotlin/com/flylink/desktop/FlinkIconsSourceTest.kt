@@ -48,7 +48,7 @@ class FlinkIconsSourceTest {
         assertTrue("The MIT License (MIT)" in licence)
         assertTrue("Lucide" in notices)
         // Brand marks are not Lucide replacements.
-        assertTrue("private fun TelegramIcon()" in app)
-        assertTrue("private fun GitHubIcon()" in app)
+        assertTrue("private fun TelegramIcon(" in app)
+        assertTrue("private fun GitHubIcon(" in app)
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -609,6 +610,12 @@ fun main() {
                 WindowDraggableArea(Modifier.weight(1f).fillMaxHeight()) {
                     Box(Modifier.fillMaxHeight())
                 }
+                // Official logo icons (Yi 2026-12-22): top of
+                // the window, left of min/max/close, outside
+                // the drag area so clicks land. Logo only,
+                // every screen.
+                TitleBarOfficialIcons(::openExternal)
+                Spacer(Modifier.width(10.dp))
             },
             titleBarContent = {
                 WindowControlButton(tr("最小化", "Minimize"), onClick = {
