@@ -260,9 +260,9 @@ class DesktopRenderTest {
             })
         }
         // Settings at the 1280x800 acceptance size.
-        renderAndAssertNonBlank("settings-1280", 1280, 800, shotsDir) {
+        renderAndAssertNonBlank("settings-1280", 1280, 800, shotsDir, content = {
             FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings)
-        }
+        })
 
         // Smaller window (user resized / small display): key screens
         // must still draw instead of collapsing or crashing.
