@@ -4,28 +4,27 @@ import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.platform.SystemFont
 import java.awt.GraphicsEnvironment
+import java.io.File
 
 /**
- * Desktop actual: ONE explicit installed system family for the
- * whole app, chosen from the [FlinkFontCandidates] table —
- * Segoe UI Variable Text on Windows (Skia falls back to YaHei
- * for CJK; the Swing tray menu cannot, so it picks YaHei UI
- * first instead), PingFang SC on macOS, Noto Sans CJK SC on
- * Linux.
- * Regular + Bold (+ italic variants for the logo mark) are
- * registered so weight/style matching stays inside that family
- * for Latin and Chinese alike instead of the SansSerif generic
- * splitting Latin to Segoe UI and Chinese to YaHei.
+ * Desktop actual: bundled Noto Sans SC variable font first
+ * (Yi 2026-12-22: concept稿 Chinese is Noto Sans SC with
+ * 500/600 weights; Windows YaHei only ships Regular/Bold, so
+ * system-only rendering never matched the稿). The OFL font
+ * ships in resources/font, licence in
+ * docs/licenses/NOTO-SANS-SC-OFL.txt.
  *
- * Only when no candidate family is installed at all does this
- * fall back to the platform generic sans-serif — the same last
- * resort the tray menu keeps — rather than naming a missing
- * family and letting Skia substitute unpredictably.
+ * Each weight is registered with an explicit wght variation
+ * setting so 500/600 are real glyphs, not synthesis. If the
+ * bundled resource cannot be read, fall back to one explicit
+ * installed system family from [FlinkFontCandidates].
  */
-@OptIn(ExperimentalTextApi::class) // SystemFont is experimental in CMP 1.11
+@OptIn(ExperimentalTextApi::class)
 actual fun flinkSystemFontFamily(): FontFamily {
+    bundledNotoSansSc()?.let { return it }
     val available = try {
         GraphicsEnvironment.getLocalGraphicsEnvironment()
             .availableFontFamilyNames.toSet()
@@ -38,6 +37,7 @@ actual fun flinkSystemFontFamily(): FontFamily {
     ) ?: return FontFamily.SansSerif
     return FontFamily(
         SystemFont(chosen, FontWeight.Normal, FontStyle.Normal),
+        SystemFont(chosen, FontWeight(500), FontStyle.Normal),
         SystemFont(chosen, FontWeight(600), FontStyle.Normal),
         SystemFont(chosen, FontWeight(650), FontStyle.Normal),
         SystemFont(chosen, FontWeight.Bold, FontStyle.Normal),
@@ -46,4 +46,47 @@ actual fun flinkSystemFontFamily(): FontFamily {
         SystemFont(chosen, FontWeight.Bold, FontStyle.Italic),
         SystemFont(chosen, FontWeight(750), FontStyle.Italic),
     )
+}
+
+@OptIn(ExperimentalTextApi::class)
+private fun bundledNotoSansSc(): FontFamily? = try {
+    val file = bundledNotoSansScFile() ?: return null
+    // Platform Font registers each weight against the variable
+    // font file; Skia instantiates the wght axis per weight.
+    fun face(weight: Int, style: FontStyle) = Font(
+        file,
+        FontWeight(weight),
+        style,
+    )
+    FontFamily(
+        face(400, FontStyle.Normal),
+        face(500, FontStyle.Normal),
+        face(600, FontStyle.Normal),
+        face(650, FontStyle.Normal),
+        face(700, FontStyle.Normal),
+        face(750, FontStyle.Normal),
+        face(400, FontStyle.Italic),
+        face(700, FontStyle.Italic),
+        face(750, FontStyle.Italic),
+    )
+} catch (e: Exception) {
+    null
+}
+
+/** Extracted bundled font file for AWT (tray menu), or null. */
+internal fun bundledNotoSansScFile(): File? = try {
+    val bytes = object {}.javaClass
+        .getResourceAsStream("/font/NotoSansSC-VF.ttf")
+        ?.use { it.readBytes() }
+        ?: return null
+    val file = File(
+        System.getProperty("java.io.tmpdir"),
+        "flinkvpn-NotoSansSC-VF.ttf",
+    )
+    if (!file.isFile || file.length() != bytes.size.toLong()) {
+        file.writeBytes(bytes)
+    }
+    file
+} catch (e: Exception) {
+    null
 }

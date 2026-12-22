@@ -17,3 +17,12 @@ The liquid-glass tile rendering around the glyphs is original
 FlinkVPN code. Brand marks (the FlinkVPN logo, Telegram and
 GitHub capsule marks) are not Lucide icons and are not covered
 by the Lucide licence.
+
+## Noto Sans SC
+
+The bundled variable font
+`app/src/desktopMain/resources/font/NotoSansSC-VF.ttf` is
+Noto Sans SC from the Noto CJK project
+(https://github.com/notofonts/noto-cjk), licensed under the
+SIL Open Font License 1.1. Full licence text is in
+`docs/licenses/NOTO-SANS-SC-OFL.txt`.
