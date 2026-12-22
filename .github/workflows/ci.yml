@@ -366,13 +366,17 @@ jobs:
           $installer = New-Object -ComObject WindowsInstaller.Installer
           $db = $installer.OpenDatabase($env:FLYLINK_MSI_PATH, 0)
           function Get-MsiPairs([string]$sql) {
+            # [void] casts matter: COM Execute/Close return values
+            # otherwise pollute the function output, turning the
+            # returned hashtable into an array whose string index
+            # is always null (props/dirs/shortcuts all counted 3).
             $view = $db.OpenView($sql)
-            $view.Execute()
+            [void]$view.Execute()
             $pairs = @{}
             while ($rec = $view.Fetch()) {
               $pairs[$rec.StringData(1)] = $rec.StringData(2)
             }
-            $view.Close()
+            [void]$view.Close()
             return $pairs
           }
           # Backtick-quoted identifiers: Property/Directory are
