@@ -620,6 +620,7 @@ fun FlyLinkApp(
             }
             wasImportingSubLink = account.subLinkImporting
         }
+        var wasSignedIn by remember { mutableStateOf(false) }
         LaunchedEffect(account.signedIn) {
             if (account.signedIn) draft.subLinkText = ""
             if (account.signedIn && nav.current.isAuth &&
@@ -627,6 +628,16 @@ fun FlyLinkApp(
             ) {
                 nav = nav.back()
             }
+            // Yi 2026-12-22: logout lands directly on the login
+            // screen, never the signed-out account page. Only on
+            // the signed-in -> signed-out transition, so a cold
+            // start signed out keeps its initial screen. Receipt
+            // sentences stay filtered on the login form.
+            if (wasSignedIn && !account.signedIn) {
+                draft.loginTab = if (account.subLinkMode) 1 else 0
+                nav = NavState(Screen.Login, returnTo = Screen.Home)
+            }
+            wasSignedIn = account.signedIn
         }
         // Replacing a link lands on the subscription tab; a stored
         // link with no active identity defaults there too.

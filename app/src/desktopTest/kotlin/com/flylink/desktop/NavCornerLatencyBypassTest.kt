@@ -276,4 +276,10 @@ class NavCornerLatencyBypassTest {
         assertFalse("HTTP_PROXY" in direct)
         assertFalse("println" in direct)
     }
+
+    @Test
+    fun logoutLandsOnLoginScreen() {
+        assertTrue("wasSignedIn && !account.signedIn" in app)
+        assertTrue("nav = NavState(Screen.Login, returnTo = Screen.Home)" in app)
+    }
 }
