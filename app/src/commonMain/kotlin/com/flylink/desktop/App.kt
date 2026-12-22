@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -169,6 +170,17 @@ object FlinkColors {
     val ConnectedBadgeBg = Color(0xFFE0F6EE)
     /** Failure status text. */ val DangerText = Color(0xFFCA453F)
     /** Switch off track. */ val SwitchOff = Color(0xFFCBD6E5)
+    // Liquid glass (Yi 2026-12-22): translucent white fills over the
+    // sky / Atlas art, a bright top highlight edge and a soft
+    // brand-tinted shadow. Text stays on >=0.55 white so contrast
+    // holds over the animated background.
+    val GlassFill = Color.White.copy(alpha = 0.55f)
+    val GlassFillStrong = Color.White.copy(alpha = 0.72f)
+    val GlassStroke: Brush
+        get() = Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.35f), Brand.copy(alpha = 0.18f)),
+        )
+    val GlassShadow = Color(0xFF1A4FA0).copy(alpha = 0.22f)
     /** Content background gradient (top -> bottom). */
     val PageGradient: Brush
         get() = Brush.verticalGradient(listOf(Color(0xFFF9FBFE), Color(0xFFF4F7FC)))
@@ -176,6 +188,26 @@ object FlinkColors {
 
 /** App version shown in Settings > About; keep in step with the
  * packageVersion default in app/build.gradle.kts (MSI 0.1.0). */
+/**
+ * Liquid-glass surface: soft shadow, translucent gradient fill
+ * (brighter at the top edge, like light catching glass) and a
+ * highlight stroke. The sky / Atlas art behind stays visible.
+ */
+fun Modifier.glassSurface(radius: Int, strong: Boolean = false, elevation: Int = 8): Modifier {
+    val shape = RoundedCornerShape(radius.dp)
+    val top = if (strong) 0.78f else 0.62f
+    val bottom = if (strong) 0.62f else 0.42f
+    return this
+        .shadow(elevation.dp, shape, ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
+        .clip(shape)
+        .background(
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = top), Color.White.copy(alpha = bottom)),
+            ),
+        )
+        .border(1.dp, FlinkColors.GlassStroke, shape)
+}
+
 const val FlinkAppVersion = "0.1.0"
 
 /** Real external destinations. Account transactions live in the user
@@ -312,6 +344,9 @@ fun FlyLinkApp(
     // Host-owned window chrome (drag area + min/max/close) rendered
     // in the sky title strip; null in render tests / non-desktop.
     titleBarContent: (@Composable RowScope.() -> Unit)? = null,
+    // Liquid-glass shell: floating rounded corners + shadow margin
+    // when floating; square and flush when maximized.
+    windowMaximized: Boolean = false,
 ) {
     // Language follows the persisted setting; switching in Settings
     // recomposes every tr() call site.
@@ -410,7 +445,20 @@ fun FlyLinkApp(
         // (title strip + sidebar show it); the main UI sits on a
         // white panel with only a small top-left arc, so the
         // sky wraps the panel instead of a flat page gradient.
-        Box(Modifier.fillMaxSize().background(FlinkColors.PageGradient)) {
+        val glassRadius = if (windowMaximized) 0 else 22
+        Box(
+            Modifier.fillMaxSize()
+                .padding(if (windowMaximized) 0.dp else 10.dp)
+                .shadow(
+                    if (windowMaximized) 0.dp else 18.dp,
+                    RoundedCornerShape(glassRadius.dp),
+                    ambientColor = FlinkColors.GlassShadow,
+                    spotColor = FlinkColors.GlassShadow,
+                )
+                .clip(RoundedCornerShape(glassRadius.dp))
+                .background(FlinkColors.PageGradient)
+                .border(1.dp, FlinkColors.GlassStroke, RoundedCornerShape(glassRadius.dp)),
+        ) {
             if (skyArt != null) {
                 Image(
                     skyArt, contentDescription = null,
@@ -478,9 +526,8 @@ fun FlyLinkApp(
                     // (14dp, Yi 2026-12-21) reveals the sky background.
                     Box(
                         Modifier.weight(1f).fillMaxHeight()
-                            .clip(RoundedCornerShape(topStart = 14.dp))
-                            .background(Color.White)
-                            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(topStart = 14.dp)),
+                            .padding(end = 12.dp, bottom = 12.dp)
+                            .glassSurface(20, strong = true, elevation = 6),
                     ) {
                         when (nav.current) {
                             Screen.Home -> HomeScreen(
@@ -545,36 +592,47 @@ fun FlyLinkApp(
 
 @Composable
 private fun BrandMark(size: Int = 40) {
-    // Reference logo (Yi 2026-12-21): horizontal gradient F glyph
-    // (cyan -> brand blue -> violet), no blue square behind it.
+    // Original horizontal logo F (Yi 2026-12-21/22): the exact
+    // hand-drawn vector paths from the approved flinkvpn badge
+    // (flinkvpn-badge.svg, cyan -> brand blue -> violet), scaled
+    // from its 1200 viewBox — not an AI redraw. The F occupies
+    // x 340..892, y 268..796 in that viewBox.
     Canvas(Modifier.size(size.dp)) {
-        val w = this.size.width; val h = this.size.height
         val brush = Brush.linearGradient(
-            listOf(Color(0xFF00C2FF), FlinkColors.Brand, Color(0xFF7B2FFF)),
+            listOf(Color(0xFF00D4FF), Color(0xFF006EFF), Color(0xFF6E00FF)),
         )
-        // Slanted stem.
-        drawPath(Path().apply {
-            moveTo(w * 0.30f, h * 0.96f); lineTo(w * 0.48f, h * 0.10f)
-            lineTo(w * 0.68f, h * 0.10f); lineTo(w * 0.50f, h * 0.96f); close()
-        }, brush)
-        // Top bar sweeping right.
-        drawPath(Path().apply {
-            moveTo(w * 0.44f, h * 0.10f); lineTo(w * 0.98f, h * 0.10f)
-            lineTo(w * 0.90f, h * 0.34f); lineTo(w * 0.40f, h * 0.34f); close()
-        }, brush)
-        // Middle bar.
-        drawPath(Path().apply {
-            moveTo(w * 0.40f, h * 0.46f); lineTo(w * 0.82f, h * 0.46f)
-            lineTo(w * 0.75f, h * 0.68f); lineTo(w * 0.36f, h * 0.68f); close()
-        }, brush)
+        val scaleF = this.size.minDimension / 560f
+        withTransform({
+            translate(
+                left = (this@Canvas.size.width - 552f * scaleF) / 2f - 340f * scaleF,
+                top = (this@Canvas.size.height - 528f * scaleF) / 2f - 268f * scaleF,
+            )
+            scale(scaleF, scaleF, pivot = Offset.Zero)
+        }) {
+            drawPath(
+                PathParser().parsePathString(
+                    "M368 318 Q560 282 812 268 Q878 284 892 330 Q884 392 812 430 " +
+                        "Q640 444 520 446 Q462 478 420 486 Q356 448 340 388 Q342 344 368 318 Z",
+                ).toPath(),
+                brush,
+            )
+            drawPath(
+                PathParser().parsePathString(
+                    "M446 518 Q580 496 696 488 Q748 512 758 552 Q742 610 664 638 " +
+                        "Q596 650 548 652 Q516 716 492 780 Q446 796 402 776 " +
+                        "Q378 742 398 684 Q424 596 446 518 Z",
+                ).toPath(),
+                brush,
+            )
+        }
     }
 }
 
 @Composable
 private fun LogoRow() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        BrandMark(28); Spacer(Modifier.width(7.dp))
-        Text("FlinkVPN", style = FlinkType.LogoWordmark, color = FlinkColors.Brand)
+        BrandMark(32); Spacer(Modifier.width(8.dp))
+        Text("FlinkVPN", style = FlinkType.LogoWordmark, color = Color(0xFF083748))
     }
 }
 
@@ -589,11 +647,15 @@ private fun Card(
     // Yi 2026-12-21: rounded card wrapped in a light line,
     // radius 20, weak shadow — line defines the edge.
     Column(
-        modifier.shadow(1.dp, RoundedCornerShape(radius.dp))
-            .clip(RoundedCornerShape(radius.dp))
-            .background(background ?: Brush.linearGradient(listOf(Color.White, Color.White)))
-            .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(radius.dp))
-            .padding(contentPadding),
+        if (background != null) {
+            modifier.shadow(6.dp, RoundedCornerShape(radius.dp), ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
+                .clip(RoundedCornerShape(radius.dp))
+                .background(background)
+                .border(1.dp, FlinkColors.GlassStroke, RoundedCornerShape(radius.dp))
+        } else {
+            // Liquid-glass card: Atlas / sky shows through.
+            modifier.glassSurface(radius, elevation = 6)
+        }.padding(contentPadding),
     ) { content() }
 }
 
@@ -1755,9 +1817,12 @@ private fun SideNav(
     onNavigate: (Screen) -> Unit, onOpenExternal: (String) -> Unit,
 ) {
     Column(
-        // Sky background shows through the sidebar; logo lives in
-        // the title strip above (Yi red-box position).
+        // Liquid-glass nav panel floating over the sky; the
+        // original horizontal logo lives in the title strip above
+        // the nav (Yi 2026-12-22). Width stays 200dp.
         Modifier.width(200.dp).fillMaxHeight()
+            .padding(start = 12.dp, end = 10.dp, bottom = 12.dp)
+            .glassSurface(20, elevation = 6)
             .padding(horizontal = 12.dp, vertical = 14.dp),
     ) {
         NavItem(NavIcon.Home, tr("连接首页", "Home"), current == Screen.Home) { onNavigate(Screen.Home) }
@@ -1874,22 +1939,32 @@ private fun NavIconGlyph(icon: NavIcon, color: Color) {
 
 @Composable
 private fun NavItem(icon: NavIcon, label: String, selected: Boolean, onClick: () -> Unit) {
-    // Concept selection: blue vertical bar at the item's left edge
-    // over a light-blue fill; unselected items keep the same layout
-    // (transparent bar) so nothing shifts when selection moves.
+    // Liquid glass: selection is a full capsule — translucent
+    // brand-tinted fill, bright highlight stroke, soft shadow.
+    // Unselected items keep the same geometry so nothing shifts.
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 13.dp).height(48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) FlinkColors.SelectedBg else Color.Transparent)
-            .clickable { onClick() },
+        Modifier.fillMaxWidth().padding(bottom = 10.dp).height(48.dp)
+            .then(
+                if (selected) {
+                    Modifier.shadow(6.dp, RoundedCornerShape(24.dp), ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    FlinkColors.Brand.copy(alpha = 0.20f),
+                                    Color.White.copy(alpha = 0.55f),
+                                ),
+                            ),
+                        )
+                        .border(1.dp, FlinkColors.GlassStroke, RoundedCornerShape(24.dp))
+                } else {
+                    Modifier.clip(RoundedCornerShape(24.dp))
+                },
+            )
+            .clickable { onClick() }
+            .padding(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.width(3.5.dp).height(21.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (selected) FlinkColors.Brand else Color.Transparent),
-        )
-        Spacer(Modifier.width(10.dp))
         NavIconGlyph(icon, if (selected) FlinkColors.Brand else FlinkColors.BodyDark)
         Spacer(Modifier.width(12.dp))
         Text(label, color = if (selected) FlinkColors.Brand else FlinkColors.BodyDark,
@@ -1968,17 +2043,38 @@ private fun HomeScreen(
                 is ConnectionState.Failed -> Color(0xFFDCEBFF)
                 else -> Color(0xFFDCEBFF)
             }
+            // Liquid-glass rings: translucent white gradients with
+            // highlight strokes; the Atlas motion stays visible
+            // through them around the solid power disc.
             Box(
                 Modifier.size(226.dp).clip(CircleShape)
-                    .background(halo.copy(alpha = 0.35f)),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.50f), halo.copy(alpha = 0.22f)),
+                        ),
+                    )
+                    .border(1.dp, FlinkColors.GlassStroke, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(193.dp).clip(CircleShape).background(halo),
+                    Modifier.size(193.dp).clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.65f), halo.copy(alpha = 0.45f)),
+                            ),
+                        )
+                        .border(1.dp, FlinkColors.GlassStroke, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
-                        Modifier.size(165.dp).clip(CircleShape).background(Color.White),
+                        Modifier.size(165.dp).clip(CircleShape)
+                            .shadow(10.dp, CircleShape, ambientColor = FlinkColors.GlassShadow, spotColor = FlinkColors.GlassShadow)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.92f), Color.White.copy(alpha = 0.70f)),
+                                ),
+                            )
+                            .border(1.dp, FlinkColors.GlassStroke, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
@@ -4049,11 +4145,7 @@ fun TrayPopupContent(
         CompositionLocalProvider(LocalTextStyle provides FlinkType.Body) {
             Box(Modifier.fillMaxSize().padding(10.dp)) {
                 Column(
-                    Modifier.fillMaxSize()
-                        .shadow(2.dp, RoundedCornerShape(20.dp))
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color.White)
-                        .border(1.dp, FlinkColors.LineWrap, RoundedCornerShape(20.dp)),
+                    Modifier.fillMaxSize().glassSurface(22, strong = true, elevation = 12),
                 ) {
                     // Sky header band behind the logo row; body white.
                     Box(Modifier.fillMaxWidth().height(74.dp)) {

@@ -379,6 +379,9 @@ fun main() {
         // replaced by the in-app sky strip (logo left, drag area,
         // min/max/close right). Close still honours tray setting.
         undecorated = true,
+        // Liquid glass: transparent so the 22dp rounded shell
+        // and its soft shadow float over the desktop.
+        transparent = true,
     ) {
         FlyLinkApp(
             state = snapshot.state,
@@ -420,6 +423,7 @@ fun main() {
             onUseNode = { controller.useSelectedNode() },
             onToggleFavorite = accountController::toggleFavorite,
             onOpenPortal = accountController::openPortal,
+            windowMaximized = mainWindowState.placement == WindowPlacement.Maximized,
             navRequest = navRequest,
             onNavRequestConsumed = { navRequest = null },
             titleBarContent = {

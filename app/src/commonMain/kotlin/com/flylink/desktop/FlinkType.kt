@@ -102,7 +102,7 @@ object FlinkType {
     /** Signed-in account email heading (concept display size). */
     val AccountEmail = style(24, FontWeight.Bold, 30)
     /** "FlinkVPN" wordmark next to the F mark. */
-    val LogoWordmark = style(22, FontWeight.Bold, 28)
+    val LogoWordmark = style(22, FontWeight.Bold, 28, FontStyle.Italic)
     /** Italic F inside the gradient logo mark. YaHei has no true
      * italic; the platform synthesises the slant, as before. */
     val LogoMark = style(22, FontWeight.Bold, 28, FontStyle.Italic)
