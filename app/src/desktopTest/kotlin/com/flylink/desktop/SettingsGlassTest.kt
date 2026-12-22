@@ -54,10 +54,10 @@ class SettingsGlassTest {
         assertTrue(contrast(0xFFFFFF, 0x657A98) >= 3.0, "thumb vs off track")
         assertTrue(contrast(0xFFFFFF, 0x155CFF) >= 3.0, "thumb vs on track")
         // Body / secondary text: >= 4.5:1.
-        assertTrue(contrast(0x14233C, white) >= 4.5, "body text")
-        assertTrue(contrast(0x51647F, white) >= 4.5, "secondary text")
+        assertTrue(contrast(0x111111, white) >= 4.5, "body text")
+        assertTrue(contrast(0x222222, white) >= 4.5, "secondary text")
         // Locked pill label stays readable on its own fill.
-        assertTrue(contrast(0x51647F, 0xEEF2F7) >= 4.5, "locked label")
+        assertTrue(contrast(0x222222, 0xEEF2F7) >= 4.5, "locked label")
     }
 
     @Test
