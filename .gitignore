@@ -9,3 +9,10 @@ evidence/
 
 # Staged by CI before :app:packageMsi; never commit the binary.
 app/resources/windows-x64/flylink-engine.exe
+
+# Staged by CI (macos/ci/stage-licenses.sh, windows/ci/Stage-Engine.ps1)
+# before packaging; generated licenses/SBOM copies, never commit.
+app/resources/macos-arm64/
+app/resources/macos-x64/
+app/resources/windows-x64/Engine/
+app/resources/windows-x64/licenses/

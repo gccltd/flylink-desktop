@@ -446,12 +446,12 @@ jobs:
             throw "installed wintun.dll hash mismatch: $wh"
           }
           Write-Host "ENGINE-PIN-OK: installed mihomo/wintun hashes match pins"
-          foreach ($name in @("GPL-3.0.txt", "Wintun-LICENSE.txt", "THIRD_PARTY_NOTICES.txt", "sbom.spdx.json")) {
+          foreach ($name in @("GPL-3.0.txt", "Wintun-LICENSE.txt", "LUCIDE-LICENSE.txt", "NOTO-SANS-SC-OFL.txt", "THIRD_PARTY_NOTICES.txt", "sbom.spdx.json")) {
             $f = Get-ChildItem $installDir -Recurse -Filter $name | Select-Object -First 1
             if (-not $f) { throw "license file missing in install dir: $name" }
             Write-Host "license file OK: $($f.FullName)"
           }
-          Write-Host "LICENSES-OK: GPL/Wintun/notices/SBOM installed"
+          Write-Host "LICENSES-OK: GPL/Wintun/Lucide/Noto-OFL/notices/SBOM installed"
           # Unified-build markers: account UI (#10/#12) in jars.
           $markers = @(
             "com/flylink/desktop/account/AccountController.class",
@@ -601,4 +601,76 @@ jobs:
             msi-uninstall.log
             msi-invalid-grant-keys.log
           if-no-files-found: ignore
+          retention-days: 7
+
+  # macOS DMG test package (formal batch 1C): Compose Desktop
+  # jpackage DMG really built on the macOS runner, bundled
+  # licenses/SBOM verified inside both the .app image and the DMG,
+  # uploaded as a short-lived TEST artifact. Unsigned and NOT
+  # notarized (no Developer ID CA signing in this batch): Gatekeeper
+  # warns on first open. No PacketTunnel/engine is bundled yet and
+  # this is not a public release. See macos/README.md.
+  macos-dmg:
+    name: macOS DMG test package (build/verify licenses+SBOM)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android platform 36 (runner-preinstalled SDK)
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKM=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager* 2>/dev/null | head -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0"
+      - name: Stage bundled licenses + SBOM (Lucide/Noto/GPL/Wintun/notices)
+        shell: bash
+        run: |
+          bash macos/ci/stage-licenses.sh
+          echo "macOS staging: licenses + SBOM staged (unsigned, not notarized)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build DMG (Compose Desktop packageDmg)
+        shell: bash
+        run: ./gradlew :app:packageDmg --stacktrace
+      - name: Locate DMG + app image, size + SHA-256
+        shell: bash
+        run: |
+          DMG=$(find app/build/compose/binaries/main/dmg -name '*.dmg' | head -1)
+          APP=$(find app/build/compose/binaries/main/app -maxdepth 1 -name '*.app' | head -1)
+          test -n "$DMG" || { echo "DMG not found"; find app/build/compose/binaries -maxdepth 4 | head -50; exit 1; }
+          test -n "$APP" || { echo "app image not found"; find app/build/compose/binaries -maxdepth 4 | head -50; exit 1; }
+          echo "DMG=$DMG APP=$APP arch=$(uname -m)"
+          ls -lh "$DMG"
+          shasum -a 256 "$DMG"
+          echo "FLYLINK_DMG=$DMG" >> "$GITHUB_ENV"
+          echo "FLYLINK_APP=$APP" >> "$GITHUB_ENV"
+          echo "DMG: $DMG | arch $(uname -m) | unsigned, not notarized (test package)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify app image bundle (licenses/SBOM byte-identical)
+        shell: bash
+        run: bash macos/ci/verify-bundle.sh "$FLYLINK_APP"
+      - name: Verify DMG contents (mount read-only, verify app inside)
+        shell: bash
+        run: |
+          MNT=$(mktemp -d /tmp/flylink-dmg.XXXXXX)
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$FLYLINK_DMG"
+          trap 'hdiutil detach "$MNT" || true' EXIT
+          ls -la "$MNT"
+          APP_IN_DMG=$(find "$MNT" -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP_IN_DMG" || { echo "no .app inside DMG"; exit 1; }
+          bash macos/ci/verify-bundle.sh "$APP_IN_DMG"
+          echo "DMG-VERIFY-OK: app inside DMG carries licenses + SBOM"
+      - name: Signing status (honest - unsigned, not notarized)
+        shell: bash
+        run: |
+          codesign -dv "$FLYLINK_APP" 2>&1 || echo "codesign: no signature (expected, test package)"
+          echo "SIGNING: unsigned / not notarized by design in this batch; Gatekeeper will warn" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload DMG test artifact (7 days, test only, not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: flylink-macos-dmg-test-0.1.0
+          path: app/build/compose/binaries/main/dmg/*.dmg
+          if-no-files-found: error
           retention-days: 7

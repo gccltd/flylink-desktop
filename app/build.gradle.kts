@@ -129,6 +129,19 @@ compose.desktop {
                     project.layout.projectDirectory.file("icon/flinkvpn.ico"),
                 )
             }
+            macOS {
+                // macOS DMG test package (formal batch 1C): Compose
+                // Desktop jpackage DMG built on the macOS CI runner
+                // only. Unsigned and NOT notarized (no Developer ID
+                // CA signing in this batch): Gatekeeper will warn on
+                // first open, and this is not a public release. No
+                // PacketTunnel/engine is bundled yet; CI stages
+                // licenses/ + SBOM under resources/macos-<arch>/
+                // (macos/ci/stage-licenses.sh) before packageDmg.
+                bundleID = "com.flinkvpn.desktop"
+                appCategory = "public.app-category.utilities"
+                minimumSystemVersion = "11.0"
+            }
         }
     }
 }

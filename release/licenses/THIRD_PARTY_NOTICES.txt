@@ -7,6 +7,12 @@ own licenses. Nothing here grants rights in FlyLink itself, and no
 term of FlyLink restricts the rights granted by the licenses below
 for those components.
 
+Platform note: items 1-2 (Mihomo/Wintun Windows binaries) ship in the
+Windows package only. The macOS test package carries this notices file
+and the GPL-3.0/Wintun license texts for notice completeness, but does
+not bundle mihomo.exe or wintun.dll. Items 3-4 (Lucide icons, Noto
+Sans SC font) ship in every desktop package.
+
 1. Mihomo v1.19.35 (mihomo.exe)
    Copyright (C) MetaCubeX and contributors.
    License: GNU General Public License v3.0 — full text in
@@ -40,3 +46,19 @@ for those components.
    (SHA-256 e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce)
    and is used only through its API. WireGuard and Wintun are
    trademarks of their owner; no endorsement is implied.
+
+3. Lucide icons (in-app glyph path data)
+   Copyright (c) 2026 Lucide Icons and Contributors.
+   License: ISC License; the subset of icons derived from the Feather
+   project remains under the MIT License (Copyright (c) 2013-present
+   Cole Bemis). Full texts and the Feather-derived icon list are in
+   LUCIDE-LICENSE.txt in this directory.
+   Source: https://lucide.dev
+   Brand marks (the FlinkVPN logo, Telegram and GitHub capsule marks)
+   are not Lucide icons and are not covered by the Lucide licence.
+
+4. Noto Sans SC (bundled variable font NotoSansSC-VF.ttf)
+   From the Noto CJK project.
+   License: SIL Open Font License 1.1 (OFL-1.1) — full text in
+   NOTO-SANS-SC-OFL.txt in this directory.
+   Source: https://github.com/notofonts/noto-cjk
