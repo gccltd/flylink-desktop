@@ -84,7 +84,12 @@ class TonightBundleSourceTest {
         assertEquals(
             2, app.split("FlinkColors.SelectedMenuBg").size - 1,
         )
-        assertFalse("RoundedCornerShape(999.dp)" in app)
+        // No 999dp dropdown capsule remains; the only two
+        // 999dp shapes left are the locked-setting pill
+        // (clip + border).
+        assertEquals(
+            2, app.split("RoundedCornerShape(999.dp)").size - 1,
+        )
         // Line wrap on the opaque shell + main panel.
         assertTrue("FlinkColors.LineWrap" in app)
         // Exactly one raw shadow call (the softShadow helper).
