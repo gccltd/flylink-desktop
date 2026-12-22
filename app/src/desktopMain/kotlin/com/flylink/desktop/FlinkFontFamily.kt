@@ -51,12 +51,9 @@ actual fun flinkSystemFontFamily(): FontFamily {
 
 @OptIn(ExperimentalTextApi::class)
 private fun bundledNotoSansSc(): FontFamily? = try {
-    val bytes = object {}.javaClass
-        .getResourceAsStream("/font/NotoSansSC-VF.ttf")
-        ?.use { it.readBytes() }
-        ?: return null
+    val file = bundledNotoSansScFile() ?: return null
     fun face(weight: Int, style: FontStyle) = Font(
-        bytes,
+        file,
         FontWeight(weight),
         style,
         FontVariation.Settings(FontWeight(weight), style),
