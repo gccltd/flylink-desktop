@@ -258,21 +258,21 @@ class DesktopRenderTest {
             "settings-large-font" to {
                 FlyLinkApp(
                     skyArt = sky, initialScreen = Screen.Settings,
-                    settings = UiSettings(fontSize = UiFontSize.Large),
+                    settings = UiSettings(fontChoice = UiFontSize.Large),
                 )
             },
             "account-large-font" to {
                 FlyLinkApp(
                     skyArt = sky, initialScreen = Screen.Account,
                     account = signedIn,
-                    settings = UiSettings(fontSize = UiFontSize.Large),
+                    settings = UiSettings(fontChoice = UiFontSize.Large),
                 )
             },
             "login-large-font" to {
                 FlyLinkApp(
                     skyArt = sky, initialScreen = Screen.Login,
                     shieldArt = shield, mailArt = mail, account = signedOut,
-                    settings = UiSettings(fontSize = UiFontSize.Large),
+                    settings = UiSettings(fontChoice = UiFontSize.Large),
                 )
             },
             "settings-dropdown-open" to {

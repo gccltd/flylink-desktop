@@ -389,7 +389,7 @@ data class UiSettings(
     val autoConnect: Boolean = false,
     val minimizeToTray: Boolean = true,
     val language: UiLanguage = UiLanguage.Zh,
-    val fontSize: UiFontSize = UiFontSize.Standard,
+    val fontChoice: UiFontSize = UiFontSize.Standard,
     /** Split-routing mode + rules (node page); auto by default. */
     val split: SplitSettings = SplitSettings.default(),
 )
@@ -425,7 +425,7 @@ fun settingsFieldChanged(old: UiSettings, new: UiSettings): SettingsField = when
     old.autoConnect != new.autoConnect -> SettingsField.AutoConnect
     old.minimizeToTray != new.minimizeToTray -> SettingsField.MinimizeToTray
     old.language != new.language -> SettingsField.Language
-    old.fontSize != new.fontSize -> SettingsField.FontSize
+    old.fontChoice != new.fontChoice -> SettingsField.FontSize
     old.split != new.split -> SettingsField.Split
     else -> SettingsField.Other
 }
@@ -570,7 +570,7 @@ fun FlyLinkApp(
         // immediately, whole interface; dp layout unchanged.
         LocalDensity provides Density(
             baseDensity.density,
-            baseDensity.fontScale * settings.fontSize.scale,
+            baseDensity.fontScale * settings.fontChoice.scale,
         ),
       ) {
         var nav by remember { mutableStateOf(NavState(initialScreen)) }
@@ -4433,7 +4433,7 @@ private fun SettingsScreen(
         SettingDropdownRow(
             SettingIcon.Font,
             tr("字体管理", "Font size"),
-            value = if (settings.fontSize == UiFontSize.Large) {
+            value = if (settings.fontChoice == UiFontSize.Large) {
                 tr("大字", "Large")
             } else {
                 tr("标准", "Standard")
@@ -4444,7 +4444,7 @@ private fun SettingsScreen(
         ) { index ->
             onSettingsChange(
                 settings.copy(
-                    fontSize = if (index == 1) {
+                    fontChoice = if (index == 1) {
                         UiFontSize.Large
                     } else {
                         UiFontSize.Standard

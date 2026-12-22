@@ -696,7 +696,7 @@ fun main() {
                 },
                 onExit = ::exitApplication,
                 skyArt = skyArt,
-                fontScale = settings.fontSize.scale,
+                fontScale = settings.fontChoice.scale,
             )
         }
     }

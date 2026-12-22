@@ -22,20 +22,9 @@ import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 
 /**
- * System-tray icon: left click opens, right click quick popup.
- *
- * The menu is a Swing [JPopupMenu], NOT an AWT [java.awt.PopupMenu].
- * Why: on Windows the AWT tray popup is a native menu whose peer
- * ignores MenuComponent.setFont — PR #19 set an explicit Microsoft
- * YaHei font on the popup and every item, YaHei is installed on the
- * test machine (en-US Windows), and Yi's retest still showed every
- * Chinese label as tofu boxes while English rendered fine. The
- * native menu simply never honours the requested font, and its
- * locale-default font on en-US has no CJK glyphs or fallback.
- * Swing paints the menu itself, so the explicit system CJK font
- * below is actually used, whatever the OS locale. The Compose/Skia
- * main window always showed Chinese fine for the same reason: it
- * does its own text rendering with font fallback.
+ * System-tray icon: left click opens/wakes the main window,
+ * right click toggles the Compose quick popup card (Main).
+ * No menu list (Yi 2026-12-22).
  */
 
 /**

@@ -112,22 +112,22 @@ class NavCornerLatencyBypassTest {
     fun fontSizeManagementPersistsAndScales() {
         assertEquals(1f, UiFontSize.Standard.scale)
         assertEquals(1.12f, UiFontSize.Large.scale)
-        assertEquals(UiFontSize.Standard, UiSettings().fontSize)
+        assertEquals(UiFontSize.Standard, UiSettings().fontChoice)
         assertTrue("字体管理" in app)
-        assertTrue("baseDensity.fontScale * settings.fontSize.scale" in app)
+        assertTrue("baseDensity.fontScale * settings.fontChoice.scale" in app)
         assertTrue("SettingsField.FontSize" in app)
         val dir = java.nio.file.Files.createTempDirectory("flink-font").toFile()
         try {
             val file = File(dir, "settings.properties")
             assertTrue(
-                SettingsStore(file).save(UiSettings(fontSize = UiFontSize.Large)),
+                SettingsStore(file).save(UiSettings(fontChoice = UiFontSize.Large)),
             )
             // Restart: a fresh store reads 大字 back.
-            assertEquals(UiFontSize.Large, SettingsStore(file).load().fontSize)
+            assertEquals(UiFontSize.Large, SettingsStore(file).load().fontChoice)
             assertTrue(
-                SettingsStore(file).save(UiSettings(fontSize = UiFontSize.Standard)),
+                SettingsStore(file).save(UiSettings(fontChoice = UiFontSize.Standard)),
             )
-            assertEquals(UiFontSize.Standard, SettingsStore(file).load().fontSize)
+            assertEquals(UiFontSize.Standard, SettingsStore(file).load().fontChoice)
         } finally {
             dir.deleteRecursively()
         }
