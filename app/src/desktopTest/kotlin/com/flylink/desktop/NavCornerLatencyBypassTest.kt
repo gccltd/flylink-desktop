@@ -133,6 +133,35 @@ class NavCornerLatencyBypassTest {
         }
     }
 
+    @Test
+    fun trayLeftOpensRightQuickPopup() {
+        val main = File(
+            "src/desktopMain/kotlin/com/flylink/desktop/Main.kt",
+        ).readText()
+        val tray = File(
+            "src/desktopMain/kotlin/com/flylink/desktop/TrayMenu.kt",
+        ).readText()
+        // Left opens/wakes main, right toggles the quick popup.
+        assertTrue("onLeftClick = {" in main)
+        assertTrue("onRightClickPopup = { logicalClick" in main)
+        assertTrue("TrayPopupContent(" in main)
+        assertTrue("windowLostFocus" in main)
+        assertTrue("trayPopupWindowLocation(" in main)
+        // No menu list any more.
+        assertTrue("JPopupMenu" !in tray)
+        assertTrue("buildTrayPopupMenu" !in tray)
+        assertTrue("MouseEvent.BUTTON3" in tray)
+        assertTrue("MouseEvent.BUTTON1" in tray)
+        // Popup card: gradient wordmark, true-black status,
+        // real node/remaining, open-main/exit.
+        val popup = app.substring(app.indexOf("fun TrayPopupContent"))
+        assertTrue("LogoWordmark(21)" in popup)
+        assertTrue("color = FlinkColors.Ink, maxLines = 1" in popup)
+        assertTrue("剩余流量" in popup)
+        assertTrue("打开主窗口" in popup)
+        assertTrue("Color.White" in popup)
+    }
+
     private fun candidate(
         name: String,
         display: String,

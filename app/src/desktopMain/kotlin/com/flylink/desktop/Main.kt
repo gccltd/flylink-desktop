@@ -36,6 +36,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowScope
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -49,6 +50,8 @@ import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.parseBackendConfig
 import java.awt.Desktop
 import java.awt.Dimension
+import java.awt.Point
+import java.awt.event.WindowFocusListener
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.io.File
@@ -438,20 +441,43 @@ fun main() {
     }
 
     val trayAvailable = remember { systemTraySupported() }
+    // Tray right-click quick popup (Yi 2026-12-22): Compose card
+    // window anchored above the tray icon; left click opens main.
+    var trayPopupVisible by remember { mutableStateOf(false) }
+    val trayPopupState = rememberWindowState(width = 380.dp, height = 580.dp)
+    var trayConnectedSeconds by remember { mutableStateOf(0L) }
+    LaunchedEffect(snapshot.state) {
+        trayConnectedSeconds = 0L
+        if (snapshot.state == ConnectionState.Connected) {
+            while (true) {
+                delay(1000L)
+                trayConnectedSeconds += 1
+            }
+        }
+    }
     if (trayAvailable) FlyLinkTray(
         tooltip = "FlinkVPN${if (backendConfig.isolated) tr("（隔离模式）", " (isolated)") else ""} · ${snapshot.state.localizedLabel()}",
-        statusLabel = tr("状态：", "Status: ") + snapshot.state.localizedLabel(),
-        actionLabel = localizedButtonLabel(snapshot.buttonLabel),
-        actionEnabled = snapshot.buttonEnabled,
-        onAction = { controller.onButtonClick() },
-        onOpen = { openMain() },
-        onHide = { windowVisible = false },
-        onExit = ::exitApplication,
-        // Yi 2026-12-22: tray left click opens the app directly
-        // (no popup card); right click keeps the menu.
-        onLeftClick = { openMain() },
-        onDoubleClick = { openMain() },
-        onRightClick = {},
+        onLeftClick = {
+            trayPopupVisible = false
+            openMain()
+        },
+        onDoubleClick = {
+            trayPopupVisible = false
+            openMain()
+        },
+        onRightClickPopup = { logicalClick: Point ->
+            if (trayPopupVisible) {
+                trayPopupVisible = false
+            } else {
+                val location = trayPopupWindowLocation(
+                    logicalClick, Dimension(380, 580),
+                )
+                trayPopupState.position = WindowPosition(
+                    location.x.dp, location.y.dp,
+                )
+                trayPopupVisible = true
+            }
+        },
     )
 
     fun requestMainClose() {
@@ -610,6 +636,68 @@ fun main() {
                 }
             },
         )
+    }
+    if (trayPopupVisible) {
+        Window(
+            onCloseRequest = { trayPopupVisible = false },
+            icon = windowIcon,
+            title = "FlinkVPN",
+            state = trayPopupState,
+            visible = true,
+            undecorated = true,
+            resizable = false,
+            alwaysOnTop = true,
+        ) {
+            // Opaque white card; DWM supplies rounded corners +
+            // the single soft shadow on Windows. Clicking
+            // outside (focus loss) closes the popup.
+            LaunchedEffect(window) {
+                window.background = java.awt.Color.WHITE
+                applyWindowsWindowChrome(window, maximized = false)
+                window.toFront()
+                window.requestFocus()
+            }
+            DisposableEffect(window) {
+                val listener = object : WindowFocusListener {
+                    override fun windowGainedFocus(e: WindowEvent) {}
+                    override fun windowLostFocus(e: WindowEvent) {
+                        trayPopupVisible = false
+                    }
+                }
+                window.addWindowFocusListener(listener)
+                onDispose { window.removeWindowFocusListener(listener) }
+            }
+            TrayPopupContent(
+                state = snapshot.state,
+                buttonLabel = localizedButtonLabel(snapshot.buttonLabel),
+                buttonEnabled = snapshot.buttonEnabled,
+                onPowerClick = { controller.onButtonClick() },
+                connectedSeconds = trayConnectedSeconds,
+                connectedNodeId = if (
+                    snapshot.state == ConnectionState.Connected
+                ) {
+                    accountState.nodePrefs?.selectedNodeId
+                } else {
+                    null
+                },
+                account = accountState,
+                onOpenMain = {
+                    trayPopupVisible = false
+                    openMain()
+                },
+                onOpenNodes = {
+                    trayPopupVisible = false
+                    openMain(Screen.Nodes)
+                },
+                onOpenSettings = {
+                    trayPopupVisible = false
+                    openMain(Screen.Settings)
+                },
+                onExit = ::exitApplication,
+                skyArt = skyArt,
+                fontScale = settings.fontSize.scale,
+            )
+        }
     }
 
 }

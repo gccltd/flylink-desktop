@@ -72,37 +72,6 @@ class TrayMenuFontTest {
     }
 
     @Test
-    fun swingPopupCarriesChineseLabelsAndExplicitFont() {
-        val font = Font("Microsoft YaHei UI", Font.PLAIN, 13)
-        val popup = buildTrayPopupMenu(
-            labels = TrayMenuLabels(
-                status = "状态：未连接",
-                action = "连接",
-                actionEnabled = true,
-                open = "打开 FlinkVPN",
-                hide = "隐藏到托盘",
-                exit = "退出",
-            ),
-            font = font,
-            onAction = {},
-            onOpen = {},
-            onHide = {},
-            onExit = {},
-        )
-        val items = popup.components.filterIsInstance<JMenuItem>()
-        assertEquals(
-            listOf("状态：未连接", "连接", "打开 FlinkVPN", "隐藏到托盘", "退出"),
-            items.map { it.text },
-        )
-        // Every item must carry the explicit CJK font Swing will paint
-        // with — this is what the native AWT menu ignored.
-        assertTrue(items.all { it.font == font })
-        assertFalse(items[0].isEnabled, "status row is display-only")
-        assertTrue(items[1].isEnabled)
-        assertTrue(popup.preferredSize.width >= 200)
-    }
-
-    @Test
     fun popupOpensAboveTaskbarClickAndStaysOnScreen() {
         val screen = Rectangle(0, 0, 1920, 1080)
         val insets = Insets(0, 0, 48, 0) // taskbar at the bottom

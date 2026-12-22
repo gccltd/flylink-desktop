@@ -19,21 +19,10 @@ import java.awt.Toolkit
 import java.awt.TrayIcon
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.awt.event.WindowAdapter
-import java.awt.event.WindowEvent
 import java.awt.image.BufferedImage
-import javax.swing.BorderFactory
-import javax.swing.JFrame
-import javax.swing.JMenuItem
-import javax.swing.JPopupMenu
-import javax.swing.JSeparator
-import javax.swing.SwingUtilities
-import javax.swing.UIManager
-import javax.swing.event.PopupMenuEvent
-import javax.swing.event.PopupMenuListener
 
 /**
- * System-tray icon + right-click menu.
+ * System-tray icon: left click opens, right click quick popup.
  *
  * The menu is a Swing [JPopupMenu], NOT an AWT [java.awt.PopupMenu].
  * Why: on Windows the AWT tray popup is a native menu whose peer
@@ -116,63 +105,6 @@ internal fun systemTraySupported(): Boolean = try {
     SystemTray.isSupported()
 } catch (e: Exception) {
     false
-}
-
-/** Everything the tray menu shows, refreshed on every recomposition. */
-internal data class TrayMenuLabels(
-    val status: String,
-    val action: String,
-    val actionEnabled: Boolean,
-    val open: String,
-    val hide: String,
-    val exit: String,
-)
-
-/**
- * Build the Swing popup fresh for each right-click so labels,
- * language and enabled state are always current. Styled to match
- * the app: white surface, light border, system CJK font.
- */
-internal fun buildTrayPopupMenu(
-    labels: TrayMenuLabels,
-    font: Font,
-    onAction: () -> Unit,
-    onOpen: () -> Unit,
-    onHide: () -> Unit,
-    onExit: () -> Unit,
-): JPopupMenu {
-    val popup = JPopupMenu().apply {
-        background = Color.WHITE
-        border = BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(Color(0xD9, 0xE2, 0xF2)),
-            BorderFactory.createEmptyBorder(4, 0, 4, 0),
-        )
-    }
-    fun item(text: String, enabled: Boolean = true, listener: () -> Unit): JMenuItem =
-        JMenuItem(text).apply {
-            this.font = font
-            isEnabled = enabled
-            isOpaque = true
-            background = Color.WHITE
-            foreground = if (enabled) Color(0x11, 0x11, 0x11) else Color(0x22, 0x22, 0x22)
-            border = BorderFactory.createEmptyBorder(6, 18, 6, 18)
-            addActionListener { listener() }
-        }
-    fun separator(): JSeparator = JSeparator().apply {
-        foreground = Color(0xE3, 0xE9, 0xF5)
-        background = Color.WHITE
-        isOpaque = true
-    }
-    popup.add(item(labels.status, enabled = false) {})
-    popup.add(item(labels.action, enabled = labels.actionEnabled, listener = onAction))
-    popup.add(separator())
-    popup.add(item(labels.open, listener = onOpen))
-    popup.add(item(labels.hide, listener = onHide))
-    popup.add(separator())
-    popup.add(item(labels.exit, listener = onExit))
-    val preferred = popup.preferredSize
-    popup.preferredSize = Dimension(maxOf(preferred.width, 200), preferred.height)
-    return popup
 }
 
 /**
@@ -319,62 +251,28 @@ internal fun trayPopupWindowLocation(click: Point, popupSize: Dimension): Point 
     )
 }
 
-private class TrayHandle(
-    val icon: TrayIcon,
-) {
-    // 1x1 always-on-top invoker for the Swing menu. Created fresh
-    // for each right-click and disposed when the menu closes
-    // (Yi 2026-12-22 screenshot-tool fix): no hidden always-on-top
-    // window stays resident between menus.
-    @Volatile
-    var invoker: JFrame? = null
+private class TrayHandle(val icon: TrayIcon)
 
-    @Volatile
-    var labels: TrayMenuLabels = TrayMenuLabels("", "", false, "", "", "")
-
-    @Volatile
-    var popup: JPopupMenu? = null
-}
-
+/**
+ * Tray behaviour (Yi 2026-12-22): left click opens/wakes the
+ * main window; right click toggles the Compose quick popup
+ * card (TrayPopupContent) anchored above the icon — no menu
+ * list any more. The popup window itself lives in Main so it
+ * reads live connection/account state.
+ */
 @Composable
 internal fun FlyLinkTray(
     tooltip: String,
-    statusLabel: String,
-    actionLabel: String,
-    actionEnabled: Boolean,
-    onAction: () -> Unit,
-    onOpen: () -> Unit,
-    onHide: () -> Unit,
-    onExit: () -> Unit,
-    // Yi 2026-12-22: left click opens the main window directly
-    // (no popup card); right click keeps the menu below.
-    onLeftClick: () -> Unit = onOpen,
-    onDoubleClick: () -> Unit = onOpen,
-    onRightClick: () -> Unit = {},
+    onLeftClick: () -> Unit,
+    onDoubleClick: () -> Unit = onLeftClick,
+    onRightClickPopup: (Point) -> Unit,
 ) {
-    val currentOnAction by rememberUpdatedState(onAction)
-    val currentOnOpen by rememberUpdatedState(onOpen)
-    val currentOnHide by rememberUpdatedState(onHide)
-    val currentOnExit by rememberUpdatedState(onExit)
     val currentOnLeftClick by rememberUpdatedState(onLeftClick)
     val currentOnDoubleClick by rememberUpdatedState(onDoubleClick)
-    val currentOnRightClick by rememberUpdatedState(onRightClick)
-
+    val currentOnRightClickPopup by rememberUpdatedState(onRightClickPopup)
     val handle = remember {
         if (!systemTraySupported()) return@remember null
-        // Native-looking Swing widgets; the explicit item font below
-        // still wins over the look-and-feel default.
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-        } catch (e: Exception) {
-            // Keep the default look-and-feel; font is set explicitly.
-        }
-        // Same brand mark as the in-app logo (blue rounded square,
-        // white F) drawn at tray size, so tray/window/taskbar read
-        // as one product instead of a separate shield photo.
         val image = brandTrayImage()
-        val font = trayMenuFont()
-
         val tray = SystemTray.getSystemTray()
         val size = tray.trayIconSize
         val scaled = image.getScaledInstance(
@@ -382,120 +280,12 @@ internal fun FlyLinkTray(
             size.height.coerceAtLeast(16),
             java.awt.Image.SCALE_SMOOTH,
         )
-        // No AWT PopupMenu attached: right-click is handled below and
-        // shows the Swing menu instead (see file header).
         val icon = TrayIcon(scaled, tooltip).apply {
             isImageAutoSize = true
-            // No ActionListener: left click opens the main window
-            // via the mouse listener below.
         }
-        val trayHandle = TrayHandle(icon)
-
-        fun showMenu(click: Point) {
-            SwingUtilities.invokeLater {
-                trayHandle.popup?.let { if (it.isVisible) it.isVisible = false }
-                // Fresh invoker per menu; the previous one was
-                // disposed when its menu closed (guard below also
-                // covers a stale invisible event racing this open).
-                trayHandle.invoker?.dispose()
-                val invoker = JFrame().apply {
-                    isUndecorated = true
-                    type = java.awt.Window.Type.UTILITY
-                    isAlwaysOnTop = true
-                    setSize(1, 1)
-                }
-                trayHandle.invoker = invoker
-                invoker.addWindowFocusListener(object : WindowAdapter() {
-                    override fun windowLostFocus(e: WindowEvent) {
-                        trayHandle.popup?.let { if (it.isVisible) it.isVisible = false }
-                    }
-                })
-                val popup = buildTrayPopupMenu(
-                    labels = trayHandle.labels,
-                    font = font,
-                    onAction = { currentOnAction() },
-                    onOpen = { currentOnOpen() },
-                    onHide = { currentOnHide() },
-                    onExit = { currentOnExit() },
-                )
-                trayHandle.popup = popup
-                // Tray clicks arrive in physical pixels on
-                // Windows; bounds/placement are logical. Convert
-                // first (200% scaling: physical 2160 -> logical
-                // 1080), then pick the screen the click actually
-                // happened on (multi-monitor taskbars).
-                val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
-                val configs = ge.screenDevices.map { it.defaultConfiguration }
-                val logicalClick = logicalTrayClickFor(click)
-                val gc = configs
-                    .firstOrNull { it.bounds.contains(logicalClick) }
-                    ?: ge.defaultScreenDevice.defaultConfiguration
-                val screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(gc)
-                // Realise the popup first so its size is the size
-                // it will actually paint at. preferredSize alone
-                // under-measures under the Windows look-and-feel /
-                // HiDPI scaling, which is how the menu ended up
-                // flush past the right/bottom edge even though the
-                // clamp math looked right.
-                try {
-                    popup.pack()
-                } catch (e: Exception) {
-                    // Fall back to preferredSize below.
-                }
-                val measured = if (popup.width > 0 && popup.height > 0) {
-                    popup.size
-                } else {
-                    popup.preferredSize
-                }
-                val location = trayPopupLocation(
-                    click = logicalClick,
-                    popupSize = measured,
-                    screenBounds = gc.bounds,
-                    screenInsets = screenInsets,
-                )
-                popup.addPopupMenuListener(object : PopupMenuListener {
-                    override fun popupMenuWillBecomeVisible(e: PopupMenuEvent) {}
-                    override fun popupMenuWillBecomeInvisible(e: PopupMenuEvent) {
-                        SwingUtilities.invokeLater {
-                            // Dispose, do not hide-and-keep. Only
-                            // clear the handle if it still points
-                            // at this menu's invoker.
-                            if (trayHandle.invoker === invoker) {
-                                trayHandle.invoker = null
-                            }
-                            invoker.dispose()
-                        }
-                    }
-                    override fun popupMenuCanceled(e: PopupMenuEvent) {}
-                })
-                invoker.location = location
-                invoker.isVisible = true
-                invoker.toFront()
-                invoker.requestFocus()
-                popup.show(invoker, 0, 0)
-                // Final correction with the on-screen size Swing
-                // really gave the popup: if it still crosses the
-                // usable area, shift it back inside with margin.
-                SwingUtilities.invokeLater {
-                    if (popup.isVisible) {
-                        val corrected = trayPopupLocation(
-                            click = logicalClick,
-                            popupSize = popup.size,
-                            screenBounds = gc.bounds,
-                            screenInsets = screenInsets,
-                        )
-                        if (popup.locationOnScreen != corrected) {
-                            popup.setLocation(corrected.x, corrected.y)
-                        }
-                    }
-                }
-            }
-        }
-
         icon.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 if (e.button != MouseEvent.BUTTON1) return
-                trayHandle.popup?.let { if (it.isVisible) it.isVisible = false }
                 if (e.clickCount >= 2) {
                     currentOnDoubleClick()
                 } else {
@@ -505,47 +295,33 @@ internal fun FlyLinkTray(
 
             override fun mouseReleased(e: MouseEvent) {
                 if (e.isPopupTrigger || e.button == MouseEvent.BUTTON3) {
-                    currentOnRightClick()
-                    showMenu(Point(e.x, e.y))
+                    // Physical -> logical for DPI-correct anchoring.
+                    currentOnRightClickPopup(
+                        logicalTrayClickFor(Point(e.x, e.y)),
+                    )
                 }
             }
 
             override fun mousePressed(e: MouseEvent) {
-                // macOS/Linux report the popup trigger on press.
                 if (e.isPopupTrigger) {
-                    currentOnRightClick()
-                    showMenu(Point(e.x, e.y))
+                    currentOnRightClickPopup(
+                        logicalTrayClickFor(Point(e.x, e.y)),
+                    )
                 }
             }
         })
-
         try {
             tray.add(icon)
         } catch (e: Exception) {
             return@remember null
         }
-        trayHandle
+        TrayHandle(icon)
     }
-
     if (handle != null) {
-        SideEffect {
-            handle.icon.toolTip = tooltip
-            // Read during composition so a language switch in
-            // Settings relabels the tray menu too.
-            handle.labels = TrayMenuLabels(
-                status = statusLabel,
-                action = actionLabel,
-                actionEnabled = actionEnabled,
-                open = tr("打开 FlinkVPN", "Open FlinkVPN"),
-                hide = tr("隐藏到托盘", "Hide to tray"),
-                exit = tr("退出", "Exit"),
-            )
-        }
+        SideEffect { handle.icon.toolTip = tooltip }
         DisposableEffect(handle) {
             onDispose {
                 try {
-                    handle.popup?.isVisible = false
-                    handle.invoker?.dispose()
                     SystemTray.getSystemTray().remove(handle.icon)
                 } catch (e: Exception) {
                     // Tray already gone (shutdown): nothing to clean.

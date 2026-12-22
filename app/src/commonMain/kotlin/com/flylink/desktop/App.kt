@@ -4991,7 +4991,8 @@ internal fun trayPopupUsageFraction(
 }
 
 /**
- * Tray left-click popup (Yi concept reference 2026-12-21): a compact
+ * Tray right-click quick popup (Yi 2026-12-22; concept
+ * reference 2026-12-21): a compact
  * card over the taskbar — logo, power button coloured by the real
  * engine receipt, status + real session timer, selected node with
  * its real flag, real remaining data, open-main / exit. Every value
@@ -5013,6 +5014,7 @@ fun TrayPopupContent(
     onOpenSettings: () -> Unit,
     onExit: () -> Unit,
     skyArt: ImageBitmap? = null,
+    fontScale: Float = 1f,
 ) {
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -5028,7 +5030,14 @@ fun TrayPopupContent(
         ),
         typography = flinkTypography(),
     ) {
-        CompositionLocalProvider(LocalTextStyle provides FlinkType.Body) {
+        val baseDensity = LocalDensity.current
+        CompositionLocalProvider(
+            LocalTextStyle provides FlinkType.Body,
+            LocalDensity provides Density(
+                baseDensity.density,
+                baseDensity.fontScale * fontScale,
+            ),
+        ) {
             // Opaque white card edge-to-edge (Yi 2026-12-22): no
             // translucent glass, no transparent margin — the
             // window behind must never show through the popup.
@@ -5051,7 +5060,7 @@ fun TrayPopupContent(
                     Row(Modifier.fillMaxSize().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                         BrandMark(30)
                         Spacer(Modifier.width(8.dp))
-                        Text("FlinkVPN", style = FlinkType.Section, color = FlinkColors.Brand)
+                        LogoWordmark(21)
                         Spacer(Modifier.weight(1f))
                         Box(
                             Modifier.size(34.dp).clip(CircleShape)
@@ -5061,7 +5070,7 @@ fun TrayPopupContent(
                                 .clickable { onOpenSettings() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            FlinkIconGlyph(FlinkIcon.Settings, 20, FlinkColors.Secondary)
+                            FlinkIconGlyph(FlinkIcon.Settings, 20, FlinkColors.Ink)
                         }
                         Box(
                             Modifier.size(34.dp).clip(CircleShape)
@@ -5071,7 +5080,7 @@ fun TrayPopupContent(
                                 .clickable { onOpenMain() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            FlinkIconGlyph(FlinkIcon.Ellipsis, 20, FlinkColors.Secondary)
+                            FlinkIconGlyph(FlinkIcon.Ellipsis, 20, FlinkColors.Ink)
                         }
                     }
                     }
@@ -5147,7 +5156,7 @@ fun TrayPopupContent(
                         }
                         Text(
                             state.localizedLabel(), style = FlinkType.PageTitle,
-                            color = stateColor(state), maxLines = 1,
+                            color = FlinkColors.Ink, maxLines = 1,
                         )
                     }
                     Text(
@@ -5221,7 +5230,7 @@ fun TrayPopupContent(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             tr("剩余流量", "Remaining data"),
-                            style = FlinkType.Body, color = FlinkColors.Secondary,
+                            style = FlinkType.Body, color = FlinkColors.Ink,
                         )
                         Spacer(Modifier.weight(1f))
                         Text(

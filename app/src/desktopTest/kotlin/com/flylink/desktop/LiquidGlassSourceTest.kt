@@ -35,11 +35,11 @@ class LiquidGlassSourceTest {
         // Opaque edge-to-edge shell; DWM rounds the native window.
         assertTrue("val glassRadius" !in app)
         assertTrue("applyWindowsWindowChrome(window, maximized)" in main)
-        // No transparent window left, and no tray popup card:
-        // tray left click opens the app (Yi 2026-12-22).
+        // No transparent window; tray left click opens the app,
+        // right click toggles the quick popup card (Yi 2026-12-22).
         assertTrue(main.split("transparent = true").size - 1 == 0)
-        assertTrue("trayPopupVisible" !in main)
-        assertTrue("onLeftClick = { openMain() }" in main)
+        assertTrue("trayPopupVisible" in main)
+        assertTrue("onRightClickPopup" in main)
         assertTrue("windowMaximized = mainWindowState.placement" in main)
         // Glass surfaces + capsule nav selection.
         assertTrue("fun Modifier.glassSurface" in app)
