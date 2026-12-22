@@ -1114,7 +1114,6 @@ private fun AuthLayout(
             settings = settings,
             onSettingsChange = onSettingsChange,
             onNavigate = onNavigate,
-            onBack = onBack,
             onOpenExternal = onOpenExternal,
             onLogin = onLogin,
             onImportSubLink = onImportSubLink,
@@ -1141,14 +1140,17 @@ private fun AuthLayout(
             contentAlignment = Alignment.Center,
         ) {
             Column(Modifier.width(400.dp).verticalScroll(rememberScrollState())) {
-                // Never a dead end: back to the page the user came from,
-                // with its state (and this form's draft) preserved.
+                // Register has no back link (Yi 2026-12-22, same as
+                // login); verify/reset keep it so they are never a
+                // dead end, with the form draft preserved.
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onBack) {
-                        Text(tr("‹ 返回上一页", "‹ Back"), style = FlinkType.Link, color = FlinkColors.Brand)
+                    if (screen != Screen.Register) {
+                        TextButton(onClick = onBack) {
+                            Text(tr("‹ 返回上一页", "‹ Back"), style = FlinkType.Link, color = FlinkColors.Brand)
+                        }
                     }
                     Spacer(Modifier.weight(1f))
                     // Concept EN switch (globe + EN), wired to the same
@@ -1219,7 +1221,6 @@ private fun LoginLayout(
     settings: UiSettings,
     onSettingsChange: (UiSettings) -> Unit,
     onNavigate: (Screen) -> Unit,
-    onBack: () -> Unit,
     onOpenExternal: (String) -> Unit,
     onLogin: (String, String, Boolean) -> Unit,
     onImportSubLink: (String) -> Unit,
@@ -1238,7 +1239,8 @@ private fun LoginLayout(
         // (not fixed 548dp) so the 452dp form still fits at the
         // 960dp minimum window; at 1120dp this is ~548dp.
         AuthCover(shieldArt, Modifier.weight(0.98f).fillMaxHeight())
-        // Right: back/language, tabs, form, footer links.
+        // Right: language, tabs, form, footer links. No back link
+        // on login (Yi 2026-12-22, same as register).
         Box(
             Modifier.weight(1.02f).fillMaxHeight()
                 .clip(RoundedCornerShape(topStart = 14.dp))
@@ -1255,12 +1257,6 @@ private fun LoginLayout(
                     Modifier.fillMaxWidth().padding(bottom = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onBack) {
-                        Text(
-                            tr("‹ 返回上一页", "‹ Back"),
-                            style = FlinkType.Link, color = FlinkColors.Brand,
-                        )
-                    }
                     Spacer(Modifier.weight(1f))
                     Text(
                         if (settings.language == UiLanguage.En) "中文" else "EN",

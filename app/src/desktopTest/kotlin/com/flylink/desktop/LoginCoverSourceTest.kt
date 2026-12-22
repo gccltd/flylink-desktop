@@ -43,4 +43,18 @@ class LoginCoverSourceTest {
         assertFalse("同步订阅节点" in app)
         assertFalse("tr(\"粘贴订阅链接\"" in app)
     }
+
+    @Test
+    fun loginAndRegisterHaveNoBackLink() {
+        val app = appSource()
+        // Yi 2026-12-22: 登录和注册删掉「返回上一页」. The one
+        // remaining occurrence is the shared verify/reset header,
+        // guarded off for register; login's own layout has none.
+        assertTrue(app.split("‹ 返回上一页").size == 2)
+        assertTrue("if (screen != Screen.Register)" in app)
+        val loginLayout = app.substringAfter("private fun LoginLayout(")
+            .substringBefore("/** 账号登录")
+        assertFalse("返回上一页" in loginLayout)
+        assertFalse("onBack" in loginLayout)
+    }
 }
