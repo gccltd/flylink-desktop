@@ -51,7 +51,7 @@ class LiquidGlassSourceTest {
         // Color.Transparent interpolates RGB toward black and
         // flashed the row grey then white (Yi 2026-12-22).
         assertTrue("washHue.copy(alpha = washAlpha)" in app)
-        assertTrue("0xFFC4DFFF" in app && "spot" in app)
+        assertTrue("0xFFB9D9FF" in app && "spot" in app && "Rim/specular" in app)
         assertTrue(".glassSurface(20)" !in app)
         // Main panel opaque white (no glass over settings text).
         assertTrue(".background(Color.White)" in app)
