@@ -96,9 +96,10 @@ class V0113LaunchMemorySourceTest {
     fun heapIsCappedInPackaging() {
         val gradle = source("app/build.gradle.kts")
         for (arg in listOf(
-            "-Xms32m", "-Xmx384m", "-XX:+UseG1GC",
+            // v0.1.17 superseded the v0.1.13 heap-only cap.
+            "-Xms16m", "-Xmx192m", "-XX:+UseSerialGC",
             "-XX:+UseStringDeduplication",
-            "-XX:G1PeriodicGCInterval=60000",
+            "-Dskiko.gpu.resourceCacheLimit=33554432",
         )) {
             assertTrue("\"$arg\"" in gradle, "$arg missing")
         }
