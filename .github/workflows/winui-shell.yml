@@ -55,11 +55,42 @@ jobs:
           $p.Refresh()
           "working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
           if (-not $p.HasExited) { $p.Kill() }
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/helper/go.mod
+      - name: Draft MSI (WinUI shell + engine service, same UpgradeCode)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          $image = $exe.Directory.FullName
+          New-Item -ItemType Directory -Force "$image/Engine" | Out-Null
+          Push-Location windows/helper
+          go build -ldflags="-H=windowsgui" -o "$image/Engine/flylink-engine.exe" ./cmd/flylink-engine
+          if ($LASTEXITCODE -ne 0) { throw "helper build failed" }
+          Pop-Location
+          & windows/ci/Stage-Engine.ps1 -ResourcesDir $image
+          Copy-Item $exe.FullName (Join-Path $image "FlyLink.exe") -Force
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $wix) {
+              choco install wixtoolset --no-progress -y
+              $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            }
+            if (-not $wix) { throw "candle.exe not found" }
+            $env:PATH = "$(Split-Path $wix.FullName);$env:PATH"
+          }
+          & windows/ci/Build-Msi.ps1 -AppImageDir $image -Version 0.2.0 `
+            -OutMsi "$PWD/FlinkVPN-winui-draft.msi"
+          Get-Item "$PWD/FlinkVPN-winui-draft.msi" |
+            ForEach-Object { "msi-bytes=$($_.Length)" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: winui-shell
           path: |
             shots/**
+            FlinkVPN-winui-draft.msi
             windows/winui/FlinkVPN.WinUI/bin/**
           if-no-files-found: ignore

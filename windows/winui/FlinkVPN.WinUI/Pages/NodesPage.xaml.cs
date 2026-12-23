@@ -14,6 +14,7 @@ public sealed partial class NodesPage : Page
     }
     private void Bind()
     {
+        if (NodeList == null || SortBox == null) return;
         var s = AppState.Current;
         var items = s.Nodes.ToList();
         if (SortBox.SelectedIndex == 1)
