@@ -128,7 +128,7 @@ class LatencyTimeoutFixTest {
         )
         assertTrue("minOf(left, 350)" in direct)
         val msi = source("../windows/ci/Build-Msi.ps1")
-        assertTrue("WixQuietExec" in msi)
+        assertTrue("kill-gui" in msi)
         assertTrue("ExeCommand=\"taskkill" !in msi)
     }
 }
