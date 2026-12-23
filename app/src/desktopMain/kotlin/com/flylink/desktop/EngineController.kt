@@ -306,7 +306,10 @@ class EngineController(
                     e.message ?: "未知错误",
                 )
                 emit(
-                    note = tr("连接失败，请稍后再试。", "Connection failed. Please try again later."),
+                    note = tr(
+                        "连接失败：${e.message ?: e.javaClass.simpleName}，当前未连接。",
+                        "Connection failed: ${e.message ?: e.javaClass.simpleName}. Not connected.",
+                    ),
                     failureCategory = ConnectFailureCategory.NODE_FAILURE,
                 )
             } finally {
