@@ -210,12 +210,12 @@ internal fun signatureFailureMessage(info: SignatureInfo?): String =
  */
 internal fun parseSignatureInfoOutput(output: String): SignatureInfo? {
     val marker = Regex(
-        "FLINK-SIG:([A-Za-z]+)\|([0-9A-Fa-f]*)",
+        "FLINK-SIG:([A-Za-z]+)\\|([0-9A-Fa-f]*)",
     ).findAll(output).lastOrNull()
     val legacy = if (marker == null) {
         Regex(
             "(?m)^(Valid|NotTrusted|UnknownError|HashMismatch|" +
-                "NotSigned|Incompatible)\|([0-9A-Fa-f]*)",
+                "NotSigned|Incompatible)\\|([0-9A-Fa-f]*)",
         ).findAll(output).lastOrNull()
     } else {
         null
