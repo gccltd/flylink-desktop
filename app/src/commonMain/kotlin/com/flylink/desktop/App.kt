@@ -376,6 +376,38 @@ private fun SpinningFlinkIcon(icon: FlinkIcon, spinning: Boolean, color: Color) 
     }
 }
 
+/** 36dp linear icon action: dark grey default, blue on light
+ * hover wash, spins only while the real work runs, tooltip
+ * label via semantics (Yi 2026-12-23). */
+@Composable
+private fun IconActionButton(
+    icon: FlinkIcon, busy: Boolean, tooltip: String,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Box(
+        Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+            .background(
+                if (hovered || busy) Color(0xFFE8F1FE)
+                else Color.Transparent,
+            )
+            .hoverable(interaction)
+            .clickable(
+                interactionSource = interaction, indication = null,
+                enabled = !busy,
+            ) { onClick() }
+            .semantics { contentDescription = tooltip },
+        contentAlignment = Alignment.Center,
+    ) {
+        SpinningFlinkIcon(
+            icon, busy,
+            if (hovered || busy) FlinkColors.Brand
+            else Color(0xFF374151),
+        )
+    }
+}
+
 const val FlinkAppVersion = "0.1.5"
 
 /** Real external destinations. Account transactions live in the user
@@ -3499,44 +3531,32 @@ private fun NodesScreen(
             Spacer(Modifier.weight(1f))
             // Latency test (Yi 2026-12-22): real probe of every
             // selectable node; results fill the 延迟 column.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !account.latencyTesting) {
-                        if (account.signedIn && account.nodes.isNotEmpty()) {
-                            syncHint = ""; onTestLatency()
-                        } else {
-                            syncHint = tr(
-                                "请先登录或导入订阅链接，再测延迟。",
-                                "Sign in or import a subscription link first.",
-                            )
-                        }
-                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+            IconActionButton(
+                FlinkIcon.Gauge, account.latencyTesting,
+                tr("延迟测试", "Test latency"),
             ) {
-                SpinningFlinkIcon(
-                    FlinkIcon.Gauge, account.latencyTesting,
-                    if (account.latencyTesting) FlinkColors.Brand else FlinkColors.Muted,
-                )
+                if (account.signedIn && account.nodes.isNotEmpty()) {
+                    syncHint = ""; onTestLatency()
+                } else {
+                    syncHint = tr(
+                        "请先登录或导入订阅链接，再测延迟。",
+                        "Sign in or import a subscription link first.",
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !account.syncing) {
-                        if (account.signedIn) {
-                            syncHint = ""; onSync()
-                        } else {
-                            syncHint = tr(
-                                "请先登录或导入订阅链接，再同步节点。",
-                                "Sign in or import a subscription link first.",
-                            )
-                        }
-                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+            IconActionButton(
+                FlinkIcon.RefreshCw, account.syncing,
+                tr("同步节点", "Sync nodes"),
             ) {
-                SpinningFlinkIcon(
-                    FlinkIcon.RefreshCw, account.syncing,
-                    if (account.syncing) FlinkColors.Brand else FlinkColors.Muted,
-                )
+                if (account.signedIn) {
+                    syncHint = ""; onSync()
+                } else {
+                    syncHint = tr(
+                        "请先登录或导入订阅链接，再同步节点。",
+                        "Sign in or import a subscription link first.",
+                    )
+                }
             }
         }
         HintText(syncHint)
