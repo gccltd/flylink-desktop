@@ -90,7 +90,7 @@ compose.desktop {
             // (0.1.0 -> 0.1.1) with the same upgradeUuid:
             //   ./gradlew :app:packageMsi -Pflylink.packageVersion=0.1.1
             packageVersion =
-                providers.gradleProperty("flylink.packageVersion").orElse("0.1.0").get()
+                providers.gradleProperty("flylink.packageVersion").orElse("0.1.1").get()
             description = "FlinkVPN desktop client (development build)"
             vendor = "FlinkVPN"
             // Bundled extra files land in the app image resources dir.

@@ -383,19 +383,19 @@ fun planLabel(planId: String): String = when (planId) {
  * the client sending this FNV fingerprint as node_id, which the
  * backend could never match).
  *
- * [grantNodeId] is the wire node_id for POST /api/desktop/grants,
- * aligned with backend #1157: the server resolves a node by
- * `server.id == node_id || server.name == node_id` and first applies
- * its isId shape check `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`. The
- * subscription artifact carries no server id today, so the client
- * sends the artifact name verbatim when it satisfies isId (it then
- * matches server.name), or an explicit stable id field when the
- * artifact provides one. When neither holds (e.g. a Chinese/space
- * display name, or a subscriptionDisplayName alias that differs from
- * server.name) [grantNodeId] is null and connecting must fail closed
- * with a plain explanation instead of a guaranteed NODE_NOT_ENTITLED.
- * Closing that remainder needs the artifact to carry the stable
- * server id (backend side); the client already prefers it when present.
+ * [grantNodeId] is the wire node_id for POST /api/desktop/grants.
+ * The server resolves a node by `server.id == node_id ||
+ * server.name == node_id` inside the account's entitled set and is
+ * the authority on whether connection is open (production grant
+ * opened 2026-12-23). The subscription artifact carries no server
+ * id today and real node names are Chinese / bracketed
+ * (US-专线优化-vless, [3P] HK 1 | Hong Kong 03), so the client
+ * sends an explicit stable id when the artifact provides one,
+ * otherwise the artifact name verbatim; the backend node_id check
+ * accepts a plain node name (1-128 chars, no control characters).
+ * A name that differs from server.name (display alias) is refused
+ * by the server as NODE_NOT_ENTITLED — the client never guesses,
+ * mangles, or sends its local fingerprint.
  */
 data class NodeItem(
     val id: String,
@@ -423,12 +423,16 @@ val GRANT_NODE_ID_SHAPE = Regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 /**
  * Resolve the wire node_id for one artifact node: explicit stable id
- * first, then the verbatim name, each only when it passes the
- * backend isId shape. Null = not grant-addressable today.
+ * first (backend isId shape), then the verbatim artifact name when
+ * it is a plain node name the backend accepts (1-128 chars, no
+ * control characters). Null = not grant-addressable.
  */
 fun grantNodeIdFor(explicitId: String?, name: String): String? =
     explicitId?.trim()?.takeIf { GRANT_NODE_ID_SHAPE.matches(it) }
-        ?: name.takeIf { GRANT_NODE_ID_SHAPE.matches(it) }
+        ?: name.takeIf {
+            it.isNotBlank() && it.length <= 128 &&
+                it.none { c -> c.isISOControl() }
+        }
 
 /** Account-scoped node preferences: selection memory, favourites, recents. */
 data class NodePrefs(

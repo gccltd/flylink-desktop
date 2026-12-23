@@ -199,12 +199,24 @@ class BackendConfigTest {
             "srv-123",
             grantNodeIdFor("srv-123", "日本东京 01"),
         )
-        // Chinese/space names fail backend isId: not grant-addressable,
-        // never the local fingerprint, never a mangled name.
-        assertNull(grantNodeIdFor(null, "日本东京 01"))
-        assertNull(grantNodeIdFor(null, "🇯🇵 Tokyo"))
-        assertNull(grantNodeIdFor("bad id!", "日本东京 01"))
+        // Real production names (Chinese / bracketed / spaces) go
+        // verbatim; the server matches server.name in the entitled
+        // set and decides. Never the fingerprint, never mangled.
+        assertEquals("日本东京 01", grantNodeIdFor(null, "日本东京 01"))
+        assertEquals(
+            "US-专线优化-vless",
+            grantNodeIdFor(null, "US-专线优化-vless"),
+        )
+        assertEquals(
+            "[3P] HK 1 | Hong Kong 03",
+            grantNodeIdFor(null, "[3P] HK 1 | Hong Kong 03"),
+        )
+        // A bad explicit id falls back to the verbatim name.
+        assertEquals("日本东京 01", grantNodeIdFor("bad id!", "日本东京 01"))
+        // Overlong / control-char / blank names stay unaddressable.
         assertNull(grantNodeIdFor(null, "a".repeat(129)))
+        assertNull(grantNodeIdFor(null, "bad\nname"))
+        assertNull(grantNodeIdFor(null, "  "))
     }
 
     @Test
@@ -235,8 +247,8 @@ class BackendConfigTest {
         assertEquals(4, nodes.size)
         assertEquals("iso-jp-01", nodes[0].grantNodeId)
         assertEquals("srv-jp-1", nodes[1].grantNodeId)
-        // Nested id ignored; Chinese name not grant-addressable.
-        assertNull(nodes[2].grantNodeId)
+        // Nested id ignored; Chinese name goes verbatim.
+        assertEquals("新加坡 01", nodes[2].grantNodeId)
         assertEquals("srv-sg-1", nodes[3].grantNodeId)
         // Local fingerprint ids stay distinct from wire node_ids.
         assertTrue(nodes.all { it.id.startsWith("node-") })
