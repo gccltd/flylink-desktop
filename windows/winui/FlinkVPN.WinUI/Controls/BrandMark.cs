@@ -31,8 +31,8 @@ public sealed class BrandMark : Grid
         var brush = new LinearGradientBrush
         {
             MappingMode = BrushMappingMode.Absolute,
-            StartPoint = new Windows.Foundation.Point(340, 268),
-            EndPoint = new Windows.Foundation.Point(560, 480),
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(220, 212),
             GradientStops =
             {
                 // Stops pulled toward violet so the small mark
