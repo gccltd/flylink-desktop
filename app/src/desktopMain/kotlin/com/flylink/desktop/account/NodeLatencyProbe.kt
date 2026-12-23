@@ -124,11 +124,10 @@ class NodeLatencyProbe(
             probeTcp(addresses, endpoint.port, fallbackStarted)
         }
         if (!udp && fallback !is NodeLatency.Ok) {
-            // One retry: third-party nodes transiently refuse
-            // under concurrent probing (Yi 2026-12-23).
-            fallback = probeTcp(
-                addresses, endpoint.port, System.nanoTime(),
-            )
+            // Retry by hostname through the system resolver/route:
+            // third-party nodes that refuse resolved-address probes
+            // still answer the route Clash itself uses.
+            fallback = probeTcpHost(endpoint.server, endpoint.port)
         }
         if (fallback is NodeLatency.Ok) return fallback
         return if (sawTimeout || fallback == NodeLatency.Timeout) {
@@ -166,6 +165,18 @@ class NodeLatencyProbe(
         return if (sawTimeout) NodeLatency.Timeout else NodeLatency.Failed
     }
 
+    private fun probeTcpHost(host: String, port: Int): NodeLatency {
+        val started = System.nanoTime()
+        return try {
+            Socket().use { it.connect(InetSocketAddress(host, port), 2_500) }
+            NodeLatency.Ok(elapsedMs(started).coerceAtLeast(1))
+        } catch (e: SocketTimeoutException) {
+            NodeLatency.Timeout
+        } catch (e: Exception) {
+            NodeLatency.Failed
+        }
+    }
+
     private fun probeQuic(
         addresses: List<InetAddress>,
         port: Int,
@@ -184,13 +195,13 @@ class NodeLatencyProbe(
                     val deadline = System.nanoTime() +
                         remaining * 1_000_000L
                     while (System.nanoTime() < deadline) {
-                        // Retransmit every 350ms: one lost VN
+                        // Retransmit every 150ms: one lost VN
                         // packet/reply must not cost seconds.
                         socket.send(
                             DatagramPacket(packet, packet.size, address, port),
                         )
                         val slice = minOf(
-                            350L,
+                            150L,
                             (deadline - System.nanoTime()) / 1_000_000,
                         ).coerceAtLeast(1)
                         socket.soTimeout = slice.toInt()
@@ -222,6 +233,7 @@ class NodeLatencyProbe(
 
     private fun resolveViaDoh(host: String): List<InetAddress> = try {
         val client = java.net.http.HttpClient.newBuilder()
+            .proxy(com.flylink.desktop.systemProxySelector())
             .connectTimeout(java.time.Duration.ofSeconds(3))
             .build()
         val request = java.net.http.HttpRequest.newBuilder(
@@ -254,7 +266,7 @@ class NodeLatencyProbe(
     companion object {
         const val DEFAULT_TIMEOUT_MS = 5_000
         const val DNS_BUDGET_MS = 2_500L
-        const val DIRECT_BUDGET_MS = 1_200L
+        const val DIRECT_BUDGET_MS = 400L
         private val UDP_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
     }
 }

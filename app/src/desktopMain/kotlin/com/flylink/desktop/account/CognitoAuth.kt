@@ -1,5 +1,6 @@
 package com.flylink.desktop.account
 
+import com.flylink.desktop.systemProxySelector
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.ipc.Json
 import java.math.BigInteger
@@ -374,6 +375,7 @@ class HttpsCognitoAuthGateway(
 
     companion object {
         fun defaultHttpClient(): HttpClient = HttpClient.newBuilder()
+            .proxy(systemProxySelector())
             .connectTimeout(Duration.ofSeconds(15))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build()

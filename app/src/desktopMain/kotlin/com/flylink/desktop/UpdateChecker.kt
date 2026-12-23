@@ -304,7 +304,7 @@ private fun windowsSystemProxy(): Proxy? = try {
     null
 }
 
-private fun systemProxySelector(): java.net.ProxySelector {
+internal fun systemProxySelector(): java.net.ProxySelector {
     val proxy = windowsSystemProxy()
     return object : java.net.ProxySelector() {
         override fun select(uri: URI?): List<Proxy> =
@@ -474,7 +474,44 @@ private fun authenticodeInfo(file: File): SignatureInfo? = try {
  * exits the app right after a successful launch so no GUI
  * process holds files the upgrade must replace.
  */
+private interface Shell32RunAs : Library {
+    fun ShellExecuteW(
+        hwnd: Pointer?, verb: WString, file: WString,
+        params: WString, dir: WString?, show: Int,
+    ): Pointer?
+}
+
+private val shell32RunAs: Shell32RunAs? by lazy {
+    try { Native.load("shell32", Shell32RunAs::class.java) }
+    catch (e: Throwable) { null }
+}
+
 private fun launchMsi(file: File) {
+    // Primary: ShellExecute "runas" directly from the GUI process.
+    // Hidden PowerShell Start-Process -Verb RunAs verified then
+    // silently never installed on Yi's machine (CREATE_NO_WINDOW
+    // parent suppresses the UAC foreground); ShellExecute is the
+    // shell verb Explorer itself uses, no console involved.
+    val log = File(file.parentFile, "flinkvpn-update-install.log")
+    val params = "/i \"${file.absolutePath}\" /passive /norestart " +
+        "/L*v \"${log.absolutePath}\""
+    val shell = shell32RunAs
+    if (shell != null) {
+        val result = shell.ShellExecuteW(
+            null, WString("runas"), WString("msiexec.exe"),
+            WString(params), null, 1, // SW_SHOWNORMAL
+        )
+        val code = result?.let { Pointer.nativeValue(it) } ?: 0L
+        // ShellExecute returns >32 on success; <=32 is an error
+        // (5 = UAC declined). Only fall through on load failure,
+        // never double-launch after a declined UAC.
+        check(code > 32) { "installer launch failed (ShellExecute $code); UAC may have been declined" }
+        return
+    }
+    launchMsiViaPowerShell(file)
+}
+
+private fun launchMsiViaPowerShell(file: File) {
     val msi = file.absolutePath.replace("'", "''")
     val log = File(file.parentFile, "flinkvpn-update-install.log")
         .absolutePath.replace("'", "''")

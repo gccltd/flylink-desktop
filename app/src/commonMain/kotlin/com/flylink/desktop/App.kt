@@ -376,7 +376,7 @@ private fun SpinningFlinkIcon(icon: FlinkIcon, spinning: Boolean, color: Color) 
     }
 }
 
-const val FlinkAppVersion = "0.1.4"
+const val FlinkAppVersion = "0.1.5"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */

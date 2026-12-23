@@ -2,6 +2,7 @@ package com.flylink.desktop.grant
 
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.ipc.Json
+import com.flylink.desktop.systemProxySelector
 import java.io.File
 import java.net.URI
 import java.net.http.HttpClient
@@ -115,12 +116,13 @@ class FileDeviceIdStore(
 
 class HttpGrantBackend(
     private val http: HttpClient = HttpClient.newBuilder()
+        .proxy(systemProxySelector())
         .connectTimeout(Duration.ofSeconds(10))
         .build(),
     private val config: DesktopBackendConfig =
         DesktopBackendConfig.production(),
 ) : GrantBackend {
-    private val apiOrigin: String get() = config.apiOrigin
+    private val apiOrigin: String get() = config.grantOrigin
 
     override fun registerDevice(
         accessToken: String,
