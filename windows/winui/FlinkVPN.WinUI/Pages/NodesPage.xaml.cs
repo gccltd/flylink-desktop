@@ -56,7 +56,7 @@ public sealed partial class NodesPage : Page
     }
     private void NodeList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (NodeList.SelectedItem is AppState.NodeItem node)
+        if (NodeList.SelectedItem is AppState.NodeItem node && !node.Info)
         {
             SelectedFlag.Code = node.Flag;
             SelectedName.Text = node.Name;
@@ -64,7 +64,7 @@ public sealed partial class NodesPage : Page
     }
     private async void UseNode_Click(object sender, RoutedEventArgs e)
     {
-        if (NodeList.SelectedItem is not AppState.NodeItem node)
+        if (NodeList.SelectedItem is not AppState.NodeItem node || node.Info)
         { ShowInfo("请先选择节点。"); return; }
         AppState.Current.SelectedNodeId = node.Id;
         AppState.Current.SelectedNodeName = node.Name;

@@ -19,6 +19,7 @@ public sealed partial class SettingsPage : Page
         SelectByTag(FontSizeBox, s.FontSize);
         SelectByTag(LanguageBox, s.Language);
         VersionText.Text = $"版本 {UpdateChecker.CurrentVersion}（.NET 壳）";
+        RefreshToggleLabels();
         _loading = false;
     }
     private static void SelectByTag(ComboBox box, string tag)
@@ -44,7 +45,14 @@ public sealed partial class SettingsPage : Page
         SaveBadge.Text = "●  已保存到本机";
         if (Application.Current is App app) app.ApplyTheme(s.Theme);
     }
-    private void Setting_Toggled(object sender, RoutedEventArgs e) => Save();
+    private void RefreshToggleLabels()
+    {
+        AutoStartToggleLabel.Text = AutoStartToggle.IsOn ? "已开启" : "已关闭";
+        AutoConnectToggleLabel.Text = AutoConnectToggle.IsOn ? "已开启" : "已关闭";
+        KillSwitchToggleLabel.Text = KillSwitchToggle.IsOn ? "已开启" : "已关闭";
+    }
+    private void Setting_Toggled(object sender, RoutedEventArgs e)
+    { RefreshToggleLabels(); Save(); }
     private void Setting_SelectionChanged(object sender, SelectionChangedEventArgs e) => Save();
     private async void UpdateButton_Click(object sender, RoutedEventArgs e)
     {

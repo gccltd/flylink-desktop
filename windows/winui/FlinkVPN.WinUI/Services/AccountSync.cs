@@ -533,8 +533,18 @@ public static class AccountSync
             if (!f.TryGetValue("name", out var name) || string.IsNullOrWhiteSpace(name)) return;
             var protocol = f.GetValueOrDefault("type", "").ToLowerInvariant();
             if (protocol.Length == 0) return;
-            if (Regex.IsMatch(name, "(剩余流量|已用流量|总流量|套餐到期|到期时间|官网|客服|重置)\\s*[:：]"))
+            if (Regex.IsMatch(name, "(剩余流量|已用流量|总流量|流量|套餐到期|到期时间|过期时间|到期|官网|网址|客服|重置)\\s*[:：]|(?i)\\b(?:remaining\\s+traffic|traffic|expire|expiry|expiration|website)\\s*[:：]"))
+            {
+                // Provider notice shaped like a node (Compose parity):
+                // shown and counted, never selectable/connectable.
+                nodes.Add(new AppState.NodeItem
+                {
+                    Id = Fingerprint(name, "info"),
+                    GrantNodeId = name, Region = "未知地区", Flag = "🌐",
+                    Name = name, Protocol = "INFO", Info = true,
+                });
                 return;
+            }
             var explicitId = new[] { "x-flylink-node-id", "node-id", "node_id", "id" }
                 .Select(k => f.GetValueOrDefault(k)).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
             var (region, flag, display) = RegionOf(name);
@@ -606,12 +616,14 @@ public static class AccountSync
             var colon = hostPort.LastIndexOf(':');
             var host = colon > 0 ? hostPort[..colon].Trim('[', ']') : hostPort;
             var port = colon > 0 && int.TryParse(hostPort[(colon + 1)..], out var pp) ? pp : 0;
-            var (region, flag, display) = RegionOf(name);
+            var isInfo = Regex.IsMatch(name, "(剩余流量|已用流量|总流量|流量|套餐到期|到期时间|过期时间|到期|官网|网址|客服|重置)\\s*[:：]");
+            var (region, flag, display) = isInfo ? ("未知地区", "🌐", name) : RegionOf(name);
             nodes.Add(new AppState.NodeItem
             {
+                Info = isInfo,
                 Id = Fingerprint(name, protocol, authority),
                 GrantNodeId = name, Region = region, Flag = flag, Name = display,
-                Protocol = protocol.ToUpperInvariant(), Host = host, Port = port,
+                Protocol = isInfo ? "INFO" : protocol.ToUpperInvariant(), Host = host, Port = port,
             });
             if (nodes.Count >= 512) break;
         }
@@ -679,7 +691,7 @@ public static class AccountSync
         state.Nodes.Clear();
         state.Nodes.AddRange(nodes);
         var selected = nodes.FirstOrDefault(n => n.Id == SettingsStore.Current.SelectedNodeId)
-            ?? nodes.FirstOrDefault();
+            ?? nodes.FirstOrDefault(n => !n.Info);
         if (selected != null)
         {
             state.SelectedNodeId = selected.Id;

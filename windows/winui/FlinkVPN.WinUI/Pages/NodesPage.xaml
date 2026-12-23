@@ -41,13 +41,14 @@
                             FontWeight="SemiBold" />
                 </StackPanel>
             </Border>
-            <ComboBox x:Name="SortBox" Grid.Column="3" SelectedIndex="0" Width="150"
+            <ComboBox x:Name="SortBox" Grid.Column="3" SelectedIndex="0" Width="128"
+                      Background="Transparent" BorderThickness="0"
                       VerticalAlignment="Center" SelectionChanged="SortBox_SelectionChanged">
-                <ComboBoxItem Content="默认排序" />
-                <ComboBoxItem Content="延迟优先" />
-                <ComboBoxItem Content="名称排序" />
+                <ComboBoxItem Content="⇅  默认排序" />
+                <ComboBoxItem Content="⇅  延迟优先" />
+                <ComboBoxItem Content="⇅  名称排序" />
             </ComboBox>
-            <Button Grid.Column="4" Content="管理规则  ›" Click="Rules_Click"
+            <Button Grid.Column="4" Content="☰  管理规则  ›" Click="Rules_Click"
                     Background="Transparent" BorderThickness="0"
                     Foreground="{StaticResource BrandPrimaryBrush}" Margin="12,0,0,0" />
         </Grid>
@@ -84,8 +85,21 @@
                                                VerticalAlignment="Center" />
                             <TextBlock Text="{Binding Region}" FontSize="15" VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="15"
-                                   VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10"
+                                    VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Name}" FontSize="15"
+                                       Foreground="{Binding NameBrush}"
+                                       FontWeight="{Binding NameWeight}"
+                                       VerticalAlignment="Center" />
+                            <Border CornerRadius="6" Padding="7,2" BorderThickness="1"
+                                    BorderBrush="{Binding BadgeBorder}"
+                                    Background="{Binding BadgeBg}"
+                                    Visibility="{Binding BadgeVisibility}"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Badge}" FontSize="11"
+                                           Foreground="{Binding BadgeBrush}" />
+                            </Border>
+                        </StackPanel>
                         <TextBlock Grid.Column="2" Text="{Binding Protocol}" FontSize="14"
                                    VerticalAlignment="Center" />
                         <TextBlock Grid.Column="3" Text="{Binding Latency}" FontSize="14"

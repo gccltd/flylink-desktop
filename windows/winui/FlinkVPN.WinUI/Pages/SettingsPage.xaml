@@ -2,6 +2,23 @@
     x:Class="FlinkVPN.WinUI.Pages.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Page.Resources>
+        <!-- Compose parity: slate large switch, state label on the left -->
+        <Style TargetType="ToggleSwitch">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+        </Style>
+        <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#5B6B82" />
+        <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#4A5A70" />
+        <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#3E4D61" />
+        <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#5B6B82" />
+        <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="White" />
+        <SolidColorBrush x:Key="ToggleSwitchFillOff" Color="#5B6B82" />
+        <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#4A5A70" />
+        <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#5B6B82" />
+        <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="White" />
+    </Page.Resources>
     <ScrollViewer Padding="40,20,40,16">
         <StackPanel MaxWidth="900" HorizontalAlignment="Stretch">
             <Grid ColumnDefinitions="*,Auto">
@@ -24,8 +41,18 @@
                     <TextBlock Text="登录 Windows 后自动启动。" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
-                <ToggleSwitch x:Name="AutoStartToggle" Grid.Column="2" OnContent="已开启"
-                              OffContent="已关闭" Toggled="Setting_Toggled" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10"
+                            VerticalAlignment="Center">
+                    <TextBlock x:Name="AutoStartToggleLabel" Text="已关闭" FontSize="13"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                    <ToggleSwitch x:Name="AutoStartToggle" OnContent="" OffContent=""
+                                  MinWidth="0" Toggled="Setting_Toggled">
+                        <ToggleSwitch.RenderTransform>
+                            <ScaleTransform ScaleX="1.18" ScaleY="1.18" />
+                        </ToggleSwitch.RenderTransform>
+                    </ToggleSwitch>
+                </StackPanel>
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" />
             <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
@@ -35,8 +62,18 @@
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="启动后自动连接" FontSize="15" />
                 </StackPanel>
-                <ToggleSwitch x:Name="AutoConnectToggle" Grid.Column="2" OnContent="已开启"
-                              OffContent="已关闭" Toggled="Setting_Toggled" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10"
+                            VerticalAlignment="Center">
+                    <TextBlock x:Name="AutoConnectToggleLabel" Text="已关闭" FontSize="13"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                    <ToggleSwitch x:Name="AutoConnectToggle" OnContent="" OffContent=""
+                                  MinWidth="0" Toggled="Setting_Toggled">
+                        <ToggleSwitch.RenderTransform>
+                            <ScaleTransform ScaleX="1.18" ScaleY="1.18" />
+                        </ToggleSwitch.RenderTransform>
+                    </ToggleSwitch>
+                </StackPanel>
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" />
             <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
@@ -63,8 +100,18 @@
                     <TextBlock Text="开启后下次连接生效：连接意外中断时阻断网络，防止流量裸奔。"
                                FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
-                <ToggleSwitch x:Name="KillSwitchToggle" Grid.Column="2" OnContent="已开启"
-                              OffContent="已关闭" Toggled="Setting_Toggled" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10"
+                            VerticalAlignment="Center">
+                    <TextBlock x:Name="KillSwitchToggleLabel" Text="已关闭" FontSize="13"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                    <ToggleSwitch x:Name="KillSwitchToggle" OnContent="" OffContent=""
+                                  MinWidth="0" Toggled="Setting_Toggled">
+                        <ToggleSwitch.RenderTransform>
+                            <ScaleTransform ScaleX="1.18" ScaleY="1.18" />
+                        </ToggleSwitch.RenderTransform>
+                    </ToggleSwitch>
+                </StackPanel>
             </Grid>
 
             <TextBlock Text="外观与语言" FontSize="16" FontWeight="SemiBold" Margin="0,13,0,3" />

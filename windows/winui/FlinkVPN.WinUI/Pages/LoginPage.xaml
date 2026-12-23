@@ -4,6 +4,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid ColumnDefinitions="1.05*,1*">
         <Grid Grid.Column="0" Padding="36,28">
+            <Image Source="ms-appx:///Assets/sky.jpg" Stretch="UniformToFill"
+                   Margin="-36,-28" Opacity="0.85" />
             <Grid.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                     <GradientStop Color="#DCEEFF" Offset="0" />
@@ -25,24 +27,9 @@
                 </StackPanel>
                 <TextBlock Text="登录后即可查看套餐、选择节点。" FontSize="15"
                            Foreground="{StaticResource TextSecondaryBrush}" />
-                <Grid Margin="40,26,0,0" HorizontalAlignment="Left">
-                    <Path Data="M130,6 L226,42 L226,128 C226,196 184,238 130,256 C76,238 34,196 34,128 L34,42 Z"
-                          Stroke="#9CC8FF" StrokeThickness="3" Fill="#EAF5FF"
-                          Width="260" Height="262" Stretch="Uniform" Opacity="0.9" />
-                <Border Width="168" Height="168" CornerRadius="42"
-                        HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                            <GradientStop Color="#BFE6FF" Offset="0" />
-                            <GradientStop Color="#7FB8FF" Offset="0.55" />
-                            <GradientStop Color="#5B2EE5" Offset="1" />
-                        </LinearGradientBrush>
-                    </Border.Background>
-                    <TextBlock Text="F" FontSize="104" FontWeight="Bold" FontStyle="Italic"
-                               Foreground="White" HorizontalAlignment="Center"
-                               VerticalAlignment="Center" />
-                </Border>
-                </Grid>
+                <Image Source="ms-appx:///Assets/shield.jpg" Width="430" Height="286"
+                       Stretch="UniformToFill" HorizontalAlignment="Left"
+                       Margin="-24,18,0,0" />
             </StackPanel>
         </Grid>
 

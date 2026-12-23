@@ -1,3 +1,6 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+
 namespace FlinkVPN.WinUI.Services;
 
 /// <summary>Shared shell state. Real data only in production; the CI
@@ -58,6 +61,27 @@ public sealed class AppState
         public string Latency { get; set; } = "—";
         public string Flag { get; set; } = "🌐";
         public string DisplayName => string.IsNullOrEmpty(Region) ? Name : $"{Region} · {Name}";
+        public bool Info { get; set; }
+        public bool IsSaved => !Info && Id == Current.SelectedNodeId;
+        public string Badge => Info ? "服务通知" : IsSaved ? "已保存" : "";
+        public Visibility BadgeVisibility =>
+            Badge.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        public Brush NameBrush => new SolidColorBrush(IsSaved
+            ? Windows.UI.Color.FromArgb(255,0x15,0x5C,0xFF)
+            : Info ? Windows.UI.Color.FromArgb(255,0x89,0x93,0xA3)
+            : Windows.UI.Color.FromArgb(255,0x20,0x29,0x38));
+        public Microsoft.UI.Text.FontWeight NameWeight => IsSaved
+            ? Microsoft.UI.Text.FontWeights.SemiBold
+            : Microsoft.UI.Text.FontWeights.Normal;
+        public Brush BadgeBrush => new SolidColorBrush(Info
+            ? Windows.UI.Color.FromArgb(255,0x89,0x93,0xA3)
+            : Windows.UI.Color.FromArgb(255,0x15,0x5C,0xFF));
+        public Brush BadgeBorder => new SolidColorBrush(Info
+            ? Windows.UI.Color.FromArgb(255,0xD8,0xE2,0xF0)
+            : Windows.UI.Color.FromArgb(255,0x8F,0xB8,0xFF));
+        public Brush BadgeBg => new SolidColorBrush(Info
+            ? Windows.UI.Color.FromArgb(255,0xEE,0xF3,0xFB)
+            : Windows.UI.Color.FromArgb(0,0,0,0));
     }
 
     public static void ApplyCaptureFixture()
@@ -80,6 +104,7 @@ public sealed class AppState
         s.Nodes.Add(new() { Id = "tw1", GrantNodeId = "tw1", Region = "台湾", Name = "台北 01", Protocol = "VLESS", Flag = "🇹🇼" });
         s.Nodes.Add(new() { Id = "us1", GrantNodeId = "us1", Region = "美国", Name = "洛杉矶 01", Protocol = "VLESS", Flag = "🇺🇸" });
         s.Nodes.Add(new() { Id = "mo1", GrantNodeId = "mo1", Region = "澳门", Name = "01", Protocol = "VLESS", Flag = "🇲🇴" });
+        s.Nodes.Add(new() { Id = "info1", GrantNodeId = "info1", Region = "未知地区", Name = "渲染夹具通知", Protocol = "INFO", Flag = "🌐", Info = true });
         s.SelectedNodeId = "jp1";
         s.EngineState = "DISCONNECTED";
     }
