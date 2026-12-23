@@ -38,10 +38,13 @@ data class UpdateAsset(
 )
 
 /** Outcome of download + verify + launch; Failed = not installed. */
+enum class UpdateStage { Downloading, Verifying, Launching }
+
 data class UpdateDownloadProgress(
     val bytesDownloaded: Long,
     val totalBytes: Long,
     val bytesPerSecond: Long,
+    val stage: UpdateStage = UpdateStage.Downloading,
 ) {
     val percent: Int get() = if (totalBytes > 0)
         ((bytesDownloaded * 100) / totalBytes).toInt().coerceIn(0, 100) else 0

@@ -409,7 +409,7 @@ class FormalBatch1BTest {
         )
         // Verification order: digest and signature checks both
         // precede the installer launch in source.
-        val digestAt = checker.indexOf("SHA-256 mismatch")
+        val digestAt = checker.indexOf("SHA-256 与发布摘要不一致")
         val signatureAt = checker.indexOf("signature not valid")
         val launchAt = checker.indexOf("launch(target)")
         assertTrue(digestAt in 0 until launchAt, "digest before launch")
@@ -428,10 +428,15 @@ class FormalBatch1BTest {
         // wait-then-read; download streams with progress,
         // 30s stall timeout and Windows system proxy.
         assertTrue("CREATE_NO_WINDOW" in checker)
-        // Visible PowerShell fallback only after ShellExecute
-        // produced no installer log; never a bare msiexec.
+        // No double-launch after ShellExecute accepted runas
+        // (Yi 2026-12-23 v0.1.8): wait for UAC/log, resume
+        // truncated downloads, visible failure reason.
         assertFalse("ProcessBuilder(\"msiexec" in checker)
-        assertTrue("visible = true" in checker)
+        assertTrue("180_000" in checker)
+        assertTrue("Range" in checker)
+        assertTrue("UpdateStage.Verifying" in checker)
+        assertTrue("UpdateStage.Launching" in checker)
+        assertTrue("runPlainPowerShell" in checker)
         assertFalse("readText()" in checker.substringBefore("runHiddenPowerShell"))
         assertTrue("UpdateDownloadProgress" in checker)
         assertTrue("readTimeout = 30_000" in checker)
@@ -472,6 +477,9 @@ class FormalBatch1BTest {
         assertTrue("RoundedCornerShape(999.dp)" in app)
         assertTrue("已是最新" in app)
         assertTrue("关于/检查更新" in app)
+        assertTrue("更新未安装" in app)
+        assertTrue("校验签名中" in app)
+        assertTrue("启动安装中" in app)
         assertTrue("发现新版本 v" in app)
         // Daily auto-check is a secondary small switch below the
         // capsule main action, never a replacement for it.
