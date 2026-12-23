@@ -79,6 +79,9 @@ public sealed class AppState
         public Brush BadgeBorder => new SolidColorBrush(Info
             ? Windows.UI.Color.FromArgb(255,0xD8,0xE2,0xF0)
             : Windows.UI.Color.FromArgb(255,0x8F,0xB8,0xFF));
+        public Brush RowBarBrush => new SolidColorBrush(IsSaved
+            ? Windows.UI.Color.FromArgb(255,0x15,0x5C,0xFF)
+            : Windows.UI.Color.FromArgb(0,0,0,0));
         public Brush BadgeBg => new SolidColorBrush(Info
             ? Windows.UI.Color.FromArgb(255,0xEE,0xF3,0xFB)
             : Windows.UI.Color.FromArgb(0,0,0,0));

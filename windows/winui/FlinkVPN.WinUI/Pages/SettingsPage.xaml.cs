@@ -18,7 +18,7 @@ public sealed partial class SettingsPage : Page
         SelectByTag(ThemeBox, s.Theme);
         SelectByTag(FontSizeBox, s.FontSize);
         SelectByTag(LanguageBox, s.Language);
-        VersionText.Text = $"版本 {UpdateChecker.CurrentVersion}（.NET 壳）";
+        VersionText.Text = $"版本 {UpdateChecker.CurrentVersion}";
         RefreshToggleLabels();
         _loading = false;
     }

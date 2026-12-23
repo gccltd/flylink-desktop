@@ -57,6 +57,47 @@ jobs:
           "private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
           if (-not $p.HasExited) { $p.Kill() }
 
+      - name: Memory variant framework-dependent WASDK
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          winget install --id Microsoft.WindowsAppRuntime.1.7 -e --silent --accept-package-agreements --accept-source-agreements
+          "winget-exit=$LASTEXITCODE"
+          Get-AppxPackage Microsoft.WindowsAppRuntime.1.7 | Select-Object Name, Version
+          msbuild windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:WindowsAppSDKSelfContained=false /p:PublishDir=$PWD/publish-fd/
+          "fd-build-exit=$LASTEXITCODE"
+          Get-ChildItem publish-fd | Measure-Object Length -Sum | ForEach-Object { "fd-bytes=$($_.Sum)" }
+          $p = Start-Process "$PWD/publish-fd/FlinkVPN.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { "fd-exited=$($p.ExitCode)" } else {
+            $p.Refresh()
+            "fd-working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
+            "fd-private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
+            $p.Kill()
+          }
+      - name: Memory variant trimming
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          msbuild windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:WindowsAppSDKSelfContained=true /p:PublishTrimmed=true /p:TrimMode=partial /p:PublishDir=$PWD/publish-trim/
+          "trim-build-exit=$LASTEXITCODE"
+          Get-ChildItem publish-trim | Measure-Object Length -Sum | ForEach-Object { "trim-bytes=$($_.Sum)" }
+          $env:FLINK_CAPTURE = "$PWD/shots/winui-trim-home.png"
+          $env:FLINK_CAPTURE_PAGE = "home"
+          $p = Start-Process "$PWD/publish-trim/FlinkVPN.exe" -PassThru
+          $p.WaitForExit(30000) | Out-Null
+          if (-not $p.HasExited) { $p.Kill() }
+          "trim-capture-exists=$(Test-Path $env:FLINK_CAPTURE)"
+          Remove-Item Env:FLINK_CAPTURE -ErrorAction SilentlyContinue
+          $p = Start-Process "$PWD/publish-trim/FlinkVPN.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { "trim-exited=$($p.ExitCode)" } else {
+            $p.Refresh()
+            "trim-working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
+            "trim-private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
+            $p.Kill()
+          }
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: windows/helper/go.mod

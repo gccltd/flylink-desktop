@@ -132,10 +132,13 @@ public sealed partial class HomePage : Page
         for (var x = 0; x < rows[y].Length && x < 64; x++)
         {
             if (rows[y][x] != 'o') continue;
-            var dot = new Ellipse { Width = 3.2, Height = 3.2, Fill = brush };
-            Canvas.SetLeft(dot, x * cellW + cellW / 2 - 1.6);
-            Canvas.SetTop(dot, y * cellH + cellH / 2 - 1.6);
-            MapCanvas.Children.Add(dot);
+            foreach (var (dx, dy) in new[] { (0.28, 0.30), (0.72, 0.30), (0.28, 0.72), (0.72, 0.72) })
+            {
+                var dot = new Ellipse { Width = 2.4, Height = 2.4, Fill = brush };
+                Canvas.SetLeft(dot, x * cellW + dx * cellW - 1.2);
+                Canvas.SetTop(dot, y * cellH + dy * cellH - 1.2);
+                MapCanvas.Children.Add(dot);
+            }
         }
         // Orbit nodes like the Compose backdrop.
         foreach (var (ox, oy) in new[] { (0.06, 0.62), (0.30, 0.86),

@@ -80,6 +80,7 @@
             <ListView.ItemTemplate>
                 <DataTemplate>
                     <Grid Padding="18,8" ColumnDefinitions="1.1*,1.6*,1*,0.7*">
+                        <Border Width="3" CornerRadius="2" Margin="-18,-8,0,-8" HorizontalAlignment="Left" Background="{Binding RowBarBrush}" />
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <controls:FlagChip Code="{Binding Flag}" Width="42" Height="30"
                                                VerticalAlignment="Center" />

@@ -88,6 +88,20 @@ public sealed partial class LoginPage : Page
         finally { LoginButton.IsEnabled = true; }
     }
 
+    private async void RestoreLogin_Click(object sender, RoutedEventArgs e)
+    {
+        // Compose parity: restore a saved session without re-typing.
+        try
+        {
+            if (await AccountSync.RestoreAsync())
+            {
+                await AccountSync.SyncAsync();
+                SignedIn?.Invoke();
+            }
+            else ShowError("没有可恢复的登录，请重新登录。");
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
     private async void WebLogin_Click(object sender, RoutedEventArgs e) =>
         await Launcher.LaunchUriAsync(new Uri("https://web.flinkvpn.com/"));
     private async void Register_Click(object sender, RoutedEventArgs e) =>

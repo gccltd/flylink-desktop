@@ -24,6 +24,14 @@
                      VerticalAlignment="Center" Stroke="#D6EAFF" StrokeThickness="1" />
             <Ellipse Width="680" Height="320" HorizontalAlignment="Center"
                      VerticalAlignment="Center" Stroke="#E4F1FF" StrokeThickness="1" />
+            <Ellipse Width="860" Height="300" HorizontalAlignment="Center"
+                     VerticalAlignment="Center" Stroke="#CFE6FF" StrokeThickness="1">
+                <Ellipse.RenderTransform><RotateTransform Angle="-14" CenterX="430" CenterY="150" /></Ellipse.RenderTransform>
+            </Ellipse>
+            <Ellipse Width="800" Height="340" HorizontalAlignment="Center"
+                     VerticalAlignment="Center" Stroke="#EAF4FF" StrokeThickness="1">
+                <Ellipse.RenderTransform><RotateTransform Angle="10" CenterX="400" CenterY="170" /></Ellipse.RenderTransform>
+            </Ellipse>
             <Canvas x:Name="MapCanvas" HorizontalAlignment="Center"
                     VerticalAlignment="Center" Width="780" Height="380"
                     IsHitTestVisible="False" />
@@ -33,7 +41,7 @@
                 <TextBlock x:Name="StatusSub" Text="点击电源按钮开始连接" FontSize="14"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            HorizontalAlignment="Center" />
-                <Button x:Name="PowerButton" Width="212" Height="212" CornerRadius="106"
+                <Button x:Name="PowerButton" Width="224" Height="224" CornerRadius="112"
                         HorizontalAlignment="Center" Click="PowerButton_Click"
                         Foreground="White" BorderThickness="10" BorderBrush="#EAF4FF"
                         Margin="0,18,0,6">

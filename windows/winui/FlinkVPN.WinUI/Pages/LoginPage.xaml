@@ -99,6 +99,10 @@
                         Background="{StaticResource BrandBlueBrush}" Foreground="White"
                         CornerRadius="10" Padding="0,13" FontSize="16" FontWeight="SemiBold"
                         Click="LoginButton_Click" />
+                <Button x:Name="RestoreLoginButton" Content="恢复登录" Click="RestoreLogin_Click"
+                        Background="Transparent" BorderThickness="0" Padding="2"
+                        HorizontalAlignment="Left"
+                        Foreground="{StaticResource BrandPrimaryBrush}" />
                 <Button x:Name="WebLoginButton" Content="F  通过 FlinkVPN 登录"
                         HorizontalAlignment="Stretch" Background="White"
                         BorderBrush="#8FB8FF" CornerRadius="24" Padding="0,12"
