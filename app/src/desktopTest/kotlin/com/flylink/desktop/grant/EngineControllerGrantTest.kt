@@ -716,6 +716,38 @@ class EngineControllerGrantTest {
     }
 
     @Test
+    fun helperEngineCategoriesShowPlainCauseAndCode() {
+        // v0.1.12: helper engine categories must not collapse into
+        // the generic "连接失败，请稍后再试" — the note carries the
+        // plain cause plus the error code (node page shows it too).
+        val cases = listOf(
+            "ENGINE_HEALTH_FAILED" to "启动后没有响应",
+            "ENGINE_START_FAILED" to "引擎启动失败",
+            "ENGINE_BINARY_MISSING" to "连接组件缺失或损坏",
+            "ENGINE_BINARY_HASH_MISMATCH" to "连接组件缺失或损坏",
+            "TUN_FAILED" to "虚拟网卡创建失败",
+            "TUN_MODE_UNSUPPORTED" to "虚拟网卡创建失败",
+            "NETTX_FAILED" to "网络路由设置失败",
+            "GATEWAY_DISCOVERY_FAILED" to "网络路由设置失败",
+            "RECOVERY_REQUIRED" to "上次连接残留",
+            "KILL_SWITCH_NOT_ENABLED" to "断网保护还没有就绪",
+            "ENGINE_ALREADY_CONNECTED" to "已经在连接中",
+            "CONFIG_PROJECTION_INVALID" to "节点地址未解析",
+        )
+        for ((code, plain) in cases) {
+            val h = Harness(transport = FakeTransport(startError = code))
+            h.controller.onButtonClick()
+            assertTrue(h.last.state is ConnectionState.Failed, code)
+            assertTrue(h.last.note.contains(plain), "$code note: ${h.last.note}")
+            assertTrue(h.last.note.contains(code), "$code note: ${h.last.note}")
+            assertFalse(
+                h.last.note.contains("连接失败，当前未连接，请稍后再试"),
+                "$code fell back to generic: ${h.last.note}",
+            )
+        }
+    }
+
+    @Test
     fun localConnectHelperRefusalIsNodeFailure() {
         val h = Harness(
             transport = FakeTransport(startError = "LOCAL_CONFIG_INVALID"),
