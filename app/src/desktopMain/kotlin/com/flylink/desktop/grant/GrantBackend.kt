@@ -2,6 +2,7 @@ package com.flylink.desktop.grant
 
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.ipc.Json
+import com.flylink.desktop.sendWithDirectFallback
 import com.flylink.desktop.systemProxySelector
 import java.io.File
 import java.net.URI
@@ -199,7 +200,7 @@ class HttpGrantBackend(
             builder.header("Idempotency-Key", idempotencyKey)
         }
         val response = try {
-            http.send(
+            http.sendWithDirectFallback(
                 builder.POST(HttpRequest.BodyPublishers.ofString(jsonBody)).build(),
                 HttpResponse.BodyHandlers.ofString(),
             )

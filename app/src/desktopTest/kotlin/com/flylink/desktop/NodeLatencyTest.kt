@@ -152,9 +152,9 @@ class NodeLatencyTest {
         val app = source("src/commonMain/kotlin/com/flylink/desktop/App.kt")
         // Nav: unselected/help/person text black, selected blue.
         assertTrue("0xFF344963" !in app)
-        // Icon-only help/latency/sync with spin feedback (Yi 2026-12-23).
+        // Icon-only help/latency/sync, feedback only never rotates (Yi 2026-12-23).
         assertTrue("FlinkIcon.CircleHelp, 20, FlinkColors.Ink" in app)
-        assertTrue("SpinningFlinkIcon" in app)
+        assertTrue("SpinningFlinkIcon" !in app)
         assertTrue("color = FlinkColors.Ink, style = FlinkType.PersonSub" in app)
         assertTrue(
             "color = if (selected) Color(0xFF074AC1) else FlinkColors.Ink" in app,

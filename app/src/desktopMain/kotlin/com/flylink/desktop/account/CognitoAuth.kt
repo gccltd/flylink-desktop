@@ -1,5 +1,7 @@
 package com.flylink.desktop.account
 
+import com.flylink.desktop.sendWithDirectFallback
+
 import com.flylink.desktop.systemProxySelector
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.ipc.Json
@@ -360,7 +362,7 @@ class HttpsCognitoAuthGateway(
             .POST(HttpRequest.BodyPublishers.ofString(Json.encode(body)))
             .build()
         val response = try {
-            http.send(request, HttpResponse.BodyHandlers.ofString())
+            http.sendWithDirectFallback(request, HttpResponse.BodyHandlers.ofString())
         } catch (_: Exception) {
             throw AccountException.network()
         }

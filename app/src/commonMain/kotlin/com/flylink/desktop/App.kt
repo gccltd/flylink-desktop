@@ -361,24 +361,9 @@ fun Modifier.glassSurface(radius: Int, strong: Boolean = false, floating: Boolea
         .border(1.dp, FlinkColors.GlassStroke, shape)
 }
 
-/** Icon that rotates while busy (Yi 2026-12-23 click feedback). */
-@Composable
-private fun SpinningFlinkIcon(icon: FlinkIcon, spinning: Boolean, color: Color) {
-    val transition = rememberInfiniteTransition(label = "spin")
-    val angle by transition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            tween(900, easing = LinearEasing), RepeatMode.Restart,
-        ), label = "angle",
-    )
-    Box(Modifier.graphicsLayer { rotationZ = if (spinning) angle else 0f }) {
-        FlinkIconGlyph(icon, 19, color, strokeWidth = 2.2f)
-    }
-}
-
 /** 36dp linear icon action: dark grey default, blue on light
- * hover wash, spins only while the real work runs, tooltip
- * label via semantics (Yi 2026-12-23). */
+ * hover/pressed/busy wash feedback only, never rotates
+ * (Yi 2026-12-23), tooltip label via semantics. */
 @Composable
 private fun IconActionButton(
     icon: FlinkIcon, busy: Boolean, tooltip: String,
@@ -386,10 +371,12 @@ private fun IconActionButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
     Box(
         Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
             .background(
-                if (hovered || busy) Color(0xFFE8F1FE)
+                if (pressed) Color(0xFFD6E6FD)
+                else if (hovered || busy) Color(0xFFE8F1FE)
                 else Color.Transparent,
             )
             .hoverable(interaction)
@@ -400,15 +387,16 @@ private fun IconActionButton(
             .semantics { contentDescription = tooltip },
         contentAlignment = Alignment.Center,
     ) {
-        SpinningFlinkIcon(
-            icon, busy,
-            if (hovered || busy) FlinkColors.Brand
+        FlinkIconGlyph(
+            icon, 19,
+            if (hovered || busy || pressed) FlinkColors.Brand
             else Color(0xFF374151),
+            strokeWidth = 2.2f,
         )
     }
 }
 
-const val FlinkAppVersion = "0.1.5"
+const val FlinkAppVersion = "0.1.6"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */

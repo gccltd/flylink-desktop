@@ -428,7 +428,10 @@ class FormalBatch1BTest {
         // wait-then-read; download streams with progress,
         // 30s stall timeout and Windows system proxy.
         assertTrue("CREATE_NO_WINDOW" in checker)
-        assertFalse("ProcessBuilder(" in checker)
+        // Visible PowerShell fallback only after ShellExecute
+        // produced no installer log; never a bare msiexec.
+        assertFalse("ProcessBuilder(\"msiexec" in checker)
+        assertTrue("visible = true" in checker)
         assertFalse("readText()" in checker.substringBefore("runHiddenPowerShell"))
         assertTrue("UpdateDownloadProgress" in checker)
         assertTrue("readTimeout = 30_000" in checker)
