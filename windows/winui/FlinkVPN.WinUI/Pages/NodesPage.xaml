@@ -78,9 +78,9 @@
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate>
-                    <Grid Padding="18,12" ColumnDefinitions="1.1*,1.6*,1*,0.7*">
+                    <Grid Padding="18,8" ColumnDefinitions="1.1*,1.6*,1*,0.7*">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <controls:FlagChip Code="{Binding Flag}" Width="44" Height="32"
+                            <controls:FlagChip Code="{Binding Flag}" Width="42" Height="30"
                                                VerticalAlignment="Center" />
                             <TextBlock Text="{Binding Region}" FontSize="15" VerticalAlignment="Center" />
                         </StackPanel>

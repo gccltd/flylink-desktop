@@ -217,7 +217,7 @@
                 </Button>
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,14,0,0" />
-            <Grid Margin="0,14,0,0" ColumnDefinitions="*,1,*,1,*">
+            <Grid Margin="0,14,0,0" ColumnDefinitions="0.85*,1,1.2*,1,1.2*">
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <FontIcon Glyph="&#xE72E;" FontSize="22"
                               Foreground="{StaticResource SuccessBrush}"

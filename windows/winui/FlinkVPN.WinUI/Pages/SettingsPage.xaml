@@ -14,8 +14,8 @@
                 </Border>
             </Grid>
 
-            <TextBlock Text="通用" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,4" />
-            <Grid Padding="4,10" ColumnDefinitions="Auto,*,Auto">
+            <TextBlock Text="通用" FontSize="16" FontWeight="SemiBold" Margin="0,13,0,3" />
+            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <FontIcon Glyph="&#xE7E8;" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -28,7 +28,7 @@
                               OffContent="已关闭" Toggled="Setting_Toggled" />
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" />
-            <Grid Padding="4,10" ColumnDefinitions="Auto,*,Auto">
+            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <FontIcon Glyph="&#xE945;" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -39,7 +39,7 @@
                               OffContent="已关闭" Toggled="Setting_Toggled" />
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" />
-            <Grid Padding="4,10" ColumnDefinitions="Auto,*,Auto">
+            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <FontIcon Glyph="&#xE7F4;" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -53,8 +53,8 @@
                 </ComboBox>
             </Grid>
 
-            <TextBlock Text="连接" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,4" />
-            <Grid Padding="4,10" ColumnDefinitions="Auto,*,Auto">
+            <TextBlock Text="连接" FontSize="16" FontWeight="SemiBold" Margin="0,13,0,3" />
+            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <FontIcon Glyph="&#xE72E;" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -67,8 +67,8 @@
                               OffContent="已关闭" Toggled="Setting_Toggled" />
             </Grid>
 
-            <TextBlock Text="外观与语言" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,4" />
-            <Grid Padding="4,9" ColumnDefinitions="Auto,*,Auto">
+            <TextBlock Text="外观与语言" FontSize="16" FontWeight="SemiBold" Margin="0,13,0,3" />
+            <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <FontIcon Glyph="&#xE790;" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -82,7 +82,7 @@
                 </ComboBox>
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" />
-            <Grid Padding="4,9" ColumnDefinitions="Auto,*,Auto">
+            <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <FontIcon Glyph="&#xE8D2;" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -95,7 +95,7 @@
                 </ComboBox>
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" />
-            <Grid Padding="4,9" ColumnDefinitions="Auto,*,Auto">
+            <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <FontIcon Glyph="&#xF2B7;" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
