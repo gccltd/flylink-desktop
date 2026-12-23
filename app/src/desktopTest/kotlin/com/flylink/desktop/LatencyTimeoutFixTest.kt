@@ -39,7 +39,9 @@ class LatencyTimeoutFixTest {
             "src/desktopMain/kotlin/com/flylink/desktop/account/NodeLatencyProbe.kt",
         )
         assertTrue("DNS_BUDGET_MS" in probe)
-        assertTrue("val startedAt = System.nanoTime()" in probe)
+        // v0.1.14: reported ms is the winning attempt's own
+        // elapsed, never bound-stage wait + round trip.
+        assertTrue("result.elapsedMs" in probe)
         // Resolve must not be given the handshake timeout.
         assertTrue("resolve(\n            endpoint.server,\n            timeoutMs" !in probe)
     }
@@ -52,12 +54,16 @@ class LatencyTimeoutFixTest {
         assertTrue("dnsCache" in direct)
         assertTrue("racePool" in direct)
         assertTrue("currentPhysicalInterfaces().take(3)" in direct)
-        // v0.1.13: Windows has ONE bind mode — IP_UNICAST_IF
-        // forced + source-bound. The unforced mode that could
-        // ride the TUN and answer in 1ms must not exist.
-        assertFalse("forceInterface" in direct)
+        // v0.1.14: bound mode forces with the TRUE adapter
+        // index from GetAdaptersAddresses (the JDK index is
+        // Ipv6IfIndex on Windows — the v0.1.13 all-fail bug),
+        // and an ordinary-direct fallback exists behind it.
+        assertTrue("GetAdaptersAddresses" in direct)
+        assertTrue("BindMode.FORCED" in direct)
+        assertTrue("BindMode.UNBOUND" in direct)
         assertTrue("IP_UNICAST_IF" in direct)
         assertTrue("DirectOutcome.NO_DIRECT_PATH" in direct)
+        assertTrue("DirectOutcome.LOCAL_ANSWER" in direct)
     }
 
     @Test
@@ -117,26 +123,23 @@ class LatencyTimeoutFixTest {
     }
 
     @Test
-    fun directOnlyNoSystemProxyDohOrUnboundPath() {
-        // Yi 2026-12-23 v0.1.13: the parallel race (system
-        // route / hostname / system-proxy CONNECT / DoH via
-        // system proxy) let a local TUN answer in 1ms and win.
-        // Production latency is physical-direct ONLY; no
-        // direct path means 失败·无法直连测速, never fake ms.
+    fun boundFirstOrdinaryFallbackNoSystemProxy() {
+        // Yi 2026-12-23 v0.1.14: v0.1.13 bound-only made
+        // every node fail (JDK index = Ipv6IfIndex fed to
+        // IP_UNICAST_IF). Bound path first with the true
+        // index; ordinary direct fallback (target IP, never
+        // a system proxy) when bound fails/unreachable;
+        // <3ms ordinary answers rejected while a TUN is up.
         val probe = source(
             "src/desktopMain/kotlin/com/flylink/desktop/account/NodeLatencyProbe.kt",
         )
         val direct = source(
             "src/desktopMain/kotlin/com/flylink/desktop/account/PhysicalDirectProbe.kt",
         )
-        // No system proxy / DoH machinery in either probe file.
         for (forbidden in listOf(
             "windowsSystemProxyEndpoint",
             "systemProxySelector",
             "sendWithDirectFallback",
-            "resolveViaDoh",
-            "DOH_PROVIDERS",
-            "dns-query",
             "probeTcpViaSystemProxy",
             "probeTcpHost",
             "resolveMerged",
@@ -146,26 +149,31 @@ class LatencyTimeoutFixTest {
             assertFalse(forbidden in probe, forbidden)
             assertFalse(forbidden in direct, forbidden)
         }
-        // DNS: bound direct UDP only, no system resolver race.
+        // DNS: bound direct UDP, then DoH to literal IPs with
+        // Proxy.NO_PROXY; no system resolver race.
         assertFalse("getAllByName" in direct)
         assertTrue("PhysicalDirect.resolveDirect" in probe)
         assertTrue("fun resolveDirect" in direct)
-        // Production section dials nothing unbound: only
-        // PhysicalDirect TCP/UDP attempts race.
-        val production = probe.substringAfter("// Production:")
+        assertTrue("Proxy.NO_PROXY" in direct)
+        assertTrue("https://223.5.5.5/dns-query" in direct)
+        // Production dials resolved IPs only through
+        // PhysicalDirect; tunnel state gates the fallback.
+        val production = probe.substringAfter("// Production")
             .substringBefore("private fun raceAttempts")
         assertFalse("Socket(" in production, production)
         assertFalse("DatagramSocket(" in production, production)
         assertFalse("getAllByName" in production, production)
         assertTrue("PhysicalDirect.tcp" in production)
         assertTrue("PhysicalDirect.udpExchange" in production)
-        assertTrue("LatencyFailReason.NO_DIRECT_PATH" in production)
-        // Windows: egress force + source bind, either failure
-        // is unavailable; no optional/unforced mode remains.
-        assertFalse("forceInterface" in direct)
+        assertTrue("PhysicalDirect.tunnelActive()" in production)
+        assertTrue("LatencyFailReason.LOCAL_ANSWER" in production)
+        // Windows FORCED: true index + setsockopt + readback
+        // + source bind; unverified IPv4 index never forced.
+        assertTrue("WindowsAdapterIndices.indexFor" in direct)
         assertTrue("lib.setsockopt(" in direct)
+        assertTrue("lib.getsockopt(" in direct)
         assertTrue("lib.bind(s, bindAddr" in direct)
-        assertTrue("local == null" in direct)
+        assertTrue("acceptOrdinaryResult" in direct)
         // QUIC retransmit slice + hidden install actions pinned.
         assertTrue("minOf(left, 120)" in direct)
         val msi = source("../windows/ci/Build-Msi.ps1")
