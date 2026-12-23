@@ -590,17 +590,17 @@ jobs:
         run: |
           & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "install-0.1.0"
           Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.0): modules/probe/launch/responsive/exit OK"
-      - name: Build app image + MSI 0.1.10 and prove in-place upgrade (service survives)
+      - name: Build app image + MSI 0.1.11 and prove in-place upgrade (service survives)
         shell: pwsh
         run: |
-          & ./gradlew.bat :app:createDistributable "-Pflylink.packageVersion=0.1.10" --stacktrace
-          if ($LASTEXITCODE -ne 0) { throw "createDistributable 0.1.10 failed" }
+          & ./gradlew.bat :app:createDistributable "-Pflylink.packageVersion=0.1.11" --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw "createDistributable 0.1.11 failed" }
           $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
             Select-Object -First 1
-          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-0.1.10.msi"
-          & windows/ci/Build-Msi.ps1 -AppImageDir $exe.Directory.FullName -Version "0.1.10" -OutMsi $out
+          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-0.1.11.msi"
+          & windows/ci/Build-Msi.ps1 -AppImageDir $exe.Directory.FullName -Version "0.1.11" -OutMsi $out
           Add-Content $env:GITHUB_ENV "FLYLINK_MSI_UPGRADE_PATH=$out"
-      - name: Install 0.1.10 over 0.1.0 + verify version and service
+      - name: Install 0.1.11 over 0.1.0 + verify version and service
         shell: pwsh
         run: |
           # Upgrade while the GUI is running with minimize-to-tray
@@ -641,7 +641,7 @@ jobs:
           }
           $entry = $entries[0]
           Write-Host "registry DisplayVersion=$($entry.DisplayVersion)"
-          if ($entry.DisplayVersion -ne "0.1.10") { throw "upgrade did not land: $($entry.DisplayVersion)" }
+          if ($entry.DisplayVersion -ne "0.1.11") { throw "upgrade did not land: $($entry.DisplayVersion)" }
           $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
           if (-not $svc) { throw "FlyLinkEngine missing after upgrade" }
           if ($svc.Status -ne "Running") { throw "FlyLinkEngine not running after upgrade: $($svc.Status)" }
@@ -653,7 +653,7 @@ jobs:
             throw "FlyLink.exe processes left after upgrade: $($leftover.ProcessId -join ',')"
           }
           Write-Host "UPGRADE-CLOSES-GUI-OK: running tray GUI closed by upgrade, none left"
-          Write-Host "UPGRADE-OK: 0.1.0 -> 0.1.10 in place, service re-registered + running"
+          Write-Host "UPGRADE-OK: 0.1.0 -> 0.1.11 in place, service re-registered + running"
           # Upgrade without the property clears the isolated
           # override: production grant-keys origin again.
           $svcEnv = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\FlyLinkEngine" -ErrorAction SilentlyContinue).Environment
@@ -665,8 +665,8 @@ jobs:
       - name: Upgraded app startup acceptance (modules + launch + exit)
         shell: pwsh
         run: |
-          & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "upgrade-0.1.10"
-          Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.10 after upgrade): OK"
+          & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "upgrade-0.1.11"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.11 after upgrade): OK"
       - name: Uninstall + verify removal (app + service, no residue)
         shell: pwsh
         run: |
@@ -710,7 +710,7 @@ jobs:
           # Prove the rename upgrade path for real: build an
           # old-name package (same UpgradeCode, ProductName
           # FlyLink, like pre-rename test builds), install it,
-          # then install the FlinkVPN 0.1.10 MSI over it. Exactly
+          # then install the FlinkVPN 0.1.11 MSI over it. Exactly
           # one uninstall entry (FlinkVPN) may remain.
           $oldMsi = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlyLink-oldname-0.1.0.msi"
           $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
@@ -739,7 +739,7 @@ jobs:
             if ($e.Count -ne 1) {
               throw "double install after rename upgrade: $($e.DisplayName -join ',')"
             }
-            if ($e[0].DisplayName -ne "FlinkVPN" -or $e[0].DisplayVersion -ne "0.1.10") {
+            if ($e[0].DisplayName -ne "FlinkVPN" -or $e[0].DisplayVersion -ne "0.1.11") {
               throw "rename upgrade entry unexpected: $($e[0].DisplayName) $($e[0].DisplayVersion)"
             }
             $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
@@ -751,7 +751,7 @@ jobs:
             }
             $oldMenu = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlyLink\FlyLink.lnk"
             if (Test-Path $oldMenu) { throw "old FlyLink Start-menu shortcut survived rename upgrade" }
-            Write-Host "RENAME-UPGRADE-OK: FlyLink 0.1.0 -> FlinkVPN 0.1.10, single entry, no double install"
+            Write-Host "RENAME-UPGRADE-OK: FlyLink 0.1.0 -> FlinkVPN 0.1.11, single entry, no double install"
             Add-Content $env:GITHUB_STEP_SUMMARY "Rename upgrade: old FlyLink install upgraded in place to FlinkVPN, single entry"
           } finally {
             foreach ($path in @($env:FLYLINK_MSI_UPGRADE_PATH, $oldMsi)) {
