@@ -416,6 +416,13 @@ class FormalBatch1BTest {
         assertTrue(signatureAt in 0 until launchAt, "signature before launch")
         assertTrue("Get-AuthenticodeSignature" in checker)
         assertTrue("msiexec.exe" in checker)
+        // Elevated launch (Yi 2026-12-23, verified-then-nothing
+        // installed): perMachine MSI must go through RunAs UAC
+        // with visible progress + log, never a bare msiexec.
+        assertTrue("-Verb RunAs" in checker)
+        assertTrue("/passive" in checker)
+        assertTrue("flinkvpn-update-install.log" in checker)
+        assertTrue("MSI-LAUNCHED" in checker)
         // Dual-accept (Yi 2026-12-23): pinned self-signed signer
         // thumbprint in the app must be the exact thumbprint CI
         // asserts after signing, or the whitelist would never

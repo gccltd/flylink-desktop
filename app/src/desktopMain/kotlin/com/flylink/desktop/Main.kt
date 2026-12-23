@@ -606,7 +606,18 @@ fun main() {
             onCheckForUpdates = { updateChecker.check() },
             initialUpdateResult = initialUpdateResult,
             onDownloadAndInstall = {
-                updateInstaller.downloadVerifyAndLaunch(it)
+                val result = updateInstaller.downloadVerifyAndLaunch(it)
+                if (result == UpdateInstallResult.Launched) {
+                    // Upgrade replaces our files: exit the GUI
+                    // (tray included) so nothing holds them and
+                    // the old version cannot wake against new
+                    // files. Installer already runs elevated.
+                    settingsSaveScope.launch {
+                        kotlinx.coroutines.delay(800)
+                        exitApplication()
+                    }
+                }
+                result
             },
             onOpenExternal = ::openExternal,
             skyArt = skyArt,
