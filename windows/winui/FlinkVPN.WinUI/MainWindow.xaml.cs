@@ -61,7 +61,7 @@ public sealed partial class MainWindow : Window
                         Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
                         Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
                         (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight,
-                        96, 96, pixels.ToArray());
+                        96, 96, System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(pixels));
                     await encoder.FlushAsync();
                 }
                 finally { Application.Current.Exit(); }
