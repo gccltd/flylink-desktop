@@ -19,6 +19,10 @@ public sealed partial class MainWindow : Window
     private TrayPopupWindow? _trayPopup;
     private bool _exiting;
 
+    [DllImport("psapi.dll")]
+    private static extern bool EmptyWorkingSet(IntPtr hProcess);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
     [DllImport("user32.dll")]
     private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
     [DllImport("user32.dll")]
@@ -44,7 +48,15 @@ public sealed partial class MainWindow : Window
             if (_exiting) return;
             e.Cancel = true;
             if (SettingsStore.Current.CloseBehavior == "exit") ExitApp();
-            else AppWindow.Hide();
+            else
+            {
+                AppWindow.Hide();
+                // Tray-resident: return resident pages to the OS;
+                // they fault back in on show. Private memory is
+                // already ~46MB; this trims the shared-page set.
+                GC.Collect();
+                EmptyWorkingSet(GetCurrentProcess());
+            }
         };
 
         var capture = Environment.GetEnvironmentVariable("FLINK_CAPTURE");
