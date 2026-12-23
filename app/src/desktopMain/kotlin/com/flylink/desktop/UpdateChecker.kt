@@ -225,29 +225,48 @@ class UpdateInstaller(
                 // file-name part so it cannot escape tempDir.
                 val target = File(tempDir, File(asset.name).name)
                 download(asset.downloadUrl, target, asset.sizeBytes, onProgress)
+                onProgress(UpdateDownloadProgress(
+                    target.length(), asset.sizeBytes, 0,
+                    UpdateStage.Verifying,
+                ))
                 if (asset.sizeBytes > 0 && target.length() != asset.sizeBytes) {
                     target.delete()
                     return@withContext UpdateInstallResult.Failed(
-                        "downloaded size mismatch",
+                        "下载不完整（大小不一致），请重试",
                     )
                 }
                 val actual = sha256Hex(target)
                 if (!actual.equals(expected, ignoreCase = true)) {
                     target.delete()
                     return@withContext UpdateInstallResult.Failed(
-                        "SHA-256 mismatch with release digest",
+                        "下载文件 SHA-256 与发布摘要不一致，已删除，请重试",
                     )
                 }
                 val info = signatureInfo(target)
                 if (!signatureAccepted(info)) {
                     target.delete()
                     return@withContext UpdateInstallResult.Failed(
-                        "signature not valid: " +
+                        "签名校验未通过（signature not valid）: " +
                             "${info?.status ?: "unreadable"} " +
                             "thumbprint=${info?.thumbprint ?: "none"}",
                     )
                 }
-                launch(target)
+                onProgress(UpdateDownloadProgress(
+                    target.length(), asset.sizeBytes, 0,
+                    UpdateStage.Launching,
+                ))
+                try {
+                    launch(target)
+                } catch (e: Exception) {
+                    // Keep the verified MSI: user can run it
+                    // manually instead of re-downloading 108 MB.
+                    return@withContext UpdateInstallResult.Failed(
+                        "校验已通过，但安装程序未能启动：" +
+                            (e.message ?: e.javaClass.simpleName) +
+                            "。安装包已保留在 ${target.absolutePath}，" +
+                            "可双击手动安装",
+                    )
+                }
                 UpdateInstallResult.Launched
             }
         } catch (e: Exception) {
@@ -346,20 +365,36 @@ private suspend fun downloadFile(
 ) {
     withContext(Dispatchers.IO) {
         val proxy = windowsSystemProxy()
+        // Yi 2026-12-23: download reached 92% then the capsule
+        // silently reverted. A truncated/reset transfer must
+        // resume (Range) and retry, not fail the whole update.
         val attempts = if (proxy != null) {
-            listOf(proxy, Proxy.NO_PROXY)
+            listOf(proxy, proxy, Proxy.NO_PROXY)
         } else {
-            listOf(Proxy.NO_PROXY)
+            listOf(Proxy.NO_PROXY, Proxy.NO_PROXY)
         }
+        if (totalBytes > 0 && target.isFile &&
+            target.length() == totalBytes
+        ) return@withContext // already fully downloaded
         var lastError: Exception? = null
         for ((index, attemptProxy) in attempts.withIndex()) {
             try {
                 downloadOnce(url, target, totalBytes, attemptProxy, onProgress)
-                return@withContext
+                if (totalBytes <= 0 || target.length() == totalBytes) {
+                    return@withContext
+                }
+                lastError = IllegalStateException(
+                    "下载不完整 ${target.length()}/$totalBytes 字节",
+                )
             } catch (e: Exception) {
                 lastError = e
-                target.delete()
-                if (index == attempts.lastIndex) throw e
+                // Keep the partial file for Range resume; only a
+                // size-overflow partial is unusable.
+                if (totalBytes > 0 && target.length() > totalBytes) {
+                    target.delete()
+                }
+                if (index == attempts.lastIndex) break
+                Thread.sleep(1000)
             }
         }
         throw lastError ?: IllegalStateException("download failed")
@@ -383,6 +418,10 @@ private fun downloadOnce(
         conn.setRequestProperty(
             "User-Agent", "FlinkVPN-Desktop/$FlinkAppVersion",
         )
+        val resumeFrom = if (target.isFile) target.length() else 0L
+        if (resumeFrom > 0 && (totalBytes <= 0 || resumeFrom < totalBytes)) {
+            conn.setRequestProperty("Range", "bytes=$resumeFrom-")
+        }
         val status = conn.responseCode
         if (status in 301..308) {
             val location = conn.getHeaderField("Location")
@@ -394,16 +433,19 @@ private fun downloadOnce(
             continue
         }
         check(status in 200..299) { "download HTTP $status" }
+        // 206 = server honoured Range (append); 200 = full body
+        // (restart from zero even if a partial file exists).
+        val append = status == 206 && resumeFrom > 0
         val total = if (totalBytes > 0) totalBytes
             else conn.contentLengthLong.coerceAtLeast(0)
         val started = System.nanoTime()
-        var downloaded = 0L
+        var downloaded = if (append) resumeFrom else 0L
         var lastReport = 0L
         var lastBytes = 0L
         var speed = 0L
         try {
             conn.inputStream.use { input ->
-                target.outputStream().use { output ->
+                java.io.FileOutputStream(target, append).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         val read = try {
@@ -454,7 +496,13 @@ private fun authenticodeInfo(file: File): SignatureInfo? = try {
     val path = file.absolutePath.replace("'", "''")
     val command = "\$s = Get-AuthenticodeSignature -LiteralPath '$path'; " +
         "\"\$(\$s.Status)|\$(\$s.SignerCertificate.Thumbprint)\""
-    val result = runHiddenPowerShell(command, timeoutSeconds = 30)
+    // 113 MB MSI + antivirus scan can exceed 30 s on a real
+    // machine (Yi 2026-12-23); 120 s, and if the hidden
+    // CreateProcess path yields nothing, retry via a plain
+    // ProcessBuilder PowerShell before refusing.
+    val result = runHiddenPowerShell(command, timeoutSeconds = 120)
+        ?.takeIf { it.first == 0 && it.second.contains("|") }
+        ?: runPlainPowerShell(command, timeoutSeconds = 120)
     val output = result?.second.orEmpty()
     if (result == null || result.first != 0) {
         null
@@ -528,13 +576,19 @@ private fun launchMsi(file: File) {
         // The /L*v log appears as soon as msiexec runs; if it
         // never does, fall back to a VISIBLE PowerShell launch
         // instead of reporting a launch that never happened.
-        val deadline = System.currentTimeMillis() + 20_000
+        // UAC consent can take the user a while; the old 20 s
+        // wait then fired a SECOND visible launch (double UAC)
+        // or reported failure while the prompt was still up.
+        // Wait up to 180 s for the installer log; never
+        // double-launch after ShellExecute accepted the verb.
+        val deadline = System.currentTimeMillis() + 180_000
         while (System.currentTimeMillis() < deadline) {
             if (log.isFile && log.length() > 0) return
             Thread.sleep(250)
         }
-        launchMsiViaPowerShell(file, visible = true)
-        return
+        throw IllegalStateException(
+            "180 秒内安装程序未启动（UAC 可能被取消或未确认）",
+        )
     }
     launchMsiViaPowerShell(file)
 }
@@ -570,6 +624,28 @@ private fun launchMsiViaPowerShell(file: File, visible: Boolean = false) {
     }
 }
 
+
+private fun runPlainPowerShell(
+    command: String,
+    timeoutSeconds: Long,
+): Pair<Int, String>? = try {
+    val encoded = Base64.getEncoder().encodeToString(
+        command.toByteArray(Charsets.UTF_16LE),
+    )
+    val proc = ProcessBuilder(
+        "powershell.exe", "-NoProfile", "-NonInteractive",
+        "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
+        "-EncodedCommand", encoded,
+    ).redirectErrorStream(true).start()
+    if (!proc.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)) {
+        proc.destroyForcibly(); null
+    } else {
+        proc.exitValue() to
+            proc.inputStream.readBytes().toString(Charsets.UTF_8)
+    }
+} catch (e: Exception) {
+    null
+}
 
 /**
  * Run PowerShell with CREATE_NO_WINDOW and output to a file.

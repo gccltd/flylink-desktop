@@ -396,7 +396,7 @@ private fun IconActionButton(
     }
 }
 
-const val FlinkAppVersion = "0.1.7"
+const val FlinkAppVersion = "0.1.8"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
@@ -4702,6 +4702,20 @@ private fun SettingsScreen(
         )
         Spacer(Modifier.height(4.dp))
         RowDivider()
+        // Install failure must be visible where the user is
+        // looking (Yi 2026-12-23: capsule silently reverted to
+        // 下载更新, reason below the fold was never seen).
+        (installResult as? UpdateInstallResult.Failed)?.let { failed ->
+            Text(
+                tr(
+                    "更新未安装：${failed.reason}。请重试，或前往下载页手动升级。",
+                    "Update not installed: ${failed.reason}. Retry, or upgrade manually from the download page.",
+                ),
+                style = FlinkType.Caption, color = FlinkColors.DangerText,
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -4745,7 +4759,11 @@ private fun SettingsScreen(
                 is UpdateCheckResult.Available -> UpdateDownloadCapsule(
                     label = if (updateInstalling) {
                         val prog = updateProgress
-                        if (prog != null && prog.totalBytes > 0) {
+                        if (prog?.stage == UpdateStage.Verifying) {
+                            tr("校验签名中…", "Verifying signature…")
+                        } else if (prog?.stage == UpdateStage.Launching) {
+                            tr("启动安装中…", "Starting installer…")
+                        } else if (prog != null && prog.totalBytes > 0) {
                             tr(
                                 "下载中 ${prog.percent}% · " +
                                     "${prog.bytesDownloaded / 1048576}/" +
@@ -4822,13 +4840,7 @@ private fun SettingsScreen(
                 ),
                 FlinkColors.Ink,
             )
-            is UpdateInstallResult.Failed -> HintText(
-                tr(
-                    "下载或校验失败（${install.reason}），未安装。请稍后重试或前往下载页手动升级。",
-                    "Download or verification failed (${install.reason}); nothing was installed. Retry later or upgrade manually from the download page.",
-                ),
-                FlinkColors.DangerText,
-            )
+            is UpdateInstallResult.Failed -> {} // shown above the row
         }
         if (saveUi.failedField == SettingsField.AutoUpdateCheck) {
             SaveErrorRow(onRetrySave)
