@@ -14,7 +14,7 @@ namespace FlinkVPN.WinUI.Controls;
 /// flag. (Windows does not render flag emoji, so the previous
 /// TextBlock showed bare "JP" letters.)
 /// </summary>
-public sealed class FlagChip : Border
+public sealed class FlagChip : Grid
 {
     public static readonly DependencyProperty CodeProperty =
         DependencyProperty.Register(nameof(Code), typeof(string),
@@ -60,11 +60,15 @@ public sealed class FlagChip : Border
 
     public FlagChip()
     {
-        Background = new SolidColorBrush(Microsoft.UI.Colors.White);
-        BorderBrush = new SolidColorBrush(Hex(0xD9E4F2));
-        BorderThickness = new Thickness(1);
-        CornerRadius = new CornerRadius(8);
-        Child = _canvas;
+        // Border is sealed in WinUI; compose it inside a Grid.
+        Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.White),
+            BorderBrush = new SolidColorBrush(Hex(0xD9E4F2)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+        });
+        Children.Add(_canvas);
         SizeChanged += (_, _) => Redraw();
     }
 
