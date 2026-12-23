@@ -777,12 +777,58 @@ class EngineController(
             e.code,
             "The connection service is not ready yet. Not connected; please try again later.",
         )
+        "CONFIG_PROJECTION_INVALID" -> ConnectFailure.nodeFailure(
+            "服务器返回的连接信息不完整（节点地址未解析），当前未连接，请稍后再试或联系客服。",
+            e.code,
+            "The server returned incomplete connection info (node address unresolved). Not connected; try again later or contact support.",
+        )
         "CONFIG_INVALID", "CONFIG_UPLOAD_INVALID", "CONFIG_DIGEST_MISMATCH",
-        "LOCAL_CONFIG_INVALID", "CONFIG_PROJECTION_INVALID",
+        "LOCAL_CONFIG_INVALID",
         -> ConnectFailure.nodeFailure(
             "连接准备没有通过检查，当前未连接，请重新点连接。",
             e.code,
             "Connection setup did not pass its checks. Not connected; tap Connect again.",
+        )
+        "ENGINE_HEALTH_FAILED" -> ConnectFailure.nodeFailure(
+            "连接引擎启动后没有响应，当前未连接，请稍后再试。",
+            e.code,
+            "The connection engine did not respond after starting. Not connected; please try again later.",
+        )
+        "ENGINE_START_FAILED" -> ConnectFailure.nodeFailure(
+            "连接引擎启动失败，当前未连接，请稍后再试。",
+            e.code,
+            "The connection engine failed to start. Not connected; please try again later.",
+        )
+        "ENGINE_BINARY_MISSING", "ENGINE_BINARY_HASH_MISMATCH" -> ConnectFailure(
+            ConnectFailureCategory.SERVICE_NOT_STARTED,
+            "连接组件缺失或损坏，当前未连接，请重新安装 FlinkVPN 后再试。",
+            e.code,
+            "A connection component is missing or damaged. Not connected; reinstall FlinkVPN and try again.",
+        )
+        "TUN_FAILED", "TUN_MODE_UNSUPPORTED" -> ConnectFailure.nodeFailure(
+            "虚拟网卡创建失败，当前未连接，请稍后再试。",
+            e.code,
+            "Creating the virtual network adapter failed. Not connected; please try again later.",
+        )
+        "NETTX_FAILED", "GATEWAY_DISCOVERY_FAILED" -> ConnectFailure.nodeFailure(
+            "网络路由设置失败，当前未连接，请稍后再试。",
+            e.code,
+            "Setting up network routes failed. Not connected; please try again later.",
+        )
+        "RECOVERY_REQUIRED" -> ConnectFailure.nodeFailure(
+            "上次连接残留还没有清理完，当前未连接，请稍后再试。",
+            e.code,
+            "Leftovers from the last connection are still being cleaned up. Not connected; please try again later.",
+        )
+        "KILL_SWITCH_NOT_ENABLED" -> ConnectFailure.nodeFailure(
+            "断网保护还没有就绪，当前未连接，请稍后再试。",
+            e.code,
+            "Disconnect protection is not ready yet. Not connected; please try again later.",
+        )
+        "ENGINE_ALREADY_CONNECTED" -> ConnectFailure.nodeFailure(
+            "已经在连接中，请稍候。",
+            e.code,
+            "A connection is already in progress. Please wait.",
         )
         "IPC_UNKNOWN_TYPE" -> ConnectFailure(
             ConnectFailureCategory.SERVICE_NOT_STARTED,

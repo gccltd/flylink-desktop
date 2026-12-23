@@ -135,7 +135,6 @@ import com.flylink.shared.core.account.nodeRegion
 import com.flylink.shared.core.account.formatBytes
 import com.flylink.shared.core.account.formatDateUtc
 import com.flylink.shared.core.account.maskEmail
-import com.flylink.shared.core.connectionFailureHint
 import com.flylink.shared.core.routing.SplitSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -409,7 +408,7 @@ internal fun latencyReasonSuffix(reason: LatencyFailReason): String =
         LatencyFailReason.UNREACHABLE -> "·不可达"
     }
 
-const val FlinkAppVersion = "0.1.11"
+const val FlinkAppVersion = "0.1.12"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
@@ -955,6 +954,7 @@ fun FlyLinkApp(
                                 connectedNodeId = connectedNodeId,
                             )
                             Screen.Nodes -> NodesScreen(
+                                note = note,
                                 split = settings.split,
                                 onSplitChange = {
                                     onSettingsChange(settings.copy(split = it))
@@ -3473,6 +3473,7 @@ private fun PageTitle(title: String) {
 
 @Composable
 private fun NodesScreen(
+    note: String,
     split: SplitSettings,
     onSplitChange: (SplitSettings) -> Unit,
     ruleDrawerOpen: Boolean,
@@ -4113,8 +4114,23 @@ private fun NodesScreen(
             }
         }
         if (connectionState is ConnectionState.Failed) {
+            // Same specific failure note as Home (plain cause +
+            // error code, e.g. CONFIG_PROJECTION_INVALID); only
+            // blank / generic standing copy falls back to the hint.
+            // Standing-copy markers exclude "当前未连接" /
+            // "Not connected" — real failure notes contain those.
+            val standingNotes = listOf(
+                "登录并选择节点后点连接", "登录后可查看订阅", "订阅节点已同步",
+                "已断开。选择节点后可再次连接", "已连接。",
+                "Sign in, pick a node", "Sign in to view",
+                "Subscription nodes synced", "Disconnected. Pick a node",
+                "Connected.",
+            )
+            val failureNote = note.takeIf { n ->
+                n.isNotBlank() && standingNotes.none { it in n }
+            }
             ErrorBanner(
-                connectionFailureHint(connectionState.reason),
+                failureNote ?: localizedFailureHint(connectionState.reason),
                 Modifier.padding(top = 12.dp),
             )
         }
