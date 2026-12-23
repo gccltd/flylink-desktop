@@ -72,6 +72,11 @@ jobs:
           Pop-Location
           & windows/ci/Stage-Engine.ps1 -ResourcesDir $image
           Copy-Item $exe.FullName (Join-Path $image "FlyLink.exe") -Force
+          # Satellite .mui language ids fail WiX ICE03; zh/en UI only.
+          Get-ChildItem $image -Directory | Where-Object {
+            $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and
+            $_.Name -notin @('zh-CN','en-US') } |
+            Remove-Item -Recurse -Force
           if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
             $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
             if (-not $wix) {
