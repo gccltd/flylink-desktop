@@ -6,7 +6,7 @@
         <TextBlock Text="节点" FontSize="24" FontWeight="SemiBold" />
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,16,0,16">
             <RadioButtons x:Name="ModeSegment" MaxColumns="3">
-                <RadioButton Content="自动推荐" IsSelected="True" />
+                <RadioButton Content="自动推荐" IsChecked="True" />
                 <RadioButton Content="全局" />
                 <RadioButton Content="规则" />
             </RadioButtons>
