@@ -1,6 +1,8 @@
 package com.flylink.desktop.account
 
 import com.flylink.desktop.NodeLatency
+import com.flylink.desktop.sendWithDirectFallback
+import com.flylink.desktop.windowsSystemProxy
 import com.flylink.shared.core.account.NodeEndpoint
 import java.net.ConnectException
 import java.net.DatagramPacket
@@ -129,6 +131,14 @@ class NodeLatencyProbe(
             // still answer the route Clash itself uses.
             fallback = probeTcpHost(endpoint.server, endpoint.port)
         }
+        if (!udp && fallback !is NodeLatency.Ok) {
+            // System-proxy CONNECT (Yi 2026-12-23): third-party
+            // nodes timed out direct while self nodes answered;
+            // in Clash system-proxy mode a plain socket bypasses
+            // the proxy entirely. CONNECT through it measures the
+            // real proxy->node TCP handshake.
+            fallback = probeTcpViaSystemProxy(endpoint.server, endpoint.port)
+        }
         if (fallback is NodeLatency.Ok) return fallback
         return if (sawTimeout || fallback == NodeLatency.Timeout) {
             NodeLatency.Timeout
@@ -173,6 +183,44 @@ class NodeLatencyProbe(
             // <3ms means a local TUN/proxy answered, not the node:
             // reporting it would be a fake 1ms (Yi 2026-12-23).
             if (ms < 3) NodeLatency.Failed else NodeLatency.Ok(ms)
+        } catch (e: SocketTimeoutException) {
+            NodeLatency.Timeout
+        } catch (e: Exception) {
+            NodeLatency.Failed
+        }
+    }
+
+    private fun probeTcpViaSystemProxy(host: String, port: Int): NodeLatency {
+        val proxy = windowsSystemProxy() ?: return NodeLatency.Failed
+        val proxyAddr = proxy.address() as? InetSocketAddress
+            ?: return NodeLatency.Failed
+        val started = System.nanoTime()
+        return try {
+            Socket().use { socket ->
+                socket.connect(proxyAddr, 3_000)
+                socket.soTimeout = 4_000
+                val out = socket.getOutputStream()
+                out.write(
+                    "CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n\r\n"
+                        .toByteArray(Charsets.US_ASCII),
+                )
+                out.flush()
+                val head = ByteArray(256)
+                var read = 0
+                while (read < head.size) {
+                    val n = socket.getInputStream()
+                        .read(head, read, head.size - read)
+                    if (n < 0) break
+                    read += n
+                    if (String(head, 0, read, Charsets.US_ASCII)
+                            .contains("\r\n\r\n")
+                    ) break
+                }
+                val status = String(head, 0, read, Charsets.US_ASCII)
+                if (!status.contains(" 200")) return NodeLatency.Failed
+                val ms = elapsedMs(started)
+                if (ms < 3) NodeLatency.Failed else NodeLatency.Ok(ms)
+            }
         } catch (e: SocketTimeoutException) {
             NodeLatency.Timeout
         } catch (e: Exception) {
@@ -248,7 +296,7 @@ class NodeLatencyProbe(
         ).header("accept", "application/dns-json")
             .timeout(java.time.Duration.ofSeconds(4))
             .GET().build()
-        val body = client.send(
+        val body = client.sendWithDirectFallback(
             request,
             java.net.http.HttpResponse.BodyHandlers.ofString(),
         ).body()
@@ -269,7 +317,7 @@ class NodeLatencyProbe(
     companion object {
         const val DEFAULT_TIMEOUT_MS = 5_000
         const val DNS_BUDGET_MS = 2_500L
-        const val DIRECT_BUDGET_MS = 400L
+        const val DIRECT_BUDGET_MS = 1_200L
         private val UDP_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
     }
 }

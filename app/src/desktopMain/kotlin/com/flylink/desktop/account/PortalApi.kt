@@ -1,5 +1,7 @@
 package com.flylink.desktop.account
 
+import com.flylink.desktop.sendWithDirectFallback
+
 import com.flylink.shared.core.account.SubscriptionNodes
 import com.flylink.shared.core.account.DesktopBackendConfig
 import com.flylink.shared.core.account.SubscriptionSnapshot
@@ -220,7 +222,7 @@ class HttpPortalApi(
         maxBytes: Int,
     ): HttpResponse<String> {
         val response = try {
-            http.send(request, HttpResponse.BodyHandlers.ofString())
+            http.sendWithDirectFallback(request, HttpResponse.BodyHandlers.ofString())
         } catch (_: Exception) {
             throw AccountException.network()
         }

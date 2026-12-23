@@ -67,7 +67,7 @@ private suspend fun fetchLatestRelease(): Pair<Int, String> =
             .header("User-Agent", "FlinkVPN-Desktop/$FlinkAppVersion")
             .GET()
             .build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        val response = client.sendWithDirectFallback(request, HttpResponse.BodyHandlers.ofString())
         response.statusCode() to response.body()
     }
 
@@ -292,7 +292,18 @@ internal fun parseProxyServer(value: String?): Proxy? {
     return Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
 }
 
-private fun windowsSystemProxy(): Proxy? = try {
+@Volatile private var cachedProxy: Proxy? = null
+@Volatile private var cachedProxyAtMs: Long = 0
+
+internal fun windowsSystemProxy(): Proxy? {
+    val now = System.currentTimeMillis()
+    if (now - cachedProxyAtMs < 3_000) return cachedProxy
+    val fresh = readWindowsSystemProxy()
+    cachedProxy = fresh; cachedProxyAtMs = now
+    return fresh
+}
+
+private fun readWindowsSystemProxy(): Proxy? = try {
     val key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion" +
         "\\Internet Settings"
     if (readWindowsRegistryValue(key, "ProxyEnable")?.trim() != "1") {
@@ -305,10 +316,15 @@ private fun windowsSystemProxy(): Proxy? = try {
 }
 
 internal fun systemProxySelector(): java.net.ProxySelector {
-    val proxy = windowsSystemProxy()
     return object : java.net.ProxySelector() {
-        override fun select(uri: URI?): List<Proxy> =
-            listOf(proxy ?: Proxy.NO_PROXY)
+        // Re-read per request: capturing once at app start left
+        // sync/Grant on a dead proxy after Clash toggled
+        // (Yi 2026-12-23). Direct listed second as fallback.
+        override fun select(uri: URI?): List<Proxy> {
+            val proxy = windowsSystemProxy()
+            return if (proxy != null) listOf(proxy, Proxy.NO_PROXY)
+            else listOf(Proxy.NO_PROXY)
+        }
         override fun connectFailed(
             uri: URI?, sa: java.net.SocketAddress?, ioe: java.io.IOException?,
         ) = Unit

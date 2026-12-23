@@ -1,5 +1,7 @@
 package com.flylink.desktop.account
 
+import com.flylink.desktop.sendWithDirectFallback
+
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.URI
@@ -122,7 +124,7 @@ class HttpSubLinkFetcher(
                 .GET()
                 .build()
             val response = try {
-                http.send(request, HttpResponse.BodyHandlers.ofInputStream())
+                http.sendWithDirectFallback(request, HttpResponse.BodyHandlers.ofInputStream())
             } catch (e: Exception) {
                 throw SubLinkException(SubLinkErrorKind.FETCH_FAILED)
             }
