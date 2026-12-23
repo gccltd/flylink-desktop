@@ -605,8 +605,13 @@ class AccountController(
                     val done = remaining == 0
                     emit {
                         it.copy(
-                            nodeLatency = it.nodeLatency +
-                                (nodeId to result),
+                            nodeLatency = if (
+                                it.nodes.any { n -> n.id == nodeId }
+                            ) {
+                                it.nodeLatency + (nodeId to result)
+                            } else {
+                                it.nodeLatency
+                            },
                             latencyTesting = !done,
                         )
                     }
@@ -1074,7 +1079,8 @@ class AccountController(
         val reconciled = reconcileNodePrefs(basePrefs, imported.nodes)
         runCatching { store.saveSubLinkNodePrefs(reconciled.prefs) }
         rawSubProxies = imported.rawByNodeId
-        latencyRun.incrementAndGet()
+        // Preserve measured latency across sync (Yi 2026-12-23):
+        // results were cleared to — seconds after testing.
         val now = nowMs()
         emit {
             it.copy(
@@ -1087,8 +1093,10 @@ class AccountController(
                 subscription = null,
                 nodes = imported.nodes,
                 nodePrefs = reconciled.prefs,
-                nodeLatency = emptyMap(),
-                latencyTesting = false,
+                nodeLatency = it.nodeLatency.filterKeys { id ->
+                    imported.nodes.any { n -> n.id == id }
+                },
+                latencyTesting = it.latencyTesting,
                 lastSyncEpochMs = now,
                 lastSyncLabel = syncTimeLabel(now),
                 error = null,
@@ -1358,7 +1366,7 @@ class AccountController(
         if (gen != generation.get()) return
         val nodes = fetched.nodes
         nodeEndpoints = fetched.endpointsByNodeId
-        latencyRun.incrementAndGet()
+        // Preserve measured latency across sync (Yi 2026-12-23).
         val basePrefs = state.nodePrefs?.takeIf { it.accountId == id }
             ?: NodePrefs(accountId = id)
         val reconciled = reconcileNodePrefs(basePrefs, nodes)
@@ -1369,8 +1377,10 @@ class AccountController(
                 subscription = snapshot,
                 nodes = nodes,
                 nodePrefs = reconciled.prefs,
-                nodeLatency = emptyMap(),
-                latencyTesting = false,
+                nodeLatency = it.nodeLatency.filterKeys { id ->
+                    nodes.any { n -> n.id == id }
+                },
+                latencyTesting = it.latencyTesting,
                 syncing = false,
                 lastSyncEpochMs = nowMs(),
                 error = null,

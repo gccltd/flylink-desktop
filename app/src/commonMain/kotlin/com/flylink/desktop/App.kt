@@ -9,6 +9,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.text.BasicTextField
@@ -356,7 +361,22 @@ fun Modifier.glassSurface(radius: Int, strong: Boolean = false, floating: Boolea
         .border(1.dp, FlinkColors.GlassStroke, shape)
 }
 
-const val FlinkAppVersion = "0.1.3"
+/** Icon that rotates while busy (Yi 2026-12-23 click feedback). */
+@Composable
+private fun SpinningFlinkIcon(icon: FlinkIcon, spinning: Boolean, color: Color) {
+    val transition = rememberInfiniteTransition(label = "spin")
+    val angle by transition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            tween(900, easing = LinearEasing), RepeatMode.Restart,
+        ), label = "angle",
+    )
+    Box(Modifier.graphicsLayer { rotationZ = if (spinning) angle else 0f }) {
+        FlinkIconGlyph(icon, 19, color, strokeWidth = 2.2f)
+    }
+}
+
+const val FlinkAppVersion = "0.1.4"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
@@ -566,7 +586,8 @@ fun FlyLinkApp(
     // launch the upgrade only when both pass (host-owned).
     onDownloadAndInstall: suspend (
         UpdateCheckResult.Available,
-    ) -> UpdateInstallResult = {
+        (UpdateDownloadProgress) -> Unit,
+    ) -> UpdateInstallResult = { _, _ ->
         UpdateInstallResult.Failed("installer not wired on this host")
     },
     onOpenExternal: (String) -> Unit = {},
@@ -2454,14 +2475,13 @@ private fun SideNav(
         Spacer(Modifier.weight(1f))
         // Help stays a plain row — no container wrap (Yi
         // 2026-12-22 evening: 去掉帮助中心容器包裹感).
-        Text(
-            tr("帮助中心", "Help center"), color = FlinkColors.Ink,
-            style = FlinkType.Footer,
-            modifier = Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+        Box(
+            Modifier.clip(RoundedCornerShape(14.dp))
                 .clickable { onOpenExternal(FlinkLinks.Help) }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-        )
+        ) {
+            FlinkIconGlyph(FlinkIcon.CircleHelp, 20, FlinkColors.Ink)
+        }
         // Rail-bottom person card: COMPLETE rounded corners on
         // all four sides with the single soft shadow when
         // selected/hovered — the old top-square clip ate the
@@ -3492,13 +3512,9 @@ private fun NodesScreen(
                         }
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                FlinkIconGlyph(FlinkIcon.Gauge, 17, if (account.latencyTesting) FlinkColors.Secondary else FlinkColors.Muted, strokeWidth = 2.2f)
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    if (account.latencyTesting) tr("测试中…", "Testing…")
-                    else tr("延迟测试", "Test latency"),
-                    color = if (account.latencyTesting) FlinkColors.Secondary else FlinkColors.Muted,
-                    style = FlinkType.Body,
+                SpinningFlinkIcon(
+                    FlinkIcon.Gauge, account.latencyTesting,
+                    if (account.latencyTesting) FlinkColors.Brand else FlinkColors.Muted,
                 )
             }
             Spacer(Modifier.width(8.dp))
@@ -3516,13 +3532,9 @@ private fun NodesScreen(
                         }
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                FlinkIconGlyph(FlinkIcon.RefreshCw, 17, if (account.syncing) FlinkColors.Secondary else FlinkColors.Muted, strokeWidth = 2.2f)
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    if (account.syncing) tr("同步中…", "Syncing…")
-                    else tr("同步订阅", "Sync subscription"),
-                    color = if (account.syncing) FlinkColors.Secondary else FlinkColors.Muted,
-                    style = FlinkType.Body,
+                SpinningFlinkIcon(
+                    FlinkIcon.RefreshCw, account.syncing,
+                    if (account.syncing) FlinkColors.Brand else FlinkColors.Muted,
                 )
             }
         }
@@ -4507,7 +4519,8 @@ private fun SettingsScreen(
     initialUpdateResult: UpdateCheckResult? = null,
     onDownloadAndInstall: suspend (
         UpdateCheckResult.Available,
-    ) -> UpdateInstallResult = {
+        (UpdateDownloadProgress) -> Unit,
+    ) -> UpdateInstallResult = { _, _ ->
         UpdateInstallResult.Failed("installer not wired on this host")
     },
     onOpenExternal: (String) -> Unit = {},
@@ -4517,6 +4530,9 @@ private fun SettingsScreen(
     }
     var updateChecking by remember { mutableStateOf(false) }
     var updateInstalling by remember { mutableStateOf(false) }
+    var updateProgress by remember {
+        mutableStateOf<UpdateDownloadProgress?>(null)
+    }
     var installResult by remember {
         mutableStateOf<UpdateInstallResult?>(null)
     }
@@ -4717,7 +4733,21 @@ private fun SettingsScreen(
             when (val result = updateResult) {
                 is UpdateCheckResult.Available -> UpdateDownloadCapsule(
                     label = if (updateInstalling) {
-                        tr("下载并校验中…", "Downloading and verifying…")
+                        val prog = updateProgress
+                        if (prog != null && prog.totalBytes > 0) {
+                            tr(
+                                "下载中 ${prog.percent}% · " +
+                                    "${prog.bytesDownloaded / 1048576}/" +
+                                    "${prog.totalBytes / 1048576} MB · " +
+                                    "${prog.bytesPerSecond / 1024} KB/s",
+                                "Downloading ${prog.percent}% · " +
+                                    "${prog.bytesDownloaded / 1048576}/" +
+                                    "${prog.totalBytes / 1048576} MB · " +
+                                    "${prog.bytesPerSecond / 1024} KB/s",
+                            )
+                        } else {
+                            tr("下载并校验中…", "Downloading and verifying…")
+                        }
                     } else {
                         tr(
                             "下载更新 v${result.version}",
@@ -4728,10 +4758,14 @@ private fun SettingsScreen(
                 ) {
                     if (result.asset != null) {
                         updateInstalling = true
+                        updateProgress = null
                         installResult = null
                         updateScope.launch {
-                            installResult = onDownloadAndInstall(result)
+                            installResult = onDownloadAndInstall(result) {
+                                updateProgress = it
+                            }
                             updateInstalling = false
+                            updateProgress = null
                         }
                     } else {
                         onOpenExternal(result.releaseUrl)
@@ -4779,8 +4813,8 @@ private fun SettingsScreen(
             )
             is UpdateInstallResult.Failed -> HintText(
                 tr(
-                    "下载或校验失败，未安装。请稍后重试或前往下载页手动升级。",
-                    "Download or verification failed; nothing was installed. Retry later or upgrade manually from the download page.",
+                    "下载或校验失败（${install.reason}），未安装。请稍后重试或前往下载页手动升级。",
+                    "Download or verification failed (${install.reason}); nothing was installed. Retry later or upgrade manually from the download page.",
                 ),
                 FlinkColors.DangerText,
             )

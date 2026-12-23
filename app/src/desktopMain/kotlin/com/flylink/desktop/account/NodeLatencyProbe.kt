@@ -83,6 +83,7 @@ class NodeLatencyProbe(
                 .filter { isPublicUnicast(it) }
         }
         if (addresses.isEmpty()) return NodeLatency.Failed
+        addresses = addresses.sortedBy { it is java.net.Inet6Address }
         val handshakeStarted = System.nanoTime()
         val udp = endpoint.protocol.lowercase() in UDP_PROTOCOLS
         var sawTimeout = false
@@ -117,10 +118,17 @@ class NodeLatencyProbe(
         // system route (plain socket, same public addresses).
         // Latency reported is the fallback handshake alone.
         val fallbackStarted = System.nanoTime()
-        val fallback = if (udp) {
+        var fallback = if (udp) {
             probeQuic(addresses, endpoint.port, fallbackStarted)
         } else {
             probeTcp(addresses, endpoint.port, fallbackStarted)
+        }
+        if (!udp && fallback !is NodeLatency.Ok) {
+            // One retry: third-party nodes transiently refuse
+            // under concurrent probing (Yi 2026-12-23).
+            fallback = probeTcp(
+                addresses, endpoint.port, System.nanoTime(),
+            )
         }
         if (fallback is NodeLatency.Ok) return fallback
         return if (sawTimeout || fallback == NodeLatency.Timeout) {
@@ -143,7 +151,7 @@ class NodeLatencyProbe(
                 Socket().use { socket ->
                     socket.connect(
                         InetSocketAddress(address, port),
-                        remaining.toInt().coerceAtLeast(1),
+                        minOf(remaining, 2_000L).toInt().coerceAtLeast(1),
                     )
                 }
                 return NodeLatency.Ok(elapsedMs(started).coerceAtLeast(1))
@@ -246,7 +254,7 @@ class NodeLatencyProbe(
     companion object {
         const val DEFAULT_TIMEOUT_MS = 5_000
         const val DNS_BUDGET_MS = 2_500L
-        const val DIRECT_BUDGET_MS = 2_500L
+        const val DIRECT_BUDGET_MS = 1_200L
         private val UDP_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
     }
 }

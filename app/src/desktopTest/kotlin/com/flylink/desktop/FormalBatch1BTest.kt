@@ -266,7 +266,7 @@ class FormalBatch1BTest {
             fun installer(info: SignatureInfo?) = UpdateInstaller(
                 osName = "Windows 11",
                 tempDir = dir,
-                download = { _, target -> target.writeBytes(payload) },
+                download = { _, target, _, _ -> target.writeBytes(payload) },
                 signatureInfo = { info },
                 launch = { launched++ },
             )
@@ -341,7 +341,7 @@ class FormalBatch1BTest {
             // Non-Windows cannot verify an MSI signature: refuse.
             val linux = UpdateInstaller(
                 osName = "Linux", tempDir = dir,
-                download = { _, target -> target.writeBytes(payload) },
+                download = { _, target, _, _ -> target.writeBytes(payload) },
                 signatureInfo = { SignatureInfo("Valid", pinned) },
                 launch = { launched++ },
             )
@@ -423,6 +423,28 @@ class FormalBatch1BTest {
         assertTrue("/passive" in checker)
         assertTrue("flinkvpn-update-install.log" in checker)
         assertTrue("MSI-LAUNCHED" in checker)
+        // No console flash + no verify hang (Yi 2026-12-23):
+        // PowerShell runs CREATE_NO_WINDOW, output to file,
+        // wait-then-read; download streams with progress,
+        // 30s stall timeout and Windows system proxy.
+        assertTrue("CREATE_NO_WINDOW" in checker)
+        assertFalse("ProcessBuilder(" in checker)
+        assertFalse("readText()" in checker.substringBefore("runHiddenPowerShell"))
+        assertTrue("UpdateDownloadProgress" in checker)
+        assertTrue("readTimeout = 30_000" in checker)
+        assertTrue("windowsSystemProxy" in checker)
+        assertEquals(
+            7897,
+            (parseProxyServer("127.0.0.1:7897")?.address()
+                as? java.net.InetSocketAddress)?.port,
+        )
+        assertEquals(
+            10809,
+            (parseProxyServer("http=127.0.0.1:10809;https=127.0.0.1:10809")
+                ?.address() as? java.net.InetSocketAddress)?.port,
+        )
+        assertEquals(null, parseProxyServer(""))
+        assertEquals(null, parseProxyServer("no-port"))
         // Dual-accept (Yi 2026-12-23): pinned self-signed signer
         // thumbprint in the app must be the exact thumbprint CI
         // asserts after signing, or the whitelist would never

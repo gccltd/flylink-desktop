@@ -85,8 +85,8 @@ class ConnectFailure(
      * canonical reason the failure-hint matching keys on. */
     val uiNote: String
         get() = tr(
-            "${category.plainLabel}：$plainMessage",
-            "${category.plainLabelEn}: $plainMessageEn",
+            "${category.plainLabel}：$plainMessage（$code）",
+            "${category.plainLabelEn}: $plainMessageEn ($code)",
         )
 
     companion object {

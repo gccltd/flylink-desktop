@@ -1,13 +1,23 @@
 package com.flylink.desktop
 
+import com.sun.jna.Library
+import com.sun.jna.Memory
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.sun.jna.WString
+import com.sun.jna.ptr.IntByReference
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URI
+import java.net.URL
+import java.util.Base64
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.security.MessageDigest
 import java.time.Duration
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -47,6 +57,7 @@ private const val LATEST_RELEASE_URL =
 private suspend fun fetchLatestRelease(): Pair<Int, String> =
     withContext(Dispatchers.IO) {
         val client = HttpClient.newBuilder()
+            .proxy(systemProxySelector())
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build()
@@ -182,12 +193,15 @@ class UpdateInstaller(
     private val tempDir: File = File(
         System.getProperty("java.io.tmpdir"), "flylink-update",
     ),
-    private val download: suspend (String, File) -> Unit = ::downloadFile,
+    private val download: suspend (
+        String, File, Long, (UpdateDownloadProgress) -> Unit,
+    ) -> Unit = ::downloadFile,
     private val signatureInfo: (File) -> SignatureInfo? = ::authenticodeInfo,
     private val launch: (File) -> Unit = ::launchMsi,
 ) {
     suspend fun downloadVerifyAndLaunch(
         available: UpdateCheckResult.Available,
+        onProgress: (UpdateDownloadProgress) -> Unit = {},
     ): UpdateInstallResult {
         val asset = available.asset
             ?: return UpdateInstallResult.Failed("release has no MSI asset")
@@ -210,7 +224,7 @@ class UpdateInstaller(
                 // Asset name is server-supplied: keep only the
                 // file-name part so it cannot escape tempDir.
                 val target = File(tempDir, File(asset.name).name)
-                download(asset.downloadUrl, target)
+                download(asset.downloadUrl, target, asset.sizeBytes, onProgress)
                 if (asset.sizeBytes > 0 && target.length() != asset.sizeBytes) {
                     target.delete()
                     return@withContext UpdateInstallResult.Failed(
@@ -237,7 +251,10 @@ class UpdateInstaller(
                 UpdateInstallResult.Launched
             }
         } catch (e: Exception) {
-            UpdateInstallResult.Failed(e.javaClass.simpleName)
+            UpdateInstallResult.Failed(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: e.javaClass.simpleName,
+            )
         }
     }
 }
@@ -255,23 +272,160 @@ internal fun sha256Hex(file: File): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-private suspend fun downloadFile(url: String, target: File) {
+/** Windows system proxy (Clash etc.) from the registry; the
+ * Java default ignores it, so a 113 MB MSI went direct and
+ * stalled while the small check request passed (Yi 2026-12-23). */
+internal fun parseProxyServer(value: String?): Proxy? {
+    val raw = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val entry = raw.split(';').map { it.trim() }
+        .firstOrNull { it.startsWith("https=", true) }
+        ?.substringAfter('=')
+        ?: raw.split(';').map { it.trim() }
+            .firstOrNull { it.startsWith("http=", true) }
+            ?.substringAfter('=')
+        ?: raw.substringBefore(';')
+    val hostPort = entry.removePrefix("http://").removePrefix("https://")
+        .substringBefore('/')
+    val host = hostPort.substringBeforeLast(':').trim()
+    val port = hostPort.substringAfterLast(':').toIntOrNull()
+    if (host.isEmpty() || port == null || port !in 1..65535) return null
+    return Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
+}
+
+private fun windowsSystemProxy(): Proxy? = try {
+    val key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion" +
+        "\\Internet Settings"
+    if (readWindowsRegistryValue(key, "ProxyEnable")?.trim() != "1") {
+        null
+    } else {
+        parseProxyServer(readWindowsRegistryValue(key, "ProxyServer"))
+    }
+} catch (e: Throwable) {
+    null
+}
+
+private fun systemProxySelector(): java.net.ProxySelector {
+    val proxy = windowsSystemProxy()
+    return object : java.net.ProxySelector() {
+        override fun select(uri: URI?): List<Proxy> =
+            listOf(proxy ?: Proxy.NO_PROXY)
+        override fun connectFailed(
+            uri: URI?, sa: java.net.SocketAddress?, ioe: java.io.IOException?,
+        ) = Unit
+    }
+}
+
+/**
+ * Streaming download with real progress, a 30 s stall timeout
+ * (read timeout: no bytes for 30 s aborts with a reason instead
+ * of hanging on "下载并校验中…" for 10 minutes), a 10 min total
+ * cap, and the Windows system proxy first with one direct
+ * retry (Yi 2026-12-23).
+ */
+private suspend fun downloadFile(
+    url: String,
+    target: File,
+    totalBytes: Long,
+    onProgress: (UpdateDownloadProgress) -> Unit,
+) {
     withContext(Dispatchers.IO) {
-        val client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(15))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build()
-        val request = HttpRequest.newBuilder(URI(url))
-            .timeout(Duration.ofMinutes(10))
-            .header("User-Agent", "FlinkVPN-Desktop/$FlinkAppVersion")
-            .GET()
-            .build()
-        val response = client.send(
-            request, HttpResponse.BodyHandlers.ofFile(target.toPath()),
-        )
-        check(response.statusCode() in 200..299) {
-            "download HTTP ${response.statusCode()}"
+        val proxy = windowsSystemProxy()
+        val attempts = if (proxy != null) {
+            listOf(proxy, Proxy.NO_PROXY)
+        } else {
+            listOf(Proxy.NO_PROXY)
         }
+        var lastError: Exception? = null
+        for ((index, attemptProxy) in attempts.withIndex()) {
+            try {
+                downloadOnce(url, target, totalBytes, attemptProxy, onProgress)
+                return@withContext
+            } catch (e: Exception) {
+                lastError = e
+                target.delete()
+                if (index == attempts.lastIndex) throw e
+            }
+        }
+        throw lastError ?: IllegalStateException("download failed")
+    }
+}
+
+private fun downloadOnce(
+    url: String,
+    target: File,
+    totalBytes: Long,
+    proxy: Proxy,
+    onProgress: (UpdateDownloadProgress) -> Unit,
+) {
+    var current = URL(url)
+    var redirects = 0
+    while (true) {
+        val conn = current.openConnection(proxy) as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        conn.instanceFollowRedirects = false
+        conn.setRequestProperty(
+            "User-Agent", "FlinkVPN-Desktop/$FlinkAppVersion",
+        )
+        val status = conn.responseCode
+        if (status in 301..308) {
+            val location = conn.getHeaderField("Location")
+            conn.disconnect()
+            check(!location.isNullOrBlank() && ++redirects <= 5) {
+                "download redirect failed (HTTP $status)"
+            }
+            current = URL(current, location)
+            continue
+        }
+        check(status in 200..299) { "download HTTP $status" }
+        val total = if (totalBytes > 0) totalBytes
+            else conn.contentLengthLong.coerceAtLeast(0)
+        val started = System.nanoTime()
+        var downloaded = 0L
+        var lastReport = 0L
+        var lastBytes = 0L
+        var speed = 0L
+        try {
+            conn.inputStream.use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = try {
+                            input.read(buffer)
+                        } catch (e: java.net.SocketTimeoutException) {
+                            throw IllegalStateException(
+                                "下载停滞：30 秒无数据，已中止，请重试",
+                            )
+                        }
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val now = System.nanoTime()
+                        check(now - started < 600_000_000_000L) {
+                            "下载超时：超过 10 分钟，已中止，请重试"
+                        }
+                        if (now - lastReport >= 250_000_000L) {
+                            val elapsed = (now - lastReport) / 1e9
+                            if (lastReport > 0 && elapsed > 0) {
+                                speed = ((downloaded - lastBytes) / elapsed)
+                                    .toLong()
+                            }
+                            lastReport = now
+                            lastBytes = downloaded
+                            onProgress(
+                                UpdateDownloadProgress(
+                                    downloaded, total, speed,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+        onProgress(UpdateDownloadProgress(downloaded, total, speed))
+        return
     }
 }
 
@@ -284,15 +438,9 @@ private fun authenticodeInfo(file: File): SignatureInfo? = try {
     val path = file.absolutePath.replace("'", "''")
     val command = "\$s = Get-AuthenticodeSignature -LiteralPath '$path'; " +
         "\"\$(\$s.Status)|\$(\$s.SignerCertificate.Thumbprint)\""
-    val process = ProcessBuilder(
-        "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
-        command,
-    ).redirectErrorStream(true).start()
-    val output = process.inputStream.bufferedReader().readText()
-    if (!process.waitFor(30, TimeUnit.SECONDS)) {
-        process.destroyForcibly()
-        null
-    } else if (process.exitValue() != 0) {
+    val result = runHiddenPowerShell(command, timeoutSeconds = 30)
+    val output = result?.second.orEmpty()
+    if (result == null || result.first != 0) {
         null
     } else {
         val line = output.trim().lines().lastOrNull()?.trim()
@@ -338,18 +486,110 @@ private fun launchMsi(file: File) {
             "if (\$p.HasExited -and \$p.ExitCode -notin 0,3010) " +
             "{ throw \"msiexec exited \$(\$p.ExitCode)\" }; " +
             "\"MSI-LAUNCHED pid=\$(\$p.Id)\""
-    val process = ProcessBuilder(
-        "powershell.exe", "-NoProfile", "-NonInteractive",
-        "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
-        "-Command", command,
-    ).redirectErrorStream(true).start()
-    val output = process.inputStream.bufferedReader().readText()
-    if (!process.waitFor(120, TimeUnit.SECONDS)) {
-        process.destroyForcibly()
-        throw IllegalStateException("installer launch timed out")
-    }
-    check(process.exitValue() == 0 && "MSI-LAUNCHED" in output) {
+    val result = runHiddenPowerShell(command, timeoutSeconds = 120)
+        ?: throw IllegalStateException("installer launch timed out")
+    val output = result.second
+    check(result.first == 0 && "MSI-LAUNCHED" in output) {
         "installer launch failed: ${output.trim().take(300)}"
     }
 }
 
+
+/**
+ * Run PowerShell with CREATE_NO_WINDOW and output to a file.
+ * ProcessBuilder + -WindowStyle Hidden still flashed a console
+ * (powershell.exe is a console-subsystem binary; the window is
+ * created before the style applies), and readText() before
+ * waitFor() could block forever so the timeout never fired
+ * (Yi 2026-12-23). Here the timeout is real: wait first, then
+ * read the output file. Returns exit code to output, or null
+ * on timeout/spawn failure.
+ */
+private interface Kernel32Hidden : Library {
+    fun CreateFileW(
+        name: WString, access: Int, share: Int, security: Pointer?,
+        disposition: Int, flags: Int, template: Pointer?,
+    ): Pointer?
+    fun CreateProcessW(
+        app: WString?, command: WString, procSec: Pointer?,
+        threadSec: Pointer?, inherit: Boolean, flags: Int,
+        env: Pointer?, dir: WString?, startup: Pointer,
+        processInfo: Pointer,
+    ): Boolean
+    fun WaitForSingleObject(handle: Pointer, millis: Int): Int
+    fun GetExitCodeProcess(handle: Pointer, code: IntByReference): Boolean
+    fun TerminateProcess(handle: Pointer, code: Int): Boolean
+    fun CloseHandle(handle: Pointer): Boolean
+}
+
+private val kernel32Hidden: Kernel32Hidden? by lazy {
+    try {
+        Native.load("kernel32", Kernel32Hidden::class.java)
+    } catch (e: Throwable) {
+        null
+    }
+}
+
+internal fun runHiddenPowerShell(
+    command: String,
+    timeoutSeconds: Long,
+): Pair<Int, String>? {
+    val lib = kernel32Hidden ?: return null
+    val outFile = File.createTempFile("flinkvpn-ps-", ".log")
+    try {
+        val security = Memory(24)
+        security.setInt(0, 24)
+        security.setPointer(8, null)
+        security.setInt(16, 1) // bInheritHandle
+        val handle = lib.CreateFileW(
+            WString(outFile.absolutePath), 0x40000000, // GENERIC_WRITE
+            0x00000003, security, 2, // CREATE_ALWAYS
+            0x00000080, null, // FILE_ATTRIBUTE_NORMAL
+        ) ?: return null
+        if (Pointer.nativeValue(handle) == -1L) return null
+        val startup = Memory(104)
+        startup.clear()
+        startup.setInt(0, 104)
+        startup.setInt(60, 0x00000100) // STARTF_USESTDHANDLES
+        startup.setShort(64, 0) // SW_HIDE
+        startup.setPointer(80, handle)
+        startup.setPointer(88, handle)
+        startup.setPointer(96, handle)
+        val processInfo = Memory(24)
+        processInfo.clear()
+        val encoded = Base64.getEncoder().encodeToString(
+            command.toByteArray(Charsets.UTF_16LE),
+        )
+        val commandLine = "\"powershell.exe\" -NoProfile " +
+            "-NonInteractive -ExecutionPolicy Bypass " +
+            "-EncodedCommand $encoded"
+        val created = lib.CreateProcessW(
+            null, WString(commandLine), null, null, true,
+            0x08000000, // CREATE_NO_WINDOW: no console flash
+            null, null, startup, processInfo,
+        )
+        lib.CloseHandle(handle)
+        if (!created) return null
+        val process = processInfo.getPointer(0)
+        val thread = processInfo.getPointer(8)
+        try {
+            val wait = lib.WaitForSingleObject(
+                process, (timeoutSeconds * 1000).toInt(),
+            )
+            if (wait != 0) { // WAIT_OBJECT_0
+                lib.TerminateProcess(process, 1)
+                return null
+            }
+            val code = IntByReference(1)
+            lib.GetExitCodeProcess(process, code)
+            return code.value to outFile.readText()
+        } finally {
+            if (thread != null) lib.CloseHandle(thread)
+            if (process != null) lib.CloseHandle(process)
+        }
+    } catch (e: Exception) {
+        return null
+    } finally {
+        outFile.delete()
+    }
+}
