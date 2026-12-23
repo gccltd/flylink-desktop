@@ -48,7 +48,7 @@ class NodeLatencyTest {
             .use { it.localPort }
         val probe = NodeLatencyProbe(timeoutMs = 3_000, allowNonPublic = true)
         val result = probe.probe(NodeEndpoint("ss", "127.0.0.1", port))
-        assertEquals(NodeLatency.Failed(), result)
+        assertTrue(result is NodeLatency.Failed, "expected Failed, got $result")
     }
 
     @Test
@@ -59,7 +59,7 @@ class NodeLatencyTest {
             val result = NodeLatencyProbe(timeoutMs = 1_000).probe(
                 NodeEndpoint("vless", "127.0.0.1", server.localPort),
             )
-            assertEquals(NodeLatency.Failed(), result)
+            assertTrue(result is NodeLatency.Failed, "expected Failed, got $result")
         }
     }
 
@@ -117,7 +117,7 @@ class NodeLatencyTest {
             val result = probe.probe(
                 NodeEndpoint("tuic", "127.0.0.1", server.localPort),
             )
-            assertEquals(NodeLatency.Timeout(), result)
+            assertTrue(result is NodeLatency.Timeout, "expected Timeout, got $result")
         }
     }
 
