@@ -38,7 +38,7 @@ class LatencyTimeoutFixTest {
             "src/desktopMain/kotlin/com/flylink/desktop/account/NodeLatencyProbe.kt",
         )
         assertTrue("DNS_BUDGET_MS" in probe)
-        assertTrue("val handshakeStarted = System.nanoTime()" in probe)
+        assertTrue("val startedAt = System.nanoTime()" in probe)
         // Resolve must not be given the handshake timeout.
         assertTrue("resolve(\n            endpoint.server,\n            timeoutMs" !in probe)
     }
