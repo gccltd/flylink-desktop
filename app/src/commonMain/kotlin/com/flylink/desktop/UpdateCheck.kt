@@ -38,6 +38,15 @@ data class UpdateAsset(
 )
 
 /** Outcome of download + verify + launch; Failed = not installed. */
+data class UpdateDownloadProgress(
+    val bytesDownloaded: Long,
+    val totalBytes: Long,
+    val bytesPerSecond: Long,
+) {
+    val percent: Int get() = if (totalBytes > 0)
+        ((bytesDownloaded * 100) / totalBytes).toInt().coerceIn(0, 100) else 0
+}
+
 sealed interface UpdateInstallResult {
     data object Launched : UpdateInstallResult
     data class Failed(val reason: String) : UpdateInstallResult

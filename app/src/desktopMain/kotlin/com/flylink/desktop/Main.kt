@@ -605,8 +605,10 @@ fun main() {
             systemDark = systemDark,
             onCheckForUpdates = { updateChecker.check() },
             initialUpdateResult = initialUpdateResult,
-            onDownloadAndInstall = {
-                val result = updateInstaller.downloadVerifyAndLaunch(it)
+            onDownloadAndInstall = { available, onProgress ->
+                val result = updateInstaller.downloadVerifyAndLaunch(
+                    available, onProgress,
+                )
                 if (result == UpdateInstallResult.Launched) {
                     // Upgrade replaces our files: exit the GUI
                     // (tray included) so nothing holds them and

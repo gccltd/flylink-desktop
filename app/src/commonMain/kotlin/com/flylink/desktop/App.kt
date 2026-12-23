@@ -356,7 +356,7 @@ fun Modifier.glassSurface(radius: Int, strong: Boolean = false, floating: Boolea
         .border(1.dp, FlinkColors.GlassStroke, shape)
 }
 
-const val FlinkAppVersion = "0.1.3"
+const val FlinkAppVersion = "0.1.4"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
@@ -566,7 +566,8 @@ fun FlyLinkApp(
     // launch the upgrade only when both pass (host-owned).
     onDownloadAndInstall: suspend (
         UpdateCheckResult.Available,
-    ) -> UpdateInstallResult = {
+        (UpdateDownloadProgress) -> Unit,
+    ) -> UpdateInstallResult = { _, _ ->
         UpdateInstallResult.Failed("installer not wired on this host")
     },
     onOpenExternal: (String) -> Unit = {},
@@ -4507,7 +4508,8 @@ private fun SettingsScreen(
     initialUpdateResult: UpdateCheckResult? = null,
     onDownloadAndInstall: suspend (
         UpdateCheckResult.Available,
-    ) -> UpdateInstallResult = {
+        (UpdateDownloadProgress) -> Unit,
+    ) -> UpdateInstallResult = { _, _ ->
         UpdateInstallResult.Failed("installer not wired on this host")
     },
     onOpenExternal: (String) -> Unit = {},
@@ -4517,6 +4519,9 @@ private fun SettingsScreen(
     }
     var updateChecking by remember { mutableStateOf(false) }
     var updateInstalling by remember { mutableStateOf(false) }
+    var updateProgress by remember {
+        mutableStateOf<UpdateDownloadProgress?>(null)
+    }
     var installResult by remember {
         mutableStateOf<UpdateInstallResult?>(null)
     }
@@ -4717,7 +4722,21 @@ private fun SettingsScreen(
             when (val result = updateResult) {
                 is UpdateCheckResult.Available -> UpdateDownloadCapsule(
                     label = if (updateInstalling) {
-                        tr("下载并校验中…", "Downloading and verifying…")
+                        val prog = updateProgress
+                        if (prog != null && prog.totalBytes > 0) {
+                            tr(
+                                "下载中 ${prog.percent}% · " +
+                                    "${prog.bytesDownloaded / 1048576}/" +
+                                    "${prog.totalBytes / 1048576} MB · " +
+                                    "${prog.bytesPerSecond / 1024} KB/s",
+                                "Downloading ${prog.percent}% · " +
+                                    "${prog.bytesDownloaded / 1048576}/" +
+                                    "${prog.totalBytes / 1048576} MB · " +
+                                    "${prog.bytesPerSecond / 1024} KB/s",
+                            )
+                        } else {
+                            tr("下载并校验中…", "Downloading and verifying…")
+                        }
                     } else {
                         tr(
                             "下载更新 v${result.version}",
@@ -4728,10 +4747,14 @@ private fun SettingsScreen(
                 ) {
                     if (result.asset != null) {
                         updateInstalling = true
+                        updateProgress = null
                         installResult = null
                         updateScope.launch {
-                            installResult = onDownloadAndInstall(result)
+                            installResult = onDownloadAndInstall(result) {
+                                updateProgress = it
+                            }
                             updateInstalling = false
+                            updateProgress = null
                         }
                     } else {
                         onOpenExternal(result.releaseUrl)
@@ -4779,8 +4802,8 @@ private fun SettingsScreen(
             )
             is UpdateInstallResult.Failed -> HintText(
                 tr(
-                    "下载或校验失败，未安装。请稍后重试或前往下载页手动升级。",
-                    "Download or verification failed; nothing was installed. Retry later or upgrade manually from the download page.",
+                    "下载或校验失败（${install.reason}），未安装。请稍后重试或前往下载页手动升级。",
+                    "Download or verification failed (${install.reason}); nothing was installed. Retry later or upgrade manually from the download page.",
                 ),
                 FlinkColors.DangerText,
             )
