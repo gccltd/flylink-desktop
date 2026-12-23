@@ -43,8 +43,11 @@ class V0113LaunchMemorySourceTest {
         assertTrue(
             "<Property Id=\"FLYLINK_LAUNCH_AFTER_INSTALL\" Secure=\"yes\" Value=\"1\" />" in msi,
         )
-        // Commit action after InstallFinalize: success only,
-        // never rollback/uninstall, failure never rolls back.
+        // Commit action sequenced Before InstallFinalize (ICE77:
+        // in-script actions must sit between InstallInitialize
+        // and InstallFinalize); Execute="commit" still runs it
+        // only on success, never rollback/uninstall, and a
+        // failure never rolls the install back.
         assertTrue("Id=\"LaunchFlyLinkGui\"" in msi)
         assertTrue("Execute=\"commit\"" in msi)
         assertTrue(
@@ -53,7 +56,7 @@ class V0113LaunchMemorySourceTest {
         // NOT REMOVE + property + UILevel>2: /quiet (CI) never
         // launches, /passive (capsule) and full UI (manual) do.
         assertTrue(
-            "After=\"InstallFinalize\">NOT REMOVE AND " +
+            "Before=\"InstallFinalize\">NOT REMOVE AND " +
                 "FLYLINK_LAUNCH_AFTER_INSTALL&lt;&gt;\"0\" AND " +
                 "UILevel&gt;2</Custom>" in msi,
         )

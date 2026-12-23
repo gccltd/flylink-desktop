@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -27,11 +28,18 @@ func TestParseArgsLaunchGui(t *testing.T) {
 }
 
 func TestValidateLaunchGuiPath(t *testing.T) {
-	for _, ok := range []string{
+	// Windows paths pass on every host (isWindowsAbsPath); a Unix
+	// absolute path is only absolute off Windows — filepath.IsAbs
+	// rejects "/opt/..." on Windows, where the real installer
+	// always passes a C:\... path.
+	okPaths := []string{
 		`C:\Program Files\FlyLink\FlyLink.exe`,
 		`D:\Apps\FlyLink.exe`,
-		"/opt/flylink/FlyLink.exe",
-	} {
+	}
+	if runtime.GOOS != "windows" {
+		okPaths = append(okPaths, "/opt/flylink/FlyLink.exe")
+	}
+	for _, ok := range okPaths {
 		if err := validateLaunchGuiPath(ok); err != nil {
 			t.Fatalf("%q must pass: %v", ok, err)
 		}
