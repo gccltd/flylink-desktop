@@ -34,10 +34,8 @@ public sealed partial class MainWindow : Window
     {
         Instance = this;
         InitializeComponent();
-        if (MicaController.IsSupported())
-            SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
-        else if (DesktopAcrylicController.IsSupported())
-            SystemBackdrop = new DesktopAcrylicBackdrop();
+        // No Mica/Acrylic backdrop: composition surfaces cost
+        // working set; the sky gradient + wave strip carry the look.
         ExtendsContentIntoTitleBar = true;
         AppWindow.Resize(new SizeInt32(1120, 744));
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;

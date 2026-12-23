@@ -54,6 +54,7 @@ jobs:
           Start-Sleep -Seconds 8
           $p.Refresh()
           "working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
+          "private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
           if (-not $p.HasExited) { $p.Kill() }
 
       - uses: actions/setup-go@v5
