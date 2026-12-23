@@ -1,0 +1,80 @@
+<Window
+    x:Class="FlinkVPN.WinUI.TrayPopupWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="FlinkVPN">
+    <Grid Background="White" Padding="24,18">
+        <StackPanel Spacing="14">
+            <Grid ColumnDefinitions="*,Auto,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="F" FontSize="24" FontWeight="Bold" FontStyle="Italic"
+                               Foreground="#5B2EE5" />
+                    <TextBlock Text="FlinkVPN" FontSize="18" FontStyle="Italic"
+                               Foreground="#155CFF" VerticalAlignment="Center" />
+                </StackPanel>
+                <Button Grid.Column="1" Click="Settings_Click" Background="Transparent"
+                        BorderThickness="0" Padding="6">
+                    <FontIcon Glyph="&#xE713;" FontSize="16" />
+                </Button>
+                <Button Grid.Column="2" Click="More_Click" Background="Transparent"
+                        BorderThickness="0" Padding="6">
+                    <FontIcon Glyph="&#xE712;" FontSize="16" />
+                </Button>
+            </Grid>
+            <Border Height="1" Background="{StaticResource DividerBrush}" />
+            <Button x:Name="PowerButton" Width="104" Height="104" CornerRadius="52"
+                    HorizontalAlignment="Center" Click="Power_Click"
+                    Background="#12B981" Foreground="White" BorderThickness="6"
+                    BorderBrush="#D8F5E9">
+                <FontIcon Glyph="&#xE7E8;" FontSize="40" />
+            </Button>
+            <StackPanel HorizontalAlignment="Center" Spacing="2">
+                <TextBlock x:Name="StatusText" Text="未连接" FontSize="24"
+                           FontWeight="SemiBold" HorizontalAlignment="Center" />
+                <TextBlock x:Name="DurationText" Text="" FontSize="13"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+            <Button Click="Node_Click" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch" Background="White"
+                    BorderBrush="{StaticResource DividerBrush}" CornerRadius="10"
+                    Padding="14,10">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <TextBlock x:Name="NodeFlag" Text="🌐" FontSize="20" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                        <TextBlock x:Name="NodeName" Text="自动推荐" FontSize="15" />
+                        <TextBlock x:Name="NodeSub" Text="已选择节点" FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                    </StackPanel>
+                    <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12"
+                              VerticalAlignment="Center" />
+                </Grid>
+            </Button>
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="剩余流量" FontSize="13"
+                           Foreground="{StaticResource TextSecondaryBrush}" />
+                <TextBlock x:Name="TrafficText" Grid.Column="1" Text="—" FontSize="13" />
+            </Grid>
+            <ProgressBar x:Name="TrafficBar" Height="6" CornerRadius="3"
+                         Minimum="0" Maximum="100" Value="0"
+                         Foreground="{StaticResource BrandBlueBrush}" />
+            <Border Height="1" Background="{StaticResource DividerBrush}" />
+            <Grid ColumnDefinitions="*,Auto">
+                <Button Click="OpenMain_Click" Background="Transparent" BorderThickness="0"
+                        HorizontalAlignment="Left" Padding="4">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE7F4;" FontSize="16" />
+                        <TextBlock Text="打开主窗口" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="1" Click="Exit_Click" Background="Transparent"
+                        BorderThickness="0" Padding="4">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xF3B1;" FontSize="16" />
+                        <TextBlock Text="退出" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </StackPanel>
+    </Grid>
+</Window>

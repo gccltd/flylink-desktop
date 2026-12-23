@@ -5,9 +5,8 @@
     <Page.Resources>
         <Style x:Key="WebEntryButton" TargetType="Button">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Height" Value="52" />
-            <Setter Property="FontSize" Value="14" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Height" Value="62" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
@@ -15,63 +14,203 @@
             <Setter Property="Padding" Value="12,0" />
         </Style>
     </Page.Resources>
-    <!-- Account spec 2026-12-23: non-card, blue/white, divider lines,
-         spacing + type hierarchy only. No thick cards. -->
-    <ScrollViewer Padding="40,32">
-        <StackPanel Spacing="0" MaxWidth="880" HorizontalAlignment="Left">
-            <TextBlock Text="账户" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,24" />
+    <ScrollViewer Padding="40,30">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="账户中心" FontSize="28" FontWeight="SemiBold" />
+                    <TextBlock Text="管理您的账户信息、套餐和服务" FontSize="13"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+                <Button x:Name="LogoutButton" Grid.Column="1" Content="退出登录"
+                        Click="Logout_Click" Background="Transparent" BorderThickness="0"
+                        Foreground="{StaticResource TextSecondaryBrush}"
+                        VerticalAlignment="Top" />
+            </Grid>
 
-            <!-- Account row -->
-            <Grid ColumnDefinitions="Auto,*,Auto" Padding="0,0,0,20">
-                <PersonPicture Width="52" Height="52" />
-                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" Spacing="2">
-                    <TextBlock x:Name="EmailText" Text="未登录" FontSize="18" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,26,0,0" Padding="0,0,0,20">
+                <Border Width="58" Height="58" CornerRadius="29" Background="#EAF2FF">
+                    <TextBlock x:Name="AvatarText" Text="F" FontSize="24"
+                               Foreground="{StaticResource BrandPrimaryBrush}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="18,0,0,0" VerticalAlignment="Center" Spacing="3">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock x:Name="EmailText" Text="未登录" FontSize="18" FontWeight="SemiBold" />
+                        <Border CornerRadius="10" Padding="9,2" Background="#E2F6EE"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="SyncBadge" Text="未同步" FontSize="11"
+                                       Foreground="{StaticResource SuccessBrush}" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="个人账户" FontSize="12"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
                     <TextBlock x:Name="SyncText" Text="登录后同步账户与套餐" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
-                <Button x:Name="SyncButton" Grid.Column="2" Content="同步"
-                        VerticalAlignment="Center" Click="SyncButton_Click" />
-            </Grid>
-            <Border Height="1" Background="{StaticResource DividerBrush}" />
-
-            <!-- Plan row -->
-            <Grid Padding="0,20" RowDefinitions="Auto,Auto,Auto">
-                <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <TextBlock x:Name="PlanText" Text="套餐" FontSize="18" FontWeight="SemiBold" />
-                        <Border CornerRadius="6" Padding="8,2" VerticalAlignment="Center"
-                                Background="{StaticResource SuccessBrush}">
-                            <TextBlock x:Name="PlanStateText" Text="—" FontSize="12" Foreground="White" />
-                        </Border>
+                <Button x:Name="SyncButton" Grid.Column="2" Click="SyncButton_Click"
+                        VerticalAlignment="Center" CornerRadius="18" Padding="18,8"
+                        Background="White" BorderBrush="#BFD7FF">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <FontIcon Glyph="&#xE72C;" FontSize="13"
+                                  Foreground="{StaticResource BrandPrimaryBrush}" />
+                        <TextBlock Text="同步" Foreground="{StaticResource BrandPrimaryBrush}" />
                     </StackPanel>
-                    <Button Content="购买 / 续费" Click="WebEntry_Click" Tag="purchase" />
-                </Grid>
-                <StackPanel Grid.Row="1" Margin="0,14,0,0" Spacing="6">
-                    <TextBlock x:Name="TrafficText" Text="剩余流量 —" FontSize="14" />
-                    <ProgressBar x:Name="TrafficBar" Height="6" CornerRadius="3"
-                                 Minimum="0" Maximum="100" Value="0"
-                                 Foreground="{StaticResource BrandPrimaryBrush}" />
-                    <TextBlock x:Name="TrafficMetaText" Text="到期 — · 最大设备 — · 更新 —"
-                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
-                </StackPanel>
+                </Button>
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" />
 
-            <!-- Web services: light list, 2 cols x 3 rows -->
-            <TextBlock Text="网页服务" FontSize="18" FontWeight="SemiBold" Margin="0,20,0,8" />
-            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto">
+            <Grid Margin="0,20,0,0" ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBlock Text="我的套餐" FontSize="19" FontWeight="SemiBold" />
+                    <Border CornerRadius="10" Padding="9,2" Background="#E2F6EE"
+                            VerticalAlignment="Center">
+                        <TextBlock x:Name="PlanStateText" Text="—" FontSize="11"
+                                   Foreground="{StaticResource SuccessBrush}" />
+                    </Border>
+                </StackPanel>
+                <TextBlock x:Name="PlanNameText" Grid.Column="1" Text="" FontSize="13"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           VerticalAlignment="Center" />
+            </Grid>
+
+            <Grid Margin="0,16,0,0" ColumnDefinitions="1.1*,1.3*,Auto,Auto">
+                <StackPanel Spacing="4">
+                    <TextBlock x:Name="RemainingText" Text="— GB" FontSize="34"
+                               Foreground="{StaticResource BrandBlueBrush}" />
+                    <TextBlock x:Name="TotalText" Text="剩余可用流量 / 总流量 —" FontSize="12"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="28,4,28,0" Spacing="7">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="剩余比例" FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <TextBlock x:Name="RatioText" Grid.Column="1" Text="—" FontSize="17" />
+                    </Grid>
+                    <ProgressBar x:Name="TrafficBar" Height="8" CornerRadius="4"
+                                 Minimum="0" Maximum="100" Value="0"
+                                 Foreground="{StaticResource BrandBlueBrush}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="4" Margin="0,4,22,0">
+                    <TextBlock x:Name="ExpiryText" Text="◷ —" FontSize="17" />
+                    <TextBlock Text="套餐到期时间" FontSize="12"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+                <Button Grid.Column="3" Content="购买与续费  ›" Click="WebEntry_Click"
+                        Tag="marketplace" Background="{StaticResource BrandBlueBrush}"
+                        Foreground="White" CornerRadius="22" Padding="24,12"
+                        FontWeight="SemiBold" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock x:Name="TrafficMetaText" Text="" FontSize="12" Margin="0,12,0,0"
+                       Foreground="{StaticResource TextSecondaryBrush}" />
+            <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,20,0,0" />
+
+            <Grid Margin="0,20,0,6" ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="9">
+                    <FontIcon Glyph="&#xE71D;" FontSize="18" VerticalAlignment="Center" />
+                    <TextBlock Text="网页服务" FontSize="19" FontWeight="SemiBold" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="将在默认浏览器中打开" FontSize="12"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           VerticalAlignment="Center" />
+            </Grid>
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="26">
                 <Button Grid.Row="0" Grid.Column="0" Style="{StaticResource WebEntryButton}"
-                        Content="购买与续费" Tag="purchase" Click="WebEntry_Click" />
+                        Tag="marketplace" Click="WebEntry_Click">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                            <FontIcon Glyph="&#xE7B8;" Foreground="{StaticResource BrandPrimaryBrush}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="购买与续费" FontSize="15" />
+                            <TextBlock Text="套餐管理及服务续费" FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                    </Grid>
+                </Button>
                 <Button Grid.Row="0" Grid.Column="1" Style="{StaticResource WebEntryButton}"
-                        Content="礼品卡" Tag="giftcard" Click="WebEntry_Click" />
+                        Tag="redeem" Click="WebEntry_Click">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                            <FontIcon Glyph="&#xE8E1;" Foreground="{StaticResource BrandPrimaryBrush}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="礼品卡" FontSize="15" />
+                            <TextBlock Text="兑换和管理礼品卡" FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                    </Grid>
+                </Button>
                 <Button Grid.Row="1" Grid.Column="0" Style="{StaticResource WebEntryButton}"
-                        Content="钱包充值" Tag="wallet" Click="WebEntry_Click" />
+                        Tag="wallet" Click="WebEntry_Click">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                            <FontIcon Glyph="&#xE825;" Foreground="{StaticResource BrandPrimaryBrush}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="钱包充值" FontSize="15" />
+                            <TextBlock Text="账户余额管理" FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                    </Grid>
+                </Button>
                 <Button Grid.Row="1" Grid.Column="1" Style="{StaticResource WebEntryButton}"
-                        Content="邀请好友" Tag="invite" Click="WebEntry_Click" />
+                        Tag="referrals" Click="WebEntry_Click">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                            <FontIcon Glyph="&#xE716;" Foreground="{StaticResource BrandPrimaryBrush}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="邀请好友" FontSize="15" />
+                            <TextBlock Text="邀请奖励与推广" FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                    </Grid>
+                </Button>
                 <Button Grid.Row="2" Grid.Column="0" Style="{StaticResource WebEntryButton}"
-                        Content="我的订单" Tag="orders" Click="WebEntry_Click" />
+                        Tag="orders" Click="WebEntry_Click">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                            <FontIcon Glyph="&#xE9F9;" Foreground="{StaticResource BrandPrimaryBrush}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="我的订单" FontSize="15" />
+                            <TextBlock Text="查看历史订单和支付记录" FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                    </Grid>
+                </Button>
                 <Button Grid.Row="2" Grid.Column="1" Style="{StaticResource WebEntryButton}"
-                        Content="账户安全" Tag="security" Click="WebEntry_Click" />
+                        Tag="profile" Click="WebEntry_Click">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                            <FontIcon Glyph="&#xE72E;" Foreground="{StaticResource BrandPrimaryBrush}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="账户安全" FontSize="15" />
+                            <TextBlock Text="登录和安全设置" FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                    </Grid>
+                </Button>
             </Grid>
             <InfoBar x:Name="AccountInfo" IsOpen="False" IsClosable="True" Margin="0,16,0,0" />
         </StackPanel>

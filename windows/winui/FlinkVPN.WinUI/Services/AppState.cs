@@ -1,0 +1,68 @@
+namespace FlinkVPN.WinUI.Services;
+
+/// <summary>Shared shell state. Real data only in production; the CI
+/// capture fixture is applied only when FLINK_CAPTURE is set.</summary>
+public sealed class AppState
+{
+    public static AppState Current { get; } = new();
+
+    public string? Email { get; set; }
+    public string? AccessToken { get; set; }
+    public string? RefreshToken { get; set; }
+    public string AuthKind { get; set; } = "cognito";
+    public string? AccountId { get; set; }
+    public DateTimeOffset? LastSync { get; set; }
+    public string SyncState { get; set; } = "未同步";
+    public string? PlanId { get; set; }
+    public string PlanName { get; set; } = "暂无套餐";
+    public string PlanState { get; set; } = "—";
+    public double RemainingGb { get; set; }
+    public double TotalGb { get; set; }
+    public string Expiry { get; set; } = "—";
+    public int MaxDevices { get; set; }
+    public string UsageUpdated { get; set; } = "—";
+    public string EngineState { get; set; } = "DISCONNECTED";
+    public string SelectedNodeId { get; set; } = "";
+    public string SelectedNodeName { get; set; } = "自动推荐";
+    public string SelectedProtocol { get; set; } = "";
+    public string Mode { get; set; } = "auto"; // auto|global|rule
+    public List<NodeItem> Nodes { get; } = new();
+    public bool IsSignedIn => !string.IsNullOrEmpty(AccessToken) || AuthKind == "sublink" && Email != null;
+
+    public sealed class NodeItem
+    {
+        public string Id { get; set; } = "";
+        public string GrantNodeId { get; set; } = "";
+        public string Region { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Protocol { get; set; } = "";
+        public string Host { get; set; } = "";
+        public int Port { get; set; }
+        public string Latency { get; set; } = "—";
+        public string Flag { get; set; } = "🌐";
+        public string DisplayName => string.IsNullOrEmpty(Region) ? Name : $"{Region} · {Name}";
+    }
+
+    public static void ApplyCaptureFixture()
+    {
+        var s = Current;
+        s.Email = "fixture@example.com";
+        s.AccessToken = "capture-fixture";
+        s.LastSync = new DateTimeOffset(2026, 12, 23, 14, 30, 0, TimeSpan.Zero);
+        s.SyncState = "已同步";
+        s.PlanName = "渲染夹具套餐";
+        s.PlanState = "生效中";
+        s.RemainingGb = 69.84; s.TotalGb = 93.13;
+        s.Expiry = "2026-01-31"; s.MaxDevices = 5; s.UsageUpdated = "2026-01-01";
+        s.SelectedNodeName = "东京 01"; s.SelectedProtocol = "vless";
+        s.Nodes.Clear();
+        s.Nodes.Add(new() { Id = "jp1", GrantNodeId = "jp1", Region = "日本", Name = "东京 01", Protocol = "VLESS", Flag = "🇯🇵" });
+        s.Nodes.Add(new() { Id = "sg1", GrantNodeId = "sg1", Region = "新加坡", Name = "01", Protocol = "TROJAN", Flag = "🇸🇬" });
+        s.Nodes.Add(new() { Id = "hk1", GrantNodeId = "hk1", Region = "中国香港", Name = "01", Protocol = "VLESS", Flag = "🇭🇰" });
+        s.Nodes.Add(new() { Id = "kr1", GrantNodeId = "kr1", Region = "韩国", Name = "首尔 01", Protocol = "VLESS", Flag = "🇰🇷" });
+        s.Nodes.Add(new() { Id = "tw1", GrantNodeId = "tw1", Region = "台湾", Name = "台北 01", Protocol = "VLESS", Flag = "🇹🇼" });
+        s.Nodes.Add(new() { Id = "us1", GrantNodeId = "us1", Region = "美国", Name = "洛杉矶 01", Protocol = "VLESS", Flag = "🇺🇸" });
+        s.Nodes.Add(new() { Id = "mo1", GrantNodeId = "mo1", Region = "澳门", Name = "01", Protocol = "VLESS", Flag = "🇲🇴" });
+        s.SelectedNodeId = "jp1";
+    }
+}

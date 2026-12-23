@@ -28,23 +28,38 @@ jobs:
         run: |
           Get-ChildItem -Recurse windows/winui -Include output.json,input.json |
             ForEach-Object { Get-Content $_.FullName }
-      - name: Screenshot (headless render)
+      - name: Screenshots (every page, UI review loop)
         shell: pwsh
         continue-on-error: true
         run: |
           $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
             Select-Object -First 1
-          $env:FLINK_CAPTURE = "$PWD/winui-home.png"
+          New-Item -ItemType Directory -Force shots | Out-Null
+          foreach ($page in @("login","home","nodes","account","settings","tray")) {
+            $env:FLINK_CAPTURE = "$PWD/shots/winui-$page.png"
+            $env:FLINK_CAPTURE_PAGE = $page
+            $p = Start-Process $exe.FullName -PassThru
+            $p.WaitForExit(30000) | Out-Null
+            if (-not $p.HasExited) { $p.Kill() }
+          }
+          Get-ChildItem shots | Select-Object Name, Length
+      - name: Memory probe (UI working set)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          Remove-Item Env:FLINK_CAPTURE -ErrorAction SilentlyContinue
           $p = Start-Process $exe.FullName -PassThru
-          $p.WaitForExit(30000) | Out-Null
+          Start-Sleep -Seconds 8
+          $p.Refresh()
+          "working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
           if (-not $p.HasExited) { $p.Kill() }
-          Get-Item winui-home.png -ErrorAction SilentlyContinue |
-            Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: winui-shell
           path: |
-            winui-home.png
+            shots/**
             windows/winui/FlinkVPN.WinUI/bin/**
           if-no-files-found: ignore

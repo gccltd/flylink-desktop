@@ -1,72 +1,182 @@
-using System.Windows.Input;
+using System.Runtime.InteropServices;
 using FlinkVPN.WinUI.Pages;
 using FlinkVPN.WinUI.Services;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
+using WinRT.Interop;
 
 namespace FlinkVPN.WinUI;
 
 public sealed partial class MainWindow : Window
 {
     public static EngineIpcClient Ipc { get; } = new();
-    public ICommand ShowWindowCommand { get; }
+    public static MainWindow? Instance { get; private set; }
+    private TrayIcon? _tray;
+    private TrayPopupWindow? _trayPopup;
+    private bool _exiting;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd,
+        uint msg, IntPtr wParam, IntPtr lParam);
+    private delegate IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private WndProc? _wndProc;
+    private IntPtr _prevWndProc;
 
     public MainWindow()
     {
+        Instance = this;
         InitializeComponent();
-        ShowWindowCommand = new RelayCommand(ShowWindow);
-
-        // Native Fluent material: Mica backdrop (Win11), Acrylic fallback.
         if (MicaController.IsSupported())
             SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
         else if (DesktopAcrylicController.IsSupported())
             SystemBackdrop = new DesktopAcrylicBackdrop();
-
         ExtendsContentIntoTitleBar = true;
         AppWindow.Resize(new SizeInt32(1120, 744));
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-
-        // Close hides to tray (engine keeps running); exit is explicit.
         AppWindow.Closing += (_, e) =>
         {
+            if (_exiting) return;
             e.Cancel = true;
-            AppWindow.Hide();
+            if (SettingsStore.Current.CloseBehavior == "exit") ExitApp();
+            else AppWindow.Hide();
         };
 
-        Nav.SelectedItem = Nav.MenuItems[0];
-        ContentFrame.Navigate(typeof(HomePage));
-
-        // CI screenshot hook: FLINK_CAPTURE=<path.png> renders the
-        // window once and exits. Never set in production.
         var capture = Environment.GetEnvironmentVariable("FLINK_CAPTURE");
-        if (!string.IsNullOrEmpty(capture))
+        var capturePage = Environment.GetEnvironmentVariable("FLINK_CAPTURE_PAGE") ?? "home";
+        if (!string.IsNullOrEmpty(capture)) AppState.ApplyCaptureFixture();
+
+        RefreshFooter();
+        if (capturePage == "login" && !string.IsNullOrEmpty(capture))
+            ShowLogin();
+        else
         {
-            ContentFrame.Loaded += async (_, _) =>
+            Nav.SelectedItem = Nav.MenuItems[capturePage switch
             {
-                await Task.Delay(1500);
+                "nodes" => 1, "account" => 2, "settings" => 3, _ => 0,
+            }];
+            ContentFrame.Navigate(capturePage switch
+            {
+                "nodes" => typeof(NodesPage),
+                "account" => typeof(AccountPage),
+                "settings" => typeof(SettingsPage),
+                _ => typeof(HomePage),
+            });
+        }
+        if (capturePage == "tray" && !string.IsNullOrEmpty(capture))
+        {
+            AppState.Current.EngineState = "CONNECTED";
+            _trayPopup = CreateTrayPopup();
+            _trayPopup.Activate();
+        }
+        else
+        {
+            SetupTray();
+        }
+
+        if (!string.IsNullOrEmpty(capture))
+            _ = CaptureAsync(capture, capturePage == "tray" ? _trayPopup!.Content : Content);
+    }
+
+    private async Task CaptureAsync(string path, UIElement element)
+    {
+        await Task.Delay(1800);
+        try
+        {
+            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+            await bitmap.RenderAsync(element);
+            var pixels = await bitmap.GetPixelsAsync();
+            using var stream = File.Create(path);
+            var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
+                Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId,
+                stream.AsRandomAccessStream());
+            encoder.SetPixelData(
+                Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96,
+                System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(pixels));
+            await encoder.FlushAsync();
+        }
+        finally { _exiting = true; Application.Current.Exit(); }
+    }
+
+    private void SetupTray()
+    {
+        try
+        {
+            var hwnd = WindowNative.GetWindowHandle(this);
+            _wndProc = (h, msg, w, l) =>
+            {
+                if (_tray != null && _tray.HandleMessage(msg, w, l)) return IntPtr.Zero;
+                return CallWindowProc(_prevWndProc, h, msg, w, l);
+            };
+            _prevWndProc = SetWindowLongPtr(hwnd, -4,
+                Marshal.GetFunctionPointerForDelegate(_wndProc));
+            var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "flinkvpn.ico");
+            _tray = new TrayIcon(hwnd, icon);
+            _tray.LeftClick += () =>
+            {
+                _trayPopup ??= CreateTrayPopup();
+                _trayPopup.ToggleNearTray();
+            };
+            _tray.RightClick += ShowWindow;
+            _tray.Show();
+        }
+        catch { /* tray unavailable: close-to-tray still hides, taskbar reopens */ }
+    }
+
+    private TrayPopupWindow CreateTrayPopup()
+    {
+        var popup = new TrayPopupWindow();
+        popup.OpenMainRequested += ShowWindow;
+        popup.SettingsRequested += () => { ShowWindow(); Navigate("settings"); };
+        popup.NodesRequested += () => { ShowWindow(); Navigate("nodes"); };
+        popup.ExitRequested += ExitApp;
+        popup.PowerRequested += async () =>
+        {
+            if (AppState.Current.EngineState == "CONNECTED")
+            {
                 try
                 {
-                    var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
-                    await bitmap.RenderAsync(Content);
-                    var pixels = await bitmap.GetPixelsAsync();
-                    using var stream = System.IO.File.Create(capture);
-                    var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
-                        Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId,
-                        stream.AsRandomAccessStream());
-                    encoder.SetPixelData(
-                        Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
-                        Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
-                        (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight,
-                        96, 96, System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(pixels));
-                    await encoder.FlushAsync();
+                    if (!Ipc.IsConnected) await Ipc.ConnectAsync();
+                    AppState.Current.EngineState = await Ipc.StopEngineAsync();
                 }
-                finally { Application.Current.Exit(); }
-            };
-        }
+                catch { /* status refresh shows real state */ }
+                popup.Refresh();
+            }
+            else { popup.AppWindow.Hide(); ShowWindow(); Navigate("home"); }
+        };
+        return popup;
+    }
+
+    public void Navigate(string tag)
+    {
+        LoginFrame.Visibility = Visibility.Collapsed;
+        Nav.Visibility = Visibility.Visible;
+        foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
+            if ((item.Tag as string) == tag) Nav.SelectedItem = item;
+    }
+
+    public void ShowLogin()
+    {
+        Nav.Visibility = Visibility.Collapsed;
+        LoginFrame.Visibility = Visibility.Visible;
+        var page = new LoginPage();
+        page.SignedIn += () => { RefreshFooter(); Navigate("home"); };
+        LoginFrame.Content = page;
+    }
+
+    public void RefreshFooter()
+    {
+        var s = AppState.Current;
+        FooterEmail.Text = s.Email ?? "未登录";
+        FooterSub.Text = s.Email == null ? "点击登录 · 个人账户" : "个人账户";
     }
 
     private void Nav_SelectionChanged(NavigationView sender,
@@ -84,35 +194,34 @@ public sealed partial class MainWindow : Window
             ContentFrame.Navigate(page);
     }
 
-    public void NavigateToLogin() => ContentFrame.Navigate(typeof(LoginPage));
+    private void AccountFooter_Click(object sender, RoutedEventArgs e)
+    {
+        if (AppState.Current.IsSignedIn) Navigate("account");
+        else ShowLogin();
+    }
 
-    private void ShowWindow()
+    private async void Social_Click(object sender, RoutedEventArgs e)
+    {
+        var url = (sender as Button)?.Tag as string switch
+        {
+            "telegram" => "https://t.me/flyline_vpn_bot",
+            "github" => "https://github.com/gccltd/flylink-desktop",
+            _ => "https://flinkvpn.com",
+        };
+        await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
+    }
+
+    public void ShowWindow()
     {
         AppWindow.Show();
         Activate();
+        RefreshFooter();
     }
 
-    private void TrayOpen_Click(object sender, RoutedEventArgs e) => ShowWindow();
-
-    private async void TrayDisconnect_Click(object sender, RoutedEventArgs e)
+    public void ExitApp()
     {
-        try
-        {
-            if (!Ipc.IsConnected) await Ipc.ConnectAsync();
-            await Ipc.StopEngineAsync();
-        }
-        catch { /* honest no-op: status page will show real state */ }
-    }
-
-    private void TrayExit_Click(object sender, RoutedEventArgs e)
-    {
+        _exiting = true;
+        _tray?.Dispose();
         Application.Current.Exit();
-    }
-
-    private sealed class RelayCommand(Action run) : ICommand
-    {
-        public event EventHandler? CanExecuteChanged;
-        public bool CanExecute(object? parameter) => true;
-        public void Execute(object? parameter) => run();
     }
 }
