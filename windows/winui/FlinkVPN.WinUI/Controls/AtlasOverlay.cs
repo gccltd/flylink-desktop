@@ -75,8 +75,8 @@ public sealed class AtlasOverlay : Canvas
     }
 
     private readonly List<MeteorShapes> _meteors = new();
-    private readonly Path[] _waveFills = new Path[Waves.Length];
-    private readonly Path[] _waveLines = new Path[Waves.Length];
+    private readonly Microsoft.UI.Xaml.Shapes.Path[] _waveFills = new Microsoft.UI.Xaml.Shapes.Path[Waves.Length];
+    private readonly Microsoft.UI.Xaml.Shapes.Path[] _waveLines = new Microsoft.UI.Xaml.Shapes.Path[Waves.Length];
     private readonly DispatcherTimer _timer = new()
     {
         Interval = TimeSpan.FromMilliseconds(50), // ~20 fps
@@ -120,7 +120,7 @@ public sealed class AtlasOverlay : Canvas
             // Fill and line are separate paths: stroking the
             // closed fill outline would draw the side/bottom
             // edges Compose never strokes.
-            _waveFills[i] = new Path
+            _waveFills[i] = new Microsoft.UI.Xaml.Shapes.Path
             {
                 Fill = new LinearGradientBrush
                 {
@@ -138,7 +138,7 @@ public sealed class AtlasOverlay : Canvas
                 },
             };
             Children.Add(_waveFills[i]);
-            _waveLines[i] = new Path
+            _waveLines[i] = new Microsoft.UI.Xaml.Shapes.Path
             {
                 Stroke = new SolidColorBrush(wave.Line),
                 StrokeThickness = 1.2,
