@@ -356,7 +356,7 @@ fun Modifier.glassSurface(radius: Int, strong: Boolean = false, floating: Boolea
         .border(1.dp, FlinkColors.GlassStroke, shape)
 }
 
-const val FlinkAppVersion = "0.1.0"
+const val FlinkAppVersion = "0.1.1"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
@@ -3712,9 +3712,10 @@ private fun NodesScreen(
             else -> filtered
         }
         // A node without a grant-addressable id cannot be staged or
-        // used. When none can (desktop connection not open yet, or
-        // a subscription with nothing connectable), the footer says
-        // so once; rows do not repeat the same disabled note.
+        // used. When none can (a subscription with nothing
+        // connectable), the footer says so once; rows do not repeat
+        // the same disabled note. Whether connection is open is the
+        // server's call at grant time, never a client-side gate.
         val anyUsable = account.nodes.any { it.usable }
         val stagedNode = account.nodes.firstOrNull {
             it.id == pendingId && it.usable
@@ -4017,9 +4018,8 @@ private fun NodesScreen(
             )
             Spacer(Modifier.width(16.dp))
             if (!anyUsable) {
-                // Desktop connection not open (or nothing in the
-                // subscription can connect): say so once here and
-                // hide the unusable connect button entirely.
+                // Nothing in the subscription can connect: say so
+                // once here and hide the unusable connect button.
                 FlinkIconGlyph(FlinkIcon.Info, 19, Color(0xFFE8930C), strokeWidth = 2.2f)
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -4030,8 +4030,8 @@ private fun NodesScreen(
                         )
                     } else {
                         tr(
-                            "桌面连接尚未开通，可先测延迟选节点",
-                            "Desktop connection is not open yet. You can test latency first.",
+                            "当前订阅暂无可连接节点，可同步订阅后重试",
+                            "No connectable node in this subscription. Sync and try again.",
                         )
                     },
                     style = FlinkType.Body, color = FlinkColors.BodyDark,
