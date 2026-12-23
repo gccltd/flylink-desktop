@@ -1,7 +1,6 @@
 package com.flylink.desktop
 
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /**
  * Launch-at-startup wiring (Yi 2026-12-23): the Settings switch
@@ -19,32 +18,27 @@ fun applyLaunchAtStartup(
     osName: String = System.getProperty("os.name") ?: "",
     executable: String? = currentExecutablePath(),
     homeDir: File = File(System.getProperty("user.home")),
-    runCommand: (List<String>) -> Boolean = ::runAutostartCommand,
+    registryWrite: (String, String, String) -> Boolean =
+        ::writeWindowsRegistryString,
+    registryRead: (String, String) -> String? =
+        ::readWindowsRegistryValue,
+    registryDelete: (String, String) -> Boolean =
+        ::deleteWindowsRegistryValue,
 ): Boolean {
     val os = osName.lowercase()
     return when {
         "win" in os -> {
             val key = "HKCU\\Software\\Microsoft\\Windows\\" +
                 "CurrentVersion\\Run"
+            // Advapi32 directly: reg.exe flashed a terminal
+            // window from the console-less GUI (Yi 2026-12-23).
             if (enabled) {
                 val exe = executable?.takeIf { it.isNotBlank() }
                     ?: return false
-                runCommand(
-                    listOf(
-                        "reg", "add", key, "/v", "FlinkVPN",
-                        "/t", "REG_SZ", "/d", "\"$exe\"", "/f",
-                    ),
-                )
+                registryWrite(key, "FlinkVPN", "\"$exe\"")
             } else {
-                // Deleting a missing value exits non-zero; that is
-                // still the desired end state, so query first.
-                if (!runCommand(listOf("reg", "query", key, "/v", "FlinkVPN"))) {
-                    true
-                } else {
-                    runCommand(
-                        listOf("reg", "delete", key, "/v", "FlinkVPN", "/f"),
-                    )
-                }
+                registryRead(key, "FlinkVPN") == null ||
+                    registryDelete(key, "FlinkVPN")
             }
         }
         "mac" in os || "darwin" in os -> {
@@ -106,17 +100,3 @@ fun currentExecutablePath(): String? = try {
     null
 }
 
-private fun runAutostartCommand(command: List<String>): Boolean = try {
-    val process = ProcessBuilder(command)
-        .redirectErrorStream(true)
-        .start()
-    process.inputStream.readBytes()
-    if (!process.waitFor(5, TimeUnit.SECONDS)) {
-        process.destroyForcibly()
-        false
-    } else {
-        process.exitValue() == 0
-    }
-} catch (e: Exception) {
-    false
-}

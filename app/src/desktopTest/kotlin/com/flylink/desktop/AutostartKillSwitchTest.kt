@@ -44,45 +44,46 @@ class AutostartKillSwitchTest {
 
     @Test
     fun windowsAutostartWritesAndDeletesRunKey() {
-        val commands = mutableListOf<List<String>>()
+        // Advapi32 direct, no reg.exe (terminal flash, Yi 2026-12-23).
+        val writes = mutableListOf<Triple<String, String, String>>()
         val ok = applyLaunchAtStartup(
             enabled = true,
             osName = "Windows 11",
             executable = "C:\\Program Files\\FlinkVPN\\FlyLink.exe",
-            runCommand = { commands.add(it); true },
+            registryWrite = { k, n, d -> writes.add(Triple(k, n, d)); true },
         )
         assertTrue(ok)
-        assertEquals("reg", commands[0][0])
-        assertTrue(commands[0].any { it.endsWith("CurrentVersion\\Run") })
-        assertTrue(commands[0].contains("\"C:\\Program Files\\FlinkVPN\\FlyLink.exe\""))
-
-        commands.clear()
+        assertTrue(writes[0].first.endsWith("CurrentVersion\\Run"))
+        assertEquals("FlinkVPN", writes[0].second)
+        assertEquals(
+            "\"C:\\Program Files\\FlinkVPN\\FlyLink.exe\"",
+            writes[0].third,
+        )
+        var deleted = false
         assertTrue(
             applyLaunchAtStartup(
                 enabled = false,
                 osName = "Windows 11",
                 executable = null,
-                runCommand = { commands.add(it); true },
+                registryRead = { _, _ -> "\"C:\\FlyLink.exe\"" },
+                registryDelete = { _, _ -> deleted = true; true },
             ),
         )
-        assertTrue(commands.any { it.contains("delete") })
-
-        // Registry failure must report false so the switch rolls back.
+        assertTrue(deleted)
         assertFalse(
             applyLaunchAtStartup(
                 enabled = true,
                 osName = "Windows 11",
                 executable = "C:\\FlyLink.exe",
-                runCommand = { false },
+                registryWrite = { _, _, _ -> false },
             ),
         )
-        // No executable path: refuse rather than write a broken entry.
         assertFalse(
             applyLaunchAtStartup(
                 enabled = true,
                 osName = "Windows 11",
                 executable = null,
-                runCommand = { true },
+                registryWrite = { _, _, _ -> true },
             ),
         )
     }

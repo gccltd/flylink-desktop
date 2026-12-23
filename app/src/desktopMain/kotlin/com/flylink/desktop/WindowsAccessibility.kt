@@ -53,24 +53,5 @@ fun detectUiAccessibility(
     )
 }
 
-private fun readRegistryValue(key: String, valueName: String): String? = try {
-    val process = ProcessBuilder("reg", "query", key, "/v", valueName)
-        .redirectErrorStream(true)
-        .start()
-    val output = process.inputStream.bufferedReader().readText()
-    if (!process.waitFor(2, TimeUnit.SECONDS)) {
-        process.destroyForcibly()
-        null
-    } else if (process.exitValue() != 0) {
-        null
-    } else {
-        // Line shape: "    MinAnimate    REG_SZ    0"
-        output.lineSequence()
-            .firstOrNull { it.trimStart().startsWith(valueName) }
-            ?.trim()
-            ?.split(Regex("\\s+"))
-            ?.lastOrNull()
-    }
-} catch (e: Exception) {
-    null
-}
+private fun readRegistryValue(key: String, valueName: String): String? =
+    readWindowsRegistryValue(key, valueName)
