@@ -134,7 +134,6 @@ import com.flylink.shared.core.account.nodeDisplayName
 import com.flylink.shared.core.account.nodeRegion
 import com.flylink.shared.core.account.formatBytes
 import com.flylink.shared.core.account.formatDateUtc
-import com.flylink.shared.core.account.maskEmail
 import com.flylink.shared.core.routing.SplitSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -321,7 +320,6 @@ internal val FlinkMenuShape = RoundedCornerShape(14.dp)
  *  (Yi 2026-12-22). Containers leave shadow room on all sides. */
 internal val FlinkNavCapsuleShape = RoundedCornerShape(26.dp)
 internal val FlinkPersonCardShape = RoundedCornerShape(16.dp)
-internal val FlinkWebServiceRowShape = RoundedCornerShape(14.dp)
 
 /** Apply the single soft shadow; floating layers only. */
 internal fun Modifier.softShadow(shape: Shape): Modifier =
@@ -409,7 +407,7 @@ internal fun latencyReasonSuffix(reason: LatencyFailReason): String =
         LatencyFailReason.NO_DIRECT_PATH -> "·无法直连测速"
     }
 
-const val FlinkAppVersion = "0.1.15"
+const val FlinkAppVersion = "0.1.16"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
@@ -4257,9 +4255,9 @@ private fun AccountScreen(
     onReplaceSubLink: () -> Unit = { onNavigate(Screen.Login) },
     onUseAccountLogin: () -> Unit = { onNavigate(Screen.Login) },
 ) {
-    // Concept 02: white integrated single page, no cards. The
-    // white surface fills the main panel; identity, plan and web
-    // services are separated by hairlines only.
+    // v0.1.16 concept (Yi 2026-12-23): blue/white divider
+    // hierarchy, no cards. Identity, plan, web services and the
+    // bottom status strip are separated by hairlines only.
     BoxWithConstraints(
         Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
             .background(FlinkColors.Surface),
@@ -4267,18 +4265,36 @@ private fun AccountScreen(
         val twoColumns = maxWidth >= 720.dp
         Column(
             Modifier.fillMaxSize()
-                .padding(horizontal = 44.dp, vertical = 32.dp)
+                .padding(horizontal = 40.dp, vertical = 28.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                PageTitle(tr("账户中心", "Account"))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column {
+                    Text(
+                        tr("账户中心", "Account"),
+                        style = FlinkType.AccountPageTitle,
+                        color = AccountTokens.Text,
+                    )
+                    Text(
+                        tr(
+                            "管理您的账户信息、套餐和服务",
+                            "Manage your account, plan and services",
+                        ),
+                        style = FlinkType.AccountBody,
+                        color = AccountTokens.AuxText,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 if (account.signedIn && !account.subLinkMode) {
                     Text(
-                        tr("退出登录", "Sign out"), style = FlinkType.Body,
-                        color = FlinkColors.Secondary,
-                        modifier = Modifier.clickable { onLogout() }
-                            .padding(vertical = 6.dp),
+                        tr("退出登录", "Sign out"),
+                        style = FlinkType.AccountBody,
+                        color = AccountTokens.AuxText,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(AccountTokens.RadiusSmall))
+                            .clickable { onLogout() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -4430,74 +4446,29 @@ private fun AccountScreen(
                     }
                 }
             } else if (account.signedIn) {
-                // Identity: light-blue avatar, masked email, personal
-                // account + light sync. The solid blue web-center
-                // button was removed (Yi 2026-12-22); the web
-                // service entries below remain the portal path.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(70.dp).clip(CircleShape)
-                            .background(FlinkColors.SelectedBg),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            account.email?.firstOrNull()?.uppercase() ?: "F",
-                            color = FlinkColors.Brand,
-                            style = FlinkType.AvatarInitial,
-                        )
-                    }
-                    Spacer(Modifier.width(24.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            account.email?.let { maskEmail(it) }
-                                ?: tr("已登录", "Signed in"),
-                            style = FlinkType.AccountEmail,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(
-                            Modifier.padding(top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                tr("个人账户", "Personal account"),
-                                style = FlinkType.Footer,
-                                color = FlinkColors.Secondary,
-                            )
-                            Spacer(Modifier.width(18.dp))
-                            Row(
-                                Modifier.clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !account.syncing) { onSync() }
-                                    .padding(horizontal = 4.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RefreshIcon(FlinkColors.Secondary, sizeDp = 16)
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    if (account.syncing) tr("同步中…", "Syncing…")
-                                    else tr("同步", "Sync"),
-                                    style = FlinkType.Footer,
-                                    color = FlinkColors.Secondary,
-                                )
-                            }
-                            account.lastSyncEpochMs?.let {
-                                Spacer(Modifier.width(14.dp))
-                                Text(
-                                    tr("上次同步 ", "Last sync ") + formatDateUtc(it),
-                                    style = FlinkType.Caption,
-                                    color = FlinkColors.Placeholder,
-                                )
-                            }
-                        }
-                    }
-                }
+                val syncState = accountSyncState(
+                    account.syncing, account.error, account.lastSyncEpochMs,
+                )
+                AccountIdentitySection(
+                    email = account.email,
+                    syncState = syncState,
+                    lastSyncEpochMs = account.lastSyncEpochMs,
+                    onSync = onSync,
+                )
+                Spacer(Modifier.height(20.dp))
+                AccountDivider()
                 Spacer(Modifier.height(18.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.ConceptDivider))
-                Spacer(Modifier.height(16.dp))
-                PlanSummarySection(account.subscription)
-                Spacer(Modifier.height(18.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(FlinkColors.ConceptDivider))
+                PlanSummarySection(account.subscription, onOpenPortal)
+                Spacer(Modifier.height(20.dp))
+                AccountDivider()
                 Spacer(Modifier.height(16.dp))
                 WebServicesSection(twoColumns, onOpenPortal)
+                Spacer(Modifier.height(16.dp))
+                AccountDivider()
+                Spacer(Modifier.height(16.dp))
+                AccountStatusSection(
+                    account.subscription, syncState, account.lastSyncEpochMs,
+                )
             } else {
                 Text(
                     if (account.phase == AccountPhase.RESTORING) {
