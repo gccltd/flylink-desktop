@@ -120,7 +120,7 @@ internal val TrustedSignerThumbprints: Set<String> = setOf(
 /** Authenticode outcome for one file: Windows status string
  * (Valid / NotTrusted / HashMismatch / NotSigned / …) plus the
  * signer certificate thumbprint when a signer exists. */
-internal data class SignatureInfo(
+data class SignatureInfo(
     val status: String?,
     val thumbprint: String?,
 )
