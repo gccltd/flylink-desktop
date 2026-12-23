@@ -409,7 +409,7 @@ internal fun latencyReasonSuffix(reason: LatencyFailReason): String =
         LatencyFailReason.UNREACHABLE -> "·不可达"
     }
 
-const val FlinkAppVersion = "0.1.10"
+const val FlinkAppVersion = "0.1.11"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */

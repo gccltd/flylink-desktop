@@ -43,6 +43,7 @@ class EngineControllerGrantTest {
         var startError: String? = null,
         var stopState: String = "DISCONNECTED",
         var helloError: String? = null,
+        var helloFailuresRemaining: Int = 0,
         var weakChallenge: Boolean = false,
         var provisionError: String? = null,
     ) : EngineTransport {
@@ -68,8 +69,13 @@ class EngineControllerGrantTest {
                 ok = false, error = IpcError(code, code.lowercase(), false),
             ).encode()
             return when (env.type) {
-                "ipc.hello" -> helloError?.let { throw IpcException(it, it) }
-                    ?: ok(
+                "ipc.hello" -> when {
+                    helloFailuresRemaining > 0 -> {
+                        helloFailuresRemaining--
+                        throw IpcException("IPC_CLOSED", "helper closed the pipe")
+                    }
+                    helloError != null -> throw IpcException(helloError!!, helloError!!)
+                    else -> ok(
                         mapOf(
                             "service" to "flylink-engine",
                             "pid" to 4242L,
@@ -78,6 +84,7 @@ class EngineControllerGrantTest {
                             "state" to statusState,
                         ),
                     )
+                }
                 "engine.status" -> ok(mapOf("state" to statusState))
                 "helper.provisionChallenge" -> ok(
                     mapOf(
@@ -236,6 +243,7 @@ class EngineControllerGrantTest {
         localIntent: (() -> LocalConnectIntent?)? = null,
     ) {
         val snapshots = mutableListOf<UiSnapshot>()
+        var serviceStartCount = 0
         private var idemSeq = 0
         val controller = EngineController(
             clientFactory = {
@@ -253,6 +261,8 @@ class EngineControllerGrantTest {
             ),
             executor = Executor { it.run() },
             onSnapshot = { snapshots += it },
+            serviceStarter = { serviceStartCount++ },
+            healSleepMs = {},
         )
         val last: UiSnapshot get() = snapshots.last()
     }
@@ -486,6 +496,23 @@ class EngineControllerGrantTest {
         assertTrue(h.last.note.contains("连接服务"))
         assertFalse(h.last.note.contains("换"))
         assertEquals(0, h.backend.grantRequests.size)
+    }
+
+    @Test
+    fun transientHelperFailureSelfHealsWithoutUserRestart() {
+        // Upgrade race: helper closes the pipe twice (old session
+        // tearing down / service restarting), third attempt answers.
+        // Connect must recover on its own, asking SCM to start the
+        // service between attempts, with no Grant side effect lost.
+        val h = Harness(
+            transport = FakeTransport(helloFailuresRemaining = 2),
+        )
+        h.controller.onButtonClick()
+        assertEquals(ConnectionState.Connected, h.last.state)
+        assertEquals(2, h.serviceStartCount)
+        assertEquals(
+            3, h.transport.types().count { it == "ipc.hello" },
+        )
     }
 
     @Test

@@ -115,6 +115,17 @@ class EngineController(
         Thread(r, "flylink-engine-controller").apply { isDaemon = true }
     },
     private val onSnapshot: (UiSnapshot) -> Unit,
+    /**
+     * Best-effort start of the FlyLinkEngine Windows service, used by
+     * the connect self-heal when the helper pipe is unreachable
+     * (service stopped / still restarting after an upgrade). The GUI
+     * is not elevated; SCM may refuse, which is fine — the retry
+     * still covers a service that is merely slow to come back.
+     * Injectable for tests; never throws.
+     */
+    private val serviceStarter: () -> Unit = { startEngineServiceBestEffort() },
+    /** Backoff between helper-connect attempts; injectable for tests. */
+    private val healSleepMs: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     private var client: EngineIpcClient? = null
     private var state: ConnectionState = ConnectionState.Disconnected
@@ -163,10 +174,9 @@ class EngineController(
             var issued: GrantIssued? = null
             var local: LocalConnectIntent? = null
             try {
-                val c = clientFactory()
+                val (c, helperState) = connectHelperWithHeal()
                 client = c
-                c.connect()
-                when (c.status()) {
+                when (helperState) {
                     EngineState.CONNECTED -> {
                         state = state.transition(ConnectionEvent.ENGINE_CONNECTED)
                         emit(
@@ -627,6 +637,39 @@ class EngineController(
         }
     }
 
+    /**
+     * Hello+status with self-heal. Only this phase is retried: no
+     * Grant/config side effect has happened yet, so a fresh attempt
+     * cannot double-submit anything. An upgrade leaves exactly the
+     * failures retried here — service stopped or restarting (pipe
+     * missing/busy), a stale pipe instance whose DACL rejects this
+     * account, or a helper that closes the pipe while the old
+     * session tears down — all of which used to surface immediately
+     * as IPC_UNAUTHORIZED / "restart FlinkVPN" (Yi, v0.1.10). Between
+     * attempts we ask SCM to start the service (best effort) and
+     * back off; a helper that is truly broken still fails honestly
+     * with its real error class after the last attempt.
+     */
+    private fun connectHelperWithHeal(): Pair<EngineIpcClient, EngineState> {
+        var last: IpcException? = null
+        for (attempt in 1..HELPER_CONNECT_ATTEMPTS) {
+            val c = clientFactory()
+            try {
+                c.connect()
+                return c to c.status()
+            } catch (e: IpcException) {
+                runCatching { c.disconnect() }
+                if (e.code !in HEALABLE_IPC_CODES) throw e
+                last = e
+                if (attempt < HELPER_CONNECT_ATTEMPTS) {
+                    runCatching { serviceStarter() }
+                    healSleepMs(HELPER_HEAL_BACKOFF_MS * attempt)
+                }
+            }
+        }
+        throw last ?: IpcException("ENGINE_NOT_RUNNING", "引擎服务未运行")
+    }
+
     private fun disconnectEngine(onDisconnected: (() -> Unit)? = null) {
         state = state.transition(ConnectionEvent.DISCONNECT_REQUESTED)
         emit(note = tr("正在断开…", "Disconnecting…"), enabled = false)
@@ -702,7 +745,14 @@ class EngineController(
     private fun classifyIpcFailure(e: IpcException): ConnectFailure = when (e.code) {
         "ENGINE_NOT_RUNNING", "IPC_TIMEOUT", "IPC_UNAUTHORIZED",
         "IPC_VERSION_UNSUPPORTED", "IPC_MESSAGE_TOO_LARGE",
+        "IPC_PIPE_BUSY", "IPC_CLOSED",
         -> ConnectFailure.serviceNotStarted(e.code)
+        "IPC_ACCESS_DENIED" -> ConnectFailure(
+            ConnectFailureCategory.SERVICE_NOT_STARTED,
+            "连接服务拒绝了当前账号，当前未连接。请重新安装 FlinkVPN 后再试。",
+            e.code,
+            "The connection service refused this account. Not connected; reinstall FlinkVPN and try again.",
+        )
         "GRANT_INVALID", "GRANT_EXPIRED", "GRANT_REPLAYED",
         "GRANT_SIGNATURE_INVALID", "GRANT_ISSUER_MISMATCH",
         "GRANT_AUDIENCE_MISMATCH", "GRANT_UNKNOWN_KEY",
@@ -770,8 +820,35 @@ class EngineController(
         val UUID_SHAPE = Regex(
             "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         )
+        /** Hello/status attempts before giving up (self-heal). */
+        const val HELPER_CONNECT_ATTEMPTS = 3
+        const val HELPER_HEAL_BACKOFF_MS = 1_500L
+
+        /** IPC failures an upgrade/service-restart race can cause. */
+        val HEALABLE_IPC_CODES = setOf(
+            "ENGINE_NOT_RUNNING", "IPC_TIMEOUT", "IPC_UNAUTHORIZED",
+            "IPC_PIPE_BUSY", "IPC_CLOSED", "IPC_ACCESS_DENIED",
+        )
+
         val NOT_REGISTERED_CODES = setOf(
             "DEVICE_NOT_REGISTERED", "DEVICE_UNKNOWN", "DEVICE_UNREGISTERED",
         )
+    }
+}
+
+/**
+ * `sc.exe start FlyLinkEngine`, hidden and best-effort. A stopped
+ * service after an upgrade is the common case; if SCM refuses the
+ * non-elevated GUI, the connect retry still covers a slow restart.
+ * Output is discarded; the pipe retry is the real verdict.
+ */
+private fun startEngineServiceBestEffort() {
+    if (!NamedPipeTransport.isWindows()) return
+    runCatching {
+        val proc = ProcessBuilder("sc.exe", "start", "FlyLinkEngine")
+            .redirectErrorStream(true)
+            .start()
+        proc.inputStream.readBytes()
+        proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
     }
 }
