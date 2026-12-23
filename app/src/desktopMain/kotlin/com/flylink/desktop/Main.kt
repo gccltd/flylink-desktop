@@ -83,13 +83,15 @@ import org.jetbrains.skia.Image
  * other hosts the engine bridge is not wired yet, so the button
  * stays disabled with an honest note.
  *
- * Window lifecycle: the window, engine controller, account
- * controller, UI snapshots and settings all live at application
- * scope. Hiding to the tray only flips window visibility —
- * composition is never disposed — so restoring can never lose the
- * connection state, the signed-in session, the current page, or
- * form drafts. Closing follows the persisted minimize-to-tray
- * setting; with it off (or no tray icon), closing exits.
+ * Window lifecycle: engine controller, account controller, UI
+ * snapshots and settings live at application scope, so hiding
+ * to the tray can never lose the connection state or the
+ * signed-in session. The main Window itself is only composed
+ * while visible (v0.1.17 memory): hiding disposes the whole
+ * window scene (Skia surface, layer tree, page bitmaps) instead
+ * of keeping it resident in the tray, and restoring rebuilds
+ * it. Closing follows the persisted minimize-to-tray setting;
+ * with it off (or no tray icon), closing exits.
  */
 private fun loadArt(path: String): ImageBitmap? = try {
     object {}.javaClass.getResourceAsStream(path)?.use { stream ->
@@ -463,6 +465,14 @@ fun main() {
     // first composition loads them if it starts on auth.
     var shieldArt by remember { mutableStateOf<ImageBitmap?>(null) }
     var mailArt by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Tray hide drops page art too (v0.1.17 memory): decoded
+    // bitmaps are reloaded on restore via onScreenChanged.
+    LaunchedEffect(windowVisible) {
+        if (!windowVisible) {
+            shieldArt = null
+            mailArt = null
+        }
+    }
     fun onScreenChanged(screen: Screen) {
         if (screen.isAuth || screen == Screen.NoPlan) {
             if (shieldArt == null) shieldArt = loadArt("/art/shield.jpg")
@@ -573,7 +583,9 @@ fun main() {
             CloseAction.Exit -> exitApplication()
         }
     }
-    Window(
+    // Only composed while visible (v0.1.17 memory): tray hide
+    // disposes the window scene; app-scope state survives.
+    if (windowVisible) Window(
         onCloseRequest = { requestMainClose() },
         icon = windowIcon,
         title = if (backendConfig.isolated) tr("FlinkVPN（隔离模式）", "FlinkVPN (isolated)") else "FlinkVPN",

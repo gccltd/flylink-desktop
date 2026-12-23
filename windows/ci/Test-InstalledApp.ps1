@@ -54,6 +54,17 @@ if ('java.net.http' -notin $modules) {
 }
 Write-Host "[$Label] MODULE-OK: java.net.http present"
 
+# JVM memory caps must really be in the packaged launcher config
+# (v0.1.17: Yi measured 839 MB GUI; v0.1.13 capped heap only and
+# nobody asserted the .cfg). Missing cap = fail, not ship.
+$cfgRaw = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
+foreach ($opt in @('-Xms16m','-Xmx192m','-Xss512k','-XX:+UseSerialGC','-XX:MaxMetaspaceSize=96m','-XX:ReservedCodeCacheSize=64m','-XX:MaxDirectMemorySize=64m','-XX:TieredStopAtLevel=1','-Dskiko.gpu.resourceCacheLimit=33554432')) {
+    if ($cfgRaw -notmatch [regex]::Escape($opt)) {
+        throw "[$Label] FlyLink.cfg missing JVM memory cap: $opt"
+    }
+}
+Write-Host "[$Label] CFG-MEMORY-OK: all JVM memory caps in installed FlyLink.cfg"
+
 # App classpath from the jpackage launcher config.
 $config = Get-Content -LiteralPath $configPath -Encoding UTF8
 $cp = @(
@@ -228,6 +239,17 @@ try {
         throw "[$Label] FlyLink.exe main window not responding"
     }
     Write-Host "[$Label] RESPONSIVE-OK: window responsive after 5s"
+    # GUI memory budget (v0.1.17): sum working set of every
+    # FlyLink.exe (launcher + GUI child), same figure Task
+    # Manager shows Yi. Interface budget is 250 MB.
+    $guiProcs = @(Get-Process -Name FlyLink -ErrorAction SilentlyContinue)
+    $guiBytes = ($guiProcs | Measure-Object WorkingSet64 -Sum).Sum
+    $guiMb = [math]::Round($guiBytes / 1MB, 1)
+    Write-Host "[$Label] GUI-MEMORY workingSetMB=$guiMb processes=$($guiProcs.Count)"
+    if ($guiMb -gt 250) {
+        throw "[$Label] GUI working set ${guiMb}MB exceeds 250MB budget"
+    }
+    Write-Host "[$Label] GUI-MEMORY-OK: ${guiMb}MB within 250MB budget"
 
     # Single instance: a second launch (shortcut double-click) must
     # wake the existing window and exit, never open a second GUI.

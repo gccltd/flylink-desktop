@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -12,7 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.PI
 import kotlin.math.cos
@@ -47,24 +53,51 @@ fun HomeAtlasBackground(modifier: Modifier = Modifier, animate: Boolean = true) 
                     if (startMs < 0L) startMs = frameMs
                     seconds = (frameMs - startMs) / 1000f
                 }
+                // ~20 fps is plenty for slow meteors/waves and
+                // cuts per-frame allocation churn (v0.1.17
+                // memory): at 60 fps the dot map + paths were
+                // redrawn and reallocated every frame.
+                delay(50L)
             }
         }
     }
+    // Static layer cache (v0.1.17 memory): gradient + dot map +
+    // orbit ellipses never change between frames, so they are
+    // rasterised once per panel size into one bitmap and blitted;
+    // only meteors and waves redraw per frame.
+    var staticCache by remember { mutableStateOf<Pair<IntSize, ImageBitmap>?>(null) }
     Canvas(modifier) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
         val now = seconds
-        // Panel-local blue-white gradient base (concept frame()).
-        drawRect(
-            Brush.linearGradient(
-                listOf(Color.White, Color(0xFFF4F9FF), Color(0xFFE8F3FE)),
-                start = Offset.Zero,
-                end = Offset(w, h),
-            ),
-        )
-        drawDotMap(w, h)
-        drawOrbits(w, h, now)
+        val pixelSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1))
+        val cached = staticCache
+        val staticBitmap = if (cached != null && cached.first == pixelSize) {
+            cached.second
+        } else {
+            val bitmap = ImageBitmap(pixelSize.width, pixelSize.height)
+            CanvasDrawScope().draw(
+                density = this,
+                layoutDirection = layoutDirection,
+                canvas = ComposeCanvas(bitmap),
+                size = size,
+            ) {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color.White, Color(0xFFF4F9FF), Color(0xFFE8F3FE)),
+                        start = Offset.Zero,
+                        end = Offset(w, h),
+                    ),
+                )
+                drawDotMap(w, h)
+                drawOrbitEllipses(w, h)
+            }
+            staticCache = pixelSize to bitmap
+            bitmap
+        }
+        drawImage(staticBitmap)
+        drawMeteors(w, h, now)
         drawWaves(w, h, now)
     }
 }
@@ -93,13 +126,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDotMap(w: Float
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawOrbits(
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawOrbitEllipses(
     w: Float,
     h: Float,
-    now: Float,
 ) {
     val orbitColor = Color(0xFF6096EB)
-    val trailColor = Color(0xFF3B82F6)
     for (orbit in HomeAtlasGeometry.orbits) {
         val path = Path()
         for (i in 0..140) {
@@ -108,7 +139,16 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawOrbits(
         }
         path.close()
         drawPath(path, orbitColor, alpha = 0.26f, style = Stroke(width = 1f))
+    }
+}
 
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMeteors(
+    w: Float,
+    h: Float,
+    now: Float,
+) {
+    val trailColor = Color(0xFF3B82F6)
+    for (orbit in HomeAtlasGeometry.orbits) {
         val dir = if (orbit.speed >= 0f) 1f else -1f
         for (meteor in orbit.meteors) {
             val t = HomeAtlasGeometry.meteorPhase(meteor, orbit, now)
