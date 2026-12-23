@@ -592,7 +592,7 @@ class AccountController(
                 val result = try {
                     latencyProbe(endpoint)
                 } catch (e: Exception) {
-                    NodeLatency.Failed
+                    NodeLatency.Failed(com.flylink.desktop.LatencyFailReason.UNREACHABLE)
                 }
                 synchronized(latencyRun) {
                     if (run != latencyRun.get() ||

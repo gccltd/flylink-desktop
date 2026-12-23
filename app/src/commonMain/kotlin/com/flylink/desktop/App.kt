@@ -396,7 +396,20 @@ private fun IconActionButton(
     }
 }
 
-const val FlinkAppVersion = "0.1.8"
+/** Short failure classification shown after 超时/失败 so a
+ *  DNS-poisoned third-party node reads differently from a
+ *  blackholed direct path (Yi 2026-12-23). */
+internal fun latencyReasonSuffix(reason: LatencyFailReason): String =
+    when (reason) {
+        LatencyFailReason.DNS -> "·DNS"
+        LatencyFailReason.NO_ANSWER -> "·无响应"
+        LatencyFailReason.REFUSED -> "·被拒绝"
+        LatencyFailReason.PROXY -> "·代理"
+        LatencyFailReason.LOCAL_ANSWER -> "·本地应答"
+        LatencyFailReason.UNREACHABLE -> "·不可达"
+    }
+
+const val FlinkAppVersion = "0.1.9"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
@@ -3768,7 +3781,7 @@ private fun NodesScreen(
             Text(
                 tr("延迟", "Latency"), color = FlinkColors.Muted,
                 style = FlinkType.Footer, textAlign = TextAlign.Center,
-                modifier = Modifier.width(76.dp),
+                modifier = Modifier.width(96.dp),
             )
         }
         if (visible.isEmpty()) {
@@ -3933,10 +3946,12 @@ private fun NodesScreen(
                                     is NodeLatency.Ok -> "${latency.ms} ms"
                                     NodeLatency.Testing ->
                                         tr("测试中", "Testing")
-                                    NodeLatency.Timeout ->
-                                        tr("超时", "Timeout")
-                                    NodeLatency.Failed ->
-                                        tr("失败", "Failed")
+                                    is NodeLatency.Timeout ->
+                                        tr("超时", "Timeout") +
+                                            latencyReasonSuffix(latency.reason)
+                                    is NodeLatency.Failed ->
+                                        tr("失败", "Failed") +
+                                            latencyReasonSuffix(latency.reason)
                                     null -> "—"
                                 },
                                 style = FlinkType.Footer,
@@ -3948,14 +3963,14 @@ private fun NodesScreen(
                                             Color(0xFFB26A00)
                                         else -> FlinkColors.DangerText
                                     }
-                                    NodeLatency.Timeout,
-                                    NodeLatency.Failed ->
+                                    is NodeLatency.Timeout,
+                                    is NodeLatency.Failed ->
                                         FlinkColors.DangerText
                                     else -> FlinkColors.Muted
                                 },
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
-                                modifier = Modifier.width(76.dp)
+                                modifier = Modifier.width(96.dp)
                                     .semantics {
                                         contentDescription = tr(
                                             "延迟", "Latency",
@@ -3964,10 +3979,12 @@ private fun NodesScreen(
                                                 "${latency.ms} ms"
                                             NodeLatency.Testing ->
                                                 tr("测试中", "testing")
-                                            NodeLatency.Timeout ->
-                                                tr("超时", "timeout")
-                                            NodeLatency.Failed ->
-                                                tr("失败", "failed")
+                                            is NodeLatency.Timeout ->
+                                                tr("超时", "timeout") +
+                                                    latencyReasonSuffix(latency.reason)
+                                            is NodeLatency.Failed ->
+                                                tr("失败", "failed") +
+                                                    latencyReasonSuffix(latency.reason)
                                             null -> tr("未测", "not tested")
                                         }
                                     },

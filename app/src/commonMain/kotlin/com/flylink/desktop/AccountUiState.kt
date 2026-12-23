@@ -27,6 +27,25 @@ enum class NodeSource {
  * Every value is a real probe result or an honest non-result —
  * never an estimate. Absent from the map = not tested yet (—).
  */
+/** Why a latency probe produced no number (Yi 2026-12-23:
+ *  third-party nodes all showed a bare 超时 with no way to tell
+ *  DNS poisoning from a blackholed direct path). */
+enum class LatencyFailReason {
+    /** Hostname could not be resolved to a public address. */
+    DNS,
+    /** TCP/UDP to the node got no answer (blackholed path). */
+    NO_ANSWER,
+    /** Node port actively refused the connection. */
+    REFUSED,
+    /** System-proxy CONNECT/SOCKS path failed or was rejected. */
+    PROXY,
+    /** Local TUN/proxy stack answered instantly (<3ms): the
+     *  handshake never reached the node, so no honest ms. */
+    LOCAL_ANSWER,
+    /** Anything else (unreachable, interface bind, …). */
+    UNREACHABLE,
+}
+
 sealed interface NodeLatency {
     /** Probe in flight. */
     data object Testing : NodeLatency
@@ -34,11 +53,15 @@ sealed interface NodeLatency {
     /** Real round trip in milliseconds. */
     data class Ok(val ms: Long) : NodeLatency
 
-    /** No answer within the probe timeout. */
-    data object Timeout : NodeLatency
+    /** No answer within the probe timeout, with the reason. */
+    data class Timeout(
+        val reason: LatencyFailReason = LatencyFailReason.NO_ANSWER,
+    ) : NodeLatency
 
-    /** Probe failed (refused / DNS / unreachable). */
-    data object Failed : NodeLatency
+    /** Probe failed, with the reason. */
+    data class Failed(
+        val reason: LatencyFailReason = LatencyFailReason.UNREACHABLE,
+    ) : NodeLatency
 }
 
 /**

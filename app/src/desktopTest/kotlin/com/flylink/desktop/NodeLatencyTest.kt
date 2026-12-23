@@ -48,7 +48,7 @@ class NodeLatencyTest {
             .use { it.localPort }
         val probe = NodeLatencyProbe(timeoutMs = 3_000, allowNonPublic = true)
         val result = probe.probe(NodeEndpoint("ss", "127.0.0.1", port))
-        assertEquals(NodeLatency.Failed, result)
+        assertEquals(NodeLatency.Failed(), result)
     }
 
     @Test
@@ -59,7 +59,7 @@ class NodeLatencyTest {
             val result = NodeLatencyProbe(timeoutMs = 1_000).probe(
                 NodeEndpoint("vless", "127.0.0.1", server.localPort),
             )
-            assertEquals(NodeLatency.Failed, result)
+            assertEquals(NodeLatency.Failed(), result)
         }
     }
 
@@ -117,7 +117,7 @@ class NodeLatencyTest {
             val result = probe.probe(
                 NodeEndpoint("tuic", "127.0.0.1", server.localPort),
             )
-            assertEquals(NodeLatency.Timeout, result)
+            assertEquals(NodeLatency.Timeout(), result)
         }
     }
 
@@ -173,5 +173,41 @@ class NodeLatencyTest {
         assertTrue("tr(\"收藏\", \"Favorite\")" !in app)
         assertTrue("StarGlyph" !in app)
         assertTrue("tr(\"延迟优先\", \"Lowest latency\")" in app)
+    }
+
+    @Test
+    fun systemProxyEndpointParsesSocksEntries() {
+        // Yi 2026-12-23: a socks= system-proxy entry never reached
+        // the latency CONNECT fallback, so third-party nodes all
+        // timed out while owned UDP nodes answered.
+        val socks = parseSystemProxyEndpoint("socks=127.0.0.1:10808")
+        assertEquals("127.0.0.1", socks?.host)
+        assertEquals(10808, socks?.port)
+        assertEquals(true, socks?.socks)
+        val mixed = parseSystemProxyEndpoint(
+            "http=127.0.0.1:7897;https=127.0.0.1:7897;socks=127.0.0.1:7897",
+        )
+        assertEquals(7897, mixed?.port)
+        assertEquals(false, mixed?.socks)
+        val bare = parseSystemProxyEndpoint("127.0.0.1:7897")
+        assertEquals(false, bare?.socks)
+        assertEquals(null, parseSystemProxyEndpoint(""))
+        assertEquals(null, parseSystemProxyEndpoint("socks=no-port"))
+    }
+
+    @Test
+    fun failureReasonsAreClassifiedNotBareTimeout() {
+        assertEquals(
+            "·DNS",
+            latencyReasonSuffix(LatencyFailReason.DNS),
+        )
+        assertEquals(
+            LatencyFailReason.REFUSED,
+            NodeLatency.Failed(LatencyFailReason.REFUSED).reason,
+        )
+        assertTrue(
+            NodeLatency.Timeout(LatencyFailReason.NO_ANSWER) !=
+                NodeLatency.Timeout(LatencyFailReason.PROXY),
+        )
     }
 }
