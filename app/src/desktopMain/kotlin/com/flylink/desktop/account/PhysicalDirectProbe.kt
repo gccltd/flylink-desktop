@@ -280,35 +280,54 @@ internal object PhysicalDirect {
             }
         }
         if (attempts.size == 1) return attempts[0]()
-        val futures = attempts.map { racePool.submit<DirectOutcome> { it() } }
+        return raceDirectOutcomes(attempts, timeoutMs)
+    }
+
+    /**
+     * Race attempts, first OK wins. Completed futures must be
+     * removed from the pending set: the previous loop re-counted
+     * the same finished future every pass (cancel(false) on a
+     * completed future does not mark it cancelled), so one
+     * fast-failing wrong-interface attempt made `done` reach the
+     * attempt count in ~60ms and every TCP node reported Failed
+     * before the correct interface finished its handshake
+     * (Yi 2026-12-22 v0.1.1 screenshot: all VLESS Failed while
+     * UDP hy2/tuic answered).
+     */
+    internal fun raceDirectOutcomes(
+        attempts: List<() -> DirectOutcome>,
+        timeoutMs: Int,
+    ): DirectOutcome {
+        val pending = attempts.map {
+            racePool.submit<DirectOutcome> { it() }
+        }.toMutableList()
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L + 500_000_000L
         var sawRefused = false
         var sawTimeout = false
-        var done = 0
-        while (done < futures.size && System.nanoTime() < deadline) {
-            for (f in futures) {
-                if (f.isDone && !f.isCancelled) {
-                    // Mark consumed by cancelling after reading.
-                    val r = runCatching { f.get() }.getOrNull()
-                    f.cancel(false)
-                    done++
-                    when (r) {
-                        DirectOutcome.OK -> {
-                            futures.forEach { it.cancel(true) }
-                            return DirectOutcome.OK
-                        }
-                        DirectOutcome.REFUSED -> sawRefused = true
-                        DirectOutcome.TIMEOUT -> sawTimeout = true
-                        else -> Unit
+        while (pending.isNotEmpty() && System.nanoTime() < deadline) {
+            val iterator = pending.iterator()
+            while (iterator.hasNext()) {
+                val f = iterator.next()
+                if (!f.isDone) continue
+                iterator.remove()
+                when (runCatching { f.get() }.getOrNull()) {
+                    DirectOutcome.OK -> {
+                        pending.forEach { it.cancel(true) }
+                        return DirectOutcome.OK
                     }
+                    DirectOutcome.REFUSED -> sawRefused = true
+                    DirectOutcome.TIMEOUT -> sawTimeout = true
+                    else -> Unit
                 }
             }
-            if (done < futures.size) Thread.sleep(10)
+            if (pending.isNotEmpty()) Thread.sleep(5)
         }
-        futures.forEach { it.cancel(true) }
+        val unfinished = pending.isNotEmpty()
+        pending.forEach { it.cancel(true) }
         return when {
+            sawRefused && !unfinished -> DirectOutcome.REFUSED
+            sawTimeout || unfinished -> DirectOutcome.TIMEOUT
             sawRefused -> DirectOutcome.REFUSED
-            sawTimeout || done < futures.size -> DirectOutcome.TIMEOUT
             else -> DirectOutcome.FAILED
         }
     }
@@ -326,33 +345,29 @@ internal object PhysicalDirect {
     ): DirectOutcome {
         val physicals = currentPhysicalInterfaces().take(3)
         if (physicals.isEmpty()) return DirectOutcome.FAILED
-        if (physicals.size == 1) {
-            val reply = udpRequest(physicals[0], target, port, packet, timeoutMs, accept)
-            return if (reply != null) DirectOutcome.OK else DirectOutcome.TIMEOUT
-        }
-        val futures = physicals.map { physical ->
-            racePool.submit<Boolean> {
-                udpRequest(physical, target, port, packet, timeoutMs, accept) != null
-            }
-        }
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L + 500_000_000L
-        var done = 0
-        while (done < futures.size && System.nanoTime() < deadline) {
-            for (f in futures) {
-                if (f.isDone && !f.isCancelled) {
-                    val ok = runCatching { f.get() }.getOrDefault(false)
-                    f.cancel(false)
-                    done++
-                    if (ok) {
-                        futures.forEach { it.cancel(true) }
-                        return DirectOutcome.OK
+        // QUIC VN probe is a single UDP packet; one lost packet
+        // or reply must not read as a dead node. Retransmit
+        // within the same budget (real QUIC does the same), and
+        // race interfaces through the same outcome racer as TCP
+        // so a fast-failing interface cannot end the probe early.
+        val attempts: List<() -> DirectOutcome> = physicals.map { physical ->
+            {
+                var outcome = DirectOutcome.TIMEOUT
+                val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+                while (System.nanoTime() < deadline) {
+                    val left = ((deadline - System.nanoTime()) / 1_000_000)
+                        .toInt().coerceAtLeast(1)
+                    val slice = minOf(left, 1_200)
+                    if (udpRequest(physical, target, port, packet, slice, accept) != null) {
+                        outcome = DirectOutcome.OK
+                        break
                     }
                 }
+                outcome
             }
-            if (done < futures.size) Thread.sleep(10)
         }
-        futures.forEach { it.cancel(true) }
-        return DirectOutcome.TIMEOUT
+        if (attempts.size == 1) return attempts[0]()
+        return raceDirectOutcomes(attempts, timeoutMs)
     }
 
     internal fun udpRequest(
