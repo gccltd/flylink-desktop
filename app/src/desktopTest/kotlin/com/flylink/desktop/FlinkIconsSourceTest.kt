@@ -37,11 +37,15 @@ class FlinkIconsSourceTest {
         assertTrue("fun LiquidGlassIcon" in icons)
         assertTrue("specular" in icons.lowercase() || "Specular" in icons)
         assertTrue(".shadow(" !in icons)
-        // Settings / web-service icons use the glass tiles; nav
-        // rows are bare Lucide 18px stroke 1.75 (交互稿).
+        // Settings icons use the glass tiles; nav rows are bare
+        // Lucide 18px stroke 1.75 (交互稿). Account center
+        // (v0.1.16 concept) is a blue/white divider hierarchy with
+        // light list rows, NOT card/glass-tile based: its icons
+        // are bare Lucide glyphs and no glass tile returns there.
         assertTrue(app.split("LiquidGlassIcon(").size - 1 >= 1)
         assertTrue("sizeDp = 18, color = color, strokeWidth = 1.75f" in app)
-        assertTrue("LiquidGlassIcon(" in account)
+        assertTrue("FlinkIconGlyph(entry.icon, 20, AccountTokens.Primary)" in account)
+        assertTrue("LiquidGlassIcon(" !in account)
         // Licence + notices travel with the glyphs.
         assertTrue("ISC License" in licence)
         assertTrue("Copyright (c) 2026 Lucide Icons and Contributors" in licence)

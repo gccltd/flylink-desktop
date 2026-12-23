@@ -30,10 +30,10 @@ class V0113LaunchMemorySourceTest {
         repoFile(rel).readText().replace("\r\n", "\n")
 
     @Test
-    fun versionIs0113Everywhere() {
-        assertEquals("0.1.15", FlinkAppVersion)
+    fun versionIs0116Everywhere() {
+        assertEquals("0.1.16", FlinkAppVersion)
         val gradle = source("app/build.gradle.kts")
-        assertTrue(".orElse(\"0.1.15\")" in gradle)
+        assertTrue(".orElse(\"0.1.16\")" in gradle)
     }
 
     @Test
