@@ -9,6 +9,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.text.BasicTextField
@@ -354,6 +359,21 @@ fun Modifier.glassSurface(radius: Int, strong: Boolean = false, floating: Boolea
             ),
         )
         .border(1.dp, FlinkColors.GlassStroke, shape)
+}
+
+/** Icon that rotates while busy (Yi 2026-12-23 click feedback). */
+@Composable
+private fun SpinningFlinkIcon(icon: FlinkIcon, spinning: Boolean, color: Color) {
+    val transition = rememberInfiniteTransition(label = "spin")
+    val angle by transition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            tween(900, easing = LinearEasing), RepeatMode.Restart,
+        ), label = "angle",
+    )
+    Box(Modifier.graphicsLayer { rotationZ = if (spinning) angle else 0f }) {
+        FlinkIconGlyph(icon, 19, color, strokeWidth = 2.2f)
+    }
 }
 
 const val FlinkAppVersion = "0.1.4"
@@ -2455,14 +2475,13 @@ private fun SideNav(
         Spacer(Modifier.weight(1f))
         // Help stays a plain row — no container wrap (Yi
         // 2026-12-22 evening: 去掉帮助中心容器包裹感).
-        Text(
-            tr("帮助中心", "Help center"), color = FlinkColors.Ink,
-            style = FlinkType.Footer,
-            modifier = Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+        Box(
+            Modifier.clip(RoundedCornerShape(14.dp))
                 .clickable { onOpenExternal(FlinkLinks.Help) }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-        )
+        ) {
+            FlinkIconGlyph(FlinkIcon.CircleHelp, 20, FlinkColors.Ink)
+        }
         // Rail-bottom person card: COMPLETE rounded corners on
         // all four sides with the single soft shadow when
         // selected/hovered — the old top-square clip ate the
@@ -3493,13 +3512,9 @@ private fun NodesScreen(
                         }
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                FlinkIconGlyph(FlinkIcon.Gauge, 17, if (account.latencyTesting) FlinkColors.Secondary else FlinkColors.Muted, strokeWidth = 2.2f)
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    if (account.latencyTesting) tr("测试中…", "Testing…")
-                    else tr("延迟测试", "Test latency"),
-                    color = if (account.latencyTesting) FlinkColors.Secondary else FlinkColors.Muted,
-                    style = FlinkType.Body,
+                SpinningFlinkIcon(
+                    FlinkIcon.Gauge, account.latencyTesting,
+                    if (account.latencyTesting) FlinkColors.Brand else FlinkColors.Muted,
                 )
             }
             Spacer(Modifier.width(8.dp))
@@ -3517,13 +3532,9 @@ private fun NodesScreen(
                         }
                     }.padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                FlinkIconGlyph(FlinkIcon.RefreshCw, 17, if (account.syncing) FlinkColors.Secondary else FlinkColors.Muted, strokeWidth = 2.2f)
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    if (account.syncing) tr("同步中…", "Syncing…")
-                    else tr("同步订阅", "Sync subscription"),
-                    color = if (account.syncing) FlinkColors.Secondary else FlinkColors.Muted,
-                    style = FlinkType.Body,
+                SpinningFlinkIcon(
+                    FlinkIcon.RefreshCw, account.syncing,
+                    if (account.syncing) FlinkColors.Brand else FlinkColors.Muted,
                 )
             }
         }
