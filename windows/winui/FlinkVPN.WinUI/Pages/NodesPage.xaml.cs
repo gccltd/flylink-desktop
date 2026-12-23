@@ -26,7 +26,7 @@ public sealed partial class NodesPage : Page
         var sel = s.Nodes.FirstOrDefault(n => n.Id == s.SelectedNodeId);
         if (sel != null)
         {
-            SelectedFlag.Text = sel.Flag;
+            SelectedFlag.Code = sel.Flag;
             SelectedName.Text = sel.Name;
             NodeList.SelectedItem = items.FirstOrDefault(n => n.Id == sel.Id);
         }
@@ -58,7 +58,7 @@ public sealed partial class NodesPage : Page
     {
         if (NodeList.SelectedItem is AppState.NodeItem node)
         {
-            SelectedFlag.Text = node.Flag;
+            SelectedFlag.Code = node.Flag;
             SelectedName.Text = node.Name;
         }
     }

@@ -48,6 +48,52 @@ public sealed class TrayIcon : IDisposable
     private static extern IntPtr LoadImage(IntPtr hInst, string name, uint type,
         int cx, int cy, uint fuLoad);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreatePopupMenu();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool AppendMenu(IntPtr menu, uint flags,
+        IntPtr id, string text);
+    [DllImport("user32.dll")]
+    private static extern int TrackPopupMenuEx(IntPtr menu, uint flags,
+        int x, int y, IntPtr hwnd, IntPtr reserved);
+    [DllImport("user32.dll")]
+    private static extern bool DestroyMenu(IntPtr menu);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT point);
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X; public int Y; }
+
+    public const int MenuOpen = 1;
+    public const int MenuTogglePower = 2;
+    public const int MenuSettings = 3;
+    public const int MenuExit = 4;
+
+    /// <summary>Right-click native context menu at the cursor.
+    /// Returns the chosen Menu* id, or 0 when dismissed.</summary>
+    public static int ShowContextMenu(IntPtr hwnd, bool connected)
+    {
+        var menu = CreatePopupMenu();
+        if (menu == IntPtr.Zero) return 0;
+        try
+        {
+            AppendMenu(menu, 0, (IntPtr)MenuOpen, "打开主窗口");
+            AppendMenu(menu, 0, (IntPtr)MenuTogglePower,
+                connected ? "断开连接" : "连接");
+            AppendMenu(menu, 0x800 /*MF_SEPARATOR*/, IntPtr.Zero, "");
+            AppendMenu(menu, 0, (IntPtr)MenuSettings, "系统设置");
+            AppendMenu(menu, 0, (IntPtr)MenuExit, "退出");
+            GetCursorPos(out var point);
+            SetForegroundWindow(hwnd);
+            // TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN
+            return TrackPopupMenuEx(menu, 0x0100 | 0x0002 | 0x0020,
+                point.X, point.Y, hwnd, IntPtr.Zero);
+        }
+        finally { DestroyMenu(menu); }
+    }
+
     private NOTIFYICONDATA _data;
     private bool _added;
     public event Action? LeftClick;

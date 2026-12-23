@@ -49,18 +49,38 @@ public sealed partial class SettingsPage : Page
     private async void UpdateButton_Click(object sender, RoutedEventArgs e)
     {
         UpdateButton.IsEnabled = false;
+        var original = UpdateButton.Content;
         try
         {
-            var latest = await UpdateChecker.CheckLatestAsync();
-            SettingsInfo.Severity = InfoBarSeverity.Informational;
-            SettingsInfo.Message = latest == null
-                ? "已是最新版本，或暂时无法检查更新。"
-                : $"发现新版本 {latest}，正在打开下载页。";
+            UpdateButton.Content = "正在检查更新…";
+            var asset = await UpdateChecker.CheckLatestAsync();
+            if (asset == null)
+            {
+                SettingsInfo.Severity = InfoBarSeverity.Informational;
+                SettingsInfo.Message = "已是最新版本，或暂时无法检查更新。";
+                SettingsInfo.IsOpen = true;
+                return;
+            }
+            // Capsule: download -> SHA-256 -> signature -> msiexec,
+            // progress on the capsule itself.
+            await UpdateChecker.DownloadVerifyAndLaunchAsync(asset,
+                (stage, percent) => DispatcherQueue.TryEnqueue(() =>
+                    UpdateButton.Content = percent >= 0
+                        ? $"{stage} {percent}%" : $"{stage}…"));
+            SettingsInfo.Severity = InfoBarSeverity.Success;
+            SettingsInfo.Message = $"新版本 {asset.Version} 安装程序已启动。";
             SettingsInfo.IsOpen = true;
-            if (latest != null)
-                await Windows.System.Launcher.LaunchUriAsync(new Uri(
-                    $"https://github.com/gccltd/flylink-desktop/releases/tag/v{latest}"));
         }
-        finally { UpdateButton.IsEnabled = true; }
+        catch (Exception ex)
+        {
+            SettingsInfo.Severity = InfoBarSeverity.Error;
+            SettingsInfo.Message = ex.Message;
+            SettingsInfo.IsOpen = true;
+        }
+        finally
+        {
+            UpdateButton.Content = original;
+            UpdateButton.IsEnabled = true;
+        }
     }
 }

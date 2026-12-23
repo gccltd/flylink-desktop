@@ -41,7 +41,14 @@ public sealed partial class TrayPopupWindow : Window
             ? "自动推荐" : $"{(string.IsNullOrEmpty(s.Nodes.FirstOrDefault(n => n.Id == s.SelectedNodeId)?.Region) ? "" : s.Nodes.First(n => n.Id == s.SelectedNodeId).Region + " · ")}{s.SelectedNodeName}";
         NodeSub.Text = connected ? "已连接节点" : "已选择节点";
         var node = s.Nodes.FirstOrDefault(n => n.Id == s.SelectedNodeId);
-        if (node != null) NodeFlag.Text = node.Flag;
+        NodeFlag.Code = node?.Flag ?? node?.Region;
+        StatusShield.Visibility = connected
+            ? Visibility.Visible : Visibility.Collapsed;
+        StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+            connected ? Windows.UI.Color.FromArgb(255, 0x0E, 0x9F, 0x6E)
+                      : Windows.UI.Color.FromArgb(255, 0x20, 0x29, 0x38));
+        DurationText.Text = connected
+            ? AppState.Current.ConnectedDurationText : "";
         TrafficText.Text = s.TotalGb > 0 ? $"{s.RemainingGb:0.00} GB / {s.TotalGb:0.00} GB" : "—";
         TrafficBar.Value = s.TotalGb > 0 ? s.RemainingGb / s.TotalGb * 100 : 0;
     }

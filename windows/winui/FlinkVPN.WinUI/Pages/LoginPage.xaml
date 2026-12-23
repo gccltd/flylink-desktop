@@ -25,8 +25,12 @@
                 </StackPanel>
                 <TextBlock Text="登录后即可查看套餐、选择节点。" FontSize="15"
                            Foreground="{StaticResource TextSecondaryBrush}" />
-                <Border Width="210" Height="210" CornerRadius="48" Margin="70,34,0,0"
-                        HorizontalAlignment="Left">
+                <Grid Margin="40,26,0,0" HorizontalAlignment="Left">
+                    <Path Data="M130,6 L226,42 L226,128 C226,196 184,238 130,256 C76,238 34,196 34,128 L34,42 Z"
+                          Stroke="#9CC8FF" StrokeThickness="3" Fill="#EAF5FF"
+                          Width="260" Height="262" Stretch="Uniform" Opacity="0.9" />
+                <Border Width="168" Height="168" CornerRadius="42"
+                        HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                             <GradientStop Color="#BFE6FF" Offset="0" />
@@ -34,17 +38,23 @@
                             <GradientStop Color="#5B2EE5" Offset="1" />
                         </LinearGradientBrush>
                     </Border.Background>
-                    <TextBlock Text="F" FontSize="128" FontWeight="Bold" FontStyle="Italic"
+                    <TextBlock Text="F" FontSize="104" FontWeight="Bold" FontStyle="Italic"
                                Foreground="White" HorizontalAlignment="Center"
                                VerticalAlignment="Center" />
                 </Border>
+                </Grid>
             </StackPanel>
         </Grid>
 
         <ScrollViewer Grid.Column="1" Background="White" Padding="52,30">
             <StackPanel Spacing="14" MaxWidth="460">
-                <Button Content="🌐  EN" HorizontalAlignment="Right"
-                        Background="Transparent" BorderThickness="0" Click="Lang_Click" />
+                <Button HorizontalAlignment="Right"
+                        Background="Transparent" BorderThickness="0" Click="Lang_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE774;" FontSize="15" />
+                        <TextBlock Text="EN" />
+                    </StackPanel>
+                </Button>
                 <Grid Background="#EDF4FF" CornerRadius="12" Padding="4"
                       ColumnDefinitions="*,*">
                     <Button x:Name="TabAccount" Content="账号登录" Click="TabAccount_Click"
@@ -62,10 +72,21 @@
 
                 <StackPanel x:Name="AccountForm" Spacing="12">
                     <TextBlock Text="电子邮箱" FontSize="13" />
-                    <TextBox x:Name="EmailBox" PlaceholderText="邮箱" Height="46" CornerRadius="9" />
+                    <Grid>
+                        <TextBox x:Name="EmailBox" PlaceholderText="邮箱" Height="46"
+                                 CornerRadius="9" Padding="40,10,12,10" />
+                        <FontIcon Glyph="&#xE715;" FontSize="16" Margin="14,0,0,0"
+                                  HorizontalAlignment="Left" VerticalAlignment="Center"
+                                  Foreground="{StaticResource TextSecondaryBrush}" />
+                    </Grid>
                     <TextBlock Text="密码" FontSize="13" />
-                    <PasswordBox x:Name="PasswordBox" PlaceholderText="请输入密码"
-                                 Height="46" CornerRadius="9" />
+                    <Grid>
+                        <PasswordBox x:Name="PasswordBox" PlaceholderText="请输入密码"
+                                     Height="46" CornerRadius="9" Padding="40,10,44,10" />
+                        <FontIcon Glyph="&#xE72E;" FontSize="16" Margin="14,0,0,0"
+                                  HorizontalAlignment="Left" VerticalAlignment="Center"
+                                  Foreground="{StaticResource TextSecondaryBrush}" />
+                    </Grid>
                     <Grid ColumnDefinitions="*,Auto">
                         <CheckBox x:Name="RememberBox" Content="记住我" IsChecked="True" />
                         <Button Grid.Column="1" Content="忘记密码？" Click="Forgot_Click"

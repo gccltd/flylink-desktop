@@ -22,6 +22,23 @@ public sealed class AppState
     public int MaxDevices { get; set; }
     public string UsageUpdated { get; set; } = "—";
     public string EngineState { get; set; } = "DISCONNECTED";
+    /// <summary>When this shell first observed CONNECTED (real
+    /// local observation for the 本次连接 duration; null when
+    /// disconnected or unknown).</summary>
+    public DateTimeOffset? ConnectedSince { get; set; }
+
+    public void ObserveEngineState(string state)
+    {
+        if (state == "CONNECTED" && EngineState != "CONNECTED")
+            ConnectedSince ??= DateTimeOffset.Now;
+        if (state != "CONNECTED") ConnectedSince = null;
+        EngineState = state;
+    }
+
+    public string ConnectedDurationText =>
+        ConnectedSince is { } since
+            ? (DateTimeOffset.Now - since).ToString(@"hh\:mm\:ss")
+            : "";
     public string SelectedNodeId { get; set; } = "";
     public string SelectedNodeName { get; set; } = "自动推荐";
     public string SelectedProtocol { get; set; } = "";
@@ -64,5 +81,6 @@ public sealed class AppState
         s.Nodes.Add(new() { Id = "us1", GrantNodeId = "us1", Region = "美国", Name = "洛杉矶 01", Protocol = "VLESS", Flag = "🇺🇸" });
         s.Nodes.Add(new() { Id = "mo1", GrantNodeId = "mo1", Region = "澳门", Name = "01", Protocol = "VLESS", Flag = "🇲🇴" });
         s.SelectedNodeId = "jp1";
+        s.EngineState = "DISCONNECTED";
     }
 }

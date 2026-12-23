@@ -20,6 +20,18 @@
             <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondary}" />
             <SolidColorBrush x:Key="DividerBrush" Color="{StaticResource Divider}" />
             <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource Success}" />
+            <!-- Nav selected pill (Compose parity: light-blue capsule,
+                 blue text/icon, no left indicator bar) -->
+            <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#DCEBFF" />
+            <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#DCEBFF" />
+            <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#CFE4FF" />
+            <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#155CFF" />
+            <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="#155CFF" />
+            <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="#EAF3FF" />
+            <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
+            <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#EAF3FF" />
+            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#EAF3FF" />
+            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#DCEBFF" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

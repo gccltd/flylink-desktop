@@ -15,6 +15,13 @@
         <NavigationView x:Name="Nav" PaneDisplayMode="Left" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
                         OpenPaneLength="216" SelectionChanged="Nav_SelectionChanged">
+            <NavigationView.Resources>
+                <Style TargetType="NavigationViewItem">
+                    <Setter Property="CornerRadius" Value="20" />
+                    <Setter Property="Margin" Value="12,3" />
+                    <Setter Property="MinHeight" Value="44" />
+                </Style>
+            </NavigationView.Resources>
             <NavigationView.PaneHeader>
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="20,18,0,18">
                     <TextBlock Text="F" FontSize="30" FontWeight="Bold" FontStyle="Italic"
@@ -28,7 +35,7 @@
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE80F;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="节点选择" Tag="nodes">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE968;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE774;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="账户中心" Tag="account">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE77B;" /></NavigationViewItem.Icon>
@@ -65,7 +72,10 @@
                             Margin="0,10,28,0">
                     <Button Click="Social_Click" Tag="telegram" Background="Transparent"
                             BorderThickness="0" Padding="4" ToolTipService.ToolTip="Telegram">
-                        <FontIcon Glyph="&#xE724;" FontSize="18" Foreground="#229ED9" />
+                        <Border Width="26" Height="26" CornerRadius="13" Background="#229ED9">
+                            <FontIcon Glyph="&#xE724;" FontSize="13" Foreground="White"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
                     </Button>
                     <Button Click="Social_Click" Tag="site" Background="Transparent"
                             BorderThickness="0" Padding="4" ToolTipService.ToolTip="官网">
@@ -74,7 +84,10 @@
                     </Button>
                     <Button Click="Social_Click" Tag="github" Background="Transparent"
                             BorderThickness="0" Padding="4" ToolTipService.ToolTip="GitHub">
-                        <FontIcon Glyph="&#xE943;" FontSize="18" Foreground="#202938" />
+                        <Border Width="26" Height="26" CornerRadius="13" Background="#202938">
+                            <FontIcon Glyph="&#xE943;" FontSize="13" Foreground="White"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
                     </Button>
                 </StackPanel>
             </Grid>

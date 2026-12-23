@@ -73,6 +73,8 @@ public sealed partial class MainWindow : Window
         if (capturePage == "tray" && !string.IsNullOrEmpty(capture))
         {
             AppState.Current.EngineState = "CONNECTED";
+            AppState.Current.ConnectedSince =
+                DateTimeOffset.Now.AddMinutes(-18).AddSeconds(-36);
             _trayPopup = CreateTrayPopup();
             _trayPopup.Activate();
         }
@@ -126,7 +128,20 @@ public sealed partial class MainWindow : Window
                 _trayPopup ??= CreateTrayPopup();
                 _trayPopup.ToggleNearTray();
             };
-            _tray.RightClick += ShowWindow;
+            _tray.RightClick += () =>
+            {
+                var connected = AppState.Current.EngineState == "CONNECTED";
+                var id = TrayIcon.ShowContextMenu(hwnd, connected);
+                switch (id)
+                {
+                    case TrayIcon.MenuOpen: ShowWindow(); break;
+                    case TrayIcon.MenuTogglePower:
+                        _ = TogglePowerFromTrayAsync(); break;
+                    case TrayIcon.MenuSettings:
+                        ShowWindow(); Navigate("settings"); break;
+                    case TrayIcon.MenuExit: ExitApp(); break;
+                }
+            };
             _tray.Show();
         }
         catch { /* tray unavailable: close-to-tray still hides, taskbar reopens */ }
@@ -141,19 +156,25 @@ public sealed partial class MainWindow : Window
         popup.ExitRequested += ExitApp;
         popup.PowerRequested += async () =>
         {
-            if (AppState.Current.EngineState == "CONNECTED")
-            {
-                try
-                {
-                    if (!Ipc.IsConnected) await Ipc.ConnectAsync();
-                    AppState.Current.EngineState = await Ipc.StopEngineAsync();
-                }
-                catch { /* status refresh shows real state */ }
-                popup.Refresh();
-            }
-            else { popup.AppWindow.Hide(); ShowWindow(); Navigate("home"); }
+            await TogglePowerFromTrayAsync();
+            popup.Refresh();
         };
         return popup;
+    }
+
+    private async Task TogglePowerFromTrayAsync()
+    {
+        if (AppState.Current.EngineState == "CONNECTED")
+        {
+            try
+            {
+                if (!Ipc.IsConnected) await Ipc.ConnectAsync();
+                AppState.Current.ObserveEngineState(
+                    await Ipc.StopEngineAsync());
+            }
+            catch { /* status refresh shows real state */ }
+        }
+        else { _trayPopup?.AppWindow.Hide(); ShowWindow(); Navigate("home"); }
     }
 
     public void Navigate(string tag)

@@ -30,6 +30,11 @@ public sealed partial class AccountPage : Page
         TrafficMetaText.Text = s.TotalGb > 0
             ? $"最多设备：{s.MaxDevices} 台 · 用量更新：{s.UsageUpdated}" : "";
         LogoutButton.Visibility = s.IsSignedIn ? Visibility.Visible : Visibility.Collapsed;
+        var synced = s.SyncState == "已同步";
+        SyncStateText.Text = synced ? "账户数据已同步" : "账户数据待同步";
+        SyncOkText.Text = synced ? "正常" : "待同步";
+        DeviceText.Text = s.MaxDevices > 0 ? $"最多绑定 {s.MaxDevices} 台设备" : "设备上限 —";
+        DeviceBadgeText.Text = s.MaxDevices > 0 ? $"上限 {s.MaxDevices}" : "—";
     }
     private static string MaskEmail(string email)
     {
