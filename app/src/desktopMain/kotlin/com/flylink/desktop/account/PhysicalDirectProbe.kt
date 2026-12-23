@@ -9,6 +9,8 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.Proxy
+import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.channels.DatagramChannel
 import java.nio.channels.SelectionKey
@@ -17,7 +19,7 @@ import java.nio.channels.SocketChannel
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
 
 /**
  * Direct-to-node probing that bypasses any TUN / proxy routing
@@ -36,22 +38,91 @@ import java.util.concurrent.TimeUnit
  * DNS is resolved with a direct UDP query bound the same way,
  * so a TUN fake-IP resolver cannot hand back a synthetic
  * address; fake-IP / non-public answers are rejected outright.
- * No physical interface or a failed interface bind is an honest
- * failure — never a silent fallback onto the tunnel.
- * Yi 2026-12-23 v0.1.13: this is the ONLY latency path. No
- * system resolver, no DoH, no system proxy, no unbound socket:
- * on Windows IP_UNICAST_IF egress forcing AND the source bind
- * must both succeed, any failure is NO_DIRECT_PATH.
+ * Yi 2026-12-23 v0.1.13 made the bound path the ONLY path and
+ * every node failed (VLESS 不可达, hy2/tuic 超时): on Windows
+ * the JDK's NetworkInterface.index is the adapter's
+ * Ipv6IfIndex, NOT its IPv4 IfIndex (OpenJDK
+ * NetworkInterface_winXP.c maps index = Ipv6IfIndex), so
+ * IP_UNICAST_IF forced egress onto a wrong/nonexistent IPv4
+ * interface — setsockopt/bind succeeded, connect then failed
+ * unreachable and UDP blackholed. v0.1.14 fixes the index at
+ * the source (GetAdaptersAddresses matched by source IP:
+ * IfIndex for IPv4, Ipv6IfIndex for IPv6, read back after
+ * setsockopt) AND restores an ordinary-direct fallback:
+ * bound path first; if it cannot bind/force or is
+ * unreachable/times out, an unbound (or source-bound-only)
+ * socket dials the target IP directly — never a system
+ * proxy. While a TUN is active an ordinary answer faster
+ * than 3ms is a local TUN answer, not the node, and is
+ * rejected as LOCAL_ANSWER instead of shown as fake ms.
+ * DNS: bound direct UDP first, then DoH to a literal
+ * resolver IP with Proxy.NO_PROXY (encrypted, so no fake-IP;
+ * never the system proxy / system resolver).
  * Endpoints and hostnames are never logged or persisted.
  */
 
 internal enum class DirectOutcome {
     OK, REFUSED, TIMEOUT, FAILED,
 
-    /** No physical interface could be bound + egress-forced.
-     *  Never falls back to TUN/system routing (v0.1.13). */
+    /** No physical interface could be bound + egress-forced
+     *  and the ordinary-direct fallback could not run either. */
     NO_DIRECT_PATH,
+
+    /** Ordinary-direct fallback answered in <3ms while a TUN
+     *  is active: the local tunnel stack answered, not the
+     *  node. Rejected, never shown as ms (v0.1.14). */
+    LOCAL_ANSWER,
 }
+
+/** Outcome plus the winning attempt's OWN elapsed time, so a
+ *  fallback after a blackholed bound stage reports the real
+ *  round trip, not bound-stage wait + round trip. */
+internal data class DirectResult(
+    val outcome: DirectOutcome,
+    val elapsedMs: Long,
+)
+
+/** How one probe socket is attached to the network. */
+internal enum class BindMode {
+    /** Egress-forced onto the physical interface + source
+     *  bound. Preferred: cannot ride a TUN. */
+    FORCED,
+
+    /** Source-bound to the physical address only (the
+     *  pre-v0.1.13 Windows mode that measured real values). */
+    SOURCE_ONLY,
+
+    /** Plain unbound socket to the target IP. No proxy is
+     *  ever consulted; routing is the OS default. */
+    UNBOUND,
+}
+
+/** A remote node cannot answer in under 3ms through any real
+ *  path while a TUN owns routing — that is the local stack.
+ *  Ordinary-direct results are accepted only when no TUN is
+ *  active, or the answer took at least this long. */
+internal const val LOCAL_ANSWER_THRESHOLD_MS = 3L
+
+internal fun acceptOrdinaryResult(
+    elapsedMs: Long,
+    tunnelActive: Boolean,
+): Boolean = !tunnelActive || elapsedMs >= LOCAL_ANSWER_THRESHOLD_MS
+
+/** IP_UNICAST_IF option bytes: IPv4 index in network byte
+ *  order, IPv6 index in host byte order (MSDN). The byte
+ *  order was never the v0.1.13 bug — the index value was. */
+internal fun unicastIfOptionBytes(index: Int, ipv6: Boolean): ByteArray =
+    if (ipv6) {
+        byteArrayOf(
+            index.toByte(), (index shr 8).toByte(),
+            (index shr 16).toByte(), (index shr 24).toByte(),
+        )
+    } else {
+        byteArrayOf(
+            (index shr 24).toByte(), (index shr 16).toByte(),
+            (index shr 8).toByte(), index.toByte(),
+        )
+    }
 
 /** One direct UDP exchange: a reply, silence, or no bound
  *  direct path at all (bind/force failure is not silence). */
@@ -147,8 +218,8 @@ private fun InetAddress.isUsableLocal(): Boolean =
 internal fun currentPhysicalInterface(): PhysicalInterface? =
     currentPhysicalInterfaces().firstOrNull()
 
-internal fun currentPhysicalInterfaces(): List<PhysicalInterface> = try {
-    val candidates = NetworkInterface.getNetworkInterfaces().toList()
+internal fun currentInterfaceCandidates(): List<InterfaceCandidate> = try {
+    NetworkInterface.getNetworkInterfaces().toList()
         .map { ni ->
             InterfaceCandidate(
                 index = ni.index,
@@ -163,9 +234,24 @@ internal fun currentPhysicalInterfaces(): List<PhysicalInterface> = try {
                 addresses = ni.inetAddresses.toList(),
             )
         }
-    selectPhysicalInterfaces(candidates)
 } catch (e: Exception) {
     emptyList()
+}
+
+internal fun currentPhysicalInterfaces(): List<PhysicalInterface> =
+    selectPhysicalInterfaces(currentInterfaceCandidates())
+
+/** True when a TUN/VPN adapter (ours or a third party's) is
+ *  up with an address: ordinary routing may then be captured
+ *  and a <3ms answer is the local stack, not the node.
+ *  Pure over candidates so tests can pin it. */
+internal fun hasActiveTunnel(
+    candidates: List<InterfaceCandidate>,
+): Boolean = candidates.any { c ->
+    if (!c.isUp || c.isLoopback) return@any false
+    if (c.addresses.none { !it.isLoopbackAddress }) return@any false
+    val label = (c.name + " " + c.displayName).lowercase()
+    TUN_KEYWORDS.any { it in label }
 }
 
 /** Public unicast only; rejects fake-IP (198.18/15), CGNAT,
@@ -237,139 +323,326 @@ internal object PhysicalDirect {
             }
         }
         val physicals = currentPhysicalInterfaces().take(3)
-        if (physicals.isEmpty()) return DirectResolveResult.NoDirectPath
         val deadline = System.nanoTime() + budgetMs * 1_000_000
         fun remainingMs(): Long =
             ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(0)
-        // Track whether any query actually left through a bound
-        // physical interface: all-bind-failed is NO_DIRECT_PATH,
-        // bound-but-unanswered is an honest DNS failure.
-        var sawBoundQuery = false
-        var sawBindFailure = false
         for (type in listOf(DNS_TYPE_A, DNS_TYPE_AAAA)) {
             if (remainingMs() <= 100) break
             val query = buildDnsQuery(host, type)
                 ?: return DirectResolveResult.DnsFailed
-            val perQuery = minOf(900L, remainingMs()).toInt()
-            // Physical-interface-bound direct UDP only (v0.1.13):
-            // no system resolver, no DoH, no proxy — a TUN
-            // fake-IP answer can never enter here.
-            val futures = physicals.flatMap { physical ->
-                DNS_SERVERS.map { server ->
-                    racePool.submit<UdpDirectResult> {
-                        udpRequest(physical, server, 53, query, perQuery)
-                    }
-                }
-            }
-            val waitDeadline = System.nanoTime() +
-                minOf(perQuery.toLong(), remainingMs()) * 1_000_000
+            // Stage 1: physical-interface-bound direct UDP.
             var found: List<InetAddress> = emptyList()
-            var pending = futures.size
-            val harvested = BooleanArray(futures.size)
-            while (pending > 0 && System.nanoTime() < waitDeadline) {
-                for ((i, f) in futures.withIndex()) {
-                    if (harvested[i] || !f.isDone) continue
-                    harvested[i] = true
-                    pending--
-                    when (val r = runCatching { f.get() }.getOrNull()) {
-                        is UdpDirectResult.Reply -> {
-                            sawBoundQuery = true
-                            val answers = parseDnsAnswers(r.bytes, type)
-                                .filter { isPublicUnicast(it) }
-                            if (answers.isNotEmpty()) found = answers
-                        }
-                        UdpDirectResult.NoAnswer -> sawBoundQuery = true
-                        UdpDirectResult.NoDirectPath ->
-                            sawBindFailure = true
-                        null -> Unit
-                    }
-                    if (found.isNotEmpty()) break
-                }
-                if (found.isNotEmpty()) break
-                if (pending > 0) Thread.sleep(10)
+            if (physicals.isNotEmpty()) {
+                found = boundUdpDns(physicals, query, type, remainingMs())
             }
-            // Unfinished queries are not bind failures (those
-            // return immediately): never call this NO_DIRECT_PATH
-            // while a bound query may still be in flight.
-            if (pending > 0) sawBoundQuery = true
-            futures.forEach { it.cancel(true) }
+            // Stage 2 (v0.1.14): bound UDP blackholed (wrong
+            // egress, ISP UDP/53 block, …) must not kill every
+            // hostname node. DoH to a literal resolver IP with
+            // Proxy.NO_PROXY: encrypted answers cannot be
+            // TUN fake-IP, and no system proxy/resolver is used.
+            if (found.isEmpty() && remainingMs() > 100) {
+                found = dohDns(query, type, remainingMs())
+            }
             if (found.isNotEmpty()) {
                 val distinct = found.distinct()
                 dnsCache[host] = CachedDns(now + 5 * 60_000, distinct)
                 return DirectResolveResult.Addresses(distinct)
             }
-            if (type == DNS_TYPE_A && remainingMs() <= 100) break
         }
-        return if (sawBindFailure && !sawBoundQuery) {
-            DirectResolveResult.NoDirectPath
-        } else {
-            DirectResolveResult.DnsFailed
-        }
+        return DirectResolveResult.DnsFailed
     }
 
+    /** All (physical interface x DNS server) bound UDP queries
+     *  race; first public answer wins. Empty on silence or
+     *  bind failure — the caller falls back to DoH either way. */
+    private fun boundUdpDns(
+        physicals: List<PhysicalInterface>,
+        query: ByteArray,
+        type: Int,
+        budgetMs: Long,
+    ): List<InetAddress> {
+        val perQuery = minOf(900L, budgetMs).toInt()
+        if (perQuery <= 0) return emptyList()
+        val futures = physicals.flatMap { physical ->
+            DNS_SERVERS.map { server ->
+                racePool.submit<UdpDirectResult> {
+                    udpRequest(
+                        physical, server, 53, query, perQuery,
+                        mode = BindMode.FORCED,
+                    )
+                }
+            }
+        }
+        val waitDeadline = System.nanoTime() + perQuery * 1_000_000L
+        var found: List<InetAddress> = emptyList()
+        var pending = futures.size
+        val harvested = BooleanArray(futures.size)
+        while (pending > 0 && System.nanoTime() < waitDeadline) {
+            for ((i, f) in futures.withIndex()) {
+                if (harvested[i] || !f.isDone) continue
+                harvested[i] = true
+                pending--
+                val r = runCatching { f.get() }.getOrNull()
+                if (r is UdpDirectResult.Reply) {
+                    val answers = parseDnsAnswers(r.bytes, type)
+                        .filter { isPublicUnicast(it) }
+                    if (answers.isNotEmpty()) found = answers
+                }
+                if (found.isNotEmpty()) break
+            }
+            if (found.isNotEmpty()) break
+            if (pending > 0) Thread.sleep(10)
+        }
+        futures.forEach { it.cancel(true) }
+        return found
+    }
+
+    /** DoH (RFC 8484) POST to literal resolver IPs, raced.
+     *  Proxy.NO_PROXY is explicit: the system proxy is never
+     *  consulted, and the IP-literal URL needs no DNS itself. */
+    private fun dohDns(
+        query: ByteArray,
+        type: Int,
+        budgetMs: Long,
+    ): List<InetAddress> {
+        val perQuery = minOf(1_500L, budgetMs).toInt()
+        if (perQuery <= 0) return emptyList()
+        val futures = DOH_ENDPOINTS.map { endpoint ->
+            racePool.submit<List<InetAddress>> {
+                try {
+                    val conn = URL(endpoint)
+                        .openConnection(Proxy.NO_PROXY)
+                        as HttpsURLConnection
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = perQuery
+                    conn.readTimeout = perQuery
+                    conn.doOutput = true
+                    conn.setRequestProperty(
+                        "Content-Type", "application/dns-message",
+                    )
+                    conn.setRequestProperty(
+                        "Accept", "application/dns-message",
+                    )
+                    conn.outputStream.use { it.write(query) }
+                    if (conn.responseCode != 200) {
+                        emptyList()
+                    } else {
+                        val body = conn.inputStream.use {
+                            it.readBytes()
+                        }
+                        parseDnsAnswers(body, type)
+                            .filter { isPublicUnicast(it) }
+                    }
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+        }
+        val waitDeadline = System.nanoTime() + perQuery * 1_000_000L
+        var found: List<InetAddress> = emptyList()
+        while (System.nanoTime() < waitDeadline) {
+            for (f in futures) {
+                if (!f.isDone) continue
+                val r = runCatching { f.get() }.getOrNull()
+                if (!r.isNullOrEmpty()) {
+                    found = r
+                    break
+                }
+            }
+            if (found.isNotEmpty()) break
+            if (futures.all { it.isDone }) break
+            Thread.sleep(10)
+        }
+        futures.forEach { it.cancel(true) }
+        return found
+    }
+
+    /** Whether a TUN/VPN adapter is currently capturing
+     *  ordinary routing (see [hasActiveTunnel]). */
+    fun tunnelActive(): Boolean =
+        hasActiveTunnel(currentInterfaceCandidates())
+
+    /**
+     * TCP handshake latency, bound path first (v0.1.14).
+     *
+     * Stage 1 races egress-forced + source-bound attempts on
+     * every physical candidate. OK and REFUSED are real node
+     * answers and return at once. If the bound stage cannot
+     * bind/force, is unreachable, or times out — the v0.1.13
+     * all-nodes-fail shape — stage 2 dials the target IP with
+     * ordinary direct sockets (source-bound-only per physical
+     * interface, plus one fully unbound; never a proxy).
+     * While a TUN is active, an ordinary answer in <3ms is
+     * the local stack and is rejected (LOCAL_ANSWER); a
+     * slower ordinary answer, or any ordinary answer with no
+     * TUN up, is a real round trip and is accepted.
+     */
     fun tcp(
         target: InetAddress,
         port: Int,
         timeoutMs: Int,
-    ): DirectOutcome {
+        tunnelActive: Boolean,
+    ): DirectResult {
         val physicals = currentPhysicalInterfaces().take(3)
-        if (physicals.isEmpty()) return DirectOutcome.NO_DIRECT_PATH
-        // Race every candidate interface, each one egress-forced
-        // + source-bound (v0.1.13: the source-bind-only Windows
-        // mode is gone — it could ride the TUN and answer in
-        // 1ms). One wrong pick must not blackhole every node.
-        // First OK wins; REFUSED only if some attempt was
-        // refused and none connected; TIMEOUT if all attempts
-        // timed out; NO_DIRECT_PATH if none could bind/force.
-        val attempts: List<() -> DirectOutcome> = physicals.map { physical ->
-            if (isWindows) {
-                { WinsockDirect.tcp(physical, target, port, timeoutMs) }
-            } else {
-                { NioDirect.tcp(physical, target, port, timeoutMs) }
+        val boundBudget = boundStageBudgetMs(timeoutMs)
+        val boundAttempts: List<() -> DirectResult> =
+            physicals.map { physical ->
+                {
+                    timed {
+                        if (isWindows) {
+                            WinsockDirect.tcp(
+                                physical, target, port, boundBudget,
+                                BindMode.FORCED,
+                            )
+                        } else {
+                            NioDirect.tcp(
+                                physical, target, port, boundBudget,
+                                BindMode.FORCED,
+                            )
+                        }
+                    }
+                }
             }
+        val bound = if (boundAttempts.isEmpty()) {
+            DirectResult(DirectOutcome.NO_DIRECT_PATH, 0)
+        } else {
+            raceDirectResults(boundAttempts, boundBudget) { true }
         }
-        if (attempts.size == 1) return attempts[0]()
-        return raceDirectOutcomes(attempts, timeoutMs)
+        if (bound.outcome == DirectOutcome.OK ||
+            bound.outcome == DirectOutcome.REFUSED
+        ) {
+            return bound
+        }
+        val remaining = (timeoutMs - boundBudget).coerceAtLeast(500)
+        val ordinaryAttempts: List<() -> DirectResult> =
+            physicals.map { physical ->
+                {
+                    timed {
+                        if (isWindows) {
+                            WinsockDirect.tcp(
+                                physical, target, port, remaining,
+                                BindMode.SOURCE_ONLY,
+                            )
+                        } else {
+                            NioDirect.tcp(
+                                physical, target, port, remaining,
+                                BindMode.SOURCE_ONLY,
+                            )
+                        }
+                    }
+                }
+            } + listOf {
+                timed {
+                    if (isWindows) {
+                        WinsockDirect.tcp(
+                            null, target, port, remaining,
+                            BindMode.UNBOUND,
+                        )
+                    } else {
+                        NioDirect.tcp(
+                            null, target, port, remaining,
+                            BindMode.UNBOUND,
+                        )
+                    }
+                }
+            }
+        val ordinary = raceDirectResults(
+            ordinaryAttempts, remaining,
+        ) { acceptOrdinaryResult(it.elapsedMs, tunnelActive) }
+        return mergeStageResults(bound, ordinary)
+    }
+
+    /** Bound stage gets at most ~1.5s: long enough for any
+     *  real node RTT, short enough that a blackholed bound
+     *  path still leaves the fallback most of the budget. */
+    internal fun boundStageBudgetMs(timeoutMs: Int): Int =
+        minOf(1_500, (timeoutMs / 2).coerceAtLeast(250))
+
+    private fun timed(block: () -> DirectOutcome): DirectResult {
+        val started = System.nanoTime()
+        val outcome = block()
+        return DirectResult(
+            outcome,
+            (System.nanoTime() - started) / 1_000_000,
+        )
+    }
+
+    /** Prefer the fallback's verdict when it actually ran;
+     *  a bound-stage timeout still outranks a fallback
+     *  generic failure, and a rejected local answer is
+     *  reported as such instead of a bare failure. */
+    internal fun mergeStageResults(
+        bound: DirectResult,
+        ordinary: DirectResult,
+    ): DirectResult = when {
+        ordinary.outcome == DirectOutcome.OK -> ordinary
+        ordinary.outcome == DirectOutcome.REFUSED -> ordinary
+        ordinary.outcome == DirectOutcome.LOCAL_ANSWER -> ordinary
+        ordinary.outcome == DirectOutcome.TIMEOUT -> ordinary
+        bound.outcome == DirectOutcome.TIMEOUT -> bound
+        ordinary.outcome != DirectOutcome.NO_DIRECT_PATH -> ordinary
+        else -> bound
     }
 
     /**
-     * Race attempts, first OK wins. Completed futures must be
-     * removed from the pending set: the previous loop re-counted
-     * the same finished future every pass (cancel(false) on a
-     * completed future does not mark it cancelled), so one
-     * fast-failing wrong-interface attempt made `done` reach the
-     * attempt count in ~60ms and every TCP node reported Failed
-     * before the correct interface finished its handshake
-     * (Yi 2026-12-22 v0.1.1 screenshot: all VLESS Failed while
-     * UDP hy2/tuic answered).
+     * Race attempts, first accepted OK wins. An OK that
+     * [acceptOk] rejects (ordinary <3ms under a TUN) is
+     * recorded as LOCAL_ANSWER and the race continues — it
+     * must never end the probe with fake ms. Completed
+     * futures are removed from the pending set: re-counting
+     * a finished future once ended every TCP probe in ~60ms
+     * (Yi 2026-12-22 v0.1.1).
      */
-    internal fun raceDirectOutcomes(
-        attempts: List<() -> DirectOutcome>,
+    internal fun raceDirectResults(
+        attempts: List<() -> DirectResult>,
         timeoutMs: Int,
-    ): DirectOutcome {
+        acceptOk: (DirectResult) -> Boolean,
+    ): DirectResult {
+        if (attempts.size == 1) {
+            val only = attempts[0]()
+            return if (only.outcome == DirectOutcome.OK &&
+                !acceptOk(only)
+            ) {
+                DirectResult(
+                    DirectOutcome.LOCAL_ANSWER, only.elapsedMs,
+                )
+            } else {
+                only
+            }
+        }
         val pending = attempts.map {
-            racePool.submit<DirectOutcome> { it() }
+            racePool.submit<DirectResult> { it() }
         }.toMutableList()
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L + 500_000_000L
+        val deadline = System.nanoTime() +
+            timeoutMs * 1_000_000L + 500_000_000L
         var sawRefused = false
         var sawTimeout = false
         var sawFailed = false
         var sawNoDirectPath = false
+        var sawLocalAnswer = false
+        var bestElapsed = 0L
         while (pending.isNotEmpty() && System.nanoTime() < deadline) {
             val iterator = pending.iterator()
             while (iterator.hasNext()) {
                 val f = iterator.next()
                 if (!f.isDone) continue
                 iterator.remove()
-                when (runCatching { f.get() }.getOrNull()) {
+                val result = runCatching { f.get() }.getOrNull()
+                when (result?.outcome) {
                     DirectOutcome.OK -> {
-                        pending.forEach { it.cancel(true) }
-                        return DirectOutcome.OK
+                        if (acceptOk(result)) {
+                            pending.forEach { it.cancel(true) }
+                            return result
+                        }
+                        sawLocalAnswer = true
+                        bestElapsed = result.elapsedMs
                     }
                     DirectOutcome.REFUSED -> sawRefused = true
                     DirectOutcome.TIMEOUT -> sawTimeout = true
                     DirectOutcome.NO_DIRECT_PATH ->
                         sawNoDirectPath = true
+                    DirectOutcome.LOCAL_ANSWER ->
+                        sawLocalAnswer = true
                     else -> sawFailed = true
                 }
             }
@@ -377,10 +650,14 @@ internal object PhysicalDirect {
         }
         val unfinished = pending.isNotEmpty()
         pending.forEach { it.cancel(true) }
-        return when {
+        val outcome = when {
             sawRefused && !unfinished -> DirectOutcome.REFUSED
             sawTimeout || unfinished -> DirectOutcome.TIMEOUT
             sawRefused -> DirectOutcome.REFUSED
+            // A rejected local answer proves something answered
+            // locally; say so instead of unreachable.
+            sawLocalAnswer && !sawFailed ->
+                DirectOutcome.LOCAL_ANSWER
             // NO_DIRECT_PATH only when every attempt failed to
             // bind/force: a bound attempt that failed otherwise
             // proves a direct path existed.
@@ -388,43 +665,60 @@ internal object PhysicalDirect {
                 DirectOutcome.NO_DIRECT_PATH
             else -> DirectOutcome.FAILED
         }
+        return DirectResult(outcome, bestElapsed)
     }
 
-    /** Send one datagram through a bound physical interface,
-     *  return OK on the first reply passing [accept].
-     *  Bind/force failure is NO_DIRECT_PATH, never silence.
-     *  Races candidate interfaces like [tcp]. */
+    /** Outcome-only race kept for the regression tests that
+     *  pin the pending-set accounting. */
+    internal fun raceDirectOutcomes(
+        attempts: List<() -> DirectOutcome>,
+        timeoutMs: Int,
+    ): DirectOutcome = raceDirectResults(
+        attempts.map { attempt -> { timed(attempt) } },
+        timeoutMs,
+    ) { true }.outcome
+
+    /**
+     * One QUIC VN datagram exchange, bound path first with
+     * the same ordinary-direct fallback as [tcp] (v0.1.14:
+     * hy2/tuic timed out for every node in v0.1.13).
+     * Retransmits within each stage's budget — one lost
+     * packet or reply must not read as a dead node.
+     */
     fun udpExchange(
         target: InetAddress,
         port: Int,
         packet: ByteArray,
         timeoutMs: Int,
+        tunnelActive: Boolean,
         accept: (ByteArray, Int) -> Boolean,
-    ): DirectOutcome {
+    ): DirectResult {
         val physicals = currentPhysicalInterfaces().take(3)
-        if (physicals.isEmpty()) return DirectOutcome.NO_DIRECT_PATH
-        // QUIC VN probe is a single UDP packet; one lost packet
-        // or reply must not read as a dead node. Retransmit
-        // within the same budget (real QUIC does the same), and
-        // race interfaces through the same outcome racer as TCP
-        // so a fast-failing interface cannot end the probe early.
-        val attempts: List<() -> DirectOutcome> = physicals.map { physical ->
-            {
+        val boundBudget = boundStageBudgetMs(timeoutMs)
+        fun attempt(
+            physical: PhysicalInterface?,
+            mode: BindMode,
+            budgetMs: Int,
+        ): () -> DirectResult = {
+            timed {
                 var outcome = DirectOutcome.TIMEOUT
-                val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+                val deadline = System.nanoTime() +
+                    budgetMs * 1_000_000L
                 while (System.nanoTime() < deadline) {
-                    val left = ((deadline - System.nanoTime()) / 1_000_000)
-                        .toInt().coerceAtLeast(1)
+                    val left = ((deadline - System.nanoTime()) /
+                        1_000_000).toInt().coerceAtLeast(1)
                     val slice = minOf(left, 120)
                     when (udpRequest(
-                        physical, target, port, packet, slice, accept,
+                        physical, target, port, packet, slice,
+                        accept, mode,
                     )) {
                         is UdpDirectResult.Reply -> {
                             outcome = DirectOutcome.OK
                             break
                         }
                         // Bind/force failure will not heal by
-                        // retransmitting: report it at once.
+                        // retransmitting: report it at once so
+                        // the fallback stage starts immediately.
                         UdpDirectResult.NoDirectPath -> {
                             outcome = DirectOutcome.NO_DIRECT_PATH
                             break
@@ -435,26 +729,55 @@ internal object PhysicalDirect {
                 outcome
             }
         }
-        if (attempts.size == 1) return attempts[0]()
-        return raceDirectOutcomes(attempts, timeoutMs)
+        val boundAttempts = physicals.map {
+            attempt(it, BindMode.FORCED, boundBudget)
+        }
+        val bound = if (boundAttempts.isEmpty()) {
+            DirectResult(DirectOutcome.NO_DIRECT_PATH, 0)
+        } else {
+            raceDirectResults(boundAttempts, boundBudget) { true }
+        }
+        if (bound.outcome == DirectOutcome.OK) return bound
+        val remaining = (timeoutMs - boundBudget).coerceAtLeast(500)
+        val ordinaryAttempts = physicals.map {
+            attempt(it, BindMode.SOURCE_ONLY, remaining)
+        } + attempt(null, BindMode.UNBOUND, remaining)
+        val ordinary = raceDirectResults(
+            ordinaryAttempts, remaining,
+        ) { acceptOrdinaryResult(it.elapsedMs, tunnelActive) }
+        return mergeStageResults(bound, ordinary)
     }
 
     internal fun udpRequest(
-        physical: PhysicalInterface,
+        physical: PhysicalInterface?,
         target: InetAddress,
         port: Int,
         packet: ByteArray,
         timeoutMs: Int,
         accept: (ByteArray, Int) -> Boolean = { _, _ -> true },
+        mode: BindMode = BindMode.FORCED,
     ): UdpDirectResult = if (isWindows) {
-        WinsockDirect.udp(physical, target, port, packet, timeoutMs, accept)
+        WinsockDirect.udp(
+            physical, target, port, packet, timeoutMs, accept, mode,
+        )
     } else {
-        NioDirect.udp(physical, target, port, packet, timeoutMs, accept)
+        NioDirect.udp(
+            physical, target, port, packet, timeoutMs, accept, mode,
+        )
     }
+
 
     private val DNS_SERVERS: List<InetAddress> = listOf(
         "223.5.5.5", "1.1.1.1", "8.8.8.8",
     ).map { InetAddress.getByName(it) }
+
+    // Literal-IP DoH endpoints (certificates carry the IP
+    // SANs); raced only after bound direct UDP fails.
+    private val DOH_ENDPOINTS: List<String> = listOf(
+        "https://223.5.5.5/dns-query",
+        "https://1.1.1.1/dns-query",
+        "https://8.8.8.8/dns-query",
+    )
 }
 
 internal const val DNS_TYPE_A = 1
@@ -542,19 +865,28 @@ private class NoDirectPathException(cause: Throwable? = null) :
 
 private object NioDirect {
     fun tcp(
-        physical: PhysicalInterface,
+        physical: PhysicalInterface?,
         target: InetAddress,
         port: Int,
         timeoutMs: Int,
+        mode: BindMode,
     ): DirectOutcome {
-        val local = physical.localFor(target)
-            ?: return DirectOutcome.NO_DIRECT_PATH
-        if ((local is Inet6Address) != (target is Inet6Address)) {
+        val local = if (mode == BindMode.UNBOUND) {
+            null
+        } else {
+            physical?.localFor(target)
+                ?: return DirectOutcome.NO_DIRECT_PATH
+        }
+        if (local != null &&
+            (local is Inet6Address) != (target is Inet6Address)
+        ) {
             return DirectOutcome.NO_DIRECT_PATH
         }
         return try {
             SocketChannel.open().use { channel ->
-                bindToPhysical(channel, physical, local)
+                if (physical != null && local != null) {
+                    bindToPhysical(channel, physical, local, mode)
+                }
                 channel.configureBlocking(false)
                 if (channel.connect(InetSocketAddress(target, port))) {
                     return DirectOutcome.OK
@@ -582,21 +914,30 @@ private object NioDirect {
     }
 
     fun udp(
-        physical: PhysicalInterface,
+        physical: PhysicalInterface?,
         target: InetAddress,
         port: Int,
         packet: ByteArray,
         timeoutMs: Int,
         accept: (ByteArray, Int) -> Boolean,
+        mode: BindMode,
     ): UdpDirectResult {
-        val local = physical.localFor(target)
-            ?: return UdpDirectResult.NoDirectPath
-        if ((local is Inet6Address) != (target is Inet6Address)) {
+        val local = if (mode == BindMode.UNBOUND) {
+            null
+        } else {
+            physical?.localFor(target)
+                ?: return UdpDirectResult.NoDirectPath
+        }
+        if (local != null &&
+            (local is Inet6Address) != (target is Inet6Address)
+        ) {
             return UdpDirectResult.NoDirectPath
         }
         return try {
             DatagramChannel.open().use { channel ->
-                bindToPhysical(channel, physical, local)
+                if (physical != null && local != null) {
+                    bindToPhysical(channel, physical, local, mode)
+                }
                 channel.configureBlocking(false)
                 channel.connect(InetSocketAddress(target, port))
                 channel.send(ByteBuffer.wrap(packet), InetSocketAddress(target, port))
@@ -630,23 +971,27 @@ private object NioDirect {
     }
 
     /**
-     * Source-bind + egress-force, failures are NOT silent
-     * (v0.1.13): a failed source bind, or a force option the
-     * JDK exposes but refuses, is NoDirectPath — the probe
-     * must never quietly ride the TUN. Only when the JDK
+     * Source-bind (+ egress-force in FORCED mode), failures
+     * are NOT silent: a failed source bind, or a force
+     * option the JDK exposes but refuses, is NoDirectPath
+     * for this attempt — the caller then falls back to an
+     * ordinary direct attempt instead of quietly riding
+     * the TUN inside the bound stage. Only when the JDK
      * exposes no force option at all (some macOS JDKs) does
-     * the source bind stand alone.
+     * the FORCED source bind stand alone.
      */
     private fun bindToPhysical(
         channel: java.nio.channels.NetworkChannel,
         physical: PhysicalInterface,
         local: InetAddress,
+        mode: BindMode,
     ) {
         try {
             channel.bind(InetSocketAddress(local, 0))
         } catch (e: Exception) {
             throw NoDirectPathException(e)
         }
+        if (mode != BindMode.FORCED) return
         // SO_BINDTODEVICE (Linux) / IP_BOUND_IF (macOS) are not
         // public ExtendedSocketOptions fields on every JDK, so
         // look them up among the channel's supported options.
@@ -734,66 +1079,104 @@ private object WinsockDirect {
         }
     }
 
-    /** Open a socket forced onto the physical interface.
-     *  IP_UNICAST_IF / IPV6_UNICAST_IF egress forcing AND the
-     *  source bind must BOTH succeed (v0.1.13): any failure
-     *  returns -1 = NO_DIRECT_PATH, never an unbound socket
-     *  that could ride the TUN and answer in 1ms. */
+    /**
+     * Open a probe socket in [mode].
+     *
+     * FORCED (v0.1.14): IP_UNICAST_IF / IPV6_UNICAST_IF
+     * egress forcing AND the source bind must both succeed,
+     * with the adapter's TRUE index from
+     * GetAdaptersAddresses matched by source IP (IfIndex
+     * for IPv4, Ipv6IfIndex for IPv6). The JDK's
+     * NetworkInterface.index is Ipv6IfIndex on Windows —
+     * feeding it to IP_UNICAST_IF was the v0.1.13
+     * all-nodes-fail bug — so an unverified IPv4 index is
+     * never forced; the attempt reports NO_DIRECT_PATH and
+     * the caller falls back to ordinary direct. The option
+     * is read back after setsockopt (MSDN: get returns host
+     * byte order) and a mismatch also fails the attempt.
+     * SOURCE_ONLY binds the physical source address only;
+     * UNBOUND binds nothing. Any failure returns -1.
+     */
     private fun openBound(
-        physical: PhysicalInterface,
+        physical: PhysicalInterface?,
         target: InetAddress,
         stream: Boolean,
+        mode: BindMode,
     ): Long {
         val lib = ws ?: return -1
         val v6 = target is Inet6Address
+        val local = if (mode == BindMode.UNBOUND) {
+            null
+        } else {
+            physical?.localFor(target)
+        }
+        if (mode != BindMode.UNBOUND &&
+            (local == null || (local is Inet6Address) != v6)
+        ) {
+            return -1
+        }
         val s = lib.socket(
             if (v6) AF_INET6 else AF_INET,
             if (stream) SOCK_STREAM else SOCK_DGRAM,
             if (stream) IPPROTO_TCP else IPPROTO_UDP,
         )
         if (s == -1L) return -1
-        val opt = Memory(4)
-        // IP_UNICAST_IF takes the index in network byte order;
-        // IPV6_UNICAST_IF in host order (MSDN).
-        if (v6) {
-            opt.setInt(0, physical.index)
-        } else {
-            opt.setByte(0, (physical.index shr 24).toByte())
-            opt.setByte(1, (physical.index shr 16).toByte())
-            opt.setByte(2, (physical.index shr 8).toByte())
-            opt.setByte(3, physical.index.toByte())
+        if (mode == BindMode.FORCED) {
+            val index = WindowsAdapterIndices.indexFor(local!!)
+                ?: if (v6) physical!!.index else null
+            if (index == null || index <= 0) {
+                lib.closesocket(s)
+                return -1
+            }
+            val optBytes = unicastIfOptionBytes(index, v6)
+            val opt = Memory(4).apply {
+                write(0, optBytes, 0, 4)
+            }
+            val rc = lib.setsockopt(
+                s,
+                if (v6) IPPROTO_IPV6 else IPPROTO_IP,
+                if (v6) IPV6_UNICAST_IF else IP_UNICAST_IF,
+                opt, 4,
+            )
+            if (rc != 0) {
+                lib.closesocket(s)
+                return -1
+            }
+            // Read back: get returns the index in host byte
+            // order for both families (MSDN). A mismatch
+            // means the force did not land where intended.
+            val readback = Memory(4)
+            val readbackLen = Memory(4).apply { setInt(0, 4) }
+            val grc = lib.getsockopt(
+                s,
+                if (v6) IPPROTO_IPV6 else IPPROTO_IP,
+                if (v6) IPV6_UNICAST_IF else IP_UNICAST_IF,
+                readback, readbackLen,
+            )
+            if (grc != 0 || readback.getInt(0) != index) {
+                lib.closesocket(s)
+                return -1
+            }
         }
-        val rc = lib.setsockopt(
-            s,
-            if (v6) IPPROTO_IPV6 else IPPROTO_IP,
-            if (v6) IPV6_UNICAST_IF else IP_UNICAST_IF,
-            opt, 4,
-        )
-        if (rc != 0) {
-            lib.closesocket(s)
-            return -1
-        }
-        val local = physical.localFor(target)
-        if (local == null || (local is Inet6Address) != v6) {
-            lib.closesocket(s)
-            return -1
-        }
-        val bindAddr = sockaddr(local, 0)
-        if (lib.bind(s, bindAddr, bindAddr.size().toInt()) != 0) {
-            lib.closesocket(s)
-            return -1
+        if (local != null) {
+            val bindAddr = sockaddr(local, 0)
+            if (lib.bind(s, bindAddr, bindAddr.size().toInt()) != 0) {
+                lib.closesocket(s)
+                return -1
+            }
         }
         return s
     }
 
     fun tcp(
-        physical: PhysicalInterface,
+        physical: PhysicalInterface?,
         target: InetAddress,
         port: Int,
         timeoutMs: Int,
+        mode: BindMode,
     ): DirectOutcome {
         val lib = ws ?: return DirectOutcome.NO_DIRECT_PATH
-        val s = openBound(physical, target, stream = true)
+        val s = openBound(physical, target, stream = true, mode)
         if (s == -1L) return DirectOutcome.NO_DIRECT_PATH
         try {
             val nonBlock = Memory(4).apply { setInt(0, 1) }
@@ -836,15 +1219,16 @@ private object WinsockDirect {
     }
 
     fun udp(
-        physical: PhysicalInterface,
+        physical: PhysicalInterface?,
         target: InetAddress,
         port: Int,
         packet: ByteArray,
         timeoutMs: Int,
         accept: (ByteArray, Int) -> Boolean,
+        mode: BindMode,
     ): UdpDirectResult {
         val lib = ws ?: return UdpDirectResult.NoDirectPath
-        val s = openBound(physical, target, stream = false)
+        val s = openBound(physical, target, stream = false, mode)
         if (s == -1L) return UdpDirectResult.NoDirectPath
         try {
             val addr = sockaddr(target, port)
@@ -871,6 +1255,144 @@ private object WinsockDirect {
             }
         } finally {
             lib.closesocket(s)
+        }
+    }
+}
+
+// ---------- Windows adapter indices (iphlpapi) ----------
+
+private interface IpHlpApi : Library {
+    fun GetAdaptersAddresses(
+        family: Int,
+        flags: Int,
+        reserved: Pointer?,
+        addresses: Pointer,
+        sizePointer: Pointer,
+    ): Int
+}
+
+/**
+ * True per-family adapter indices from GetAdaptersAddresses,
+ * matched by the adapter's unicast source address.
+ *
+ * This exists because the JDK's NetworkInterface.index on
+ * Windows is the adapter's Ipv6IfIndex (OpenJDK
+ * NetworkInterface_winXP.c: "the java.net.NetworkInterface
+ * abstraction only has index so the Ipv6IfIndex needs to map
+ * onto index"). IP_UNICAST_IF needs the IPv4 IfIndex; the
+ * two differ on many machines, and forcing egress with the
+ * IPv6 index blackholes/unreachables every probe — the
+ * v0.1.13 all-nodes-fail bug (VLESS 不可达, hy2/tuic 超时,
+ * while setsockopt/bind themselves succeeded).
+ *
+ * x64 IP_ADAPTER_ADDRESSES_LH layout: Length@0, IfIndex@4,
+ * Next@8, AdapterName@16, FirstUnicastAddress@24, …,
+ * OperStatus@104, Ipv6IfIndex@108. Unicast address node:
+ * Next@8, Address.lpSockaddr@16. Results cached 30s; any
+ * failure returns null and the caller falls back instead of
+ * forcing with an unverified index.
+ */
+private object WindowsAdapterIndices {
+    private const val AF_UNSPEC = 0
+    private const val GAA_SKIP_ANYCAST = 0x0002
+    private const val GAA_SKIP_MULTICAST = 0x0004
+    private const val GAA_SKIP_DNS_SERVER = 0x0008
+    private const val ERROR_BUFFER_OVERFLOW = 111
+    private const val CACHE_TTL_MS = 30_000L
+
+    // x64 structure offsets (see class doc).
+    private const val OFF_IF_INDEX = 4L
+    private const val OFF_NEXT = 8L
+    private const val OFF_FIRST_UNICAST = 24L
+    private const val OFF_IPV6_IF_INDEX = 108L
+    private const val OFF_UNICAST_NEXT = 8L
+    private const val OFF_UNICAST_SOCKADDR = 16L
+
+    private val api: IpHlpApi? by lazy {
+        try {
+            Native.load("iphlpapi", IpHlpApi::class.java)
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    /** address bytes (hex) -> (IfIndex, Ipv6IfIndex) */
+    @Volatile
+    private var cache: Map<String, Pair<Int, Int>> = emptyMap()
+
+    @Volatile
+    private var cacheAtMs: Long = 0
+
+    /** The index IP_UNICAST_IF / IPV6_UNICAST_IF needs for
+     *  the adapter owning [local], or null when unknown. */
+    fun indexFor(local: InetAddress): Int? {
+        val key = local.address.joinToString("") {
+            "%02x".format(it.toInt() and 0xFF)
+        }
+        val entry = synchronized(this) {
+            if (System.currentTimeMillis() - cacheAtMs > CACHE_TTL_MS) {
+                cache = loadAdapters()
+                cacheAtMs = System.currentTimeMillis()
+            }
+            cache[key]
+        } ?: return null
+        val index = if (local is Inet6Address) entry.second
+        else entry.first
+        return index.takeIf { it > 0 }
+    }
+
+    private fun loadAdapters(): Map<String, Pair<Int, Int>> {
+        val lib = api ?: return emptyMap()
+        if (Native.POINTER_SIZE != 8) return emptyMap()
+        return try {
+            var size = 16 * 1024
+            var buffer: Memory? = null
+            var rc = ERROR_BUFFER_OVERFLOW
+            var guard = 0
+            while (rc == ERROR_BUFFER_OVERFLOW && guard++ < 4) {
+                buffer = Memory(size.toLong())
+                val sizePtr = Memory(4).apply { setInt(0, size) }
+                rc = lib.GetAdaptersAddresses(
+                    AF_UNSPEC,
+                    GAA_SKIP_ANYCAST or GAA_SKIP_MULTICAST or
+                        GAA_SKIP_DNS_SERVER,
+                    null, buffer, sizePtr,
+                )
+                size = sizePtr.getInt(0)
+            }
+            if (rc != 0 || buffer == null) return emptyMap()
+            val found = mutableMapOf<String, Pair<Int, Int>>()
+            var adapter: Pointer? = buffer
+            var hops = 0
+            while (adapter != null && hops++ < 256) {
+                val ifIndex = adapter.getInt(OFF_IF_INDEX)
+                val ipv6IfIndex = adapter.getInt(OFF_IPV6_IF_INDEX)
+                var unicast = adapter.getPointer(OFF_FIRST_UNICAST)
+                var uHops = 0
+                while (unicast != null && uHops++ < 256) {
+                    val sockaddr =
+                        unicast.getPointer(OFF_UNICAST_SOCKADDR)
+                    if (sockaddr != null) {
+                        val family = sockaddr.getShort(0).toInt()
+                        val addrBytes = when (family) {
+                            2 -> sockaddr.getByteArray(4, 4)
+                            23 -> sockaddr.getByteArray(8, 16)
+                            else -> null
+                        }
+                        if (addrBytes != null) {
+                            val key = addrBytes.joinToString("") {
+                                "%02x".format(it.toInt() and 0xFF)
+                            }
+                            found[key] = ifIndex to ipv6IfIndex
+                        }
+                    }
+                    unicast = unicast.getPointer(OFF_UNICAST_NEXT)
+                }
+                adapter = adapter.getPointer(OFF_NEXT)
+            }
+            found
+        } catch (e: Throwable) {
+            emptyMap()
         }
     }
 }

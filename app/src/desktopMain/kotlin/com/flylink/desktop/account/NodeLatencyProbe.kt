@@ -28,16 +28,21 @@ import java.util.concurrent.Future
  *   Negotiation packet, and the round trip is the latency. A
  *   server that silently drops it reports an honest timeout.
  *
- * Production probes ONLY through the physical interface,
+ * Production probes bound to the physical interface first,
  * bypassing TUN/proxy routing + fake-IP DNS (see
- * PhysicalDirectProbe). Yi 2026-12-23 v0.1.13: the earlier
- * parallel race (system route / hostname / system-proxy
- * CONNECT / DoH) let a local TUN answer in 1ms and win, so
- * every non-direct path is deleted. If no physical interface
- * can be bound + egress-forced, the result is
- * Failed(NO_DIRECT_PATH) — 失败·无法直连测速, never a
- * tunnel-measured ms. DNS is direct UDP bound to the physical
- * interface; no system resolver, no DoH, no proxy.
+ * PhysicalDirectProbe). v0.1.13 made that the only path and
+ * every node failed: the JDK's Windows interface index is
+ * Ipv6IfIndex, not the IPv4 IfIndex IP_UNICAST_IF needs.
+ * v0.1.14 forces with the true per-family index and, when
+ * the bound path still cannot bind/force or is
+ * unreachable/times out, falls back to an ordinary direct
+ * socket to the target IP (never a system proxy). While a
+ * TUN is active an ordinary answer in <3ms is the local
+ * stack and is rejected as 本地应答, never shown as ms;
+ * slower ordinary answers and any answer with no TUN up
+ * are real round trips, connected or not. DNS is bound
+ * direct UDP, then DoH to a literal resolver IP with
+ * Proxy.NO_PROXY; never the system resolver/proxy.
  *
  * Only public addresses are probed: a subscription artifact must
  * never turn the client into a LAN port scanner, so loopback /
@@ -67,11 +72,12 @@ class NodeLatencyProbe(
                 probeTcp(addresses, endpoint.port, started)
             }
         }
-        // Production: physical-interface direct only (v0.1.13).
-        // DNS via bound direct UDP; TCP/QUIC via bound +
-        // egress-forced sockets. No system route, no hostname
-        // dial, no system proxy, no DoH — a TUN local answer
-        // can never win a race that no longer exists.
+        // Production (v0.1.14): bound physical path first,
+        // ordinary direct fallback when it fails/unreachable,
+        // <3ms ordinary answers rejected while a TUN is up.
+        // No hostname dial, no system proxy, no system
+        // resolver — every socket dials a resolved public IP.
+        val tunnelActive = PhysicalDirect.tunnelActive()
         val addresses = when (
             val resolved = PhysicalDirect.resolveDirect(
                 endpoint.server, DNS_BUDGET_MS,
@@ -93,8 +99,7 @@ class NodeLatencyProbe(
         val udp = endpoint.protocol.lowercase() in UDP_PROTOCOLS
         val attempts = addresses.map { address ->
             Callable<NodeLatency> {
-                val startedAt = System.nanoTime()
-                val outcome = if (udp) {
+                val result = if (udp) {
                     val dcid = ByteArray(8).also {
                         SecureRandom().nextBytes(it)
                     }
@@ -104,18 +109,22 @@ class NodeLatencyProbe(
                     PhysicalDirect.udpExchange(
                         address, endpoint.port,
                         quicVersionProbePacket(dcid, scid),
-                        ATTEMPT_BUDGET_MS,
+                        ATTEMPT_BUDGET_MS, tunnelActive,
                     ) { data, len ->
                         isVersionNegotiation(data, len, dcid, scid)
                     }
                 } else {
                     PhysicalDirect.tcp(
                         address, endpoint.port, ATTEMPT_BUDGET_MS,
+                        tunnelActive,
                     )
                 }
-                when (outcome) {
+                when (result.outcome) {
+                    // The winning attempt's own elapsed: a
+                    // fallback after a blackholed bound stage
+                    // reports the real round trip.
                     DirectOutcome.OK -> NodeLatency.Ok(
-                        elapsedMs(startedAt).coerceAtLeast(1),
+                        result.elapsedMs.coerceAtLeast(1),
                     )
                     DirectOutcome.TIMEOUT -> NodeLatency.Timeout(
                         LatencyFailReason.NO_ANSWER,
@@ -125,6 +134,9 @@ class NodeLatencyProbe(
                     )
                     DirectOutcome.NO_DIRECT_PATH -> NodeLatency.Failed(
                         LatencyFailReason.NO_DIRECT_PATH,
+                    )
+                    DirectOutcome.LOCAL_ANSWER -> NodeLatency.Failed(
+                        LatencyFailReason.LOCAL_ANSWER,
                     )
                     DirectOutcome.FAILED -> NodeLatency.Failed(
                         LatencyFailReason.UNREACHABLE,
@@ -160,6 +172,7 @@ class NodeLatencyProbe(
                     // proves a direct path existed, so it
                     // outranks another address's bind failure.
                     LatencyFailReason.NO_DIRECT_PATH -> 2
+                    LatencyFailReason.LOCAL_ANSWER -> 2
                     else -> 1
                 }
                 is NodeLatency.Timeout -> 3
@@ -293,7 +306,8 @@ class NodeLatencyProbe(
 
     companion object {
         const val DEFAULT_TIMEOUT_MS = 6_000
-        const val DNS_BUDGET_MS = 2_500L
+        // Bound UDP stage + DoH fallback stage.
+        const val DNS_BUDGET_MS = 4_000L
         const val ATTEMPT_BUDGET_MS = 5_000
         const val RACE_BUDGET_MS = 7_000L
         private val UDP_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
