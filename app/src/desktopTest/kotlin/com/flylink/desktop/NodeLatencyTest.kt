@@ -152,9 +152,9 @@ class NodeLatencyTest {
         val app = source("src/commonMain/kotlin/com/flylink/desktop/App.kt")
         // Nav: unselected/help/person text black, selected blue.
         assertTrue("0xFF344963" !in app)
-        assertTrue(
-            "tr(\"帮助中心\", \"Help center\"), color = FlinkColors.Ink" in app,
-        )
+        // Icon-only help/latency/sync with spin feedback (Yi 2026-12-23).
+        assertTrue("FlinkIcon.CircleHelp, 20, FlinkColors.Ink" in app)
+        assertTrue("SpinningFlinkIcon" in app)
         assertTrue("color = FlinkColors.Ink, style = FlinkType.PersonSub" in app)
         assertTrue(
             "color = if (selected) Color(0xFF074AC1) else FlinkColors.Ink" in app,
@@ -169,7 +169,7 @@ class NodeLatencyTest {
         assertTrue("color = FlinkColors.Brand" in settings)
         // Nodes: 延迟 column + test entry, no favorite star column.
         assertTrue("tr(\"延迟\", \"Latency\")" in app)
-        assertTrue("tr(\"延迟测试\", \"Test latency\")" in app)
+        assertTrue("FlinkIcon.Gauge, account.latencyTesting" in app)
         assertTrue("tr(\"收藏\", \"Favorite\")" !in app)
         assertTrue("StarGlyph" !in app)
         assertTrue("tr(\"延迟优先\", \"Lowest latency\")" in app)
