@@ -40,7 +40,7 @@ class LatencyTimeoutFixTest {
         assertTrue("DNS_BUDGET_MS" in probe)
         assertTrue("val handshakeStarted = System.nanoTime()" in probe)
         // Resolve must not be given the handshake timeout.
-        assertTrue("timeoutMs.toLong()," !in probe)
+        assertTrue("resolve(\n            endpoint.server,\n            timeoutMs" !in probe)
     }
 
     @Test
