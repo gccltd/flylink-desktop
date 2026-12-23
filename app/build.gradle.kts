@@ -87,8 +87,8 @@ compose.desktop {
             modules("java.net.http", "java.instrument", "jdk.unsupported")
             packageName = "FlyLink"
             // Overridable so CI can prove an in-place upgrade
-            // (0.1.0 -> 0.1.4) with the same upgradeUuid:
-            //   ./gradlew :app:packageMsi -Pflylink.packageVersion=0.1.4
+            // (0.1.0 -> 0.1.5) with the same upgradeUuid:
+            //   ./gradlew :app:packageMsi -Pflylink.packageVersion=0.1.5
             packageVersion =
                 providers.gradleProperty("flylink.packageVersion").orElse("0.1.5").get()
             description = "FlinkVPN desktop client (development build)"
