@@ -1,0 +1,246 @@
+name: Release
+
+# FlinkVPN Desktop GitHub Release (Yi 2026-12-23): pushing a
+# vX.Y.Z tag builds the signed Windows MSI on a Windows runner,
+# verifies it passes the in-app updater's dual-accept signature
+# rule (Valid formal cert OR NotTrusted + pinned self-signed
+# thumbprint), generates a SHA-256 checksum file, and publishes
+# a GitHub Release with MSI + checksum. Signing secrets are
+# REQUIRED here (unlike CI test builds): a release never ships
+# unsigned. The tag version must equal FlinkAppVersion and the
+# packageVersion default, or the build fails before packaging.
+# Release notes live in docs/release-notes/vX.Y.Z.md.
+# Production grant issuance (M6) is NOT enabled by a release;
+# formal nodes stay gated separately.
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-release:
+    name: Windows MSI release (build/sign/verify/publish)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/helper/go.mod
+      - name: Resolve version from tag and assert pinned version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "tag is not vX.Y.Z: ${{ github.ref_name }}"
+          }
+          $app = Get-Content app/src/commonMain/kotlin/com/flylink/desktop/App.kt -Raw
+          if ($app -notmatch ('const val FlinkAppVersion = "' + [regex]::Escape($version) + '"')) {
+            throw "FlinkAppVersion does not equal tag version $version"
+          }
+          $gradle = Get-Content app/build.gradle.kts -Raw
+          if ($gradle -notmatch ('orElse\("' + [regex]::Escape($version) + '"\)')) {
+            throw "packageVersion default does not equal tag version $version"
+          }
+          $notes = "docs/release-notes/v$version.md"
+          if (-not (Test-Path $notes)) { throw "release notes missing: $notes" }
+          Add-Content $env:GITHUB_ENV "FLYLINK_VERSION=$version"
+          Add-Content $env:GITHUB_ENV "FLYLINK_NOTES=$notes"
+          Write-Host "RELEASE-VERSION-OK: $version (app + package + notes in step)"
+      - name: Install Android platform 36 (runner-preinstalled SDK)
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKM=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager* 2>/dev/null | head -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0"
+      - name: Stage flylink-engine.exe into Engine resources
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force app/resources/windows-x64/Engine | Out-Null
+          Push-Location windows/helper
+          go build -o ../../app/resources/windows-x64/Engine/flylink-engine.exe ./cmd/flylink-engine
+          if ($LASTEXITCODE -ne 0) { throw "helper build failed" }
+          Pop-Location
+      - name: Stage pinned Mihomo + Wintun + licenses + SBOM
+        shell: pwsh
+        run: '& windows/ci/Stage-Engine.ps1'
+      - name: Ensure WiX Toolset v3 on PATH
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $wix) {
+              choco install wixtoolset --no-progress -y
+              if ($LASTEXITCODE -ne 0) { throw "choco wixtoolset failed" }
+              $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            }
+            if (-not $wix) { throw "candle.exe not found" }
+            $dir = Split-Path $wix.FullName
+            Add-Content $env:GITHUB_PATH $dir
+            $env:PATH = "$dir;$env:PATH"
+          }
+          candle.exe -? | Select-Object -First 2
+      - name: Build app image (createDistributable)
+        shell: bash
+        run: ./gradlew :app:createDistributable "-Pflylink.packageVersion=${FLYLINK_VERSION}" --stacktrace
+      - name: Locate app image
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
+            Select-Object -First 1
+          if (-not $exe) { throw "app image FlyLink.exe not found" }
+          Add-Content $env:GITHUB_ENV "FLYLINK_APP_IMAGE=$($exe.Directory.FullName)"
+          Write-Host "app image: $($exe.Directory.FullName)"
+      - name: Sign FlyLink.exe + flylink-engine.exe (required)
+        shell: pwsh
+        env:
+          FLYLINK_SIGNING_PFX_BASE64: ${{ secrets.FLYLINK_SIGNING_PFX_BASE64 }}
+          FLYLINK_SIGNING_PFX_PASSWORD: ${{ secrets.FLYLINK_SIGNING_PFX_PASSWORD }}
+        run: |
+          if (-not $env:FLYLINK_SIGNING_PFX_BASE64 -or -not $env:FLYLINK_SIGNING_PFX_PASSWORD) {
+            throw "release signing secrets missing; refusing to ship unsigned"
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "flylink-signing.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:FLYLINK_SIGNING_PFX_BASE64))
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { throw "signtool.exe not found" }
+            $targets = @(
+              (Join-Path $env:FLYLINK_APP_IMAGE "FlyLink.exe"),
+              (Get-ChildItem $env:FLYLINK_APP_IMAGE -Recurse -Filter flylink-engine.exe |
+                Select-Object -First 1).FullName
+            )
+            foreach ($target in $targets) {
+              Set-ItemProperty -LiteralPath $target -Name IsReadOnly -Value $false
+              & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:FLYLINK_SIGNING_PFX_PASSWORD `
+                /tr http://timestamp.digicert.com /td SHA256 $target
+              if ($LASTEXITCODE -ne 0) { throw "signtool sign failed: $target" }
+              $thumb = (Get-AuthenticodeSignature $target).SignerCertificate.Thumbprint
+              if ($thumb -ne "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB") {
+                throw "signer thumbprint mismatch: $target"
+              }
+              Write-Host "signed $target thumbprint=$thumb"
+            }
+            Write-Host "EXE-SIGNING-OK"
+          } finally {
+            if (Test-Path $pfx) { Remove-Item $pfx -Force }
+          }
+      - name: Build MSI (WiX, ProductName FlinkVPN)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-$env:FLYLINK_VERSION.msi"
+          & windows/ci/Build-Msi.ps1 -AppImageDir $env:FLYLINK_APP_IMAGE -Version $env:FLYLINK_VERSION -OutMsi $out
+          Add-Content $env:GITHUB_ENV "FLYLINK_MSI_PATH=$out"
+      - name: Verify MSI metadata (ProductName/version/UpgradeCode)
+        shell: pwsh
+        run: |
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.OpenDatabase($env:FLYLINK_MSI_PATH, 0)
+          function Get-MsiPairs([string]$sql) {
+            $view = $db.OpenView($sql)
+            [void]$view.Execute()
+            $pairs = @{}
+            while ($rec = $view.Fetch()) {
+              $pairs[$rec.StringData(1)] = $rec.StringData(2)
+            }
+            [void]$view.Close()
+            return $pairs
+          }
+          $props = Get-MsiPairs 'SELECT `Property`, `Value` FROM `Property`'
+          $dirs = Get-MsiPairs 'SELECT `Directory`, `DefaultDir` FROM `Directory`'
+          $shortcutMap = Get-MsiPairs 'SELECT `Shortcut`, `Name` FROM `Shortcut`'
+          $shortcuts = @($shortcutMap.Values | Where-Object { $_ })
+          Write-Host "MSI-METADATA ProductName=$($props['ProductName']) ProductVersion=$($props['ProductVersion']) UpgradeCode=$($props['UpgradeCode']) shortcuts=$($shortcuts -join ',') menuDir=$($dirs['ProgramMenuDir'])"
+          if ($props['ProductName'] -ne "FlinkVPN") { throw "ProductName is not FlinkVPN" }
+          if ($props['ProductVersion'] -ne $env:FLYLINK_VERSION) { throw "ProductVersion mismatch" }
+          if ($props['UpgradeCode'] -ne "{AE643E6F-8CE9-45AB-B282-5650B74D3BC3}") { throw "UpgradeCode changed" }
+          if (@($shortcuts | Where-Object { $_ -match "FlinkVPN" }).Count -lt 2) { throw "FlinkVPN shortcuts missing" }
+          if ($dirs['ProgramMenuDir'] -notmatch "FlinkVPN") { throw "Start-menu folder is not FlinkVPN" }
+          Write-Host "MSI-METADATA-OK: FlinkVPN $env:FLYLINK_VERSION, UpgradeCode unchanged"
+      - name: Sign MSI (required) + dual-accept verify
+        shell: pwsh
+        env:
+          FLYLINK_SIGNING_PFX_BASE64: ${{ secrets.FLYLINK_SIGNING_PFX_BASE64 }}
+          FLYLINK_SIGNING_PFX_PASSWORD: ${{ secrets.FLYLINK_SIGNING_PFX_PASSWORD }}
+        run: |
+          if (-not $env:FLYLINK_SIGNING_PFX_BASE64 -or -not $env:FLYLINK_SIGNING_PFX_PASSWORD) {
+            throw "release signing secrets missing; refusing to ship unsigned"
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "flylink-signing.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:FLYLINK_SIGNING_PFX_BASE64))
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { throw "signtool.exe not found" }
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:FLYLINK_SIGNING_PFX_PASSWORD `
+              /tr http://timestamp.digicert.com /td SHA256 $env:FLYLINK_MSI_PATH
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed" }
+          } finally {
+            if (Test-Path $pfx) { Remove-Item $pfx -Force }
+          }
+          $sig = Get-AuthenticodeSignature $env:FLYLINK_MSI_PATH
+          $status = [string]$sig.Status
+          $thumb = [string]$sig.SignerCertificate.Thumbprint
+          Write-Host "MSI-SIGNATURE status=$status thumbprint=$thumb message=$($sig.StatusMessage)"
+          $accepted = ($status -eq "Valid") -or `
+            (($status -eq "NotTrusted" -or $status -eq "UnknownError") -and $thumb -eq "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB")
+          if (-not $accepted) {
+            throw "MSI would be refused by in-app updater: status=$status thumbprint=$thumb"
+          }
+          Write-Host "DUAL-ACCEPT-OK: status=$status passes Valid-or-pinned-thumbprint rule"
+          Add-Content $env:GITHUB_STEP_SUMMARY "MSI signature: status $status, thumbprint $thumb (dual-accept OK)"
+      - name: SHA-256 checksum file (final, after signing)
+        shell: pwsh
+        run: |
+          $msi = Get-Item $env:FLYLINK_MSI_PATH
+          $hash = (Get-FileHash $msi.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sumPath = "$($msi.FullName).sha256"
+          Set-Content -LiteralPath $sumPath -Value "$hash  $($msi.Name)" -Encoding ASCII
+          Add-Content $env:GITHUB_ENV "FLYLINK_SHA_PATH=$sumPath"
+          Write-Host "MSI-FINAL name=$($msi.Name) size=$($msi.Length) sha256=$hash"
+          Add-Content $env:GITHUB_STEP_SUMMARY "MSI: $($msi.Name) | size $($msi.Length) bytes | SHA-256 $hash"
+      - name: Publish GitHub Release (MSI + SHA-256)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:FLYLINK_VERSION"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $env:FLYLINK_MSI_PATH $env:FLYLINK_SHA_PATH `
+              --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+            gh release edit $tag --repo $env:GITHUB_REPOSITORY `
+              --title "FlinkVPN v$env:FLYLINK_VERSION" --notes-file $env:FLYLINK_NOTES
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
+          } else {
+            gh release create $tag $env:FLYLINK_MSI_PATH $env:FLYLINK_SHA_PATH `
+              --repo $env:GITHUB_REPOSITORY `
+              --title "FlinkVPN v$env:FLYLINK_VERSION" --notes-file $env:FLYLINK_NOTES
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }
+          $url = gh release view $tag --repo $env:GITHUB_REPOSITORY --json url --jq .url
+          Write-Host "RELEASE-PUBLISHED $url"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Release: $url"
+      - name: Upload release artifact copy (backup evidence)
+        uses: actions/upload-artifact@v4
+        with:
+          name: flinkvpn-release-${{ github.ref_name }}
+          path: |
+            app/build/compose/binaries/main/msi/FlinkVPN-*.msi
+            app/build/compose/binaries/main/msi/FlinkVPN-*.msi.sha256
+          if-no-files-found: error
+          retention-days: 30

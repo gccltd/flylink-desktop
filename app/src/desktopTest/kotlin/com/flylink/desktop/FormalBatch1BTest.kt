@@ -263,55 +263,141 @@ class FormalBatch1BTest {
                 ),
             )
             var launched = 0
-            fun installer(status: String?) = UpdateInstaller(
+            fun installer(info: SignatureInfo?) = UpdateInstaller(
                 osName = "Windows 11",
                 tempDir = dir,
                 download = { _, target -> target.writeBytes(payload) },
-                signatureStatus = { status },
+                signatureInfo = { info },
                 launch = { launched++ },
             )
+            val pinned = TrustedSignerThumbprints.single()
+            // Formal CA signature (Valid) passes with any signer.
             assertEquals(
                 UpdateInstallResult.Launched,
-                installer("Valid").downloadVerifyAndLaunch(available(digest)),
+                installer(SignatureInfo("Valid", "A".repeat(40)))
+                    .downloadVerifyAndLaunch(available(digest)),
             )
             assertEquals(1, launched)
-            // Digest mismatch: refuse, delete, never launch.
-            assertTrue(
-                installer("Valid")
-                    .downloadVerifyAndLaunch(available("b".repeat(64)))
-                    is UpdateInstallResult.Failed,
+            // Self-signed release (Yi 2026-12-23 fingerprint
+            // whitelist): NotTrusted passes ONLY with the pinned
+            // signer thumbprint, case/space-insensitively.
+            assertEquals(
+                UpdateInstallResult.Launched,
+                installer(
+                    SignatureInfo(
+                        "NotTrusted",
+                        pinned.lowercase().chunked(4).joinToString(" "),
+                    ),
+                ).downloadVerifyAndLaunch(available(digest)),
             )
-            assertEquals(1, launched)
-            assertFalse(File(dir, "FlyLink-0.3.0.msi").exists())
-            // Signature not Valid: refuse.
+            assertEquals(2, launched)
+            // NotTrusted with any other signer: refuse + delete.
             assertTrue(
-                installer("NotSigned")
+                installer(SignatureInfo("NotTrusted", "B".repeat(40)))
                     .downloadVerifyAndLaunch(available(digest))
                     is UpdateInstallResult.Failed,
             )
-            assertEquals(1, launched)
+            assertEquals(2, launched)
+            assertFalse(File(dir, "FlyLink-0.3.0.msi").exists())
+            // Tampered after signing: HashMismatch refuses even
+            // with the pinned thumbprint.
+            assertTrue(
+                installer(SignatureInfo("HashMismatch", pinned))
+                    .downloadVerifyAndLaunch(available(digest))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(2, launched)
+            assertFalse(File(dir, "FlyLink-0.3.0.msi").exists())
+            // Unsigned / unreadable signature: refuse.
+            for (info in listOf(
+                SignatureInfo("NotSigned", null),
+                SignatureInfo("NotSigned", pinned),
+                SignatureInfo("Incompatible", pinned),
+                SignatureInfo(null, pinned),
+                null,
+            )) {
+                assertTrue(
+                    installer(info)
+                        .downloadVerifyAndLaunch(available(digest))
+                        is UpdateInstallResult.Failed,
+                )
+            }
+            assertEquals(2, launched)
+            // Digest mismatch: refuse, delete, never launch.
+            assertTrue(
+                installer(SignatureInfo("Valid", pinned))
+                    .downloadVerifyAndLaunch(available("b".repeat(64)))
+                    is UpdateInstallResult.Failed,
+            )
+            assertEquals(2, launched)
+            assertFalse(File(dir, "FlyLink-0.3.0.msi").exists())
             // No published digest: refuse.
             assertTrue(
-                installer("Valid")
+                installer(SignatureInfo("Valid", pinned))
                     .downloadVerifyAndLaunch(available(null))
                     is UpdateInstallResult.Failed,
             )
-            assertEquals(1, launched)
+            assertEquals(2, launched)
             // Non-Windows cannot verify an MSI signature: refuse.
             val linux = UpdateInstaller(
                 osName = "Linux", tempDir = dir,
                 download = { _, target -> target.writeBytes(payload) },
-                signatureStatus = { "Valid" },
+                signatureInfo = { SignatureInfo("Valid", pinned) },
                 launch = { launched++ },
             )
             assertTrue(
                 linux.downloadVerifyAndLaunch(available(digest))
                     is UpdateInstallResult.Failed,
             )
-            assertEquals(1, launched)
+            assertEquals(2, launched)
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun signatureDualAcceptDecision() {
+        val pinned = TrustedSignerThumbprints.single()
+        // Formal OV path: Valid accepts any signer.
+        assertTrue(signatureAccepted(SignatureInfo("Valid", "C".repeat(40))))
+        assertTrue(signatureAccepted(SignatureInfo("valid", null)))
+        // Whitelist path: untrusted-chain status + pinned
+        // thumbprint only. The real self-signed MSI reports
+        // UnknownError on the CI runner (measured PR #76), not
+        // NotTrusted, so both statuses must pass with the pin
+        // and neither passes with any other signer.
+        assertTrue(signatureAccepted(SignatureInfo("NotTrusted", pinned)))
+        assertTrue(
+            signatureAccepted(
+                SignatureInfo("NotTrusted", pinned.lowercase()),
+            ),
+        )
+        assertFalse(
+            signatureAccepted(
+                SignatureInfo("NotTrusted", "D".repeat(40)),
+            ),
+        )
+        assertFalse(signatureAccepted(SignatureInfo("NotTrusted", null)))
+        assertFalse(signatureAccepted(SignatureInfo("NotTrusted", "")))
+        assertTrue(signatureAccepted(SignatureInfo("UnknownError", pinned)))
+        assertFalse(
+            signatureAccepted(
+                SignatureInfo("UnknownError", "D".repeat(40)),
+            ),
+        )
+        assertFalse(signatureAccepted(SignatureInfo("UnknownError", null)))
+        // Tampered / unsigned / unreadable never pass, pinned or not.
+        assertFalse(signatureAccepted(SignatureInfo("HashMismatch", pinned)))
+        assertFalse(signatureAccepted(SignatureInfo("NotSigned", pinned)))
+        assertFalse(signatureAccepted(SignatureInfo("Incompatible", pinned)))
+        assertFalse(signatureAccepted(SignatureInfo(null, pinned)))
+        assertFalse(signatureAccepted(null))
+        // The pinned set is exactly the self-signed cert CI signs
+        // with (public fingerprint, expires 2029-12-19).
+        assertEquals(
+            setOf("DD8FF7A83D71D59C9BB393DF0596D550AF157BFB"),
+            TrustedSignerThumbprints,
+        )
     }
 
     @Test
@@ -330,6 +416,15 @@ class FormalBatch1BTest {
         assertTrue(signatureAt in 0 until launchAt, "signature before launch")
         assertTrue("Get-AuthenticodeSignature" in checker)
         assertTrue("msiexec.exe" in checker)
+        // Dual-accept (Yi 2026-12-23): pinned self-signed signer
+        // thumbprint in the app must be the exact thumbprint CI
+        // asserts after signing, or the whitelist would never
+        // match a real release MSI.
+        val pinned = TrustedSignerThumbprints.single()
+        assertTrue(pinned in checker, "pinned thumbprint missing")
+        assertTrue("NotTrusted" in checker)
+        assertTrue("HashMismatch" in checker)
+        assertTrue("SignerCertificate.Thumbprint" in checker)
         val app = mainSource("App.kt")
         // Settings offers all three theme choices.
         for (label in listOf("跟随系统", "浅色", "深色")) {

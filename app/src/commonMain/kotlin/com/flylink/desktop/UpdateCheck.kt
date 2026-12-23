@@ -7,8 +7,11 @@ package com.flylink.desktop
  * compares versions, and — only when the user asks to upgrade —
  * downloads the release's MSI asset to a temp directory,
  * verifies its SHA-256 against the release asset digest and
- * its Authenticode signature, and starts the installer only
- * when both pass. Any failure installs nothing. No release
+ * its Authenticode signature (dual-accept: Valid formal
+ * certificate, or untrusted-chain status with the pinned
+ * signer thumbprint — see UpdateChecker.kt), and starts the
+ * installer only when both pass. Any failure installs
+ * nothing and deletes the download. No release
  * published yet is reported as such, never as "latest".
  */
 sealed interface UpdateCheckResult {

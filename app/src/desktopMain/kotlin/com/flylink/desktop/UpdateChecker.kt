@@ -102,16 +102,80 @@ internal fun parseMsiAsset(releaseJson: String): UpdateAsset? {
 }
 
 /**
+ * Signer-certificate thumbprints pinned into the app
+ * (Yi 2026-12-23, fingerprint-whitelist release): the current
+ * self-signed FlinkVPN code-signing certificate (expires
+ * 2029-12-19; the same thumbprint CI asserts after signing,
+ * see .github/workflows/ci.yml). A self-signed MSI reports
+ * Authenticode status NotTrusted — on the CI runner it
+ * actually reports UnknownError (untrusted chain; measured
+ * 2026-12-23, PR #76) — even though its signature is intact,
+ * so the in-app updater accepts that
+ * exact signer by thumbprint until the Certum OV certificate
+ * lands; a formally signed package passes via Valid instead.
+ * This is a public certificate fingerprint, not a secret.
+ */
+internal val TrustedSignerThumbprints: Set<String> = setOf(
+    "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB",
+)
+
+/** Authenticode outcome for one file: Windows status string
+ * (Valid / NotTrusted / HashMismatch / NotSigned / …) plus the
+ * signer certificate thumbprint when a signer exists. */
+data class SignatureInfo(
+    val status: String?,
+    val thumbprint: String?,
+)
+
+/** Thumbprints compare case/space/colon-insensitively. */
+internal fun normalizeThumbprint(thumbprint: String?): String =
+    thumbprint.orEmpty().filter { it.isLetterOrDigit() }.uppercase()
+
+/**
+ * Dual-accept signature decision (Yi 2026-12-23):
+ * - Valid: a CA-issued (e.g. Certum OV) signature whose chain
+ *   Windows trusts and whose hash matches — accept any signer.
+ * - NotTrusted/UnknownError + pinned thumbprint: the chain is
+ *   untrusted because the cert is self-signed (Windows reports
+ *   either status for that; the real signed MSI measured
+ *   UnknownError on the CI runner, PR #76). Chain trust is
+ *   exactly what the thumbprint pin replaces, so accept only
+ *   our exact pinned signer in those two statuses.
+ * Everything else refuses — in particular HashMismatch (file
+ * tampered after signing) refuses even when the thumbprint is
+ * pinned, and NotSigned/Incompatible/unreadable never pass.
+ * The SHA-256-vs-release-digest check runs before this, so a
+ * swapped file fails there first regardless of signature.
+ */
+internal fun signatureAccepted(
+    info: SignatureInfo?,
+    trustedThumbprints: Set<String> = TrustedSignerThumbprints,
+): Boolean {
+    val status = info?.status?.trim().orEmpty()
+    if (status.equals("Valid", ignoreCase = true)) return true
+    val untrustedChain = status.equals("NotTrusted", ignoreCase = true) ||
+        status.equals("UnknownError", ignoreCase = true)
+    if (!untrustedChain) return false
+    val thumbprint = normalizeThumbprint(info?.thumbprint)
+    if (thumbprint.isEmpty()) return false
+    return trustedThumbprints.any { normalizeThumbprint(it) == thumbprint }
+}
+
+/**
  * Download → verify → launch, in that order, installing
  * nothing on any failure (Yi 2026-12-23):
  * 1. MSI asset downloads to a temp directory.
  * 2. SHA-256 of the downloaded file must equal the release
  *    asset digest (missing digest = refuse).
- * 3. Authenticode signature must verify as Valid (Windows
+ * 3. Authenticode signature must pass [signatureAccepted]:
+ *    Valid formal certificate OR untrusted-chain status
+ *    (NotTrusted/UnknownError) with the pinned
+ *    self-signed signer thumbprint (Windows
  *    Get-AuthenticodeSignature; other hosts cannot verify an
  *    MSI signature and refuse rather than guess).
  * 4. Only then msiexec starts the upgrade.
- * Download/signature/launch are injectable for tests.
+ * Any verification failure deletes the download and installs
+ * nothing. Download/signature/launch are injectable for tests.
  */
 class UpdateInstaller(
     private val osName: String = System.getProperty("os.name") ?: "",
@@ -119,7 +183,7 @@ class UpdateInstaller(
         System.getProperty("java.io.tmpdir"), "flylink-update",
     ),
     private val download: suspend (String, File) -> Unit = ::downloadFile,
-    private val signatureStatus: (File) -> String? = ::authenticodeStatus,
+    private val signatureInfo: (File) -> SignatureInfo? = ::authenticodeInfo,
     private val launch: (File) -> Unit = ::launchMsi,
 ) {
     suspend fun downloadVerifyAndLaunch(
@@ -160,11 +224,13 @@ class UpdateInstaller(
                         "SHA-256 mismatch with release digest",
                     )
                 }
-                val status = signatureStatus(target)
-                if (!status.equals("Valid", ignoreCase = true)) {
+                val info = signatureInfo(target)
+                if (!signatureAccepted(info)) {
                     target.delete()
                     return@withContext UpdateInstallResult.Failed(
-                        "signature not valid: ${status ?: "unreadable"}",
+                        "signature not valid: " +
+                            "${info?.status ?: "unreadable"} " +
+                            "thumbprint=${info?.thumbprint ?: "none"}",
                     )
                 }
                 launch(target)
@@ -209,12 +275,18 @@ private suspend fun downloadFile(url: String, target: File) {
     }
 }
 
-/** Authenticode status via PowerShell; null when unreadable. */
-private fun authenticodeStatus(file: File): String? = try {
+/**
+ * Authenticode status + signer thumbprint via PowerShell,
+ * printed as one `Status|Thumbprint` line; null when
+ * unreadable (which [signatureAccepted] refuses).
+ */
+private fun authenticodeInfo(file: File): SignatureInfo? = try {
     val path = file.absolutePath.replace("'", "''")
+    val command = "\$s = Get-AuthenticodeSignature -LiteralPath '$path'; " +
+        "\"\$(\$s.Status)|\$(\$s.SignerCertificate.Thumbprint)\""
     val process = ProcessBuilder(
         "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-        "(Get-AuthenticodeSignature -LiteralPath '$path').Status",
+        command,
     ).redirectErrorStream(true).start()
     val output = process.inputStream.bufferedReader().readText()
     if (!process.waitFor(30, TimeUnit.SECONDS)) {
@@ -223,7 +295,17 @@ private fun authenticodeStatus(file: File): String? = try {
     } else if (process.exitValue() != 0) {
         null
     } else {
-        output.trim().lines().lastOrNull()?.trim()
+        val line = output.trim().lines().lastOrNull()?.trim()
+        val parts = line?.split("|", limit = 2)
+        if (parts.isNullOrEmpty() || parts[0].isBlank()) {
+            null
+        } else {
+            SignatureInfo(
+                status = parts[0].trim(),
+                thumbprint = parts.getOrNull(1)?.trim()
+                    ?.takeIf { it.isNotEmpty() },
+            )
+        }
     }
 } catch (e: Exception) {
     null
