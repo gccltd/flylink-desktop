@@ -3807,6 +3807,8 @@ private fun NodesScreen(
                     Column {
                         Row(
                             Modifier.fillMaxWidth().height(52.dp)
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     when {
                                         highlighted -> FlinkColors.SelectedBg

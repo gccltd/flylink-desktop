@@ -169,7 +169,10 @@ class NodeLatencyProbe(
         val started = System.nanoTime()
         return try {
             Socket().use { it.connect(InetSocketAddress(host, port), 2_500) }
-            NodeLatency.Ok(elapsedMs(started).coerceAtLeast(1))
+            val ms = elapsedMs(started)
+            // <3ms means a local TUN/proxy answered, not the node:
+            // reporting it would be a fake 1ms (Yi 2026-12-23).
+            if (ms < 3) NodeLatency.Failed else NodeLatency.Ok(ms)
         } catch (e: SocketTimeoutException) {
             NodeLatency.Timeout
         } catch (e: Exception) {
