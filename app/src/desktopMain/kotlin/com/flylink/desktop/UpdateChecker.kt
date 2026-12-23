@@ -509,6 +509,7 @@ private fun launchMsi(file: File) {
     // parent suppresses the UAC foreground); ShellExecute is the
     // shell verb Explorer itself uses, no console involved.
     val log = File(file.parentFile, "flinkvpn-update-install.log")
+    runCatching { log.delete() }
     val params = "/i \"${file.absolutePath}\" /passive /norestart " +
         "/L*v \"${log.absolutePath}\""
     val shell = shell32RunAs
@@ -522,12 +523,23 @@ private fun launchMsi(file: File) {
         // (5 = UAC declined). Only fall through on load failure,
         // never double-launch after a declined UAC.
         check(code > 32) { "installer launch failed (ShellExecute $code); UAC may have been declined" }
+        // Confirm msiexec really started (Yi 2026-12-23: capsule
+        // verified, nothing installed, UI claimed launched).
+        // The /L*v log appears as soon as msiexec runs; if it
+        // never does, fall back to a VISIBLE PowerShell launch
+        // instead of reporting a launch that never happened.
+        val deadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < deadline) {
+            if (log.isFile && log.length() > 0) return
+            Thread.sleep(250)
+        }
+        launchMsiViaPowerShell(file, visible = true)
         return
     }
     launchMsiViaPowerShell(file)
 }
 
-private fun launchMsiViaPowerShell(file: File) {
+private fun launchMsiViaPowerShell(file: File, visible: Boolean = false) {
     val msi = file.absolutePath.replace("'", "''")
     val log = File(file.parentFile, "flinkvpn-update-install.log")
         .absolutePath.replace("'", "''")
@@ -539,8 +551,19 @@ private fun launchMsiViaPowerShell(file: File) {
             "if (\$p.HasExited -and \$p.ExitCode -notin 0,3010) " +
             "{ throw \"msiexec exited \$(\$p.ExitCode)\" }; " +
             "\"MSI-LAUNCHED pid=\$(\$p.Id)\""
-    val result = runHiddenPowerShell(command, timeoutSeconds = 120)
-        ?: throw IllegalStateException("installer launch timed out")
+    val result = if (visible) {
+        // Visible console: the hidden path already failed to
+        // start anything once; the user must see this attempt.
+        val proc = ProcessBuilder(
+            "powershell.exe", "-NoProfile", "-ExecutionPolicy",
+            "Bypass", "-Command", command,
+        ).redirectErrorStream(true).start()
+        val output = proc.inputStream.readBytes().toString(Charsets.UTF_8)
+        proc.waitFor() to output
+    } else {
+        runHiddenPowerShell(command, timeoutSeconds = 120)
+            ?: throw IllegalStateException("installer launch timed out")
+    }
     val output = result.second
     check(result.first == 0 && "MSI-LAUNCHED" in output) {
         "installer launch failed: ${output.trim().take(300)}"
