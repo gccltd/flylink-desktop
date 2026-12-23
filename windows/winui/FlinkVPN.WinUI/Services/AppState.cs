@@ -70,9 +70,10 @@ public sealed class AppState
             ? Windows.UI.Color.FromArgb(255,0x15,0x5C,0xFF)
             : Info ? Windows.UI.Color.FromArgb(255,0x89,0x93,0xA3)
             : Windows.UI.Color.FromArgb(255,0x20,0x29,0x38));
-        public Windows.UI.Text.FontWeight NameWeight => IsSaved
-            ? Microsoft.UI.Text.FontWeights.SemiBold
-            : Microsoft.UI.Text.FontWeights.Normal;
+        // FlinkType.NodeName 16/600 (selected 650): SemiBold
+        // either way; colour carries the saved state.
+        public Windows.UI.Text.FontWeight NameWeight =>
+            Microsoft.UI.Text.FontWeights.SemiBold;
         public Brush BadgeBrush => new SolidColorBrush(Info
             ? Windows.UI.Color.FromArgb(255,0x89,0x93,0xA3)
             : Windows.UI.Color.FromArgb(255,0x15,0x5C,0xFF));

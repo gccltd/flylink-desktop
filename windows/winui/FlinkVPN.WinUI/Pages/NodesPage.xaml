@@ -5,15 +5,15 @@
     xmlns:controls="using:FlinkVPN.WinUI.Controls">
     <Grid Padding="36,28,36,24" RowDefinitions="Auto,Auto,Auto,*,Auto">
         <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
-            <TextBlock Text="节点选择" FontSize="28" FontWeight="SemiBold" />
+            <TextBlock Text="节点选择" FontSize="26" FontWeight="Bold" />
             <TextBlock x:Name="CountText" Grid.Column="1" Text="" FontSize="13"
                        Foreground="{StaticResource TextSecondaryBrush}"
                        VerticalAlignment="Center" Margin="12,6,0,0" />
-            <Button x:Name="ProbeButton" Grid.Column="3" Click="ProbeButton_Click"
+            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ProbeButton" Grid.Column="3" Click="ProbeButton_Click"
                     Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="测延迟">
                 <controls:LucideIcon Icon="Gauge" Width="21" Height="21" Stroke="{StaticResource TextSecondaryBrush}" />
             </Button>
-            <Button x:Name="RefreshButton" Grid.Column="4" Click="RefreshButton_Click"
+            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="RefreshButton" Grid.Column="4" Click="RefreshButton_Click"
                     Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="刷新节点">
                 <controls:LucideIcon Icon="RefreshCw" Width="19" Height="19" />
             </Button>
@@ -21,7 +21,7 @@
 
         <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="0,20,0,16">
             <StackPanel>
-                <TextBlock Text="全部节点" FontSize="15" FontWeight="SemiBold"
+                <TextBlock Text="全部节点" FontSize="16" FontWeight="SemiBold"
                            Foreground="{StaticResource BrandBlueBrush}" />
                 <Border Height="3" CornerRadius="2" Margin="0,6,0,0"
                         Background="{StaticResource BrandBlueBrush}" />
@@ -29,26 +29,26 @@
             <Border Grid.Column="1" Background="#EDF4FF" CornerRadius="10" Padding="4"
                     Margin="28,0,0,0">
                 <StackPanel Orientation="Horizontal" Spacing="2">
-                    <Button x:Name="ModeGlobal" Content="全局" Tag="global" Click="Mode_Click"
+                    <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeGlobal" Content="全局" Tag="global" Click="Mode_Click"
                             Background="Transparent" BorderThickness="0" CornerRadius="8"
                             Padding="22,7" />
-                    <Button x:Name="ModeRule" Content="规则" Tag="rule" Click="Mode_Click"
+                    <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeRule" Content="规则" Tag="rule" Click="Mode_Click"
                             Background="Transparent" BorderThickness="0" CornerRadius="8"
                             Padding="22,7" />
-                    <Button x:Name="ModeAuto" Content="自动分流" Tag="auto" Click="Mode_Click"
+                    <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeAuto" Content="自动分流" Tag="auto" Click="Mode_Click"
                             Background="{StaticResource BrandBlueBrush}" Foreground="White"
                             BorderThickness="0" CornerRadius="8" Padding="22,7"
                             FontWeight="SemiBold" />
                 </StackPanel>
             </Border>
-            <ComboBox x:Name="SortBox" Grid.Column="3" SelectedIndex="0" Width="128"
+            <ComboBox x:Name="SortBox" FontFamily="{StaticResource FlinkFontFamily}" FontSize="15" FontWeight="Medium" Grid.Column="3" SelectedIndex="0" Width="128"
                       Background="Transparent" BorderThickness="0"
                       VerticalAlignment="Center" SelectionChanged="SortBox_SelectionChanged">
                 <ComboBoxItem Content="默认排序" />
                 <ComboBoxItem Content="延迟优先" />
                 <ComboBoxItem Content="名称排序" />
             </ComboBox>
-            <Button Grid.Column="4" Click="Rules_Click"
+            <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="4" Click="Rules_Click"
                     Background="Transparent" BorderThickness="0"
                     Foreground="{StaticResource BrandPrimaryBrush}" Margin="12,0,0,0">
                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -63,12 +63,12 @@
 
         <Border Grid.Row="2" Background="#F2F7FF" CornerRadius="8" Padding="18,10">
             <Grid ColumnDefinitions="1.1*,1.6*,1*,0.7*">
-                <TextBlock Text="地区" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" />
-                <TextBlock Grid.Column="1" Text="节点名称" FontSize="13"
+                <TextBlock Text="地区" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
+                <TextBlock Grid.Column="1" Text="节点名称" FontSize="14" FontWeight="SemiBold"
                            Foreground="{StaticResource TextSecondaryBrush}" />
-                <TextBlock Grid.Column="2" Text="协议" FontSize="13"
+                <TextBlock Grid.Column="2" Text="协议" FontSize="14" FontWeight="SemiBold"
                            Foreground="{StaticResource TextSecondaryBrush}" />
-                <TextBlock Grid.Column="3" Text="延迟" FontSize="13"
+                <TextBlock Grid.Column="3" Text="延迟" FontSize="14" FontWeight="SemiBold"
                            Foreground="{StaticResource TextSecondaryBrush}" />
             </Grid>
         </Border>
@@ -92,11 +92,11 @@
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <controls:FlagChip Code="{Binding Flag}" Width="42" Height="30"
                                                VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding Region}" FontSize="15" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Region}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10"
                                     VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Name}" FontSize="15"
+                            <TextBlock Text="{Binding Name}" FontSize="16"
                                        Foreground="{Binding NameBrush}"
                                        FontWeight="{Binding NameWeight}"
                                        VerticalAlignment="Center" />
@@ -109,9 +109,9 @@
                                            Foreground="{Binding BadgeBrush}" />
                             </Border>
                         </StackPanel>
-                        <TextBlock Grid.Column="2" Text="{Binding Protocol}" FontSize="14"
+                        <TextBlock Grid.Column="2" Text="{Binding Protocol}" FontSize="15" FontWeight="Medium"
                                    VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="3" Text="{Binding Latency}" FontSize="14"
+                        <TextBlock Grid.Column="3" Text="{Binding Latency}" FontSize="15" FontWeight="Medium"
                                    VerticalAlignment="Center" />
                     </Grid>
                 </DataTemplate>
@@ -127,8 +127,8 @@
                            Foreground="{StaticResource TextSecondaryBrush}"
                            VerticalAlignment="Center" />
                 <TextBlock x:Name="SelectedName" Grid.Column="2" Text="自动推荐"
-                           FontSize="16" Margin="18,0,0,0" VerticalAlignment="Center" />
-                <Button x:Name="UseNodeButton" Grid.Column="3" Content="使用此节点"
+                           FontSize="16" FontWeight="SemiBold" Margin="18,0,0,0" VerticalAlignment="Center" />
+                <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="UseNodeButton" Grid.Column="3" Content="使用此节点"
                         Click="UseNode_Click" Background="{StaticResource BrandBlueBrush}"
                         Foreground="White" CornerRadius="10" Padding="34,12"
                         FontWeight="SemiBold" />

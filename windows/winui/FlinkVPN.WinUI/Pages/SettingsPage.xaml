@@ -23,7 +23,7 @@
     <ScrollViewer Padding="40,20,40,16">
         <StackPanel MaxWidth="900" HorizontalAlignment="Stretch">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="系统设置" FontSize="28" FontWeight="SemiBold" />
+                <TextBlock Text="系统设置" FontSize="26" FontWeight="Bold" />
                 <Border Grid.Column="1" CornerRadius="16" Padding="16,7"
                         BorderBrush="#D8E7F8" BorderThickness="1" Background="#F7FBFF"
                         VerticalAlignment="Center">
@@ -38,7 +38,7 @@
                     <controls:LucideIcon Icon="Power" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="开机时启动 FlinkVPN" FontSize="15" />
+                    <TextBlock Text="开机时启动 FlinkVPN" FontSize="15" FontWeight="SemiBold" />
                     <TextBlock Text="登录 Windows 后自动启动。" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
@@ -47,7 +47,7 @@
                     <TextBlock x:Name="AutoStartToggleLabel" Text="已关闭" FontSize="13"
                                Foreground="{StaticResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />
-                    <ToggleSwitch x:Name="AutoStartToggle" OnContent="" OffContent=""
+                    <ToggleSwitch FontFamily="{StaticResource FlinkFontFamily}" x:Name="AutoStartToggle" OnContent="" OffContent=""
                                   MinWidth="0" Toggled="Setting_Toggled">
                         <ToggleSwitch.RenderTransform>
                             <ScaleTransform ScaleX="1.18" ScaleY="1.18" />
@@ -61,14 +61,14 @@
                     <controls:LucideIcon Icon="Rocket" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="启动后自动连接" FontSize="15" />
+                    <TextBlock Text="启动后自动连接" FontSize="15" FontWeight="SemiBold" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10"
                             VerticalAlignment="Center">
                     <TextBlock x:Name="AutoConnectToggleLabel" Text="已关闭" FontSize="13"
                                Foreground="{StaticResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />
-                    <ToggleSwitch x:Name="AutoConnectToggle" OnContent="" OffContent=""
+                    <ToggleSwitch FontFamily="{StaticResource FlinkFontFamily}" x:Name="AutoConnectToggle" OnContent="" OffContent=""
                                   MinWidth="0" Toggled="Setting_Toggled">
                         <ToggleSwitch.RenderTransform>
                             <ScaleTransform ScaleX="1.18" ScaleY="1.18" />
@@ -82,9 +82,9 @@
                     <controls:LucideIcon Icon="PanelBottom" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="关闭窗口时" FontSize="15" />
+                    <TextBlock Text="关闭窗口时" FontSize="15" FontWeight="SemiBold" />
                 </StackPanel>
-                <ComboBox x:Name="CloseBox" Grid.Column="2" Width="190"
+                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="CloseBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="最小化到托盘" Tag="tray" />
                     <ComboBoxItem Content="退出应用" Tag="exit" />
@@ -97,7 +97,7 @@
                     <controls:LucideIcon Icon="Shield" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="断网保护（Kill Switch）" FontSize="15" />
+                    <TextBlock Text="断网保护（Kill Switch）" FontSize="15" FontWeight="SemiBold" />
                     <TextBlock Text="开启后下次连接生效：连接意外中断时阻断网络，防止流量裸奔。"
                                FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
@@ -106,7 +106,7 @@
                     <TextBlock x:Name="KillSwitchToggleLabel" Text="已关闭" FontSize="13"
                                Foreground="{StaticResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />
-                    <ToggleSwitch x:Name="KillSwitchToggle" OnContent="" OffContent=""
+                    <ToggleSwitch FontFamily="{StaticResource FlinkFontFamily}" x:Name="KillSwitchToggle" OnContent="" OffContent=""
                                   MinWidth="0" Toggled="Setting_Toggled">
                         <ToggleSwitch.RenderTransform>
                             <ScaleTransform ScaleX="1.18" ScaleY="1.18" />
@@ -120,9 +120,9 @@
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <controls:LucideIcon Icon="Palette" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="应用主题" FontSize="15" Margin="16,0,0,0"
+                <TextBlock Grid.Column="1" Text="应用主题" FontSize="15" FontWeight="SemiBold" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
-                <ComboBox x:Name="ThemeBox" Grid.Column="2" Width="190"
+                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="ThemeBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="跟随系统" Tag="system" />
                     <ComboBoxItem Content="浅色" Tag="light" />
@@ -134,9 +134,9 @@
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <controls:LucideIcon Icon="Type" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="字体管理" FontSize="15" Margin="16,0,0,0"
+                <TextBlock Grid.Column="1" Text="字体管理" FontSize="15" FontWeight="SemiBold" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
-                <ComboBox x:Name="FontSizeBox" Grid.Column="2" Width="190"
+                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="FontSizeBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="标准" Tag="standard" />
                     <ComboBoxItem Content="大字" Tag="large" />
@@ -147,9 +147,9 @@
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
                     <controls:LucideIcon Icon="Languages" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="界面语言" FontSize="15" Margin="16,0,0,0"
+                <TextBlock Grid.Column="1" Text="界面语言" FontSize="15" FontWeight="SemiBold" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
-                <ComboBox x:Name="LanguageBox" Grid.Column="2" Width="190"
+                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="LanguageBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="简体中文" Tag="zh" />
                     <ComboBoxItem Content="English" Tag="en" />
@@ -158,7 +158,7 @@
 
             <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,16,0,14" />
             <Grid ColumnDefinitions="Auto,*">
-                <Button x:Name="UpdateButton" Click="UpdateButton_Click"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="UpdateButton" Click="UpdateButton_Click"
                         Background="{StaticResource BrandBlueBrush}" Foreground="White"
                         CornerRadius="20" Padding="28,11" FontWeight="SemiBold">
                     <StackPanel Orientation="Horizontal" Spacing="8">

@@ -9,7 +9,7 @@
             <Grid ColumnDefinitions="*,Auto,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <controls:BrandMark Width="24" Height="24" VerticalAlignment="Center" />
-                    <TextBlock Text="FlinkVPN" FontSize="18" FontStyle="Italic" FontWeight="SemiBold"
+                    <TextBlock Text="FlinkVPN" FontSize="18" FontStyle="Italic" FontWeight="Black" CharacterSpacing="-40"
                                VerticalAlignment="Center">
                         <TextBlock.Foreground>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -20,17 +20,17 @@
                         </TextBlock.Foreground>
                     </TextBlock>
                 </StackPanel>
-                <Button Grid.Column="1" Click="Settings_Click" Background="Transparent"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="1" Click="Settings_Click" Background="Transparent"
                         BorderThickness="0" Padding="6">
                     <controls:LucideIcon Icon="Settings" Width="17" Height="17" />
                 </Button>
-                <Button Grid.Column="2" Click="More_Click" Background="Transparent"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="2" Click="More_Click" Background="Transparent"
                         BorderThickness="0" Padding="6">
                     <controls:LucideIcon Icon="Ellipsis" Width="17" Height="17" />
                 </Button>
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" />
-            <Button x:Name="PowerButton" Width="104" Height="104" CornerRadius="52"
+            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Width="104" Height="104" CornerRadius="52"
                     HorizontalAlignment="Center" Click="Power_Click"
                     Background="#12B981" Foreground="White" BorderThickness="6"
                     BorderBrush="#D8F5E9">
@@ -42,13 +42,13 @@
                               Stroke="{StaticResource SuccessBrush}"
                               VerticalAlignment="Center" Visibility="Collapsed" />
                     <TextBlock x:Name="StatusText" Text="未连接" FontSize="24"
-                               FontWeight="SemiBold" HorizontalAlignment="Center" />
+                               FontWeight="Bold" HorizontalAlignment="Center" />
                 </StackPanel>
                 <TextBlock x:Name="DurationText" Text="" FontSize="13"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            HorizontalAlignment="Center" />
             </StackPanel>
-            <Button Click="Node_Click" HorizontalAlignment="Stretch"
+            <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Node_Click" HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch" Background="White"
                     BorderBrush="{StaticResource DividerBrush}" CornerRadius="10"
                     Padding="14,10">
@@ -56,7 +56,7 @@
                     <controls:FlagChip x:Name="NodeFlag" Width="44" Height="32"
                                        VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                        <TextBlock x:Name="NodeName" Text="自动推荐" FontSize="15" />
+                        <TextBlock x:Name="NodeName" Text="自动推荐" FontSize="15" FontWeight="SemiBold" />
                         <TextBlock x:Name="NodeSub" Text="已选择节点" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                     </StackPanel>
@@ -73,14 +73,14 @@
 <controls:RemainingBar x:Name="TrafficBar" Height="7" />
             <Border Height="1" Background="{StaticResource DividerBrush}" />
             <Grid ColumnDefinitions="*,Auto">
-                <Button Click="OpenMain_Click" Background="Transparent" BorderThickness="0"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Click="OpenMain_Click" Background="Transparent" BorderThickness="0"
                         HorizontalAlignment="Left" Padding="4">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <controls:LucideIcon Icon="Monitor" Width="17" Height="17" VerticalAlignment="Center" />
                         <TextBlock Text="打开主窗口" />
                     </StackPanel>
                 </Button>
-                <Button Grid.Column="1" Click="Exit_Click" Background="Transparent"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="1" Click="Exit_Click" Background="Transparent"
                         BorderThickness="0" Padding="4">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <controls:LucideIcon Icon="LogOut" Width="17" Height="17" VerticalAlignment="Center" />

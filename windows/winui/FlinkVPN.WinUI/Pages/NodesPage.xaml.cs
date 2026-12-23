@@ -46,7 +46,9 @@ public sealed partial class NodesPage : Page
                 : Windows.UI.Color.FromArgb(0,0,0,0));
             btn.Foreground = new SolidColorBrush(active
                 ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(255,0x20,0x29,0x38));
-            btn.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            // FlinkType.Tab 16/600, TabSelected 650: SemiBold both,
+            // fill colour carries the selected state.
+            btn.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         }
     }
     private void Mode_Click(object sender, RoutedEventArgs e)

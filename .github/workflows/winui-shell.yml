@@ -35,7 +35,7 @@ jobs:
           $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
             Select-Object -First 1
           New-Item -ItemType Directory -Force shots | Out-Null
-          foreach ($page in @("login","home","nodes","account","settings","tray")) {
+          foreach ($page in @("login","home","nodes","account","settings","tray","flags")) {
             $env:FLINK_CAPTURE = "$PWD/shots/winui-$page.png"
             $env:FLINK_CAPTURE_PAGE = $page
             $p = Start-Process $exe.FullName -PassThru
@@ -59,6 +59,28 @@ jobs:
             Measure-Object CookedValue -Sum
           "private-working-set-mb=$([math]::Round($privWs.Sum/1MB,1))"
           if (-not $p.HasExited) { $p.Kill() }
+
+      - name: Memory probe (home, atlas animation running)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          Remove-Item Env:FLINK_CAPTURE -ErrorAction SilentlyContinue
+          # Keep the home page (and its 20fps atlas overlay) in
+          # front for the whole probe instead of restoring to
+          # the login page, so the number includes the animation.
+          $env:FLINK_KEEP_HOME = "1"
+          $p = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 8
+          $p.Refresh()
+          "home-working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
+          "home-private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
+          $privWs = (Get-Counter "\Process(FlinkVPN*)\Working Set - Private" -ErrorAction SilentlyContinue).CounterSamples |
+            Measure-Object CookedValue -Sum
+          "home-private-working-set-mb=$([math]::Round($privWs.Sum/1MB,1))"
+          if (-not $p.HasExited) { $p.Kill() }
+          Remove-Item Env:FLINK_KEEP_HOME -ErrorAction SilentlyContinue
 
       - name: Memory variant framework-dependent WASDK
         shell: pwsh

@@ -151,7 +151,7 @@ public sealed class FlagChip : Grid
             {
                 Text = code,
                 FontSize = h * 0.42,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                 Foreground = new SolidColorBrush(Hex(0x155CFF)),
             };
             text.Measure(new Windows.Foundation.Size(w, h));
@@ -222,19 +222,6 @@ public sealed class FlagChip : Grid
                 w / colors.Length + 1, h);
     }
 
-    private static void Cross(Canvas c, double w, double h, uint bg, uint fg,
-        uint? accent = null)
-    {
-        Rect(c, bg, 0, 0, w, h);
-        Rect(c, fg, 0, h * 0.38, w, h * 0.24);
-        Rect(c, fg, w * 0.38, 0, w * 0.24, h);
-        if (accent is { } a)
-        {
-            Rect(c, a, 0, h * 0.44, w, h * 0.12);
-            Rect(c, a, w * 0.44, 0, w * 0.12, h);
-        }
-    }
-
     private static void Star(Canvas c, double cx, double cy, double r, uint color)
     {
         var p = new Polygon { Fill = new SolidColorBrush(Hex(color)) };
@@ -283,6 +270,79 @@ public sealed class FlagChip : Grid
             Data = geo,
             Fill = new SolidColorBrush(Hex(color)),
         });
+    }
+
+    // Round7 flag detail: the simplified flags below were plain
+    // circles / equal stripes / centred crosses. Helpers for the
+    // real emblems at chip scale (still pure vector, few shapes).
+    private static void Poly(Canvas c, uint color,
+        params (double X, double Y)[] points)
+    {
+        var p = new Polygon { Fill = new SolidColorBrush(Hex(color)) };
+        foreach (var (x, y) in points)
+            p.Points.Add(new Windows.Foundation.Point(x, y));
+        c.Children.Add(p);
+    }
+
+    private static void StrokeLine(Canvas c, uint color, double x1,
+        double y1, double x2, double y2, double thickness)
+    {
+        c.Children.Add(new Line
+        {
+            X1 = x1, Y1 = y1, X2 = x2, Y2 = y2,
+            Stroke = new SolidColorBrush(Hex(color)),
+            StrokeThickness = thickness,
+        });
+    }
+
+    private static void StarN(Canvas c, double cx, double cy,
+        double r, int points, uint color)
+    {
+        var p = new Polygon { Fill = new SolidColorBrush(Hex(color)) };
+        for (var i = 0; i < points * 2; i++)
+        {
+            var rad = i % 2 == 0 ? r : r * 0.45;
+            var a = -Math.PI / 2 + i * Math.PI / points;
+            p.Points.Add(new Windows.Foundation.Point(
+                cx + rad * Math.Cos(a), cy + rad * Math.Sin(a)));
+        }
+        c.Children.Add(p);
+    }
+
+    /// <summary>Nordic cross: vertical bar shifted to the hoist,
+    /// unlike the centred Cross() used before.</summary>
+    private static void NordicCross(Canvas c, double w, double h,
+        uint bg, uint fg, uint? accent = null)
+    {
+        Rect(c, bg, 0, 0, w, h);
+        Rect(c, fg, 0, h * 0.38, w, h * 0.24);
+        Rect(c, fg, w * 0.27, 0, w * 0.18, h);
+        if (accent is { } a)
+        {
+            Rect(c, a, 0, h * 0.44, w, h * 0.12);
+            Rect(c, a, w * 0.315, 0, w * 0.09, h);
+        }
+    }
+
+    /// <summary>Union Jack in a canton (AU/NZ): diagonals under
+    /// the white/red cross, scaled to the canton box.</summary>
+    private static void UnionCanton(Canvas c, double w, double h)
+    {
+        Rect(c, 0x012169, 0, 0, w, h);
+        var t = h * 0.20;
+        Poly(c, 0xFFFFFF, (0, 0), (t, 0), (w, h - t), (w, h),
+            (w - t, h), (0, t));
+        Poly(c, 0xFFFFFF, (0, h), (0, h - t), (w - t, 0), (w, 0),
+            (w, t), (t, h));
+        var r = h * 0.07;
+        Poly(c, 0xC8102E, (0, 0), (r, 0), (w, h - r), (w, h),
+            (w - r, h), (0, r));
+        Poly(c, 0xC8102E, (0, h), (0, h - r), (w - r, 0), (w, 0),
+            (w, r), (r, h));
+        Rect(c, 0xFFFFFF, 0, h * 0.34, w, h * 0.32);
+        Rect(c, 0xFFFFFF, w * 0.40, 0, w * 0.20, h);
+        Rect(c, 0xC8102E, 0, h * 0.41, w, h * 0.18);
+        Rect(c, 0xC8102E, w * 0.445, 0, w * 0.11, h);
     }
 
     private static void DrawFlag(Canvas c, string code, double w, double h)
@@ -415,6 +475,28 @@ public sealed class FlagChip : Grid
                     Petal(c, bx, by, h * 0.40, h * 0.13, -Math.PI / 2 - 1.0, 0xFFFFFF);
                     Petal(c, bx, by, h * 0.40, h * 0.13, -Math.PI / 2 + 1.0, 0xFFFFFF);
                     Petal(c, bx, by, h * 0.48, h * 0.15, -Math.PI / 2, 0xFFFFFF);
+                    {
+                        var arc = new Microsoft.UI.Xaml.Shapes.Path
+                        {
+                            Stroke = new SolidColorBrush(
+                                Microsoft.UI.Colors.White),
+                            StrokeThickness = h * 0.05,
+                        };
+                        var fig = new PathFigure
+                        {
+                            StartPoint = new(w * 0.30, h * 0.74),
+                        };
+                        fig.Segments.Add(new ArcSegment
+                        {
+                            Point = new(w * 0.70, h * 0.74),
+                            Size = new(w * 0.20, h * 0.22),
+                            SweepDirection = SweepDirection.Clockwise,
+                        });
+                        var geo = new PathGeometry();
+                        geo.Figures.Add(fig);
+                        arc.Data = geo;
+                        c.Children.Add(arc);
+                    }
                     for (var i = 0; i < 5; i++)
                     {
                         var a = Math.PI * (0.78 - i * 0.14);
@@ -424,7 +506,7 @@ public sealed class FlagChip : Grid
                     }
                 }
                 break;
-            case "GB": Cross(c, w, h, 0x012169, 0xFFFFFF, 0xC8102E); break;
+            case "GB": UnionCanton(c, w, h); break;
             case "DE": Stripes(c, w, h, 0x000000, 0xDD0000, 0xFFCC00); break;
             case "FR": VStripes(c, w, h, 0x0055A4, 0xFFFFFF, 0xEF4135); break;
             case "NL": Stripes(c, w, h, 0xAE1C28, 0xFFFFFF, 0x21468B); break;
@@ -432,36 +514,102 @@ public sealed class FlagChip : Grid
                 Rect(c, 0xFFFFFF, 0, 0, w, h);
                 Rect(c, 0xFF0000, 0, 0, w * 0.25, h);
                 Rect(c, 0xFF0000, w * 0.75, 0, w * 0.25, h);
-                Circle(c, 0xFF0000, cx, cy, h * 0.18);
+                // Stylised 11-point maple leaf.
+                {
+                    (double, double)[] leaf =
+                    {
+                        (0, -1), (0.14, -0.55), (0.38, -0.78),
+                        (0.34, -0.38), (0.62, -0.52), (0.50, -0.12),
+                        (0.78, -0.08), (0.44, 0.22), (0.52, 0.55),
+                        (0.16, 0.38), (0.10, 0.78), (0.10, 1),
+                        (-0.10, 1), (-0.10, 0.78), (-0.16, 0.38),
+                        (-0.52, 0.55), (-0.44, 0.22), (-0.78, -0.08),
+                        (-0.50, -0.12), (-0.62, -0.52), (-0.34, -0.38),
+                        (-0.38, -0.78), (-0.14, -0.55),
+                    };
+                    Poly(c, 0xFF0000, leaf.Select(pt =>
+                        (cx + pt.Item1 * h * 0.34,
+                         cy + pt.Item2 * h * 0.34)).ToArray());
+                }
                 break;
             case "AU":
+                Rect(c, 0x00247D, 0, 0, w, h);
+                UnionCanton(c, w * 0.5, h * 0.5);
+                StarN(c, w * 0.25, h * 0.75, h * 0.16, 7, 0xFFFFFF);
+                // Southern Cross.
+                Star(c, w * 0.75, h * 0.16, h * 0.075, 0xFFFFFF);
+                Star(c, w * 0.68, h * 0.42, h * 0.065, 0xFFFFFF);
+                Star(c, w * 0.83, h * 0.40, h * 0.065, 0xFFFFFF);
+                Star(c, w * 0.76, h * 0.62, h * 0.05, 0xFFFFFF);
+                Star(c, w * 0.75, h * 0.84, h * 0.075, 0xFFFFFF);
+                break;
             case "NZ":
                 Rect(c, 0x00247D, 0, 0, w, h);
-                Circle(c, 0xFFFFFF, w * 0.30, h * 0.70, h * 0.14);
-                Circle(c, 0xFFFFFF, w * 0.72, h * 0.35, h * 0.10);
+                UnionCanton(c, w * 0.5, h * 0.5);
+                // Four red Southern Cross stars.
+                Star(c, w * 0.75, h * 0.18, h * 0.085, 0xCC142B);
+                Star(c, w * 0.67, h * 0.44, h * 0.075, 0xCC142B);
+                Star(c, w * 0.84, h * 0.42, h * 0.075, 0xCC142B);
+                Star(c, w * 0.75, h * 0.82, h * 0.085, 0xCC142B);
                 break;
             case "CN":
                 Rect(c, 0xDE2910, 0, 0, w, h);
-                Star(c, w * 0.26, h * 0.30, h * 0.16, 0xFFDE00);
+                Star(c, w * 0.22, h * 0.28, h * 0.17, 0xFFDE00);
+                Star(c, w * 0.40, h * 0.10, h * 0.06, 0xFFDE00);
+                Star(c, w * 0.45, h * 0.24, h * 0.06, 0xFFDE00);
+                Star(c, w * 0.45, h * 0.40, h * 0.06, 0xFFDE00);
+                Star(c, w * 0.40, h * 0.53, h * 0.06, 0xFFDE00);
                 break;
             case "IN":
                 Stripes(c, w, h, 0xFF9933, 0xFFFFFF, 0x138808);
-                Circle(c, 0x000080, cx, cy, h * 0.11);
+                Circle(c, 0x000080, cx, cy, h * 0.145);
+                Circle(c, 0xFFFFFF, cx, cy, h * 0.115);
+                for (var i = 0; i < 12; i++)
+                {
+                    var a = i * Math.PI / 6;
+                    StrokeLine(c, 0x000080, cx, cy,
+                        cx + h * 0.115 * Math.Cos(a),
+                        cy + h * 0.115 * Math.Sin(a), h * 0.022);
+                }
+                Circle(c, 0x000080, cx, cy, h * 0.035);
                 break;
             case "TH":
-                Stripes(c, w, h, 0xA51931, 0xFFFFFF, 0x2D2A4A, 0xFFFFFF, 0xA51931);
+                Rect(c, 0xA51931, 0, 0, w, h / 6);
+                Rect(c, 0xFFFFFF, 0, h / 6, w, h / 6);
+                Rect(c, 0x2D2A4A, 0, h * 2 / 6, w, h * 2 / 6);
+                Rect(c, 0xFFFFFF, 0, h * 4 / 6, w, h / 6);
+                Rect(c, 0xA51931, 0, h * 5 / 6, w, h / 6 + 1);
                 break;
             case "VN":
                 Rect(c, 0xDA251D, 0, 0, w, h);
                 Star(c, cx, cy, h * 0.18, 0xFFFF00);
                 break;
             case "MY":
-                Stripes(c, w, h, 0xCC0001, 0xFFFFFF, 0xCC0001, 0xFFFFFF, 0xCC0001);
-                Rect(c, 0x010066, 0, 0, w * 0.5, h * 0.55);
+                for (var i = 0; i < 14; i++)
+                    Rect(c, i % 2 == 0 ? 0xCC0001u : 0xFFFFFFu, 0,
+                        h * i / 14, w, h / 14 + 1);
+                Rect(c, 0x010066, 0, 0, w * 0.5, h * 8 / 14);
+                Circle(c, 0xFFCC00, w * 0.17, h * 0.285, h * 0.19);
+                Circle(c, 0x010066, w * 0.17 + h * 0.10, h * 0.285,
+                    h * 0.16);
+                StarN(c, w * 0.38, h * 0.285, h * 0.17, 14, 0xFFCC00);
                 break;
             case "PH":
                 Stripes(c, w, h, 0x0038A8, 0xCE1126);
-                Circle(c, 0xFFFFFF, w * 0.22, cy, h * 0.16);
+                Poly(c, 0xFFFFFF, (0, 0), (w * 0.42, cy), (0, h));
+                for (var i = 0; i < 8; i++)
+                {
+                    var a = i * Math.PI / 4;
+                    StrokeLine(c, 0xFCD116,
+                        w * 0.15 + h * 0.07 * Math.Cos(a),
+                        cy + h * 0.07 * Math.Sin(a),
+                        w * 0.15 + h * 0.15 * Math.Cos(a),
+                        cy + h * 0.15 * Math.Sin(a), h * 0.035);
+                }
+                Circle(c, 0xFCD116, w * 0.15, cy, h * 0.075);
+                Star(c, w * 0.07, h * 0.13, h * 0.055, 0xFCD116);
+                Star(c, w * 0.07, h * 0.87, h * 0.055, 0xFCD116);
+                Star(c, w * 0.34, cy, h * 0.055, 0xFCD116);
                 break;
             case "ID": Stripes(c, w, h, 0xFF0000, 0xFFFFFF); break;
             case "RU": Stripes(c, w, h, 0xFFFFFF, 0x0039A6, 0xD52B1E); break;
@@ -469,6 +617,7 @@ public sealed class FlagChip : Grid
                 Rect(c, 0xE30A17, 0, 0, w, h);
                 Circle(c, 0xFFFFFF, w * 0.42, cy, h * 0.24);
                 Circle(c, 0xE30A17, w * 0.48, cy, h * 0.19);
+                Star(c, w * 0.68, cy, h * 0.13, 0xFFFFFF);
                 break;
             case "AE":
                 Stripes(c, w, h, 0x00732F, 0xFFFFFF, 0x000000);
@@ -477,37 +626,118 @@ public sealed class FlagChip : Grid
             case "IT": VStripes(c, w, h, 0x009246, 0xFFFFFF, 0xCE2B37); break;
             case "ES":
                 Stripes(c, w, h, 0xAA151B, 0xF1BF00, 0xF1BF00, 0xAA151B);
+                Rect(c, 0xAA151B, w * 0.28, h * 0.36, w * 0.13, h * 0.28);
+                Rect(c, 0xF1BF00, w * 0.295, h * 0.38, w * 0.10, h * 0.24);
+                Rect(c, 0xAA151B, w * 0.32, h * 0.38, w * 0.05, h * 0.12);
                 break;
-            case "CH": Cross(c, w, h, 0xDA291C, 0xFFFFFF); break;
-            case "SE": Cross(c, w, h, 0x006AA7, 0xFECC00); break;
+            case "CH":
+                Rect(c, 0xDA291C, 0, 0, w, h);
+                Rect(c, 0xFFFFFF, cx - h * 0.10, cy - h * 0.31,
+                    h * 0.20, h * 0.62);
+                Rect(c, 0xFFFFFF, cx - h * 0.31, cy - h * 0.10,
+                    h * 0.62, h * 0.20);
+                break;
+            case "SE": NordicCross(c, w, h, 0x006AA7, 0xFECC00); break;
             case "PL": Stripes(c, w, h, 0xFFFFFF, 0xDC143C); break;
             case "BR":
                 Rect(c, 0x009C3B, 0, 0, w, h);
-                Circle(c, 0x002776, cx, cy, h * 0.22);
+                Poly(c, 0xFFDF00, (cx, h * 0.08), (w * 0.88, cy),
+                    (cx, h * 0.92), (w * 0.12, cy));
+                Circle(c, 0x002776, cx, cy, h * 0.24);
+                Poly(c, 0xFFFFFF,
+                    (cx - h * 0.22, cy + h * 0.10),
+                    (cx + h * 0.20, cy - h * 0.14),
+                    (cx + h * 0.23, cy - h * 0.05),
+                    (cx - h * 0.19, cy + h * 0.19));
+                Circle(c, 0xFFFFFF, cx - h * 0.08, cy + h * 0.12,
+                    h * 0.025);
+                Circle(c, 0xFFFFFF, cx + h * 0.05, cy + h * 0.16,
+                    h * 0.025);
                 break;
-            case "MX": VStripes(c, w, h, 0x006847, 0xFFFFFF, 0xCE1126); break;
+            case "MX":
+                VStripes(c, w, h, 0x006847, 0xFFFFFF, 0xCE1126);
+                Circle(c, 0x8A5A2B, cx, cy - h * 0.06, h * 0.13);
+                Poly(c, 0x2E7D32, (cx - h * 0.20, cy + h * 0.22),
+                    (cx, cy + h * 0.02), (cx + h * 0.20, cy + h * 0.22));
+                break;
             case "IE": VStripes(c, w, h, 0x169B62, 0xFFFFFF, 0xFF883E); break;
-            case "FI": Cross(c, w, h, 0xFFFFFF, 0x002F6C); break;
-            case "NO": Cross(c, w, h, 0xBA0C2F, 0xFFFFFF, 0x00205B); break;
-            case "DK": Cross(c, w, h, 0xC8102E, 0xFFFFFF); break;
+            case "FI": NordicCross(c, w, h, 0xFFFFFF, 0x002F6C); break;
+            case "NO": NordicCross(c, w, h, 0xBA0C2F, 0xFFFFFF, 0x00205B); break;
+            case "DK": NordicCross(c, w, h, 0xC8102E, 0xFFFFFF); break;
             case "AT": Stripes(c, w, h, 0xED2939, 0xFFFFFF, 0xED2939); break;
             case "PT":
                 Rect(c, 0xDA291C, 0, 0, w, h);
                 Rect(c, 0x046A38, 0, 0, w * 0.4, h);
+                Circle(c, 0xFFE900, w * 0.4, cy, h * 0.24);
+                Rect(c, 0xDA291C, w * 0.4 - h * 0.11, cy - h * 0.15,
+                    h * 0.22, h * 0.30);
+                Rect(c, 0xFFFFFF, w * 0.4 - h * 0.06, cy - h * 0.10,
+                    h * 0.12, h * 0.20);
                 break;
             case "GR":
-                Stripes(c, w, h, 0x0D5EAF, 0xFFFFFF, 0x0D5EAF, 0xFFFFFF, 0x0D5EAF);
-                Rect(c, 0x0D5EAF, 0, 0, w * 0.42, h * 0.55);
+                for (var i = 0; i < 9; i++)
+                    Rect(c, i % 2 == 0 ? 0x0D5EAFu : 0xFFFFFFu, 0,
+                        h * i / 9, w, h / 9 + 1);
+                Rect(c, 0x0D5EAF, 0, 0, h * 5 / 9, h * 5 / 9);
+                Rect(c, 0xFFFFFF, 0, h * 2 / 9, h * 5 / 9, h / 9);
+                Rect(c, 0xFFFFFF, h * 2 / 9, 0, h / 9, h * 5 / 9);
                 break;
             case "IL":
                 Rect(c, 0xFFFFFF, 0, 0, w, h);
                 Rect(c, 0x0038B8, 0, h * 0.14, w, h * 0.14);
                 Rect(c, 0x0038B8, 0, h * 0.72, w, h * 0.14);
+                {
+                    var r = h * 0.20;
+                    foreach (var flip in new[] { 1, -1 })
+                    {
+                        var tri = new Polygon
+                        {
+                            Stroke = new SolidColorBrush(Hex(0x0038B8)),
+                            StrokeThickness = h * 0.045,
+                        };
+                        for (var i = 0; i < 3; i++)
+                        {
+                            var a = -Math.PI / 2 * flip
+                                + i * 2 * Math.PI / 3;
+                            tri.Points.Add(
+                                new Windows.Foundation.Point(
+                                    cx + r * Math.Cos(a),
+                                    cy + r * Math.Sin(a)));
+                        }
+                        c.Children.Add(tri);
+                    }
+                }
                 break;
-            case "AR": Stripes(c, w, h, 0x74ACDF, 0xFFFFFF, 0x74ACDF); break;
+            case "AR":
+                Stripes(c, w, h, 0x74ACDF, 0xFFFFFF, 0x74ACDF);
+                for (var i = 0; i < 8; i++)
+                {
+                    var a = i * Math.PI / 4;
+                    StrokeLine(c, 0xF6B40E,
+                        cx + h * 0.09 * Math.Cos(a),
+                        cy + h * 0.09 * Math.Sin(a),
+                        cx + h * 0.17 * Math.Cos(a),
+                        cy + h * 0.17 * Math.Sin(a), h * 0.04);
+                }
+                Circle(c, 0xF6B40E, cx, cy, h * 0.10);
+                break;
             case "ZA":
-                Stripes(c, w, h, 0xE03C31, 0xFFFFFF, 0x001489);
-                Rect(c, 0x007749, 0, 0, w * 0.32, h);
+                Rect(c, 0xE03C31, 0, 0, w, h * 0.5);
+                Rect(c, 0x001489, 0, h * 0.5, w, h * 0.5 + 1);
+                // White fimbriation Y, then green Y inside it.
+                Poly(c, 0xFFFFFF, (0, 0), (w * 0.16, 0),
+                    (w * 0.44, h * 0.36), (w, h * 0.36),
+                    (w, h * 0.64), (w * 0.44, h * 0.64),
+                    (w * 0.16, h), (0, h), (w * 0.30, cy));
+                Poly(c, 0x007749, (0, h * 0.05), (w * 0.13, h * 0.05),
+                    (w * 0.43, h * 0.41), (w, h * 0.41),
+                    (w, h * 0.59), (w * 0.43, h * 0.59),
+                    (w * 0.13, h * 0.95), (0, h * 0.95),
+                    (w * 0.27, cy));
+                Poly(c, 0xFFB81C, (0, h * 0.14), (w * 0.24, cy),
+                    (0, h * 0.86));
+                Poly(c, 0x000000, (0, h * 0.20), (w * 0.20, cy),
+                    (0, h * 0.80));
                 break;
             default:
                 Rect(c, 0xEEF6FF, 0, 0, w, h);

@@ -7,6 +7,19 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <!-- Round7 type parity: the same subset Noto Sans SC
+                 variable font Compose bundles (FlinkType.kt:
+                 YaHei ships only Regular/Bold, so SemiBold
+                 titles synthesised extra-bold). Bundled copy is
+                 byte-identical to the Compose resource; OFL
+                 licence ships beside it in Assets. System
+                 families remain as glyph fallback for user data
+                 outside the subset. -->
+            <FontFamily x:Key="FlinkFontFamily">ms-appx:///Assets/NotoSansSC-VF.ttf#Noto Sans SC, Microsoft YaHei UI, Segoe UI</FontFamily>
+            <Style TargetType="TextBlock">
+                <Setter Property="FontFamily"
+                        Value="{StaticResource FlinkFontFamily}" />
+            </Style>
             <!-- Brand tokens (account spec 2026-12-23) -->
             <Color x:Key="BrandBlue">#155CFF</Color>
             <Color x:Key="BrandPrimary">#286CF6</Color>

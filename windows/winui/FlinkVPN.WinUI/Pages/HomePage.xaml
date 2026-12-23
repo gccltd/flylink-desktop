@@ -5,8 +5,8 @@
     xmlns:controls="using:FlinkVPN.WinUI.Controls">
     <Grid Padding="36,28,36,24" RowDefinitions="Auto,*,Auto">
         <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Text="连接首页" FontSize="28" FontWeight="SemiBold" />
-            <Button x:Name="SyncButton" Grid.Column="1" Click="SyncButton_Click"
+            <TextBlock Text="连接首页" FontSize="26" FontWeight="Bold" />
+            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="SyncButton" Grid.Column="1" Click="SyncButton_Click"
                     Background="Transparent" BorderThickness="0">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <controls:LucideIcon Icon="RefreshCw" Width="15" Height="15" VerticalAlignment="Center"
@@ -19,19 +19,22 @@
 
         <Grid Grid.Row="1">
             <!-- Atlas backdrop: static pre-render of the Compose
-                 HomeAtlasGeometry (2.1-degree dotted continents,
-                 three tilted orbits + meteors at the t=8s still
-                 frame, three wave layers). One bitmap instead of
-                 ~3000 Ellipse elements: finer outline, less memory. -->
+                 HomeAtlasGeometry static layer (2.1-degree dotted
+                 continents + three tilted orbits). One bitmap
+                 instead of ~3000 Ellipse elements. -->
             <Image Source="ms-appx:///Assets/atlas.png" Stretch="Fill"
                    Margin="-36,-10,-36,-24" IsHitTestVisible="False" />
+            <!-- Round7: meteors + waves animated over the static
+                 bitmap (Compose ~20fps split: static layer cached,
+                 only moving parts redraw). ~70 reused shapes. -->
+            <controls:AtlasOverlay Margin="-36,-10,-36,-24" />
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
-                <TextBlock x:Name="StatusText" Text="未连接" FontSize="32"
-                           FontWeight="SemiBold" HorizontalAlignment="Center" />
-                <TextBlock x:Name="StatusSub" Text="点击电源按钮开始连接" FontSize="14"
+                <TextBlock x:Name="StatusText" Text="未连接" FontSize="30"
+                           FontWeight="Bold" HorizontalAlignment="Center" />
+                <TextBlock x:Name="StatusSub" Text="点击电源按钮开始连接" FontSize="15" FontWeight="Medium"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            HorizontalAlignment="Center" />
-                <Button x:Name="PowerButton" Width="224" Height="224" CornerRadius="112"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Width="224" Height="224" CornerRadius="112"
                         HorizontalAlignment="Center" Click="PowerButton_Click"
                         Foreground="White" BorderThickness="10" BorderBrush="#EAF4FF"
                         Margin="0,18,0,6">
@@ -51,21 +54,21 @@
             <Grid ColumnDefinitions="Auto,*,Auto,1.2*,Auto">
                 <controls:FlagChip x:Name="NodeFlag" Width="58" Height="42" />
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="17" FontWeight="SemiBold" />
+                    <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="18" FontWeight="Bold" />
                     <TextBlock x:Name="NodeSub" Text="已选择" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
-                <Button Grid.Column="2" Content="切换节点 ›" Click="SwitchNode_Click"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="2" Content="切换节点 ›" Click="SwitchNode_Click"
                         Background="Transparent" BorderThickness="0"
                         Foreground="{StaticResource BrandPrimaryBrush}"
                         VerticalAlignment="Center" Margin="0,0,22,0" />
                 <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="5">
-                    <TextBlock x:Name="TrafficText" Text="剩余 —" FontSize="13" />
+                    <TextBlock x:Name="TrafficText" Text="剩余 —" FontSize="15" FontWeight="Medium" />
 <controls:RemainingBar x:Name="TrafficBar" Height="8" />
                     <TextBlock x:Name="PlanText" Text="" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
-                <Button Grid.Column="4" Content="管理套餐 ↗" Click="ManagePlan_Click"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="4" Content="管理套餐 ↗" Click="ManagePlan_Click"
                         Background="Transparent" BorderThickness="0"
                         Foreground="{StaticResource BrandPrimaryBrush}"
                         VerticalAlignment="Top" Margin="18,0,0,0" />

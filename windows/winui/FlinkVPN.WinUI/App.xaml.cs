@@ -17,7 +17,10 @@ public partial class App : Application
         _window = new MainWindow();
         ApplyTheme(SettingsStore.Current.Theme);
         _window.Activate();
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
+        // FLINK_KEEP_HOME: CI memory probe only — stay on the
+        // home page so the atlas animation runs during measuring.
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE"))
+            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_KEEP_HOME")))
             _ = RestoreSessionAsync();
     }
 

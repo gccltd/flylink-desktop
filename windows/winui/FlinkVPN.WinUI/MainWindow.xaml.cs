@@ -64,7 +64,14 @@ public sealed partial class MainWindow : Window
         if (!string.IsNullOrEmpty(capture)) AppState.ApplyCaptureFixture();
 
         RefreshFooter();
-        if (capturePage == "login" && !string.IsNullOrEmpty(capture))
+        if (capturePage == "flags" && !string.IsNullOrEmpty(capture))
+        {
+            // Capture-only flag sheet (round7 flag detail review):
+            // every drawn flag at node-chip and large size. Never
+            // reachable without FLINK_CAPTURE set.
+            Content = BuildFlagSheet();
+        }
+        else if (capturePage == "login" && !string.IsNullOrEmpty(capture))
             ShowLogin();
         else
         {
@@ -95,6 +102,47 @@ public sealed partial class MainWindow : Window
 
         if (!string.IsNullOrEmpty(capture))
             _ = CaptureAsync(capture, capturePage == "tray" ? _trayPopup!.Content : Content);
+    }
+
+    private static UIElement BuildFlagSheet()
+    {
+        string[] codes =
+        {
+            "JP", "SG", "HK", "TW", "US", "KR", "GB", "DE", "FR", "NL",
+            "CA", "AU", "NZ", "CN", "IN", "TH", "VN", "MY", "PH", "ID",
+            "RU", "TR", "AE", "IT", "ES", "CH", "SE", "PL", "BR", "MX",
+            "IE", "FI", "NO", "DK", "AT", "PT", "GR", "IL", "AR", "ZA",
+            "MO",
+        };
+        var grid = new Grid
+        {
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                Microsoft.UI.Colors.White),
+            Padding = new Thickness(24),
+            ColumnSpacing = 18,
+            RowSpacing = 14,
+        };
+        for (var i = 0; i < 6; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < 7; i++)
+            grid.RowDefinitions.Add(new RowDefinition());
+        for (var i = 0; i < codes.Length; i++)
+        {
+            var cell = new StackPanel { Spacing = 4 };
+            cell.Children.Add(new FlinkVPN.WinUI.Controls.FlagChip
+            {
+                Code = codes[i], Width = 116, Height = 84,
+            });
+            cell.Children.Add(new TextBlock
+            {
+                Text = codes[i], FontSize = 13,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            Grid.SetColumn(cell, i % 6);
+            Grid.SetRow(cell, i / 6);
+            grid.Children.Add(cell);
+        }
+        return grid;
     }
 
     private async Task CaptureAsync(string path, UIElement element)

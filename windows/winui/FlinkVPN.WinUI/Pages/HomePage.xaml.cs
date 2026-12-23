@@ -28,8 +28,8 @@ public sealed partial class HomePage : Page
             TrafficText.Inlines.Add(new Run
             {
                 Text = $"{s.RemainingGb:0.00} GB",
-                FontSize = 17,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                FontSize = 18,
+                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                 Foreground = new SolidColorBrush(
                     Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF)),
             });
