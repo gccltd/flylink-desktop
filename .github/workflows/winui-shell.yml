@@ -68,8 +68,8 @@ jobs:
                 for (long i = 0; i < count; i++) {
                   ulong v = (ulong)Marshal.ReadIntPtr(buf, 8 + (int)i * 8).ToInt64();
                   bool valid = (v & 1UL) != 0;
-                  ulong share = (v >> 8) & 0x7UL;
-                  if (valid && share == 0) priv++;
+                  bool shared = ((v >> 15) & 1UL) != 0;
+                  if (valid && !shared) priv++;
                 }
                 return priv * 4096.0 / 1048576.0;
               } finally { Marshal.FreeHGlobal(buf); }
