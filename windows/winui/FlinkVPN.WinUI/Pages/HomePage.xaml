@@ -17,7 +17,7 @@
         <controls:AtlasOverlay Grid.RowSpan="3"
                                Margin="-36,-28,-36,-24" />
         <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Text="连接首页" FontSize="26" FontWeight="Medium" />
+            <TextBlock Text="连接首页" FontSize="26" FontWeight="Normal" />
             <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="SyncButton" Grid.Column="1" Click="SyncButton_Click"
                     Background="Transparent" BorderThickness="0">
                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -32,14 +32,24 @@
         <Grid Grid.Row="1">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
                 <TextBlock x:Name="StatusText" Text="未连接" FontSize="30"
-                           FontWeight="Medium" HorizontalAlignment="Center" />
+                           FontWeight="Normal" HorizontalAlignment="Center" />
                 <TextBlock x:Name="StatusSub" Text="点击电源按钮开始连接" FontSize="15" FontWeight="Normal"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            HorizontalAlignment="Center" />
+                <!-- Round8: Compose power halo - two soft rings
+                     behind the button (white inner ring + pale
+                     blue outer ring), button itself unchanged. -->
+                <Grid HorizontalAlignment="Center" Margin="0,18,0,6"
+                      Width="288" Height="288">
+                    <Ellipse Width="288" Height="288" Stroke="#D6E9FF"
+                             StrokeThickness="2" Opacity="0.55" />
+                    <Ellipse Width="258" Height="258" Stroke="#FFFFFF"
+                             StrokeThickness="10" Opacity="0.75" />
+                    <Ellipse Width="244" Height="244" Stroke="#BFD9FF"
+                             StrokeThickness="2" Opacity="0.8" />
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Width="224" Height="224" CornerRadius="112"
-                        HorizontalAlignment="Center" Click="PowerButton_Click"
-                        Foreground="White" BorderThickness="10" BorderBrush="#EAF4FF"
-                        Margin="0,18,0,6">
+                        HorizontalAlignment="Center" VerticalAlignment="Center" Click="PowerButton_Click"
+                        Foreground="White" BorderThickness="6" BorderBrush="#EAF4FF">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                             <GradientStop Color="#4DA3FF" Offset="0" />
@@ -48,6 +58,7 @@
                     </Button.Background>
                     <controls:LucideIcon Icon="Power" Width="82" Height="82" Stroke="White" StrokeWidth="1.7" />
                 </Button>
+                </Grid>
                 <InfoBar x:Name="HomeInfo" IsOpen="False" IsClosable="True" MaxWidth="620" />
             </StackPanel>
         </Grid>
@@ -56,7 +67,7 @@
             <Grid ColumnDefinitions="Auto,*,Auto,1.2*,Auto">
                 <controls:FlagChip x:Name="NodeFlag" Width="58" Height="42" />
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="18" FontWeight="Medium" />
+                    <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="18" FontWeight="Normal" />
                     <TextBlock x:Name="NodeSub" Text="已选择" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>

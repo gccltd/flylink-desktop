@@ -19,7 +19,7 @@
         <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
             <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="4">
-                    <TextBlock Text="账户中心" FontSize="24" FontWeight="Medium" />
+                    <TextBlock Text="账户中心" FontSize="24" FontWeight="Normal" />
                     <TextBlock Text="管理您的账户信息、套餐和服务" FontSize="14" FontWeight="Normal"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
@@ -31,13 +31,13 @@
 
             <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,18,0,0" Padding="0,0,0,16">
                 <Border Width="58" Height="58" CornerRadius="29" Background="#EAF2FF">
-                    <TextBlock x:Name="AvatarText" Text="F" FontSize="28" FontWeight="Medium"
+                    <TextBlock x:Name="AvatarText" Text="F" FontSize="28" FontWeight="Normal"
                                Foreground="{StaticResource BrandPrimaryBrush}"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="18,0,0,0" VerticalAlignment="Center" Spacing="3">
                     <StackPanel Orientation="Horizontal" Spacing="10">
-                        <TextBlock x:Name="EmailText" Text="未登录" FontSize="18" FontWeight="Medium" />
+                        <TextBlock x:Name="EmailText" Text="未登录" FontSize="18" FontWeight="Normal" />
                         <Border CornerRadius="10" Padding="9,2" Background="#E2F6EE"
                                 VerticalAlignment="Center">
                             <TextBlock x:Name="SyncBadge" Text="未同步" FontSize="11"
@@ -63,7 +63,7 @@
 
             <Grid Margin="0,16,0,0" ColumnDefinitions="*,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="10">
-                    <TextBlock Text="我的套餐" FontSize="18" FontWeight="Medium" />
+                    <TextBlock Text="我的套餐" FontSize="18" FontWeight="Normal" />
                     <Border CornerRadius="10" Padding="9,2" Background="#E2F6EE"
                             VerticalAlignment="Center">
                         <TextBlock x:Name="PlanStateText" Text="—" FontSize="11"
@@ -77,7 +77,7 @@
 
             <Grid Margin="0,12,0,0" ColumnDefinitions="1.1*,1.3*,Auto,Auto">
                 <StackPanel Spacing="4">
-                    <TextBlock x:Name="RemainingText" Text="— GB" FontSize="30" FontWeight="Medium"
+                    <TextBlock x:Name="RemainingText" Text="— GB" FontSize="30" FontWeight="Normal"
                                Foreground="{StaticResource BrandBlueBrush}" />
                     <TextBlock x:Name="TotalText" Text="剩余可用流量 / 总流量 —" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
@@ -86,7 +86,7 @@
                     <Grid ColumnDefinitions="*,Auto">
                         <TextBlock Text="剩余比例" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
-                        <TextBlock x:Name="RatioText" Grid.Column="1" Text="—" FontSize="18" FontWeight="Medium" />
+                        <TextBlock x:Name="RatioText" Grid.Column="1" Text="—" FontSize="18" FontWeight="Normal" />
                     </Grid>
 <controls:RemainingBar x:Name="TrafficBar" Height="8" />
                 </StackPanel>
@@ -94,7 +94,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="7">
                         <controls:LucideIcon Icon="Clock" Width="17" Height="17" VerticalAlignment="Center"
                                              Stroke="{StaticResource BrandPrimaryBrush}" />
-                        <TextBlock x:Name="ExpiryText" Text="—" FontSize="18" FontWeight="Medium" VerticalAlignment="Center" />
+                        <TextBlock x:Name="ExpiryText" Text="—" FontSize="18" FontWeight="Normal" VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock Text="套餐到期时间" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
@@ -102,7 +102,7 @@
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="3" Content="购买与续费  ›" Click="WebEntry_Click"
                         Tag="marketplace" Background="{StaticResource BrandBlueBrush}"
                         Foreground="White" CornerRadius="22" Padding="24,12"
-                        FontWeight="Medium" VerticalAlignment="Center" />
+                        FontWeight="Normal" VerticalAlignment="Center" />
             </Grid>
             <TextBlock x:Name="TrafficMetaText" Text="" FontSize="12" Margin="0,12,0,0"
                        Foreground="{StaticResource TextSecondaryBrush}" />
@@ -111,7 +111,7 @@
             <Grid Margin="0,14,0,4" ColumnDefinitions="*,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="9">
                     <controls:LucideIcon Icon="Canvas" Width="19" Height="19" VerticalAlignment="Center" />
-                    <TextBlock Text="网页服务" FontSize="18" FontWeight="Medium" />
+                    <TextBlock Text="网页服务" FontSize="18" FontWeight="Normal" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="将在默认浏览器中打开" FontSize="12"
                            Foreground="{StaticResource TextSecondaryBrush}"
@@ -126,7 +126,7 @@
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="购买与续费" FontSize="14" FontWeight="Medium" />
+                            <TextBlock Text="购买与续费" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="套餐管理及服务续费" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
@@ -142,7 +142,7 @@
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="礼品卡" FontSize="14" FontWeight="Medium" />
+                            <TextBlock Text="礼品卡" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="兑换和管理礼品卡" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
@@ -158,7 +158,7 @@
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="钱包充值" FontSize="14" FontWeight="Medium" />
+                            <TextBlock Text="钱包充值" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="账户余额管理" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
@@ -174,7 +174,7 @@
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="邀请好友" FontSize="14" FontWeight="Medium" />
+                            <TextBlock Text="邀请好友" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="邀请奖励与推广" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
@@ -190,7 +190,7 @@
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="我的订单" FontSize="14" FontWeight="Medium" />
+                            <TextBlock Text="我的订单" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="查看历史订单和支付记录" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
@@ -206,7 +206,7 @@
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="账户安全" FontSize="14" FontWeight="Medium" />
+                            <TextBlock Text="账户安全" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="登录和安全设置" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
@@ -221,7 +221,7 @@
                     <controls:LucideIcon Icon="ShieldCheck" Width="22" Height="22"
                               Stroke="{StaticResource SuccessBrush}"
                               VerticalAlignment="Center" />
-                    <TextBlock Text="账户服务状态" FontSize="14" FontWeight="Medium"
+                    <TextBlock Text="账户服务状态" FontSize="14" FontWeight="Normal"
                                VerticalAlignment="Center" />
                 </StackPanel>
                 <Border Grid.Column="1" Width="1" Background="{StaticResource DividerBrush}" Margin="0,2" HorizontalAlignment="Center" />
@@ -230,7 +230,7 @@
                               Stroke="{StaticResource BrandPrimaryBrush}"
                               VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="数据同步" FontSize="14" FontWeight="Medium" />
+                        <TextBlock Text="数据同步" FontSize="14" FontWeight="Normal" />
                         <TextBlock x:Name="SyncStateText" Text="账户数据待同步" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                     </StackPanel>
@@ -246,7 +246,7 @@
                               Stroke="{StaticResource BrandPrimaryBrush}"
                               VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="设备管理" FontSize="14" FontWeight="Medium" />
+                        <TextBlock Text="设备管理" FontSize="14" FontWeight="Normal" />
                         <TextBlock x:Name="DeviceText" Text="设备上限 —" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                     </StackPanel>

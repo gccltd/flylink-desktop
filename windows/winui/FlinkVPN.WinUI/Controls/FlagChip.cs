@@ -626,9 +626,33 @@ public sealed class FlagChip : Grid
             case "IT": VStripes(c, w, h, 0x009246, 0xFFFFFF, 0xCE2B37); break;
             case "ES":
                 Stripes(c, w, h, 0xAA151B, 0xF1BF00, 0xF1BF00, 0xAA151B);
-                Rect(c, 0xAA151B, w * 0.28, h * 0.36, w * 0.13, h * 0.28);
-                Rect(c, 0xF1BF00, w * 0.295, h * 0.38, w * 0.10, h * 0.24);
-                Rect(c, 0xAA151B, w * 0.32, h * 0.38, w * 0.05, h * 0.12);
+                // Round8: shield with pointed base, quartered
+                // castle/lion fields, crown, Pillars of Hercules.
+                Poly(c, 0xAA151B, (w * 0.27, h * 0.30),
+                    (w * 0.43, h * 0.30), (w * 0.43, h * 0.56),
+                    (w * 0.35, h * 0.72), (w * 0.27, h * 0.56));
+                Poly(c, 0xF1BF00, (w * 0.285, h * 0.32),
+                    (w * 0.415, h * 0.32), (w * 0.415, h * 0.55),
+                    (w * 0.35, h * 0.68), (w * 0.285, h * 0.55));
+                Rect(c, 0xAA151B, w * 0.285, h * 0.32,
+                    w * 0.065, h * 0.17);
+                Rect(c, 0xAA151B, w * 0.35, h * 0.49,
+                    w * 0.065, h * 0.10);
+                Rect(c, 0xFFFFFF, w * 0.35, h * 0.32,
+                    w * 0.065, h * 0.17);
+                Circle(c, 0xAA151B, w * 0.382, h * 0.405, h * 0.045);
+                Poly(c, 0xF1BF00, (w * 0.29, h * 0.30),
+                    (w * 0.31, h * 0.22), (w * 0.335, h * 0.28),
+                    (w * 0.35, h * 0.20), (w * 0.365, h * 0.28),
+                    (w * 0.39, h * 0.22), (w * 0.41, h * 0.30));
+                Rect(c, 0xFFFFFF, w * 0.225, h * 0.34,
+                    w * 0.025, h * 0.32);
+                Rect(c, 0xFFFFFF, w * 0.45, h * 0.34,
+                    w * 0.025, h * 0.32);
+                Rect(c, 0xF1BF00, w * 0.218, h * 0.30,
+                    w * 0.039, h * 0.05);
+                Rect(c, 0xF1BF00, w * 0.443, h * 0.30,
+                    w * 0.039, h * 0.05);
                 break;
             case "CH":
                 Rect(c, 0xDA291C, 0, 0, w, h);
@@ -656,9 +680,37 @@ public sealed class FlagChip : Grid
                 break;
             case "MX":
                 VStripes(c, w, h, 0x006847, 0xFFFFFF, 0xCE1126);
-                Circle(c, 0x8A5A2B, cx, cy - h * 0.06, h * 0.13);
-                Poly(c, 0x2E7D32, (cx - h * 0.20, cy + h * 0.22),
-                    (cx, cy + h * 0.02), (cx + h * 0.20, cy + h * 0.22));
+                // Round8: eagle (spread wings + head + tail) on
+                // prickly-pear cactus over water, snake in beak.
+                Poly(c, 0x8A5A2B, (cx - h * 0.30, cy - h * 0.26),
+                    (cx - h * 0.06, cy - h * 0.10),
+                    (cx - h * 0.10, cy + h * 0.06),
+                    (cx - h * 0.26, cy - h * 0.02));
+                Poly(c, 0x8A5A2B, (cx + h * 0.30, cy - h * 0.26),
+                    (cx + h * 0.06, cy - h * 0.10),
+                    (cx + h * 0.10, cy + h * 0.06),
+                    (cx + h * 0.26, cy - h * 0.02));
+                Circle(c, 0x6D4520, cx, cy - h * 0.10, h * 0.11);
+                Circle(c, 0x8A5A2B, cx + h * 0.10, cy - h * 0.22,
+                    h * 0.07);
+                Poly(c, 0xF6B40E, (cx + h * 0.16, cy - h * 0.24),
+                    (cx + h * 0.24, cy - h * 0.20),
+                    (cx + h * 0.16, cy - h * 0.16));
+                StrokeLine(c, 0x2E7D32, cx + h * 0.20, cy - h * 0.18,
+                    cx + h * 0.26, cy - h * 0.02, h * 0.035);
+                Poly(c, 0x6D4520, (cx - h * 0.09, cy + h * 0.02),
+                    (cx + h * 0.09, cy + h * 0.02),
+                    (cx + h * 0.05, cy + h * 0.20),
+                    (cx - h * 0.05, cy + h * 0.20));
+                Circle(c, 0x2E7D32, cx - h * 0.13, cy + h * 0.16,
+                    h * 0.09);
+                Circle(c, 0x2E7D32, cx + h * 0.13, cy + h * 0.16,
+                    h * 0.09);
+                Circle(c, 0x2E7D32, cx, cy + h * 0.20, h * 0.10);
+                Poly(c, 0x74ACDF, (cx - h * 0.28, cy + h * 0.34),
+                    (cx + h * 0.28, cy + h * 0.34),
+                    (cx + h * 0.20, cy + h * 0.42),
+                    (cx - h * 0.20, cy + h * 0.42));
                 break;
             case "IE": VStripes(c, w, h, 0x169B62, 0xFFFFFF, 0xFF883E); break;
             case "FI": NordicCross(c, w, h, 0xFFFFFF, 0x002F6C); break;
@@ -668,11 +720,33 @@ public sealed class FlagChip : Grid
             case "PT":
                 Rect(c, 0xDA291C, 0, 0, w, h);
                 Rect(c, 0x046A38, 0, 0, w * 0.4, h);
-                Circle(c, 0xFFE900, w * 0.4, cy, h * 0.24);
-                Rect(c, 0xDA291C, w * 0.4 - h * 0.11, cy - h * 0.15,
-                    h * 0.22, h * 0.30);
-                Rect(c, 0xFFFFFF, w * 0.4 - h * 0.06, cy - h * 0.10,
-                    h * 0.12, h * 0.20);
+                // Round8: armillary sphere bands + quina shield
+                // with five blue dots in cross.
+                Circle(c, 0xFFE900, w * 0.4, cy, h * 0.26);
+                StrokeLine(c, 0xC9A227, w * 0.4 - h * 0.24, cy,
+                    w * 0.4 + h * 0.24, cy, h * 0.035);
+                StrokeLine(c, 0xC9A227, w * 0.4, cy - h * 0.24,
+                    w * 0.4, cy + h * 0.24, h * 0.035);
+                StrokeLine(c, 0xC9A227, w * 0.4 - h * 0.18,
+                    cy - h * 0.18, w * 0.4 + h * 0.18,
+                    cy + h * 0.18, h * 0.03);
+                Poly(c, 0xDA291C, (w * 0.4 - h * 0.12, cy - h * 0.16),
+                    (w * 0.4 + h * 0.12, cy - h * 0.16),
+                    (w * 0.4 + h * 0.12, cy + h * 0.06),
+                    (w * 0.4, cy + h * 0.18),
+                    (w * 0.4 - h * 0.12, cy + h * 0.06));
+                Poly(c, 0xFFFFFF, (w * 0.4 - h * 0.08, cy - h * 0.12),
+                    (w * 0.4 + h * 0.08, cy - h * 0.12),
+                    (w * 0.4 + h * 0.08, cy + h * 0.04),
+                    (w * 0.4, cy + h * 0.13),
+                    (w * 0.4 - h * 0.08, cy + h * 0.04));
+                Circle(c, 0x002776, w * 0.4, cy - h * 0.02, h * 0.035);
+                Circle(c, 0x002776, w * 0.4 - h * 0.055, cy - h * 0.02,
+                    h * 0.028);
+                Circle(c, 0x002776, w * 0.4 + h * 0.055, cy - h * 0.02,
+                    h * 0.028);
+                Circle(c, 0x002776, w * 0.4, cy - h * 0.085, h * 0.028);
+                Circle(c, 0x002776, w * 0.4, cy + h * 0.045, h * 0.028);
                 break;
             case "GR":
                 for (var i = 0; i < 9; i++)

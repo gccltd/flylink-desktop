@@ -30,7 +30,7 @@
             <NavigationView.PaneHeader>
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="20,18,0,18">
                     <controls:BrandMark Width="25" Height="25" VerticalAlignment="Center" />
-                    <TextBlock Text="FlinkVPN" FontSize="21" FontStyle="Italic" FontWeight="Bold" CharacterSpacing="-40"
+                    <TextBlock Text="FlinkVPN" FontSize="21" FontStyle="Italic" FontWeight="SemiBold" CharacterSpacing="-40"
                                VerticalAlignment="Center">
                         <TextBlock.Foreground>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -43,16 +43,16 @@
                 </StackPanel>
             </NavigationView.PaneHeader>
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="连接首页" Tag="home" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Medium">
+                <NavigationViewItem Content="连接首页" Tag="home" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-home.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="节点选择" Tag="nodes" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Medium">
+                <NavigationViewItem Content="节点选择" Tag="nodes" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-nodes.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="账户中心" Tag="account" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Medium">
+                <NavigationViewItem Content="账户中心" Tag="account" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-account.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="系统设置" Tag="settings" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Medium">
+                <NavigationViewItem Content="系统设置" Tag="settings" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-settings.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
@@ -63,11 +63,11 @@
                         Margin="12,0,12,16" Padding="10,8" CornerRadius="12">
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Border Width="36" Height="36" CornerRadius="18" Background="White">
-                            <TextBlock Text="F" Foreground="#155CFF" FontWeight="Medium"
+                            <TextBlock Text="F" Foreground="#155CFF" FontWeight="Normal"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="FooterEmail" Text="未登录" FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis" MaxWidth="128" />
+                            <TextBlock x:Name="FooterEmail" Text="未登录" FontSize="13" FontWeight="Normal" TextTrimming="CharacterEllipsis" MaxWidth="128" />
                             <TextBlock x:Name="FooterSub" Text="点击登录 · 个人账户" FontSize="12" FontWeight="Normal"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
