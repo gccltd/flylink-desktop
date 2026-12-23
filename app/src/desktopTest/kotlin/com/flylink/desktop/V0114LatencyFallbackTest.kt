@@ -202,6 +202,6 @@ class V0114LatencyFallbackTest {
         assertTrue("https://1.1.1.1/dns-query" in direct)
         assertTrue("https://8.8.8.8/dns-query" in direct)
         // Version bump.
-        assertEquals("0.1.16", FlinkAppVersion)
+        assertEquals("0.1.17", FlinkAppVersion)
     }
 }

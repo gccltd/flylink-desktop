@@ -103,6 +103,16 @@ jobs:
           if (-not $exe) { throw "app image FlyLink.exe not found" }
           Add-Content $env:GITHUB_ENV "FLYLINK_APP_IMAGE=$($exe.Directory.FullName)"
           Write-Host "app image: $($exe.Directory.FullName)"
+      - name: Assert JVM memory caps in packaged FlyLink.cfg
+        shell: pwsh
+        run: |
+          $cfg = Get-Content (Join-Path $env:FLYLINK_APP_IMAGE "app/FlyLink.cfg") -Raw
+          foreach ($opt in @("-Xms16m","-Xmx192m","-Xss512k","-XX:+UseSerialGC","-XX:MaxMetaspaceSize=96m","-XX:ReservedCodeCacheSize=64m","-XX:MaxDirectMemorySize=64m","-XX:TieredStopAtLevel=1","-Dskiko.gpu.resourceCacheLimit=33554432")) {
+            if ($cfg -notmatch [regex]::Escape($opt)) {
+              throw "FlyLink.cfg missing JVM memory cap: $opt"
+            }
+          }
+          Write-Host "CFG-MEMORY-OK: all JVM memory caps present in packaged FlyLink.cfg"
       - name: Sign FlyLink.exe + flylink-engine.exe (required)
         shell: pwsh
         env:

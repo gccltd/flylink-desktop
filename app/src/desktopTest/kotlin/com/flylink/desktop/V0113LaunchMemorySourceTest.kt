@@ -31,9 +31,9 @@ class V0113LaunchMemorySourceTest {
 
     @Test
     fun versionIs0116Everywhere() {
-        assertEquals("0.1.16", FlinkAppVersion)
+        assertEquals("0.1.17", FlinkAppVersion)
         val gradle = source("app/build.gradle.kts")
-        assertTrue(".orElse(\"0.1.16\")" in gradle)
+        assertTrue(".orElse(\"0.1.17\")" in gradle)
     }
 
     @Test

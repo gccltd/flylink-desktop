@@ -407,7 +407,7 @@ internal fun latencyReasonSuffix(reason: LatencyFailReason): String =
         LatencyFailReason.NO_DIRECT_PATH -> "·无法直连测速"
     }
 
-const val FlinkAppVersion = "0.1.16"
+const val FlinkAppVersion = "0.1.17"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */

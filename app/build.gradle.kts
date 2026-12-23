@@ -69,19 +69,33 @@ kotlin {
 compose.desktop {
     application {
         mainClass = "com.flylink.desktop.MainKt"
-        // JVM heap cap (v0.1.13 memory): without this the JVM
-        // sizes its heap from total RAM (1/4 of the machine) and
-        // a tray-resident GUI drifts to several hundred MB of
-        // committed heap it never needs. 384 MB is far above the
-        // Compose UI + node-list working set; G1 periodic GC
-        // returns idle heap to the OS while hidden in the tray,
-        // and string deduplication shrinks repeated node names.
+        // Memory budget (v0.1.17, Yi measured 839 MB GUI):
+        // heap alone was capped at 384 MB in v0.1.13, but
+        // metaspace/code-cache/direct buffers/thread stacks and
+        // Skiko's GPU resource cache were not, so total working
+        // set ran far past the heap cap. Every pool is now
+        // capped: 192 MB heap is still multiples of the Compose
+        // UI + node-list live set, SerialGC has the smallest
+        // footprint and returns memory on the tray-hide GC,
+        // C1-only JIT keeps code cache small, 512k stacks halve
+        // thread-stack commit, and Skiko's GPU cache is held to
+        // 32 MB (its default budget is far larger and Windows
+        // keeps those textures in system RAM). CI asserts every
+        // one of these lands in the packaged FlyLink.cfg.
         jvmArgs(
-            "-Xms32m",
-            "-Xmx384m",
-            "-XX:+UseG1GC",
+            "-Xms16m",
+            "-Xmx192m",
+            "-Xss512k",
+            "-XX:+UseSerialGC",
             "-XX:+UseStringDeduplication",
-            "-XX:G1PeriodicGCInterval=60000",
+            "-XX:MaxMetaspaceSize=96m",
+            "-XX:ReservedCodeCacheSize=64m",
+            "-XX:MaxDirectMemorySize=64m",
+            "-XX:TieredStopAtLevel=1",
+            "-XX:CICompilerCount=2",
+            "-XX:MinHeapFreeRatio=10",
+            "-XX:MaxHeapFreeRatio=30",
+            "-Dskiko.gpu.resourceCacheLimit=33554432",
         )
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
@@ -104,7 +118,7 @@ compose.desktop {
             // (0.1.0 -> 0.1.8) with the same upgradeUuid:
             //   ./gradlew :app:packageMsi -Pflylink.packageVersion=0.1.8
             packageVersion =
-                providers.gradleProperty("flylink.packageVersion").orElse("0.1.16").get()
+                providers.gradleProperty("flylink.packageVersion").orElse("0.1.17").get()
             description = "FlinkVPN desktop client (development build)"
             vendor = "FlinkVPN"
             // Bundled extra files land in the app image resources dir.
