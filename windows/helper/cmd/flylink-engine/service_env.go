@@ -22,7 +22,9 @@ const (
 // validated by provision.ValidateKeysURL before anything is
 // written so argv cannot smuggle an arbitrary trust root, and
 // capture-user-for, whose single argument is the MSI LogonUser
-// account name resolved to a SID for the pipe DACL.
+// account name resolved to a SID for the pipe DACL, and launch-gui,
+// whose single argument is the installed FlyLink.exe path the MSI
+// commit action starts as the interactive user after install.
 var serviceVerbs = map[string]bool{
 	"install":   true,
 	"uninstall": true,
@@ -57,11 +59,12 @@ func parseArgs(args []string) (cliAction, error) {
 		return cliAction{verb: args[1]}, nil
 	}
 	if len(args) == 3 && args[0] == "service" &&
-		(args[1] == "apply-grant-keys-url" || args[1] == "capture-user-for") &&
+		(args[1] == "apply-grant-keys-url" || args[1] == "capture-user-for" ||
+			args[1] == "launch-gui") &&
 		args[2] != "" {
 		return cliAction{verb: args[1], arg: args[2]}, nil
 	}
-	return cliAction{}, fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user|kill-gui|ensure-running|capture-user-for <account>|apply-grant-keys-url <url|--clear>] " +
+	return cliAction{}, fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user|kill-gui|ensure-running|capture-user-for <account>|apply-grant-keys-url <url|--clear>|launch-gui <FlyLink.exe path>] " +
 		"(no other args; config is environment-only)")
 }
 

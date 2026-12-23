@@ -264,7 +264,7 @@ class NavCornerLatencyBypassTest {
         val direct = source(
             "src/desktopMain/kotlin/com/flylink/desktop/account/PhysicalDirectProbe.kt",
         )
-        assertTrue("PhysicalDirect.resolve" in probe)
+        assertTrue("PhysicalDirect.resolveDirect" in probe)
         assertTrue("PhysicalDirect.tcp" in probe)
         assertTrue("PhysicalDirect.udpExchange" in probe)
         // Windows egress forcing + POSIX device binding.

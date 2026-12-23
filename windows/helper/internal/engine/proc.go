@@ -183,11 +183,60 @@ func (p *MihomoProcess) Start(ctx context.Context, config []byte) error {
 	return nil
 }
 
+// pumpLogs drains one mihomo output stream into the redacted
+// service log. Lines are capped at maxMihomoLogLine bytes
+// (v0.1.13): the old bufio.Scanner buffered up to 1 MiB per
+// stream and stopped draining entirely on a longer line, which
+// would eventually block mihomo on a full stdout pipe. This
+// reader keeps draining no matter how long a line is, retains
+// only the capped prefix for the log, and marks truncation.
+const maxMihomoLogLine = 8 << 10
+
 func (p *MihomoProcess) pumpLogs(r io.Reader) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for sc.Scan() {
-		p.logf("mihomo: %s", sc.Text())
+	br := bufio.NewReaderSize(r, 32<<10)
+	var line []byte
+	truncated := false
+	flush := func() {
+		if len(line) == 0 && !truncated {
+			return
+		}
+		suffix := ""
+		if truncated {
+			suffix = " …[truncated]"
+		}
+		p.logf("mihomo: %s%s", strings.TrimRight(string(line), "\r"), suffix)
+		line = line[:0]
+		truncated = false
+	}
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if len(chunk) > 0 {
+			body := chunk
+			complete := body[len(body)-1] == '\n'
+			if complete {
+				body = body[:len(body)-1]
+			}
+			if room := maxMihomoLogLine - len(line); room > 0 {
+				if len(body) > room {
+					line = append(line, body[:room]...)
+					truncated = true
+				} else {
+					line = append(line, body...)
+				}
+			} else if len(body) > 0 {
+				truncated = true
+			}
+			if complete {
+				flush()
+			}
+		}
+		if err != nil {
+			if err == bufio.ErrBufferFull {
+				continue
+			}
+			flush()
+			return
+		}
 	}
 }
 

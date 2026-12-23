@@ -69,6 +69,20 @@ kotlin {
 compose.desktop {
     application {
         mainClass = "com.flylink.desktop.MainKt"
+        // JVM heap cap (v0.1.13 memory): without this the JVM
+        // sizes its heap from total RAM (1/4 of the machine) and
+        // a tray-resident GUI drifts to several hundred MB of
+        // committed heap it never needs. 384 MB is far above the
+        // Compose UI + node-list working set; G1 periodic GC
+        // returns idle heap to the OS while hidden in the tray,
+        // and string deduplication shrinks repeated node names.
+        jvmArgs(
+            "-Xms32m",
+            "-Xmx384m",
+            "-XX:+UseG1GC",
+            "-XX:+UseStringDeduplication",
+            "-XX:G1PeriodicGCInterval=60000",
+        )
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             // java.net.http is NOT pulled in by jpackage's automatic
@@ -90,7 +104,7 @@ compose.desktop {
             // (0.1.0 -> 0.1.8) with the same upgradeUuid:
             //   ./gradlew :app:packageMsi -Pflylink.packageVersion=0.1.8
             packageVersion =
-                providers.gradleProperty("flylink.packageVersion").orElse("0.1.12").get()
+                providers.gradleProperty("flylink.packageVersion").orElse("0.1.13").get()
             description = "FlinkVPN desktop client (development build)"
             vendor = "FlinkVPN"
             // Bundled extra files land in the app image resources dir.

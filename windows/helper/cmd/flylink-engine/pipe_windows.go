@@ -9,8 +9,8 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
-	"time"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"flylink/windows-helper/internal/ipc"

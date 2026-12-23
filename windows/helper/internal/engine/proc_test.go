@@ -152,3 +152,22 @@ func TestCleanCrashResidue(t *testing.T) {
 		t.Fatal("journal (recovery input) must not be cleaned")
 	}
 }
+
+// A mihomo line far beyond the cap must be truncated in the log
+// and must not stop the pump draining later lines.
+func TestPumpLogsCapsLongLinesAndKeepsDraining(t *testing.T) {
+	var lines []string
+	p := &MihomoProcess{Log: func(s string) { lines = append(lines, s) }}
+	long := strings.Repeat("y", 200<<10)
+	p.pumpLogs(strings.NewReader(long + "\nshort line\n"))
+	if len(lines) != 2 {
+		t.Fatalf("lines=%d want 2: %q", len(lines), lines)
+	}
+	if len(lines[0]) > maxMihomoLogLine+64 ||
+		!strings.HasSuffix(lines[0], "…[truncated]") {
+		t.Fatalf("long line not capped: %d bytes", len(lines[0]))
+	}
+	if lines[1] != "mihomo: short line" {
+		t.Fatalf("second line lost: %q", lines[1])
+	}
+}

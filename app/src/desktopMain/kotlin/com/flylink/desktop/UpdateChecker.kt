@@ -676,7 +676,13 @@ private fun launchMsi(file: File) {
     // shell verb Explorer itself uses, no console involved.
     val log = File(file.parentFile, "flinkvpn-update-install.log")
     runCatching { log.delete() }
+    // FLYLINK_LAUNCH_AFTER_INSTALL=1: after the capsule upgrade
+    // the MSI commit action relaunches the main window as the
+    // ordinary user, foreground (v0.1.13). Explicit even though
+    // interactive installs default to launching, so a future
+    // default change cannot strand the user without a window.
     val params = "/i \"${file.absolutePath}\" /passive /norestart " +
+        "FLYLINK_LAUNCH_AFTER_INSTALL=1 " +
         "/L*v \"${log.absolutePath}\""
     val shell = shell32RunAs
     if (shell != null) {
@@ -719,6 +725,7 @@ private fun launchMsiViaPowerShell(file: File, visible: Boolean = false) {
         "\$ProgressPreference = 'SilentlyContinue'; " +
             "\$p = Start-Process msiexec.exe -Verb RunAs -PassThru " +
             "-ArgumentList '/i','\"$msi\"','/passive','/norestart'," +
+            "'FLYLINK_LAUNCH_AFTER_INSTALL=1'," +
             "'/L*v','\"$log\"' -ErrorAction Stop; " +
             "Start-Sleep -Milliseconds 1500; " +
             "if (\$p.HasExited -and \$p.ExitCode -notin 0,3010) " +

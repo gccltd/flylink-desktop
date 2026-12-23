@@ -189,6 +189,19 @@ func main() {
 		killGui()
 		return
 	}
+	if err == nil && verb == "launch-gui" {
+		// MSI commit action after InstallFinalize (manual install
+		// and capsule update): start the main window as the
+		// interactive ordinary user, foreground. Return="ignore"
+		// in the MSI, so a launch failure never rolls the
+		// install back; log the outcome either way.
+		if err := launchGui(action.arg); err != nil {
+			serviceLog("launch-gui error: %v", err)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err == nil && verb == "ensure-running" {
 		// MSI deferred elevated action: restart/start the service
 		// so the new helper binary and freshly captured install

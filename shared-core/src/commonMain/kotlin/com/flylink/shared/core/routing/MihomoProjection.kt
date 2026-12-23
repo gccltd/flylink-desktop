@@ -99,7 +99,27 @@ internal fun composedRules(settings: SplitSettings, geoDataAvailable: Boolean): 
     // duplicates inside the user list itself).
     val seen = mutableSetOf<String>()
     val deduped = composed.filter { seen.add(matchKey(it)) }
-    return deduped + fallback
+    // Engine rule slimming (v0.1.13): a DOMAIN / DOMAIN-SUFFIX
+    // rule already covered by an earlier DOMAIN-SUFFIX rule with
+    // the same action can never change the outcome either (the
+    // earlier rule matches first, same target), so it never
+    // reaches Mihomo. A covered rule with a different action is
+    // an override and stays, in order.
+    val kept = mutableListOf<SplitRule>()
+    for (rule in deduped) {
+        val covered = (rule.type == RuleMatchType.DOMAIN ||
+            rule.type == RuleMatchType.DOMAIN_SUFFIX) &&
+            kept.any { earlier ->
+                earlier.type == RuleMatchType.DOMAIN_SUFFIX &&
+                    earlier.action == rule.action &&
+                    (rule.value.equals(earlier.value, ignoreCase = true) ||
+                        rule.value.endsWith(
+                            "." + earlier.value, ignoreCase = true,
+                        ))
+            }
+        if (!covered) kept += rule
+    }
+    return kept + fallback
 }
 
 internal const val FALLBACK_RULE_ID = "fallback"
