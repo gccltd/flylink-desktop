@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
+	"time"
 	"syscall"
 	"unsafe"
 
@@ -71,17 +73,24 @@ type securityAttributes struct {
 	inheritHandle      int32
 }
 
-// pipeServer owns the current connection handle so a service stop can
-// interrupt a blocked accept/read instead of hanging SCM shutdown.
+// pipeServer owns the live connection handles so a service stop can
+// interrupt blocked accept/read calls instead of hanging SCM
+// shutdown. It serves pipeInstances accept loops concurrently: the
+// pipe was always created with maxInstances=4, but only one instance
+// was ever created, so one held/stale session (previous GUI still
+// tearing down after an upgrade) made every new connect fail busy
+// or get closed without a receipt.
 type pipeServer struct {
 	cfg     config
 	stop    <-chan struct{}
 	runtime *helperRuntime
 
-	mu        sync.Mutex
-	handle    uintptr
-	closeOnce *sync.Once
+	mu      sync.Mutex
+	handles map[uintptr]*sync.Once
+	epoch   atomic.Uint64
 }
+
+const pipeInstances = 4
 
 func serve(cfg config) error { return serveWithStop(cfg, nil) }
 
@@ -98,28 +107,43 @@ func serveWithStop(cfg config, stop <-chan struct{}) error {
 	fmt.Printf("engine session provisioned=%v device=%s killSwitchGate=%v note=%s\n",
 		st.Provisioned, st.DeviceID, cfg.allowKillSwitch, reason)
 	startupRecover(cfg, rt)
-	ps := &pipeServer{cfg: cfg, stop: stop, runtime: rt}
+	ps := &pipeServer{cfg: cfg, stop: stop, runtime: rt, handles: map[uintptr]*sync.Once{}}
 	if stop != nil {
 		go func() {
 			<-stop
 			ps.interrupt()
 		}()
 	}
-	var epoch uint64
-	for {
-		if ps.stopped() {
-			return nil
-		}
-		epoch++
-		if err := ps.serveOne(epoch); err != nil {
-			if ps.stopped() {
-				return nil
+	var wg sync.WaitGroup
+	for i := 0; i < pipeInstances; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				if ps.stopped() {
+					return
+				}
+				epoch := ps.epoch.Add(1)
+				if err := ps.serveOne(epoch); err != nil {
+					if ps.stopped() {
+						return
+					}
+					// A failed connection (identity rejected, client
+					// vanished) must not kill the helper; log and
+					// accept the next one. serviceLog, not stdout:
+					// a LocalSystem service has no console, and the
+					// rejection reason is exactly what was missing
+					// when Yi hit IPC_UNAUTHORIZED after upgrading.
+					serviceLog("connection epoch=%d ended: %v", epoch, err)
+					// A persistent create/accept failure must not
+					// busy-spin the service or flood the log.
+					time.Sleep(250 * time.Millisecond)
+				}
 			}
-			// A failed connection (identity rejected, client vanished)
-			// must not kill the helper; log and accept the next one.
-			fmt.Printf("connection epoch=%d ended: %v\n", epoch, err)
-		}
+		}()
 	}
+	wg.Wait()
+	return nil
 }
 
 func (ps *pipeServer) stopped() bool {
@@ -135,21 +159,27 @@ func (ps *pipeServer) stopped() bool {
 }
 
 func (ps *pipeServer) interrupt() {
-	// Unblock a pending ConnectNamedPipe first (dummy client; rejected
-	// by the stopped check / SID binding), then tear the handle down.
-	if name, err := syscall.UTF16PtrFromString(`\\.\pipe\` + ps.cfg.pipeName); err == nil {
-		const genericReadWrite = 0xC0000000
-		const openExisting = 3
-		h, _, _ := procCreateFileW.Call(uintptr(unsafe.Pointer(name)),
-			genericReadWrite, 0, 0, openExisting, 0, 0)
-		if h != invalidHandle && h != 0 {
-			procCloseHandle.Call(h)
+	// Unblock pending ConnectNamedPipe calls first (dummy clients;
+	// rejected by the stopped check / SID binding), then tear every
+	// live handle down.
+	for i := 0; i < pipeInstances; i++ {
+		if name, err := syscall.UTF16PtrFromString(`\\.\pipe\` + ps.cfg.pipeName); err == nil {
+			const genericReadWrite = 0xC0000000
+			const openExisting = 3
+			h, _, _ := procCreateFileW.Call(uintptr(unsafe.Pointer(name)),
+				genericReadWrite, 0, 0, openExisting, 0, 0)
+			if h != invalidHandle && h != 0 {
+				procCloseHandle.Call(h)
+			}
 		}
 	}
 	ps.mu.Lock()
-	handle, once := ps.handle, ps.closeOnce
+	handles := make(map[uintptr]*sync.Once, len(ps.handles))
+	for h, once := range ps.handles {
+		handles[h] = once
+	}
 	ps.mu.Unlock()
-	if handle != 0 && once != nil {
+	for handle, once := range handles {
 		once.Do(func() {
 			procDisconnectNamedPipe.Call(handle)
 			procCloseHandle.Call(handle)
@@ -165,14 +195,12 @@ func (ps *pipeServer) serveOne(epoch uint64) error {
 	}
 	once := &sync.Once{}
 	ps.mu.Lock()
-	ps.handle, ps.closeOnce = handle, once
+	ps.handles[handle] = once
 	ps.mu.Unlock()
 	defer func() {
 		once.Do(func() { procCloseHandle.Call(handle) })
 		ps.mu.Lock()
-		if ps.handle == handle {
-			ps.handle, ps.closeOnce = 0, nil
-		}
+		delete(ps.handles, handle)
 		ps.mu.Unlock()
 	}()
 	fmt.Printf("pipe ready name=%s sddl=%s epoch=%d\n", cfg.pipeName, cfg.sddl, epoch)
@@ -195,7 +223,8 @@ func (ps *pipeServer) serveOne(epoch uint64) error {
 	fmt.Printf("client connected epoch=%d pid=%d sid=%s session=%d integrity=%s image=%s\n",
 		epoch, ident.PID, ident.SID, ident.SessionID, ident.Integrity, ident.ImagePath)
 	if ident.SID == "" || ident.SID != cfg.userSID {
-		return fmt.Errorf("client SID %q does not match pipe user SID (rejected)", ident.SID)
+		// No SIDs in the log: the mismatch class is the evidence.
+		return fmt.Errorf("client SID does not match pipe user SID (rejected)")
 	}
 	if cfg.requireIdentity {
 		if code := ident.Authorize(cfg.installDir, cfg.expectedSigner, cfg.userSID, cfg.expectedSession); code != "" {

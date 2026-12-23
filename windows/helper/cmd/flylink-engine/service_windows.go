@@ -257,3 +257,59 @@ func stateName(state svc.State) string {
 		return fmt.Sprintf("unknown(%d)", state)
 	}
 }
+
+// ensureServiceRunning restarts the FlyLinkEngine service (or starts
+// it when stopped) and waits until it reports Running. Run by the
+// MSI as a deferred elevated action after StartServices: a major
+// upgrade that left the old helper process serving (component
+// unchanged, stop pending, recovery restart) would otherwise keep
+// the old binary and its pipe DACL in front of the new GUI, which
+// surfaced as IPC_UNAUTHORIZED on every connect. Restarting during
+// install is safe: the GUI was already closed and any tunnel was
+// already torn down by the upgrade.
+func ensureServiceRunning() error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("connect SCM (elevated shell required): %w", err)
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(serviceName)
+	if err != nil {
+		return fmt.Errorf("open service %s (installed?): %w", serviceName, err)
+	}
+	defer s.Close()
+	st, err := s.Query()
+	if err != nil {
+		return fmt.Errorf("query service: %w", err)
+	}
+	if st.State != svc.Stopped {
+		if _, err := s.Control(svc.Stop); err != nil {
+			return fmt.Errorf("stop for restart: %w", err)
+		}
+		if err := waitServiceState(s, svc.Stopped, 30*time.Second); err != nil {
+			return err
+		}
+	}
+	if err := s.Start(); err != nil {
+		return fmt.Errorf("start: %w", err)
+	}
+	return waitServiceState(s, svc.Running, 30*time.Second)
+}
+
+func waitServiceState(s *mgr.Service, want svc.State, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		st, err := s.Query()
+		if err != nil {
+			return fmt.Errorf("query while waiting for %s: %w", stateName(want), err)
+		}
+		if st.State == want {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("service did not reach %s within %s (state=%s)",
+				stateName(want), timeout, stateName(st.State))
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}

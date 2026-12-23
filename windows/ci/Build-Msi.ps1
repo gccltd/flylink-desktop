@@ -230,6 +230,14 @@ $($componentRefs.ToString())
          was tried first: MSI scheduled the exe with an empty
          Target, so the helper started serving and install hung —
          CI run 50600330778. Do not reintroduce it.) -->
+    <!-- Deferred elevated: restart the service after StartServices
+         so an upgrade never leaves the old helper binary / stale
+         pipe DACL serving the new GUI (IPC_UNAUTHORIZED on every
+         connect, Yi v0.1.10). Return="ignore": a restart problem
+         must never roll the install back; the helper logs it. -->
+    <CustomAction Id="EnsureEngineRunning" FileKey="$engineFileId"
+        ExeCommand="service ensure-running" Execute="deferred"
+        Impersonate="no" Return="ignore" />
     <CustomAction Id="ApplyGrantKeysUrl" FileKey="$engineFileId"
         ExeCommand="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;"
         Execute="deferred" Impersonate="no" Return="check" />
@@ -242,6 +250,7 @@ $($componentRefs.ToString())
       <Custom Action="CaptureInstallUser" After="InstallFiles">NOT REMOVE</Custom>
       <Custom Action="CaptureInstallUserElevated" After="CaptureInstallUser">NOT REMOVE</Custom>
       <Custom Action="ApplyGrantKeysUrl" After="InstallServices">FLYLINK_GRANT_KEYS_URL AND NOT REMOVE</Custom>
+      <Custom Action="EnsureEngineRunning" After="StartServices">NOT REMOVE</Custom>
     </InstallExecuteSequence>
     <UIRef Id="WixUI_Minimal" />
   </Product>

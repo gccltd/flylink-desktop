@@ -95,20 +95,24 @@ func loadConfig() (config, error) {
 		return c, fmt.Errorf("invalid FLYLINK_PIPE_NAME %q", c.pipeName)
 	}
 	c.userSID = os.Getenv("FLYLINK_PIPE_USER_SID")
+	if u, err := user.Current(); err == nil && u.Uid == "S-1-5-18" {
+		// LocalSystem service: the MSI capture file is fresher than
+		// any FLYLINK_PIPE_USER_SID persisted in the service
+		// Environment by an older manual/isolated install. A stale
+		// env SID binds the pipe DACL to the wrong account and the
+		// GUI is rejected on every connect (IPC_UNAUTHORIZED with
+		// no way to self-heal), so the captured installing user
+		// wins whenever it exists.
+		if sid := readInstallUserSID(); sid != "" {
+			c.userSID = sid
+		}
+	}
 	if c.userSID == "" {
 		u, err := user.Current()
 		if err != nil {
 			return c, fmt.Errorf("current user: %w", err)
 		}
 		c.userSID = u.Uid // on Windows this is the user SID
-		// LocalSystem service (MSI-registered, no per-user env):
-		// current user is SYSTEM (S-1-5-18); bind the pipe DACL to
-		// the installing user captured by the MSI custom action.
-		if c.userSID == "S-1-5-18" {
-			if sid := readInstallUserSID(); sid != "" {
-				c.userSID = sid
-			}
-		}
 	}
 	if !ipc.ValidSID(c.userSID) {
 		return c, fmt.Errorf("invalid pipe user SID %q", c.userSID)
@@ -183,6 +187,19 @@ func main() {
 	}
 	if err == nil && verb == "kill-gui" {
 		killGui()
+		return
+	}
+	if err == nil && verb == "ensure-running" {
+		// MSI deferred elevated action: restart/start the service
+		// so the new helper binary and freshly captured install
+		// user take effect. Best-effort by MSI contract
+		// (Return="ignore"); log the outcome either way.
+		if err := ensureServiceRunning(); err != nil {
+			serviceLog("ensure-running error: %v", err)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		serviceLog("ensure-running: service running")
 		return
 	}
 	if err == nil && verb == "apply-grant-keys-url" {

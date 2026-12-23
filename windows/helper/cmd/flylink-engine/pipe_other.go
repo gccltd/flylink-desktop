@@ -24,3 +24,7 @@ func runServiceVerb(verb string, cfg config) error {
 func applyGrantKeysURL(string) error {
 	return errors.New("flylink-engine service verbs require Windows")
 }
+
+func ensureServiceRunning() error {
+	return errors.New("flylink-engine service mode requires Windows")
+}

@@ -60,8 +60,8 @@ fun localizedFailureHint(reason: String): String = when {
         reason.contains("引擎服务未运行") || reason.contains("引擎服务未就绪") ||
         reason.contains("ENGINE_NOT_RUNNING") || reason.contains("ENGINE_NOT_READY") ->
         tr(
-            "本机连接服务未启动，请重启 FlinkVPN 后再连接",
-            "The local connection service is not running. Restart FlinkVPN, then connect",
+            "本机连接服务未启动，自动恢复没有成功，请稍后再点连接",
+            "The local connection service is not running and automatic recovery did not succeed. Tap Connect again later",
         )
     reason.contains("版本过旧") || reason.contains("身份校验") ||
         reason.contains("版本不兼容") ->

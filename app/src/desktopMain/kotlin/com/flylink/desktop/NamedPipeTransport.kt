@@ -46,7 +46,7 @@ class NamedPipeTransport(pipeName: String = defaultPipeName()) : EngineTransport
             raf.write((frame + "\n").toByteArray(Charsets.UTF_8))
         } catch (e: IOException) {
             close()
-            throw IpcException("IPC_UNAUTHORIZED", "pipe write failed: ${e.message}")
+            throw IpcException("IPC_CLOSED", "pipe write failed: ${e.message}")
         }
         if (reader.isShutdown) reader = newReader()
         val future = reader.submit<String> { readFrame(raf) }
@@ -60,7 +60,7 @@ class NamedPipeTransport(pipeName: String = defaultPipeName()) : EngineTransport
             close()
             val cause = e.cause
             if (cause is IpcException) throw cause
-            throw IpcException("IPC_UNAUTHORIZED", "pipe read failed: ${cause?.message ?: e.message}")
+            throw IpcException("IPC_CLOSED", "pipe read failed: ${cause?.message ?: e.message}")
         }
     }
 
@@ -72,30 +72,38 @@ class NamedPipeTransport(pipeName: String = defaultPipeName()) : EngineTransport
 
     private fun open(): RandomAccessFile {
         pipe?.let { return it }
-        // Bounded retry: after a disconnect the helper needs a moment to
-        // create the next pipe instance, and during a service restart the
-        // pipe briefly does not exist. Retrying for up to ~2s turns that
-        // race into a clean reconnect; a helper that is truly not running
-        // still fails honestly with ENGINE_NOT_RUNNING, never simulated.
+        // Bounded retry with classified failures. Java maps every
+        // CreateFile error on a pipe to FileNotFoundException, so the
+        // message is the only signal: not-found (service stopped /
+        // restarting), busy (the single served instance is taken by a
+        // previous session still tearing down), and access-denied
+        // (pipe DACL bound to another SID, e.g. a stale instance from
+        // before an upgrade). The old code collapsed all of these —
+        // and helper-closed-pipe — into IPC_UNAUTHORIZED after only
+        // ~2s, which is shorter than an MSI service restart or the
+        // SCM recovery delay (5s), so an upgrade race surfaced as a
+        // permanent-looking authorization failure (Yi, v0.1.10).
+        // Retry not-found/busy for up to ~12s and access-denied for
+        // ~4s (a fresh instance with the right DACL replaces the
+        // stale one during upgrade), then fail with the real class.
+        val deadline = System.nanoTime() + OPEN_RETRY_TOTAL_MS * 1_000_000L
+        val deniedDeadline = System.nanoTime() + OPEN_DENIED_RETRY_MS * 1_000_000L
+        var lastCode = "ENGINE_NOT_RUNNING"
         var lastError: Exception? = null
-        repeat(OPEN_ATTEMPTS) { attempt ->
+        while (true) {
             try {
                 val raf = RandomAccessFile(pipePath, "rw")
                 pipe = raf
                 return raf
-            } catch (e: FileNotFoundException) {
-                lastError = e
             } catch (e: IOException) {
-                // ERROR_PIPE_BUSY surfaces as IOException: all instances
-                // are taken, retry until one frees up or we give up.
                 lastError = e
+                lastCode = classifyPipeOpenError(e.message)
             }
-            if (attempt < OPEN_ATTEMPTS - 1) Thread.sleep(OPEN_RETRY_MS)
+            val limit = if (lastCode == "IPC_ACCESS_DENIED") deniedDeadline else deadline
+            if (System.nanoTime() >= limit) break
+            Thread.sleep(OPEN_RETRY_MS)
         }
-        if (lastError is FileNotFoundException) {
-            throw IpcException("ENGINE_NOT_RUNNING", "引擎服务未运行")
-        }
-        throw IpcException("IPC_UNAUTHORIZED", "cannot open pipe: ${lastError?.message}")
+        throw IpcException(lastCode, "cannot open pipe: ${lastError?.message}")
     }
 
     private fun readFrame(raf: RandomAccessFile): String {
@@ -103,7 +111,7 @@ class NamedPipeTransport(pipeName: String = defaultPipeName()) : EngineTransport
         while (true) {
             val b = raf.read()
             if (b < 0) {
-                throw IpcException("IPC_UNAUTHORIZED", "helper closed the pipe")
+                throw IpcException("IPC_CLOSED", "helper closed the pipe")
             }
             if (b == '\n'.code) break
             buf.add(b.toByte())
@@ -119,8 +127,26 @@ class NamedPipeTransport(pipeName: String = defaultPipeName()) : EngineTransport
         fun isWindows(): Boolean =
             System.getProperty("os.name")?.lowercase()?.contains("win") == true
 
-        private const val OPEN_ATTEMPTS = 40
-        private const val OPEN_RETRY_MS = 50L
+        private const val OPEN_RETRY_MS = 100L
+        private const val OPEN_RETRY_TOTAL_MS = 12_000L
+        private const val OPEN_DENIED_RETRY_MS = 4_000L
+
+        /**
+         * CreateFile error message -> IPC class. Windows messages are
+         * localized, so match the English shapes plus the numeric
+         * hints Java sometimes appends; anything unrecognized stays
+         * ENGINE_NOT_RUNNING (the retry loop already waited).
+         */
+        fun classifyPipeOpenError(message: String?): String {
+            val m = message?.lowercase().orEmpty()
+            return when {
+                "access is denied" in m || "access denied" in m ||
+                    "permission denied" in m -> "IPC_ACCESS_DENIED"
+                "pipe instances are busy" in m || "pipe is busy" in m ||
+                    "all pipe" in m -> "IPC_PIPE_BUSY"
+                else -> "ENGINE_NOT_RUNNING"
+            }
+        }
 
         /** Env override exists for tests/CI (unique pipe per run). */
         fun defaultPipeName(): String =

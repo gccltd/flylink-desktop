@@ -94,9 +94,9 @@ class ConnectFailure(
             ConnectFailureCategory.SERVICE_NOT_STARTED,
             // Deliberately no "try another node" advice: the node was
             // never reached, switching nodes cannot fix a dead service.
-            "本机连接服务没有响应，请重启 FlinkVPN 后再试。",
+            "本机连接服务没有响应，自动恢复没有成功，请稍后再点连接。",
             code,
-            "The local connection service is not responding. Restart FlinkVPN and try again.",
+            "The local connection service is not responding and automatic recovery did not succeed. Tap Connect again later.",
         )
 
         fun denied(reason: GrantDenyReason, code: String = reason.name) = ConnectFailure(
