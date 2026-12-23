@@ -35,9 +35,11 @@ public sealed class BrandMark : Grid
             EndPoint = new Windows.Foundation.Point(892, 796),
             GradientStops =
             {
+                // Stops pulled toward violet so the small mark
+                // reads blue-violet like Compose, not cyan.
                 new GradientStop { Color = Color.FromArgb(255, 0x00, 0xD4, 0xFF), Offset = 0 },
-                new GradientStop { Color = Color.FromArgb(255, 0x00, 0x6E, 0xFF), Offset = 0.55 },
-                new GradientStop { Color = Color.FromArgb(255, 0x6E, 0x00, 0xFF), Offset = 1 },
+                new GradientStop { Color = Color.FromArgb(255, 0x00, 0x6E, 0xFF), Offset = 0.30 },
+                new GradientStop { Color = Color.FromArgb(255, 0x6E, 0x00, 0xFF), Offset = 0.72 },
             },
         };
         var canvas = new Canvas { Width = 552, Height = 528 };
