@@ -160,17 +160,16 @@ $wxs = @"
          being removed by MajorUpgrade still carries its own
          CloseApplication; closing FlyLink from the tray before
          this one upgrade avoids that path. -->
-    <!-- WixQuietExec: taskkill is a console exe; a plain
-         ExeCommand flashed a terminal window per action during
-         install (Yi 2026-12-23). QuietExec runs it hidden. -->
-    <CustomAction Id="SetCloseFlyLinkGui" Property="WixQuietExec"
-        Value="[SystemFolder]taskkill.exe /IM FlyLink.exe /T /F" />
-    <CustomAction Id="CloseFlyLinkGui" BinaryKey="WixCA"
-        DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
-    <CustomAction Id="SetCloseFlyLinkGuiElevated" Property="WixQuietExec"
-        Value="[SystemFolder]taskkill.exe /IM FlyLink.exe /T /F" />
-    <CustomAction Id="CloseFlyLinkGuiElevated" BinaryKey="WixCA"
-        DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- Engine binary (GUI subsystem) kills the GUI hidden:
+         taskkill ExeCommand flashed terminals, WixQuietExec
+         did not kill in CI (Yi 2026-12-23). -->
+    <Binary Id="EngineBinary" SourceFile="$($engineExe.FullName)" />
+    <CustomAction Id="CloseFlyLinkGui" BinaryKey="EngineBinary"
+        ExeCommand="service kill-gui"
+        Execute="immediate" Return="ignore" />
+    <CustomAction Id="CloseFlyLinkGuiElevated" BinaryKey="EngineBinary"
+        ExeCommand="service kill-gui"
+        Execute="deferred" Impersonate="no" Return="ignore" />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPCOMMENTS">开发构建。自签名测试包；SmartScreen 会弹出警告。非正式发布版。</Property>
     <!-- Public, command-line settable; Secure so it survives into the
@@ -235,13 +234,10 @@ $($componentRefs.ToString())
         ExeCommand="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;"
         Execute="deferred" Impersonate="no" Return="check" />
     <InstallUISequence>
-      <Custom Action="SetCloseFlyLinkGui" Before="CloseFlyLinkGui" />
       <Custom Action="CloseFlyLinkGui" Before="ExecuteAction" />
     </InstallUISequence>
     <InstallExecuteSequence>
-      <Custom Action="SetCloseFlyLinkGui" Before="CloseFlyLinkGui" />
       <Custom Action="CloseFlyLinkGui" Before="InstallInitialize" />
-      <Custom Action="SetCloseFlyLinkGuiElevated" Before="CloseFlyLinkGuiElevated" />
       <Custom Action="CloseFlyLinkGuiElevated" Before="InstallFiles" />
       <Custom Action="CaptureInstallUser" After="InstallFiles">NOT REMOVE</Custom>
       <Custom Action="CaptureInstallUserElevated" After="CaptureInstallUser">NOT REMOVE</Custom>
