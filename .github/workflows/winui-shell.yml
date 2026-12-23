@@ -26,7 +26,7 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          Get-ChildItem -Recurse windows/winui -Filter output.json |
+          Get-ChildItem -Recurse windows/winui -Include output.json,input.json |
             ForEach-Object { Get-Content $_.FullName }
       - name: Screenshot (headless render)
         shell: pwsh
