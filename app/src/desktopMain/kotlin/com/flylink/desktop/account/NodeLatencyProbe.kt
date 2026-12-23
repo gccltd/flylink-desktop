@@ -12,6 +12,10 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.SecureRandom
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 /**
  * Real node latency probe (Yi 2026-12-22). Nothing here estimates:
@@ -62,88 +66,139 @@ class NodeLatencyProbe(
                 probeTcp(addresses, endpoint.port, started)
             }
         }
-        // Production: resolve + probe bound to the physical
-        // interface, bypassing TUN/proxy routing and fake-IP
-        // DNS (PhysicalDirectProbe). No physical interface or a
-        // failed bind is an honest failure, never a tunnel
-        // measurement dressed up as direct latency.
-        // DNS gets its own budget and does not count toward
-        // the handshake latency: sharing one 5s budget let a
-        // slow direct-DNS walk consume everything and every
-        // node reported timeout without a handshake attempt
-        // (Yi 2026-12-22).
-        var addresses = PhysicalDirect.resolve(
-            endpoint.server,
-            DNS_BUDGET_MS,
-        ).filter { isPublicUnicast(it) }
-        if (addresses.isEmpty()) {
-            // DNS fallback (Yi 2026-12-23): direct UDP/53 can be
-            // blocked by Kill Switch WFP while connected, and the
-            // system resolver answers fake-IP — resolve via DoH
-            // over the system route so usable nodes still probe.
-            addresses = resolveViaDoh(endpoint.server)
-                .filter { isPublicUnicast(it) }
-        }
-        if (addresses.isEmpty()) return NodeLatency.Failed
-        addresses = addresses.sortedBy { it is java.net.Inet6Address }
-        val handshakeStarted = System.nanoTime()
+        // Production (Yi 2026-12-23, all third-party nodes timed
+        // out while owned nodes answered): the old serial chain
+        // (direct -> system route -> hostname -> proxy CONNECT)
+        // burned its budget on blackholed paths before reaching
+        // the path that works, and direct-DNS answers can be
+        // poisoned/blocked for third-party hosts. Now every real
+        // path races in parallel and the first genuine handshake
+        // wins; the reported ms is that handshake alone:
+        //   1. physical-interface direct (bypasses TUN/proxy)
+        //   2. plain system-route socket to the resolved address
+        //   3. system-route by hostname (resolver's own answer)
+        //   4. CONNECT through the Windows system proxy
+        // DNS merges direct-UDP and DoH answers (DoH always, not
+        // only when direct is empty) so one poisoned source
+        // cannot sink the probe.
+        val addresses = resolveMerged(endpoint.server)
+            .filter { isPublicUnicast(it) }
+            .sortedBy { it is java.net.Inet6Address }
+            .take(4)
         val udp = endpoint.protocol.lowercase() in UDP_PROTOCOLS
-        var sawTimeout = false
-        // Cap the direct attempt so a blackholed direct path
-        // still leaves budget for the system-route fallback.
-        val directBudgetMs = minOf(timeoutMs.toLong(), DIRECT_BUDGET_MS)
+        if (addresses.isEmpty() && udp) return NodeLatency.Failed
+        val attempts = mutableListOf<Callable<NodeLatency>>()
         for (address in addresses) {
-            val remaining = directBudgetMs - elapsedMs(handshakeStarted)
-            if (remaining <= 0) break
-            val outcome = if (udp) {
-                val dcid = ByteArray(8).also { SecureRandom().nextBytes(it) }
-                val scid = ByteArray(8).also { SecureRandom().nextBytes(it) }
-                PhysicalDirect.udpExchange(
-                    address, endpoint.port,
-                    quicVersionProbePacket(dcid, scid),
-                    remaining.toInt().coerceAtLeast(1),
-                ) { data, len -> isVersionNegotiation(data, len, dcid, scid) }
+            attempts += Callable {
+                val startedAt = System.nanoTime()
+                if (udp) {
+                    val dcid = ByteArray(8).also { SecureRandom().nextBytes(it) }
+                    val scid = ByteArray(8).also { SecureRandom().nextBytes(it) }
+                    val outcome = PhysicalDirect.udpExchange(
+                        address, endpoint.port,
+                        quicVersionProbePacket(dcid, scid),
+                        ATTEMPT_BUDGET_MS,
+                    ) { data, len -> isVersionNegotiation(data, len, dcid, scid) }
+                    when (outcome) {
+                        DirectOutcome.OK -> NodeLatency.Ok(
+                            elapsedMs(startedAt).coerceAtLeast(1))
+                        DirectOutcome.TIMEOUT -> NodeLatency.Timeout
+                        else -> NodeLatency.Failed
+                    }
+                } else {
+                    when (PhysicalDirect.tcp(
+                        address, endpoint.port, ATTEMPT_BUDGET_MS)) {
+                        DirectOutcome.OK -> NodeLatency.Ok(
+                            elapsedMs(startedAt).coerceAtLeast(1))
+                        DirectOutcome.TIMEOUT -> NodeLatency.Timeout
+                        else -> NodeLatency.Failed
+                    }
+                }
+            }
+            attempts += Callable {
+                val startedAt = System.nanoTime()
+                if (udp) {
+                    probeQuic(listOf(address), endpoint.port, startedAt)
+                } else {
+                    probeTcp(listOf(address), endpoint.port, startedAt)
+                }
+            }
+        }
+        if (!udp) {
+            attempts += Callable {
+                probeTcpHost(endpoint.server, endpoint.port)
+            }
+            attempts += Callable {
+                probeTcpViaSystemProxy(endpoint.server, endpoint.port)
+            }
+        }
+        return raceAttempts(attempts)
+    }
+
+    /** First Ok wins; Timeout only when every path timed out. */
+    private fun raceAttempts(
+        attempts: List<Callable<NodeLatency>>,
+    ): NodeLatency {
+        if (attempts.isEmpty()) return NodeLatency.Failed
+        val pool = Executors.newCachedThreadPool { r ->
+            Thread(r, "flink-latency-race").apply { isDaemon = true }
+        }
+        try {
+            val pending = attempts.map { pool.submit(it) }.toMutableList()
+            val deadline = System.nanoTime() +
+                RACE_BUDGET_MS * 1_000_000L
+            var sawTimeout = false
+            while (pending.isNotEmpty() && System.nanoTime() < deadline) {
+                val iterator = pending.iterator()
+                while (iterator.hasNext()) {
+                    val future: Future<NodeLatency> = iterator.next()
+                    if (!future.isDone) continue
+                    iterator.remove()
+                    when (val result =
+                        runCatching { future.get() }.getOrNull()) {
+                        is NodeLatency.Ok -> return result
+                        NodeLatency.Timeout -> sawTimeout = true
+                        else -> Unit
+                    }
+                }
+                if (pending.isNotEmpty()) Thread.sleep(5)
+            }
+            return if (sawTimeout || pending.isNotEmpty()) {
+                NodeLatency.Timeout
             } else {
-                PhysicalDirect.tcp(
-                    address, endpoint.port,
-                    remaining.toInt().coerceAtLeast(1),
-                )
+                NodeLatency.Failed
             }
-            when (outcome) {
-                DirectOutcome.OK ->
-                    return NodeLatency.Ok(elapsedMs(handshakeStarted).coerceAtLeast(1))
-                DirectOutcome.TIMEOUT -> sawTimeout = true
-                DirectOutcome.REFUSED, DirectOutcome.FAILED -> Unit
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /** Direct-UDP DNS and DoH raced and merged (public only). */
+    private fun resolveMerged(host: String): List<InetAddress> {
+        val pool = Executors.newCachedThreadPool { r ->
+            Thread(r, "flink-latency-dns").apply { isDaemon = true }
+        }
+        try {
+            val direct = pool.submit(Callable {
+                PhysicalDirect.resolve(host, DNS_BUDGET_MS)
+            })
+            val doh = pool.submit(Callable { resolveViaDoh(host) })
+            val found = LinkedHashSet<InetAddress>()
+            val deadline = System.nanoTime() +
+                (DNS_BUDGET_MS + 500) * 1_000_000L
+            for (future in listOf(direct, doh)) {
+                val left = (deadline - System.nanoTime()) / 1_000_000
+                if (left <= 0) break
+                runCatching {
+                    found += future.get(left, TimeUnit.MILLISECONDS)
+                }
+                // Wait for both sources (bounded): a fast
+                // poisoned direct answer must not crowd out the
+                // DoH answer that actually connects.
             }
-        }
-        // Direct path failed for every address: fall back to the
-        // system route (plain socket, same public addresses).
-        // Latency reported is the fallback handshake alone.
-        val fallbackStarted = System.nanoTime()
-        var fallback = if (udp) {
-            probeQuic(addresses, endpoint.port, fallbackStarted)
-        } else {
-            probeTcp(addresses, endpoint.port, fallbackStarted)
-        }
-        if (!udp && fallback !is NodeLatency.Ok) {
-            // Retry by hostname through the system resolver/route:
-            // third-party nodes that refuse resolved-address probes
-            // still answer the route Clash itself uses.
-            fallback = probeTcpHost(endpoint.server, endpoint.port)
-        }
-        if (!udp && fallback !is NodeLatency.Ok) {
-            // System-proxy CONNECT (Yi 2026-12-23): third-party
-            // nodes timed out direct while self nodes answered;
-            // in Clash system-proxy mode a plain socket bypasses
-            // the proxy entirely. CONNECT through it measures the
-            // real proxy->node TCP handshake.
-            fallback = probeTcpViaSystemProxy(endpoint.server, endpoint.port)
-        }
-        if (fallback is NodeLatency.Ok) return fallback
-        return if (sawTimeout || fallback == NodeLatency.Timeout) {
-            NodeLatency.Timeout
-        } else {
-            NodeLatency.Failed
+            return found.toList()
+        } finally {
+            pool.shutdownNow()
         }
     }
 
@@ -160,7 +215,7 @@ class NodeLatencyProbe(
                 Socket().use { socket ->
                     socket.connect(
                         InetSocketAddress(address, port),
-                        minOf(remaining, 2_000L).toInt().coerceAtLeast(1),
+                        minOf(remaining, 3_000L).toInt().coerceAtLeast(1),
                     )
                 }
                 return NodeLatency.Ok(elapsedMs(started).coerceAtLeast(1))
@@ -178,7 +233,7 @@ class NodeLatencyProbe(
     private fun probeTcpHost(host: String, port: Int): NodeLatency {
         val started = System.nanoTime()
         return try {
-            Socket().use { it.connect(InetSocketAddress(host, port), 2_500) }
+            Socket().use { it.connect(InetSocketAddress(host, port), 3_500) }
             val ms = elapsedMs(started)
             // <3ms means a local TUN/proxy answered, not the node:
             // reporting it would be a fake 1ms (Yi 2026-12-23).
@@ -198,7 +253,7 @@ class NodeLatencyProbe(
         return try {
             Socket().use { socket ->
                 socket.connect(proxyAddr, 3_000)
-                socket.soTimeout = 4_000
+                socket.soTimeout = 4_500
                 val out = socket.getOutputStream()
                 out.write(
                     "CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n\r\n"
@@ -285,7 +340,7 @@ class NodeLatencyProbe(
     private fun resolveViaDoh(host: String): List<InetAddress> = try {
         val client = java.net.http.HttpClient.newBuilder()
             .proxy(com.flylink.desktop.systemProxySelector())
-            .connectTimeout(java.time.Duration.ofSeconds(3))
+            .connectTimeout(java.time.Duration.ofSeconds(2))
             .build()
         val request = java.net.http.HttpRequest.newBuilder(
             java.net.URI.create(
@@ -294,7 +349,7 @@ class NodeLatencyProbe(
                     "&type=A",
             ),
         ).header("accept", "application/dns-json")
-            .timeout(java.time.Duration.ofSeconds(4))
+            .timeout(java.time.Duration.ofSeconds(3))
             .GET().build()
         val body = client.sendWithDirectFallback(
             request,
@@ -317,7 +372,8 @@ class NodeLatencyProbe(
     companion object {
         const val DEFAULT_TIMEOUT_MS = 5_000
         const val DNS_BUDGET_MS = 2_500L
-        const val DIRECT_BUDGET_MS = 1_200L
+        const val ATTEMPT_BUDGET_MS = 3_500
+        const val RACE_BUDGET_MS = 6_000L
         private val UDP_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
     }
 }

@@ -396,7 +396,7 @@ private fun IconActionButton(
     }
 }
 
-const val FlinkAppVersion = "0.1.6"
+const val FlinkAppVersion = "0.1.7"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */

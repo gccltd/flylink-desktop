@@ -38,7 +38,7 @@ class LatencyTimeoutFixTest {
             "src/desktopMain/kotlin/com/flylink/desktop/account/NodeLatencyProbe.kt",
         )
         assertTrue("DNS_BUDGET_MS" in probe)
-        assertTrue("val handshakeStarted = System.nanoTime()" in probe)
+        assertTrue("val startedAt = System.nanoTime()" in probe)
         // Resolve must not be given the handshake timeout.
         assertTrue("resolve(\n            endpoint.server,\n            timeoutMs" !in probe)
     }
@@ -120,9 +120,13 @@ class LatencyTimeoutFixTest {
         val probe = source(
             "src/desktopMain/kotlin/com/flylink/desktop/account/NodeLatencyProbe.kt",
         )
-        assertTrue("DIRECT_BUDGET_MS" in probe)
-        assertTrue("probeTcp(addresses, endpoint.port, fallbackStarted)" in probe)
-        assertTrue("probeQuic(addresses, endpoint.port, fallbackStarted)" in probe)
+        // Yi 2026-12-23: all third-party nodes timed out under
+        // the serial fallback chain. Paths race in parallel,
+        // DNS merges direct + DoH, proxy CONNECT is an attempt.
+        assertTrue("raceAttempts(attempts)" in probe)
+        assertTrue("resolveMerged(endpoint.server)" in probe)
+        assertTrue("probeTcpViaSystemProxy(endpoint.server, endpoint.port)" in probe)
+        assertTrue("probeTcpHost(endpoint.server, endpoint.port)" in probe)
         val direct = source(
             "src/desktopMain/kotlin/com/flylink/desktop/account/PhysicalDirectProbe.kt",
         )
