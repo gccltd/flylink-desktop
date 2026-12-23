@@ -4,8 +4,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid ColumnDefinitions="1.05*,1*">
         <Grid Grid.Column="0" Padding="36,28">
-            <Image Source="ms-appx:///Assets/sky.jpg" Stretch="UniformToFill"
-                   Margin="-36,-28" Opacity="0.85" />
             <Grid.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                     <GradientStop Color="#DCEEFF" Offset="0" />
@@ -13,6 +11,8 @@
                     <GradientStop Color="#E3F1FF" Offset="1" />
                 </LinearGradientBrush>
             </Grid.Background>
+            <Image Source="ms-appx:///Assets/sky.jpg" Stretch="UniformToFill"
+                   Margin="-36,-28" Opacity="0.85" />
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
                 <TextBlock Text="F" FontSize="30" FontWeight="Bold" FontStyle="Italic"
                            Foreground="#5B2EE5" />
