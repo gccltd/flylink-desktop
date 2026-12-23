@@ -217,7 +217,7 @@
                 </Button>
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,14,0,0" />
-            <Grid Margin="0,14,0,0" ColumnDefinitions="0.85*,1,1.2*,1,1.2*">
+            <Grid Margin="0,14,0,0" ColumnDefinitions="0.85*,25,1.2*,25,1.2*">
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <FontIcon Glyph="&#xE72E;" FontSize="22"
                               Foreground="{StaticResource SuccessBrush}"
@@ -225,7 +225,7 @@
                     <TextBlock Text="账户服务状态" FontSize="15" FontWeight="SemiBold"
                                VerticalAlignment="Center" />
                 </StackPanel>
-                <Border Grid.Column="1" Background="{StaticResource DividerBrush}" Margin="18,2" />
+                <Border Grid.Column="1" Width="1" Background="{StaticResource DividerBrush}" Margin="0,2" HorizontalAlignment="Center" />
                 <Grid Grid.Column="2" ColumnDefinitions="Auto,*,Auto">
                     <FontIcon Glyph="&#xE72C;" FontSize="20"
                               Foreground="{StaticResource BrandPrimaryBrush}"
@@ -241,7 +241,7 @@
                                    Foreground="{StaticResource SuccessBrush}" />
                     </Border>
                 </Grid>
-                <Border Grid.Column="3" Background="{StaticResource DividerBrush}" Margin="18,2" />
+                <Border Grid.Column="3" Width="1" Background="{StaticResource DividerBrush}" Margin="0,2" HorizontalAlignment="Center" />
                 <Grid Grid.Column="4" ColumnDefinitions="Auto,*,Auto">
                     <FontIcon Glyph="&#xE7F4;" FontSize="20"
                               Foreground="{StaticResource BrandPrimaryBrush}"
