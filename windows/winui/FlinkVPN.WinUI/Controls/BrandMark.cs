@@ -32,14 +32,14 @@ public sealed class BrandMark : Grid
         {
             MappingMode = BrushMappingMode.Absolute,
             StartPoint = new Windows.Foundation.Point(340, 268),
-            EndPoint = new Windows.Foundation.Point(892, 796),
+            EndPoint = new Windows.Foundation.Point(560, 480),
             GradientStops =
             {
                 // Stops pulled toward violet so the small mark
                 // reads blue-violet like Compose, not cyan.
                 new GradientStop { Color = Color.FromArgb(255, 0x00, 0xD4, 0xFF), Offset = 0 },
-                new GradientStop { Color = Color.FromArgb(255, 0x00, 0x6E, 0xFF), Offset = 0.12 },
-                new GradientStop { Color = Color.FromArgb(255, 0x6E, 0x00, 0xFF), Offset = 0.45 },
+                new GradientStop { Color = Color.FromArgb(255, 0x00, 0x6E, 0xFF), Offset = 0.35 },
+                new GradientStop { Color = Color.FromArgb(255, 0x6E, 0x00, 0xFF), Offset = 1 },
             },
         };
         var canvas = new Canvas { Width = 552, Height = 528 };
