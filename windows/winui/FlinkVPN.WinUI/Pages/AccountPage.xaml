@@ -1,0 +1,79 @@
+<Page
+    x:Class="FlinkVPN.WinUI.Pages.AccountPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Account spec 2026-12-23: non-card, blue/white, divider lines,
+         spacing + type hierarchy only. No thick cards. -->
+    <ScrollViewer Padding="40,32">
+        <StackPanel Spacing="0" MaxWidth="880" HorizontalAlignment="Left">
+            <TextBlock Text="账户" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,24" />
+
+            <!-- Account row -->
+            <Grid ColumnDefinitions="Auto,*,Auto" Padding="0,0,0,20">
+                <PersonPicture Width="52" Height="52" />
+                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock x:Name="EmailText" Text="未登录" FontSize="18" FontWeight="SemiBold" />
+                    <TextBlock x:Name="SyncText" Text="登录后同步账户与套餐" FontSize="12"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+                <Button x:Name="SyncButton" Grid.Column="2" Content="同步"
+                        VerticalAlignment="Center" Click="SyncButton_Click" />
+            </Grid>
+            <Border Height="1" Background="{StaticResource DividerBrush}" />
+
+            <!-- Plan row -->
+            <Grid Padding="0,20" RowDefinitions="Auto,Auto,Auto">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock x:Name="PlanText" Text="套餐" FontSize="18" FontWeight="SemiBold" />
+                        <Border CornerRadius="6" Padding="8,2" VerticalAlignment="Center"
+                                Background="{StaticResource SuccessBrush}">
+                            <TextBlock x:Name="PlanStateText" Text="—" FontSize="12" Foreground="White" />
+                        </Border>
+                    </StackPanel>
+                    <Button Content="购买 / 续费" Click="WebEntry_Click" Tag="purchase" />
+                </Grid>
+                <StackPanel Grid.Row="1" Margin="0,14,0,0" Spacing="6">
+                    <TextBlock x:Name="TrafficText" Text="剩余流量 —" FontSize="14" />
+                    <ProgressBar x:Name="TrafficBar" Height="6" CornerRadius="3"
+                                 Minimum="0" Maximum="100" Value="0"
+                                 Foreground="{StaticResource BrandPrimaryBrush}" />
+                    <TextBlock x:Name="TrafficMetaText" Text="到期 — · 最大设备 — · 更新 —"
+                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+            <Border Height="1" Background="{StaticResource DividerBrush}" />
+
+            <!-- Web services: light list, 2 cols x 3 rows -->
+            <TextBlock Text="网页服务" FontSize="18" FontWeight="SemiBold" Margin="0,20,0,8" />
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto">
+                <Button Grid.Row="0" Grid.Column="0" Style="{StaticResource WebEntryButton}"
+                        Content="购买与续费" Tag="purchase" Click="WebEntry_Click" />
+                <Button Grid.Row="0" Grid.Column="1" Style="{StaticResource WebEntryButton}"
+                        Content="礼品卡" Tag="giftcard" Click="WebEntry_Click" />
+                <Button Grid.Row="1" Grid.Column="0" Style="{StaticResource WebEntryButton}"
+                        Content="钱包充值" Tag="wallet" Click="WebEntry_Click" />
+                <Button Grid.Row="1" Grid.Column="1" Style="{StaticResource WebEntryButton}"
+                        Content="邀请好友" Tag="invite" Click="WebEntry_Click" />
+                <Button Grid.Row="2" Grid.Column="0" Style="{StaticResource WebEntryButton}"
+                        Content="我的订单" Tag="orders" Click="WebEntry_Click" />
+                <Button Grid.Row="2" Grid.Column="1" Style="{StaticResource WebEntryButton}"
+                        Content="账户安全" Tag="security" Click="WebEntry_Click" />
+            </Grid>
+            <InfoBar x:Name="AccountInfo" IsOpen="False" IsClosable="True" Margin="0,16,0,0" />
+        </StackPanel>
+    </ScrollViewer>
+    <Page.Resources>
+        <Style x:Key="WebEntryButton" TargetType="Button">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Height" Value="52" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="12,0" />
+        </Style>
+    </Page.Resources>
+</Page>

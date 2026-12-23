@@ -1,0 +1,42 @@
+name: winui-shell
+
+on:
+  pull_request:
+    paths:
+      - "windows/winui/**"
+      - ".github/workflows/winui-shell.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build WinUI shell
+        shell: pwsh
+        run: |
+          dotnet build windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj `
+            -c Release -p:Platform=x64
+      - name: Screenshot (headless render)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          $env:FLINK_CAPTURE = "$PWD/winui-home.png"
+          $p = Start-Process $exe.FullName -PassThru
+          $p.WaitForExit(30000) | Out-Null
+          if (-not $p.HasExited) { $p.Kill() }
+          Get-Item winui-home.png -ErrorAction SilentlyContinue |
+            Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winui-shell
+          path: |
+            winui-home.png
+            windows/winui/FlinkVPN.WinUI/bin/**
+          if-no-files-found: ignore
