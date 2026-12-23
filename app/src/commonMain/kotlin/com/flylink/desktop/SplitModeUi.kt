@@ -351,8 +351,12 @@ internal fun SplitRuleDrawer(
                     indication = null,
                 ) { requestClose() },
         )
+        // Liquid-glass drawer (Yi 2026-12-23): inset from window
+        // edges so shadow/highlight are never clipped, layered
+        // translucent gradient + rim border over the scrim.
         Column(
             Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                .padding(12.dp)
                 .width(drawerWidth)
                 .offset {
                     IntOffset(
@@ -360,11 +364,20 @@ internal fun SplitRuleDrawer(
                         0,
                     )
                 }
-                .softShadow(
-                    RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
+                .softShadow(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.92f),
+                            Color(0xFFEAF3FE).copy(alpha = 0.88f),
+                        ),
+                    ),
                 )
-                .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-                .background(FlinkColors.Surface)
+                .border(
+                    1.dp, Color.White.copy(alpha = 0.75f),
+                    RoundedCornerShape(20.dp),
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
