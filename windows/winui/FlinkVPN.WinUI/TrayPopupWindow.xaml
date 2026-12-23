@@ -8,18 +8,25 @@
         <StackPanel Spacing="14">
             <Grid ColumnDefinitions="*,Auto,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                    <TextBlock Text="F" FontSize="24" FontWeight="Bold" FontStyle="Italic"
-                               Foreground="#5B2EE5" />
-                    <TextBlock Text="FlinkVPN" FontSize="18" FontStyle="Italic"
-                               Foreground="#155CFF" VerticalAlignment="Center" />
+                    <controls:BrandMark Width="24" Height="24" VerticalAlignment="Center" />
+                    <TextBlock Text="FlinkVPN" FontSize="18" FontStyle="Italic" FontWeight="SemiBold"
+                               VerticalAlignment="Center">
+                        <TextBlock.Foreground>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#00A8FF" Offset="0" />
+                                <GradientStop Color="#006EFF" Offset="0.55" />
+                                <GradientStop Color="#6E00FF" Offset="1" />
+                            </LinearGradientBrush>
+                        </TextBlock.Foreground>
+                    </TextBlock>
                 </StackPanel>
                 <Button Grid.Column="1" Click="Settings_Click" Background="Transparent"
                         BorderThickness="0" Padding="6">
-                    <FontIcon Glyph="&#xE713;" FontSize="16" />
+                    <controls:LucideIcon Icon="Settings" Width="17" Height="17" />
                 </Button>
                 <Button Grid.Column="2" Click="More_Click" Background="Transparent"
                         BorderThickness="0" Padding="6">
-                    <FontIcon Glyph="&#xE712;" FontSize="16" />
+                    <controls:LucideIcon Icon="Ellipsis" Width="17" Height="17" />
                 </Button>
             </Grid>
             <Border Height="1" Background="{StaticResource DividerBrush}" />
@@ -27,12 +34,12 @@
                     HorizontalAlignment="Center" Click="Power_Click"
                     Background="#12B981" Foreground="White" BorderThickness="6"
                     BorderBrush="#D8F5E9">
-                <FontIcon Glyph="&#xE7E8;" FontSize="40" />
+                <controls:LucideIcon Icon="Power" Width="42" Height="42" Stroke="White" StrokeWidth="1.8" />
             </Button>
             <StackPanel HorizontalAlignment="Center" Spacing="2">
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                    <FontIcon x:Name="StatusShield" Glyph="&#xE72E;" FontSize="20"
-                              Foreground="{StaticResource SuccessBrush}"
+                    <controls:LucideIcon x:Name="StatusShield" Icon="ShieldCheck" Width="20" Height="20"
+                              Stroke="{StaticResource SuccessBrush}"
                               VerticalAlignment="Center" Visibility="Collapsed" />
                     <TextBlock x:Name="StatusText" Text="未连接" FontSize="24"
                                FontWeight="SemiBold" HorizontalAlignment="Center" />
@@ -53,7 +60,8 @@
                         <TextBlock x:Name="NodeSub" Text="已选择节点" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                     </StackPanel>
-                    <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12"
+                    <controls:LucideIcon Grid.Column="2" Icon="ChevronRight" Width="16" Height="16"
+                              Stroke="{StaticResource TextSecondaryBrush}"
                               VerticalAlignment="Center" />
                 </Grid>
             </Button>
@@ -62,22 +70,20 @@
                            Foreground="{StaticResource TextSecondaryBrush}" />
                 <TextBlock x:Name="TrafficText" Grid.Column="1" Text="—" FontSize="13" />
             </Grid>
-            <ProgressBar x:Name="TrafficBar" Height="6" CornerRadius="3"
-                         Minimum="0" Maximum="100" Value="0"
-                         Foreground="{StaticResource BrandBlueBrush}" />
+<controls:RemainingBar x:Name="TrafficBar" Height="7" />
             <Border Height="1" Background="{StaticResource DividerBrush}" />
             <Grid ColumnDefinitions="*,Auto">
                 <Button Click="OpenMain_Click" Background="Transparent" BorderThickness="0"
                         HorizontalAlignment="Left" Padding="4">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE7F4;" FontSize="16" />
+                        <controls:LucideIcon Icon="Monitor" Width="17" Height="17" VerticalAlignment="Center" />
                         <TextBlock Text="打开主窗口" />
                     </StackPanel>
                 </Button>
                 <Button Grid.Column="1" Click="Exit_Click" Background="Transparent"
                         BorderThickness="0" Padding="4">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xF3B1;" FontSize="16" />
+                        <controls:LucideIcon Icon="LogOut" Width="17" Height="17" VerticalAlignment="Center" />
                         <TextBlock Text="退出" />
                     </StackPanel>
                 </Button>

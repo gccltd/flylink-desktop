@@ -11,11 +11,11 @@
                        VerticalAlignment="Center" Margin="12,6,0,0" />
             <Button x:Name="ProbeButton" Grid.Column="3" Click="ProbeButton_Click"
                     Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="测延迟">
-                <FontIcon Glyph="&#xE9D9;" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
+                <controls:LucideIcon Icon="Gauge" Width="21" Height="21" Stroke="{StaticResource TextSecondaryBrush}" />
             </Button>
             <Button x:Name="RefreshButton" Grid.Column="4" Click="RefreshButton_Click"
                     Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="刷新节点">
-                <FontIcon Glyph="&#xE72C;" FontSize="18" />
+                <controls:LucideIcon Icon="RefreshCw" Width="19" Height="19" />
             </Button>
         </Grid>
 
@@ -44,13 +44,21 @@
             <ComboBox x:Name="SortBox" Grid.Column="3" SelectedIndex="0" Width="128"
                       Background="Transparent" BorderThickness="0"
                       VerticalAlignment="Center" SelectionChanged="SortBox_SelectionChanged">
-                <ComboBoxItem Content="⇅  默认排序" />
-                <ComboBoxItem Content="⇅  延迟优先" />
-                <ComboBoxItem Content="⇅  名称排序" />
+                <ComboBoxItem Content="默认排序" />
+                <ComboBoxItem Content="延迟优先" />
+                <ComboBoxItem Content="名称排序" />
             </ComboBox>
-            <Button Grid.Column="4" Content="☰  管理规则  ›" Click="Rules_Click"
+            <Button Grid.Column="4" Click="Rules_Click"
                     Background="Transparent" BorderThickness="0"
-                    Foreground="{StaticResource BrandPrimaryBrush}" Margin="12,0,0,0" />
+                    Foreground="{StaticResource BrandPrimaryBrush}" Margin="12,0,0,0">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <controls:LucideIcon Icon="SlidersHorizontal" Width="16" Height="16" VerticalAlignment="Center"
+                                         Stroke="{StaticResource BrandPrimaryBrush}" />
+                    <TextBlock Text="管理规则" VerticalAlignment="Center" />
+                    <controls:LucideIcon Icon="ChevronRight" Width="14" Height="14" VerticalAlignment="Center"
+                                         Stroke="{StaticResource BrandPrimaryBrush}" />
+                </StackPanel>
+            </Button>
         </Grid>
 
         <Border Grid.Row="2" Background="#F2F7FF" CornerRadius="8" Padding="18,10">

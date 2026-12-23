@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
 
 namespace FlinkVPN.WinUI.Pages;
 
@@ -13,7 +12,6 @@ public sealed partial class HomePage : Page
     public HomePage()
     {
         InitializeComponent();
-        DrawWorldMap();
         Loaded += async (_, _) => { ApplyAccount(); await RefreshStatusAsync(); };
     }
     private void ApplyAccount()
@@ -98,72 +96,6 @@ public sealed partial class HomePage : Page
             : Windows.UI.Color.FromArgb(255, 0xEA, 0xF4, 0xFF));
     }
 
-    /// <summary>Static dotted world map (Compose Atlas backdrop,
-    /// no per-frame redraw): coarse landmass grid, one ellipse
-    /// per land cell, drawn once.</summary>
-    private void DrawWorldMap()
-    {
-        string[] rows =
-        {
-            "        oooo                    oo   oooooooooooooooooooooo      ",
-            "     oooooooooo       o        oooooooooooooooooooooooooooooo    ",
-            "   oooooooooooooo            oooooooooooooooooooooooooooooooooo  ",
-            "  oooooooooooooooo          ooooooooooooooooooooooooooooooooooo ",
-            "   oooooooooooooo            ooooooooooooooooooooooooooooooooo  ",
-            "    oooooooooooo              ooooooooooooooooooooooooooooo     ",
-            "     oooooooooo                oooooooooooooooooooooooooo       ",
-            "      oooooooo                  oooooooooooooooooooooo          ",
-            "       oooooo                    oooooooooooooooooooo           ",
-            "        oooo                      oooooooooooooooooo    oo      ",
-            "         ooo                       oooooooooooooooo             ",
-            "          oo                        oooooooooooooo              ",
-            "           o                         oooooooooooo        o      ",
-            "          oo                          oooooooooo        ooo     ",
-            "         oooo                          oooooooo        ooooo    ",
-            "         ooooo                          oooooo          ooo     ",
-            "          oooo                           oooo                    ",
-            "           oo                             oo                     ",
-        };
-        var brush = new SolidColorBrush(
-            Windows.UI.Color.FromArgb(255, 0xB9, 0xD9, 0xF7));
-        const double cellW = 780.0 / 64;
-        const double cellH = 380.0 / 18;
-        for (var y = 0; y < rows.Length; y++)
-        for (var x = 0; x < rows[y].Length && x < 64; x++)
-        {
-            if (rows[y][x] != 'o') continue;
-            foreach (var (dx, dy) in new[] { (0.28, 0.30), (0.72, 0.30), (0.28, 0.72), (0.72, 0.72) })
-            {
-                var dot = new Ellipse { Width = 2.4, Height = 2.4, Fill = brush };
-                Canvas.SetLeft(dot, x * cellW + dx * cellW - 1.2);
-                Canvas.SetTop(dot, y * cellH + dy * cellH - 1.2);
-                MapCanvas.Children.Add(dot);
-            }
-        }
-        // Orbit nodes like the Compose backdrop.
-        foreach (var (ox, oy) in new[] { (0.06, 0.62), (0.30, 0.86),
-                     (0.63, 0.30), (0.95, 0.58) })
-        {
-            var halo = new Ellipse
-            {
-                Width = 14, Height = 14,
-                Fill = new SolidColorBrush(
-                    Windows.UI.Color.FromArgb(70, 0x72, 0xA9, 0xFF)),
-            };
-            Canvas.SetLeft(halo, ox * 780 - 7);
-            Canvas.SetTop(halo, oy * 380 - 7);
-            MapCanvas.Children.Add(halo);
-            var core = new Ellipse
-            {
-                Width = 6, Height = 6,
-                Fill = new SolidColorBrush(
-                    Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF)),
-            };
-            Canvas.SetLeft(core, ox * 780 - 3);
-            Canvas.SetTop(core, oy * 380 - 3);
-            MapCanvas.Children.Add(core);
-        }
-    }
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
     {
         PowerButton.IsEnabled = false;

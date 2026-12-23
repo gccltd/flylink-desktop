@@ -9,8 +9,8 @@
             <Button x:Name="SyncButton" Grid.Column="1" Click="SyncButton_Click"
                     Background="Transparent" BorderThickness="0">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                    <FontIcon Glyph="&#xE72C;" FontSize="14"
-                              Foreground="{StaticResource TextSecondaryBrush}" />
+                    <controls:LucideIcon Icon="RefreshCw" Width="15" Height="15" VerticalAlignment="Center"
+                              Stroke="{StaticResource TextSecondaryBrush}" />
                     <TextBlock Text="同步订阅" FontSize="13"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
@@ -18,23 +18,13 @@
         </Grid>
 
         <Grid Grid.Row="1">
-            <!-- Atlas-like dotted world backdrop, static (memory rule:
-                 no per-frame full redraw in the .NET shell) -->
-            <Ellipse Width="820" Height="400" HorizontalAlignment="Center"
-                     VerticalAlignment="Center" Stroke="#D6EAFF" StrokeThickness="1" />
-            <Ellipse Width="680" Height="320" HorizontalAlignment="Center"
-                     VerticalAlignment="Center" Stroke="#E4F1FF" StrokeThickness="1" />
-            <Ellipse Width="860" Height="300" HorizontalAlignment="Center"
-                     VerticalAlignment="Center" Stroke="#CFE6FF" StrokeThickness="1">
-                <Ellipse.RenderTransform><RotateTransform Angle="-14" CenterX="430" CenterY="150" /></Ellipse.RenderTransform>
-            </Ellipse>
-            <Ellipse Width="800" Height="340" HorizontalAlignment="Center"
-                     VerticalAlignment="Center" Stroke="#EAF4FF" StrokeThickness="1">
-                <Ellipse.RenderTransform><RotateTransform Angle="10" CenterX="400" CenterY="170" /></Ellipse.RenderTransform>
-            </Ellipse>
-            <Canvas x:Name="MapCanvas" HorizontalAlignment="Center"
-                    VerticalAlignment="Center" Width="780" Height="380"
-                    IsHitTestVisible="False" />
+            <!-- Atlas backdrop: static pre-render of the Compose
+                 HomeAtlasGeometry (2.1-degree dotted continents,
+                 three tilted orbits + meteors at the t=8s still
+                 frame, three wave layers). One bitmap instead of
+                 ~3000 Ellipse elements: finer outline, less memory. -->
+            <Image Source="ms-appx:///Assets/atlas.png" Stretch="Fill"
+                   Margin="-36,-10,-36,-24" IsHitTestVisible="False" />
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
                 <TextBlock x:Name="StatusText" Text="未连接" FontSize="32"
                            FontWeight="SemiBold" HorizontalAlignment="Center" />
@@ -51,7 +41,7 @@
                             <GradientStop Color="#155CFF" Offset="1" />
                         </LinearGradientBrush>
                     </Button.Background>
-                    <FontIcon Glyph="&#xE7E8;" FontSize="76" />
+                    <controls:LucideIcon Icon="Power" Width="82" Height="82" Stroke="White" StrokeWidth="1.7" />
                 </Button>
                 <InfoBar x:Name="HomeInfo" IsOpen="False" IsClosable="True" MaxWidth="620" />
             </StackPanel>
@@ -71,9 +61,7 @@
                         VerticalAlignment="Center" Margin="0,0,22,0" />
                 <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="5">
                     <TextBlock x:Name="TrafficText" Text="剩余 —" FontSize="13" />
-                    <ProgressBar x:Name="TrafficBar" Height="7" CornerRadius="4"
-                                 Minimum="0" Maximum="100" Value="0"
-                                 Foreground="{StaticResource BrandBlueBrush}" />
+<controls:RemainingBar x:Name="TrafficBar" Height="8" />
                     <TextBlock x:Name="PlanText" Text="" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>

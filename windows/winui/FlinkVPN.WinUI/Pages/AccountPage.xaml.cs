@@ -18,7 +18,7 @@ public sealed partial class AccountPage : Page
         AvatarText.Text = string.IsNullOrEmpty(s.Email) ? "F" : s.Email[..1].ToUpperInvariant();
         SyncBadge.Text = s.SyncState;
         SyncText.Text = s.LastSync == null ? "登录后同步账户与套餐"
-            : $"◷ 最近同步：{s.LastSync.Value.LocalDateTime:yyyy-MM-dd HH:mm}";
+            : $"最近同步：{s.LastSync.Value.LocalDateTime:yyyy-MM-dd HH:mm}";
         PlanNameText.Text = s.TotalGb > 0 ? s.PlanName : "";
         PlanStateText.Text = s.PlanState;
         RemainingText.Text = s.TotalGb > 0 ? $"{s.RemainingGb:0.00} GB" : "— GB";
@@ -26,7 +26,7 @@ public sealed partial class AccountPage : Page
         var ratio = s.TotalGb > 0 ? s.RemainingGb / s.TotalGb * 100 : 0;
         RatioText.Text = s.TotalGb > 0 ? $"{ratio:0.0}%" : "—";
         TrafficBar.Value = ratio;
-        ExpiryText.Text = $"◷ {s.Expiry}";
+        ExpiryText.Text = s.Expiry;
         TrafficMetaText.Text = s.TotalGb > 0
             ? $"最多设备：{s.MaxDevices} 台 · 用量更新：{s.UsageUpdated}" : "";
         LogoutButton.Visibility = s.IsSignedIn ? Visibility.Visible : Visibility.Collapsed;

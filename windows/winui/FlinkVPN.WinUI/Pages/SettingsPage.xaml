@@ -1,7 +1,8 @@
 <Page
     x:Class="FlinkVPN.WinUI.Pages.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:FlinkVPN.WinUI.Controls">
     <Page.Resources>
         <!-- Compose parity: slate large switch, state label on the left -->
         <Style TargetType="ToggleSwitch">
@@ -34,7 +35,7 @@
             <TextBlock Text="通用" FontSize="16" FontWeight="SemiBold" Margin="0,13,0,3" />
             <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
-                    <FontIcon Glyph="&#xE7E8;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <controls:LucideIcon Icon="Power" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="开机时启动 FlinkVPN" FontSize="15" />
@@ -57,7 +58,7 @@
             <Border Height="1" Background="{StaticResource DividerBrush}" />
             <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
-                    <FontIcon Glyph="&#xE945;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <controls:LucideIcon Icon="Rocket" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="启动后自动连接" FontSize="15" />
@@ -78,7 +79,7 @@
             <Border Height="1" Background="{StaticResource DividerBrush}" />
             <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
-                    <FontIcon Glyph="&#xE7F4;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <controls:LucideIcon Icon="PanelBottom" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="关闭窗口时" FontSize="15" />
@@ -93,7 +94,7 @@
             <TextBlock Text="连接" FontSize="16" FontWeight="SemiBold" Margin="0,13,0,3" />
             <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
-                    <FontIcon Glyph="&#xE72E;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <controls:LucideIcon Icon="Shield" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="断网保护（Kill Switch）" FontSize="15" />
@@ -117,7 +118,7 @@
             <TextBlock Text="外观与语言" FontSize="16" FontWeight="SemiBold" Margin="0,13,0,3" />
             <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
-                    <FontIcon Glyph="&#xE790;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <controls:LucideIcon Icon="Palette" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Grid.Column="1" Text="应用主题" FontSize="15" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
@@ -131,7 +132,7 @@
             <Border Height="1" Background="{StaticResource DividerBrush}" />
             <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
-                    <FontIcon Glyph="&#xE8D2;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <controls:LucideIcon Icon="Type" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Grid.Column="1" Text="字体管理" FontSize="15" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
@@ -144,7 +145,7 @@
             <Border Height="1" Background="{StaticResource DividerBrush}" />
             <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
-                    <FontIcon Glyph="&#xF2B7;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <controls:LucideIcon Icon="Languages" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Grid.Column="1" Text="界面语言" FontSize="15" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
@@ -157,9 +158,14 @@
 
             <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,16,0,14" />
             <Grid ColumnDefinitions="Auto,*">
-                <Button x:Name="UpdateButton" Content="下载更新" Click="UpdateButton_Click"
+                <Button x:Name="UpdateButton" Click="UpdateButton_Click"
                         Background="{StaticResource BrandBlueBrush}" Foreground="White"
-                        CornerRadius="20" Padding="28,11" FontWeight="SemiBold" />
+                        CornerRadius="20" Padding="28,11" FontWeight="SemiBold">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <controls:LucideIcon Icon="Download" Width="16" Height="16" Stroke="White" VerticalAlignment="Center" />
+                        <TextBlock Text="下载更新" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <TextBlock x:Name="VersionText" Grid.Column="1" Text="版本 —" FontSize="12"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            VerticalAlignment="Center" Margin="18,0,0,0" />

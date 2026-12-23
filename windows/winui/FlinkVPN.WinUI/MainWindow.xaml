@@ -2,6 +2,7 @@
     x:Class="FlinkVPN.WinUI.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:FlinkVPN.WinUI.Controls"
     Title="FlinkVPN">
     <Grid x:Name="RootGrid">
         <Grid.Background>
@@ -12,7 +13,8 @@
             </LinearGradientBrush>
         </Grid.Background>
 
-        <Image Source="ms-appx:///Assets/sky-wave.jpg" Stretch="UniformToFill" Height="280" VerticalAlignment="Bottom" Opacity="0.95" />
+        <!-- Round6: deepened wave, white feathered to transparent so it melts into the sky gradient (no pale rectangle) -->
+        <Image Source="ms-appx:///Assets/sky-wave.png" Stretch="UniformToFill" Height="300" VerticalAlignment="Bottom" />
         <NavigationView x:Name="Nav" PaneDisplayMode="Left" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
                         OpenPaneLength="208" SelectionChanged="Nav_SelectionChanged">
@@ -27,24 +29,31 @@
             </NavigationView.Resources>
             <NavigationView.PaneHeader>
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="20,18,0,18">
-                    <TextBlock Text="F" FontSize="30" FontWeight="Bold" FontStyle="Italic"
-                               Foreground="#5B2EE5" VerticalAlignment="Center" />
-                    <TextBlock Text="FlinkVPN" FontSize="22" FontStyle="Italic"
-                               Foreground="#155CFF" VerticalAlignment="Center" />
+                    <controls:BrandMark Width="25" Height="25" VerticalAlignment="Center" />
+                    <TextBlock Text="FlinkVPN" FontSize="22" FontStyle="Italic" FontWeight="SemiBold"
+                               VerticalAlignment="Center">
+                        <TextBlock.Foreground>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#00A8FF" Offset="0" />
+                                <GradientStop Color="#006EFF" Offset="0.55" />
+                                <GradientStop Color="#6E00FF" Offset="1" />
+                            </LinearGradientBrush>
+                        </TextBlock.Foreground>
+                    </TextBlock>
                 </StackPanel>
             </NavigationView.PaneHeader>
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="连接首页" Tag="home">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE80F;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-home.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="节点选择" Tag="nodes">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE774;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-nodes.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="账户中心" Tag="account">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE77B;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-account.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="系统设置" Tag="settings">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-settings.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.PaneFooter>
@@ -81,8 +90,7 @@
                     </Button>
                     <Button Click="Social_Click" Tag="site" Background="Transparent"
                             BorderThickness="0" Padding="4" ToolTipService.ToolTip="官网">
-                        <TextBlock Text="F" FontSize="20" FontWeight="Bold" FontStyle="Italic"
-                                   Foreground="#5B2EE5" />
+<controls:BrandMark Width="22" Height="22" />
                     </Button>
                     <Button Click="Social_Click" Tag="github" Background="Transparent"
                             BorderThickness="0" Padding="4" ToolTipService.ToolTip="GitHub">

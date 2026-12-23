@@ -69,6 +69,35 @@ public sealed class FlagChip : Grid
             CornerRadius = new CornerRadius(8),
         });
         Children.Add(_canvas);
+        // Round6 flag finish: soft top gloss + rounded hairline
+        // over the square-clipped flag so corners read rounded
+        // like the Compose chip instead of poking past the border.
+        Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = new SolidColorBrush(Hex(0xC9D9EE)),
+            BorderThickness = new Thickness(1),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop
+                    {
+                        Color = Color.FromArgb(46, 255, 255, 255), Offset = 0,
+                    },
+                    new GradientStop
+                    {
+                        Color = Color.FromArgb(0, 255, 255, 255), Offset = 0.45,
+                    },
+                    new GradientStop
+                    {
+                        Color = Color.FromArgb(18, 30, 60, 110), Offset = 1,
+                    },
+                },
+            },
+        });
         SizeChanged += (_, _) => Redraw();
     }
 
