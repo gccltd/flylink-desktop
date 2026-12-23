@@ -374,13 +374,13 @@ public static class GrantConnect
             const int chunkSize = 16 * 1024;
             for (var seq = 0; seq * chunkSize < projection.Length; seq++)
             {
-                var slice = projection.AsSpan(seq * chunkSize,
-                    Math.Min(chunkSize, projection.Length - seq * chunkSize));
+                var offset = seq * chunkSize;
+                var length = Math.Min(chunkSize, projection.Length - offset);
                 await ipc.RequestAsync("config.chunk", new()
                 {
                     ["stagingId"] = stagingId,
                     ["seq"] = (long)seq,
-                    ["data"] = Convert.ToBase64String(slice),
+                    ["data"] = Convert.ToBase64String(projection, offset, length),
                 }, ct);
             }
             var commit = await ipc.RequestAsync("config.commit",
