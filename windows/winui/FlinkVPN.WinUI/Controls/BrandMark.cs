@@ -43,7 +43,7 @@ public sealed class BrandMark : Grid
         var canvas = new Canvas { Width = 552, Height = 528 };
         foreach (var data in new[] { TopBar, Stem })
         {
-            canvas.Children.Add(new Path
+            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
             {
                 Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data),
                 Fill = brush,

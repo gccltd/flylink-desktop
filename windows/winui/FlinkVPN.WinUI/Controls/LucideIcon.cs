@@ -174,7 +174,7 @@ public sealed class LucideIcon : Grid
         var canvas = new Canvas { Width = 24, Height = 24 };
         foreach (var data in entry.Paths)
         {
-            canvas.Children.Add(new Path
+            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
             {
                 Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data),
                 Stroke = brush,
@@ -186,7 +186,7 @@ public sealed class LucideIcon : Grid
         }
         foreach (var data in entry.Filled)
         {
-            canvas.Children.Add(new Path
+            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
             {
                 Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data),
                 Fill = brush,
