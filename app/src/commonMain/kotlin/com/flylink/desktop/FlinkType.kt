@@ -111,6 +111,15 @@ object FlinkType {
     val PageTitle: TextStyle get() = style(26, FontWeight.Bold, 34)
     /** Signed-in account email heading (concept display size). */
     val AccountEmail: TextStyle get() = style(24, FontWeight.Bold, 30)
+    /** Account page title (v0.1.15 concept: 24). */
+    val AccountPageTitle: TextStyle get() = style(24, FontWeight.Bold, 30)
+    /** Account remaining-data figure (v0.1.15 concept display). */
+    val AccountPlanValue: TextStyle get() = style(30, FontWeight.Bold, 36)
+    /** Account body text (v0.1.15 concept: 14). */
+    val AccountBody: TextStyle get() = style(14, FontWeight(500), 20)
+    val AccountBodyStrong: TextStyle get() = style(14, FontWeight(600), 20)
+    /** Account auxiliary text (v0.1.15 concept: 12). */
+    val AccountCaption: TextStyle get() = style(12, FontWeight(500), 17)
     /** "FlinkVPN" wordmark next to the F mark. */
     val LogoWordmark: TextStyle get() = style(21, FontWeight(900), 21, FontStyle.Italic, letterSpacing = -0.85f)
     /** Italic F inside the gradient logo mark. YaHei has no true
@@ -173,7 +182,8 @@ object FlinkType {
     /** Every token, for tests and the typography mapping audit. */
     val all: List<TextStyle> get() = listOf(
         HeroTitle, AuthTitle, StatusTitle, AvatarInitial, PageTitle,
-        AccountEmail, LogoWordmark, LogoMark, PlanName, Metric,
+        AccountEmail, AccountPageTitle, AccountPlanValue,
+        AccountBody, AccountBodyStrong, AccountCaption, LogoWordmark, LogoMark, PlanName, Metric,
         Section, SectionSmall, CardTitle, Nav, NavSelected,
         NodeName, NodeNameSelected, Button, RowTitle, RowTitleStrong,
         Body, BodyStrong, SmallButton, Link, LinkStrong, Label,

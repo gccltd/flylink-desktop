@@ -97,13 +97,14 @@ class NavCornerLatencyBypassTest {
         val sections = source(
             "src/commonMain/kotlin/com/flylink/desktop/AccountSections.kt",
         )
-        assertTrue("FlinkWebServiceRowShape = RoundedCornerShape(14.dp)" in app)
-        assertTrue(".height(46.dp)" in sections)
-        assertTrue("tileDp = 32" in sections)
-        assertTrue("Modifier.softShadow(FlinkWebServiceRowShape)" in sections)
-        assertTrue(".clip(FlinkWebServiceRowShape)" in sections)
+        // v0.1.15: light list rows, radius 8, hover/pressed washes,
+        // no shadow and no card shell.
+        assertTrue(".height(58.dp)" in sections)
+        assertTrue("AccountTokens.RadiusRow" in sections)
+        assertTrue("AccountTokens.HoverBg" in sections)
+        assertTrue("AccountTokens.PressedBg" in sections)
+        assertFalse("softShadow" in sections)
         assertTrue("indication = null" in sections)
-        assertTrue("SelectedBg.copy(alpha = washAlpha)" in sections)
         // Old tall square-ripple row is gone.
         assertFalse(".padding(vertical = 12.dp)" in sections)
     }

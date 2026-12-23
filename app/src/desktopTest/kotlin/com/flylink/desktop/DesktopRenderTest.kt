@@ -83,6 +83,7 @@ class DesktopRenderTest {
             ),
             secureStoreLabel = "本机安全存储（仅当前用户）",
             persistentSessionAvailable = true,
+            lastSyncEpochMs = 1_798_036_200_000L,
         )
         // Subscription-link mode fixture (no link, no credentials).
         val subLink = AccountUiState(
@@ -237,6 +238,35 @@ class DesktopRenderTest {
             },
             "account" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedOut) },
             "account-signed-in" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedIn) },
+            // v0.1.15 sync four states + long email (masked, ellipsized).
+            "account-syncing" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Account,
+                    account = signedIn.copy(syncing = true),
+                )
+            },
+            "account-sync-failed" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Account,
+                    account = signedIn.copy(error = "同步失败：网络不可用（渲染夹具）"),
+                )
+            },
+            "account-never-synced" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Account,
+                    account = signedIn.copy(
+                        subscription = null, lastSyncEpochMs = null,
+                    ),
+                )
+            },
+            "account-long-email" to {
+                FlyLinkApp(
+                    skyArt = sky, initialScreen = Screen.Account,
+                    account = signedIn.copy(
+                        email = "averylongaccountname.for.rendering.fixture@averylongdomain.example.com",
+                    ),
+                )
+            },
             "settings" to { FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings) },
             "settings-on" to {
                 FlyLinkApp(
@@ -326,6 +356,17 @@ class DesktopRenderTest {
                 FlyLinkApp(skyArt = sky, initialScreen = screen, account = signedIn)
             })
         }
+        // Account page at 125% / 150% display scaling (v0.1.15).
+        renderAndAssertNonBlank(
+            "account-1120-dpi125", 1400, 930, shotsDir,
+            { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedIn) },
+            density = 1.25f,
+        )
+        renderAndAssertNonBlank(
+            "account-1120-dpi150", 1680, 1116, shotsDir,
+            { FlyLinkApp(skyArt = sky, initialScreen = Screen.Account, account = signedIn) },
+            density = 1.5f,
+        )
         // Settings at the 1280x800 acceptance size.
         renderAndAssertNonBlank("settings-1280", 1280, 800, shotsDir, content = {
             FlyLinkApp(skyArt = sky, initialScreen = Screen.Settings)
