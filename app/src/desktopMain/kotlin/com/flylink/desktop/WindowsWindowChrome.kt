@@ -44,6 +44,9 @@ internal interface DwmApi : Library {
 // DWMWINDOWATTRIBUTE values (dwmapi.h).
 internal const val DWMWA_WINDOW_CORNER_PREFERENCE = 33
 internal const val DWMWA_BORDER_COLOR = 34
+internal const val DWMWA_SYSTEMBACKDROP_TYPE = 38
+// DWMSBT_TRANSIENTWINDOW: real DWM acrylic blur behind window.
+internal const val DWMSBT_TRANSIENTWINDOW = 3
 
 // DWM_WINDOW_CORNER_PREFERENCE values.
 internal const val DWMWCP_DONOTROUND = 1
@@ -85,6 +88,12 @@ internal fun applyWindowsWindowChrome(window: Window, maximized: Boolean) {
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
             IntByReference(dwmCornerPreference(maximized)),
+            4,
+        )
+        api.DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            IntByReference(DWMSBT_TRANSIENTWINDOW),
             4,
         )
         api.DwmSetWindowAttribute(
