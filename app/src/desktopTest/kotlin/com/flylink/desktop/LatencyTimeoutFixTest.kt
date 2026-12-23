@@ -1,6 +1,8 @@
 package com.flylink.desktop
 
 import com.flylink.desktop.account.InterfaceCandidate
+import com.flylink.desktop.account.DirectOutcome
+import com.flylink.desktop.account.PhysicalDirect
 import com.flylink.desktop.account.selectPhysicalInterfaces
 import java.io.File
 import java.net.InetAddress
@@ -81,5 +83,32 @@ class LatencyTimeoutFixTest {
         )
         assertEquals(2, ranked.size)
         assertTrue(ranked.none { it.index == 30 })
+    }
+
+    @Test
+    fun raceWaitsForSlowOkAfterFastFailure() {
+        // Regression: completed futures were re-counted, so a
+        // fast wrong-interface failure ended the race in ~60ms
+        // and all TCP nodes reported Failed (Yi v0.1.1).
+        val outcome = PhysicalDirect.raceDirectOutcomes(
+            listOf(
+                { DirectOutcome.FAILED },
+                { Thread.sleep(300); DirectOutcome.OK },
+            ),
+            timeoutMs = 5_000,
+        )
+        assertEquals(DirectOutcome.OK, outcome)
+    }
+
+    @Test
+    fun raceReportsRefusedOnlyAfterAllAttemptsFinish() {
+        val outcome = PhysicalDirect.raceDirectOutcomes(
+            listOf(
+                { DirectOutcome.REFUSED },
+                { Thread.sleep(200); DirectOutcome.FAILED },
+            ),
+            timeoutMs = 5_000,
+        )
+        assertEquals(DirectOutcome.REFUSED, outcome)
     }
 }

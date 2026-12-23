@@ -311,7 +311,44 @@ private fun authenticodeInfo(file: File): SignatureInfo? = try {
     null
 }
 
+/**
+ * Launch the verified MSI elevated (Yi 2026-12-23: v0.1.0
+ * capsule verified then nothing installed). The MSI is
+ * perMachine/elevated; a plain ProcessBuilder msiexec from
+ * the non-elevated GUI never brought the UAC prompt/installer
+ * to the foreground on the real machine and the app stayed
+ * running holding its files, so the upgrade silently never
+ * started while the UI claimed it had. Start-Process
+ * -Verb RunAs forces the UAC consent foreground, /passive
+ * shows real install progress without clicks, /L*v keeps a
+ * log next to the download, and a cancelled UAC or a dead
+ * msiexec throws here instead of faking Launched. The caller
+ * exits the app right after a successful launch so no GUI
+ * process holds files the upgrade must replace.
+ */
 private fun launchMsi(file: File) {
-    ProcessBuilder("msiexec.exe", "/i", file.absolutePath).start()
+    val msi = file.absolutePath.replace("'", "''")
+    val log = File(file.parentFile, "flinkvpn-update-install.log")
+        .absolutePath.replace("'", "''")
+    val command =
+        "\$p = Start-Process msiexec.exe -Verb RunAs -PassThru " +
+            "-ArgumentList '/i','\"$msi\"','/passive','/norestart'," +
+            "'/L*v','\"$log\"' -ErrorAction Stop; " +
+            "Start-Sleep -Milliseconds 1500; " +
+            "if (\$p.HasExited -and \$p.ExitCode -notin 0,3010) " +
+            "{ throw \"msiexec exited \$(\$p.ExitCode)\" }; " +
+            "\"MSI-LAUNCHED pid=\$(\$p.Id)\""
+    val process = ProcessBuilder(
+        "powershell.exe", "-NoProfile", "-NonInteractive",
+        "-ExecutionPolicy", "Bypass", "-Command", command,
+    ).redirectErrorStream(true).start()
+    val output = process.inputStream.bufferedReader().readText()
+    if (!process.waitFor(120, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        throw IllegalStateException("installer launch timed out")
+    }
+    check(process.exitValue() == 0 && "MSI-LAUNCHED" in output) {
+        "installer launch failed: ${output.trim().take(300)}"
+    }
 }
 

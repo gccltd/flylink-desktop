@@ -579,7 +579,10 @@ class AccountController(
             )
         }
         val pool = Executors.newFixedThreadPool(
-            minOf(16, endpoints.size),
+            // 8 concurrent nodes: each probe races several
+            // interface attempts, so 16 nodes flooded NAT/DNS
+            // and inflated UDP replies to seconds.
+            minOf(8, endpoints.size),
         ) { r ->
             Thread(r, "flylink-latency-probe").apply { isDaemon = true }
         }
