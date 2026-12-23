@@ -24,10 +24,15 @@ import java.security.SecureRandom
  *   Negotiation packet, and the round trip is the latency. A
  *   server that silently drops it reports an honest timeout.
  *
- * Production probes are bound to the physical interface and
- * bypass TUN/proxy routing + fake-IP DNS (see
- * PhysicalDirectProbe); raw sockets alone would be captured
- * by a TUN default route and measure the tunnel, not the node.
+ * Production probes first try the physical interface, bypassing
+ * TUN/proxy routing + fake-IP DNS (see PhysicalDirectProbe).
+ * Yi 2026-12-23 v0.1.2: every usable VLESS node still reported
+ * Failed direct while HY2/TUIC answered in seconds — on his
+ * network the direct TCP path to node ports is blackholed even
+ * though the nodes work through the system route. A failed
+ * direct attempt therefore falls back to a plain system-route
+ * handshake to the same resolved public address; the reported
+ * ms is that real handshake, never an estimate.
  *
  * Only public addresses are probed: a subscription artifact must
  * never turn the client into a LAN port scanner, so loopback /
@@ -73,9 +78,12 @@ class NodeLatencyProbe(
         val handshakeStarted = System.nanoTime()
         val udp = endpoint.protocol.lowercase() in UDP_PROTOCOLS
         var sawTimeout = false
+        // Cap the direct attempt so a blackholed direct path
+        // still leaves budget for the system-route fallback.
+        val directBudgetMs = minOf(timeoutMs.toLong(), DIRECT_BUDGET_MS)
         for (address in addresses) {
-            val remaining = timeoutMs - elapsedMs(handshakeStarted)
-            if (remaining <= 0) return NodeLatency.Timeout
+            val remaining = directBudgetMs - elapsedMs(handshakeStarted)
+            if (remaining <= 0) break
             val outcome = if (udp) {
                 val dcid = ByteArray(8).also { SecureRandom().nextBytes(it) }
                 val scid = ByteArray(8).also { SecureRandom().nextBytes(it) }
@@ -97,7 +105,21 @@ class NodeLatencyProbe(
                 DirectOutcome.REFUSED, DirectOutcome.FAILED -> Unit
             }
         }
-        return if (sawTimeout) NodeLatency.Timeout else NodeLatency.Failed
+        // Direct path failed for every address: fall back to the
+        // system route (plain socket, same public addresses).
+        // Latency reported is the fallback handshake alone.
+        val fallbackStarted = System.nanoTime()
+        val fallback = if (udp) {
+            probeQuic(addresses, endpoint.port, fallbackStarted)
+        } else {
+            probeTcp(addresses, endpoint.port, fallbackStarted)
+        }
+        if (fallback is NodeLatency.Ok) return fallback
+        return if (sawTimeout || fallback == NodeLatency.Timeout) {
+            NodeLatency.Timeout
+        } else {
+            NodeLatency.Failed
+        }
     }
 
     private fun probeTcp(
@@ -142,14 +164,26 @@ class NodeLatencyProbe(
             try {
                 DatagramSocket().use { socket ->
                     socket.connect(address, port)
-                    socket.soTimeout = remaining.toInt().coerceAtLeast(1)
-                    socket.send(
-                        DatagramPacket(packet, packet.size, address, port),
-                    )
                     val buffer = ByteArray(2048)
-                    while (true) {
+                    val deadline = System.nanoTime() +
+                        remaining * 1_000_000L
+                    while (System.nanoTime() < deadline) {
+                        // Retransmit every 350ms: one lost VN
+                        // packet/reply must not cost seconds.
+                        socket.send(
+                            DatagramPacket(packet, packet.size, address, port),
+                        )
+                        val slice = minOf(
+                            350L,
+                            (deadline - System.nanoTime()) / 1_000_000,
+                        ).coerceAtLeast(1)
+                        socket.soTimeout = slice.toInt()
                         val reply = DatagramPacket(buffer, buffer.size)
-                        socket.receive(reply)
+                        try {
+                            socket.receive(reply)
+                        } catch (e: SocketTimeoutException) {
+                            continue
+                        }
                         if (isVersionNegotiation(reply.data, reply.length, dcid, scid)) {
                             return NodeLatency.Ok(
                                 elapsedMs(started).coerceAtLeast(1),
@@ -176,6 +210,7 @@ class NodeLatencyProbe(
     companion object {
         const val DEFAULT_TIMEOUT_MS = 5_000
         const val DNS_BUDGET_MS = 2_500L
+        const val DIRECT_BUDGET_MS = 2_500L
         private val UDP_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
     }
 }

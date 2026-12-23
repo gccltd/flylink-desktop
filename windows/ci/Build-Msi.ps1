@@ -160,12 +160,15 @@ $wxs = @"
          being removed by MajorUpgrade still carries its own
          CloseApplication; closing FlyLink from the tray before
          this one upgrade avoids that path. -->
-    <CustomAction Id="CloseFlyLinkGui" Directory="SystemFolder"
-        ExeCommand="taskkill.exe /IM FlyLink.exe /T /F"
-        Execute="immediate" Return="ignore" />
-    <CustomAction Id="CloseFlyLinkGuiElevated" Directory="SystemFolder"
-        ExeCommand="taskkill.exe /IM FlyLink.exe /T /F"
-        Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- WixQuietExec: taskkill is a console exe; a plain
+         ExeCommand flashed a terminal window per action during
+         install (Yi 2026-12-23). QuietExec runs it hidden. -->
+    <Property Id="CloseFlyLinkGui" Value="&quot;[SystemFolder]taskkill.exe&quot; /IM FlyLink.exe /T /F" />
+    <CustomAction Id="CloseFlyLinkGui" BinaryKey="WixCA"
+        DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+    <Property Id="CloseFlyLinkGuiElevated" Value="&quot;[SystemFolder]taskkill.exe&quot; /IM FlyLink.exe /T /F" />
+    <CustomAction Id="CloseFlyLinkGuiElevated" BinaryKey="WixCA"
+        DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPCOMMENTS">开发构建。自签名测试包；SmartScreen 会弹出警告。非正式发布版。</Property>
     <!-- Public, command-line settable; Secure so it survives into the

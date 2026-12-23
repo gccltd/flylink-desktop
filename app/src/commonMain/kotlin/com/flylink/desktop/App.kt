@@ -356,7 +356,7 @@ fun Modifier.glassSurface(radius: Int, strong: Boolean = false, floating: Boolea
         .border(1.dp, FlinkColors.GlassStroke, shape)
 }
 
-const val FlinkAppVersion = "0.1.2"
+const val FlinkAppVersion = "0.1.3"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */

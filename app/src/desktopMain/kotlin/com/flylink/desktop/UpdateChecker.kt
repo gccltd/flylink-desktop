@@ -285,7 +285,7 @@ private fun authenticodeInfo(file: File): SignatureInfo? = try {
     val command = "\$s = Get-AuthenticodeSignature -LiteralPath '$path'; " +
         "\"\$(\$s.Status)|\$(\$s.SignerCertificate.Thumbprint)\""
     val process = ProcessBuilder(
-        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
         command,
     ).redirectErrorStream(true).start()
     val output = process.inputStream.bufferedReader().readText()
@@ -340,7 +340,8 @@ private fun launchMsi(file: File) {
             "\"MSI-LAUNCHED pid=\$(\$p.Id)\""
     val process = ProcessBuilder(
         "powershell.exe", "-NoProfile", "-NonInteractive",
-        "-ExecutionPolicy", "Bypass", "-Command", command,
+        "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
+        "-Command", command,
     ).redirectErrorStream(true).start()
     val output = process.inputStream.bufferedReader().readText()
     if (!process.waitFor(120, TimeUnit.SECONDS)) {

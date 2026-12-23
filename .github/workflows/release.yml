@@ -70,7 +70,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force app/resources/windows-x64/Engine | Out-Null
           Push-Location windows/helper
-          go build -o ../../app/resources/windows-x64/Engine/flylink-engine.exe ./cmd/flylink-engine
+          go build -ldflags="-H=windowsgui" -o ../../app/resources/windows-x64/Engine/flylink-engine.exe ./cmd/flylink-engine
           if ($LASTEXITCODE -ne 0) { throw "helper build failed" }
           Pop-Location
       - name: Stage pinned Mihomo + Wintun + licenses + SBOM
