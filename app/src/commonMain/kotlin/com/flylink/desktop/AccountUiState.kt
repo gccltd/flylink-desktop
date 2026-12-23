@@ -42,8 +42,13 @@ enum class LatencyFailReason {
     /** Local TUN/proxy stack answered instantly (<3ms): the
      *  handshake never reached the node, so no honest ms. */
     LOCAL_ANSWER,
-    /** Anything else (unreachable, interface bind, …). */
+    /** Anything else (unreachable, …). */
     UNREACHABLE,
+    /** No physical-interface direct path could be bound/forced
+     *  (Yi 2026-12-23 v0.1.13): latency is only ever measured
+     *  direct, bypassing TUN/proxy, so this shows
+     *  失败·无法直连测速 instead of a tunnel-measured ms. */
+    NO_DIRECT_PATH,
 }
 
 sealed interface NodeLatency {

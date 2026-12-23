@@ -406,9 +406,10 @@ internal fun latencyReasonSuffix(reason: LatencyFailReason): String =
         LatencyFailReason.PROXY -> "·代理"
         LatencyFailReason.LOCAL_ANSWER -> "·本地应答"
         LatencyFailReason.UNREACHABLE -> "·不可达"
+        LatencyFailReason.NO_DIRECT_PATH -> "·无法直连测速"
     }
 
-const val FlinkAppVersion = "0.1.12"
+const val FlinkAppVersion = "0.1.13"
 
 /** Real external destinations. Account transactions live in the user
  * center (Portal) by concept design; the client never fakes them. */
@@ -661,6 +662,16 @@ fun FlyLinkApp(
     initialRuleDrawerOpen: Boolean = false,
     // Render-test seam: open the settings language dropdown.
     initialDropdownOpen: Boolean = false,
+    // Host window visibility (v0.1.13 memory): hidden to the tray
+    // the composition stays alive (state/session/drafts survive),
+    // but the Atlas frame clock, the per-second timers and the
+    // sky bitmap draw all stop, so a tray-hidden app costs no
+    // animation CPU/GPU. Default true for render tests.
+    windowVisible: Boolean = true,
+    // Host seam for page-scoped art release: the host loads the
+    // auth shield/mail bitmaps only while an auth/NoPlan screen
+    // is current and drops them on the main screens.
+    onScreenChanged: (Screen) -> Unit = {},
 ) {
     // Language follows the persisted setting; switching in Settings
     // recomposes every tr() call site.
@@ -716,18 +727,33 @@ fun FlyLinkApp(
         ),
       ) {
         var nav by remember { mutableStateOf(NavState(initialScreen)) }
+        LaunchedEffect(nav.current) { onScreenChanged(nav.current) }
         val draft = remember { AuthDraft().apply { loginTab = initialLoginTab } }
         // Session timer for the home screen: starts when the engine
         // receipt flips state to Connected, resets on any other state.
         // Hoisted here so leaving/returning to Home keeps counting.
+        // Timestamp-based (v0.1.13): the per-second tick only runs
+        // while the window is visible; hidden in the tray nothing
+        // recomposes, and restoring shows the true elapsed time
+        // derived from the monotonic mark, not a paused counter.
         var connectedSeconds by remember { mutableStateOf(0L) }
+        var connectedMark by remember {
+            mutableStateOf<kotlin.time.TimeMark?>(null)
+        }
         LaunchedEffect(state) {
+            connectedMark = if (state == ConnectionState.Connected) {
+                kotlin.time.TimeSource.Monotonic.markNow()
+            } else {
+                null
+            }
             connectedSeconds = 0L
-            if (state == ConnectionState.Connected) {
-                while (true) {
-                    delay(1000L)
-                    connectedSeconds += 1
-                }
+        }
+        LaunchedEffect(connectedMark, windowVisible) {
+            val mark = connectedMark ?: return@LaunchedEffect
+            if (!windowVisible) return@LaunchedEffect
+            while (true) {
+                connectedSeconds = mark.elapsedNow().inWholeSeconds
+                delay(1000L)
             }
         }
         // Which node the engine receipt actually connected, captured
@@ -801,7 +827,7 @@ fun FlyLinkApp(
                 draft.email = remembered
             }
         }
-        // Yi 2026-12-21: sky.png is the whole-window background
+        // Yi 2026-12-21: sky.jpg is the whole-window background
         // (title strip + sidebar show it); the main UI sits on a
         // white panel with only a small top-left arc, so the
         // sky wraps the panel instead of a flat page gradient.
@@ -829,14 +855,16 @@ fun FlyLinkApp(
                     },
                 ),
         ) {
-            if (skyArt != null) {
+            // Hidden to tray: do not draw the sky bitmap (its GPU
+            // texture can be evicted); the gradient shell remains.
+            if (skyArt != null && windowVisible) {
                 Image(
                     skyArt, contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                     // Bias right so the blue sphere/wave shows in
                     // the title strip and behind the sidebar instead
-                    // of only the pale left edge of sky.png.
+                    // of only the pale left edge of sky.jpg.
                     alignment = androidx.compose.ui.BiasAlignment(0.65f, 0f),
                 )
                 if (darkTheme) {
@@ -952,6 +980,7 @@ fun FlyLinkApp(
                                 onOpenPortal = onOpenPortal,
                                 connectedSeconds = connectedSeconds,
                                 connectedNodeId = connectedNodeId,
+                                animationsActive = windowVisible,
                             )
                             Screen.Nodes -> NodesScreen(
                                 note = note,
@@ -2698,6 +2727,9 @@ private fun HomeScreen(
     onOpenPortal: (PortalDestination) -> Unit,
     connectedSeconds: Long = 0L,
     connectedNodeId: String? = null,
+    // False while hidden to the tray: Atlas renders one still
+    // frame and its frame clock stops (v0.1.13 memory).
+    animationsActive: Boolean = true,
 ) {
     var syncHint by remember { mutableStateOf("") }
     val selectedNode = account.nodes.firstOrNull {
@@ -2775,7 +2807,7 @@ private fun HomeScreen(
     Box(Modifier.fillMaxSize()) {
         // Code-drawn animated background (dot map / orbits /
         // meteors / waves); the glass float lets it show through.
-        HomeAtlasBackground(Modifier.fillMaxSize())
+        HomeAtlasBackground(Modifier.fillMaxSize(), animate = animationsActive)
         Column(
             Modifier.fillMaxSize()
                 .padding(start = 36.dp, end = 36.dp, top = 24.dp, bottom = 20.dp),
@@ -3210,7 +3242,10 @@ private fun formatElapsed(totalSeconds: Long): String {
  */
 @Composable
 private fun NodeFlagChip(nodeName: String?, compact: Boolean = false, large: Boolean = false) {
-    val code = nodeName?.let { nodeRegion(it)?.code }
+    // Flags are code-drawn vectors (zero bitmap, zero cache to
+    // cap); remember the region parse so list recompositions do
+    // not re-scan the node name for every chip (v0.1.13).
+    val code = remember(nodeName) { nodeName?.let { nodeRegion(it)?.code } }
     Box(
         Modifier.size(width = if (compact) 34.dp else if (large) 58.dp else 44.dp, height = if (compact) 24.dp else if (large) 42.dp else 32.dp)
             .clip(RoundedCornerShape(8.dp)).background(Color.White)

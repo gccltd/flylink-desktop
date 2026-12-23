@@ -59,7 +59,11 @@ class NodeLatencyTest {
             val result = NodeLatencyProbe(timeoutMs = 1_000).probe(
                 NodeEndpoint("vless", "127.0.0.1", server.localPort),
             )
-            assertTrue(result is NodeLatency.Failed, "expected Failed, got $result")
+            // v0.1.13: no direct path by policy, never fake ms.
+            assertEquals(
+                NodeLatency.Failed(LatencyFailReason.NO_DIRECT_PATH),
+                result,
+            )
         }
     }
 
@@ -208,6 +212,20 @@ class NodeLatencyTest {
         assertTrue(
             NodeLatency.Timeout(LatencyFailReason.NO_ANSWER) !=
                 NodeLatency.Timeout(LatencyFailReason.PROXY),
+        )
+        // v0.1.13: bind/force failure reads 失败·无法直连测速
+        // with no ms number attached.
+        assertEquals(
+            "·无法直连测速",
+            latencyReasonSuffix(LatencyFailReason.NO_DIRECT_PATH),
+        )
+        assertEquals(
+            "失败·无法直连测速",
+            "失败" + latencyReasonSuffix(
+                NodeLatency.Failed(
+                    LatencyFailReason.NO_DIRECT_PATH,
+                ).reason,
+            ),
         )
     }
 }

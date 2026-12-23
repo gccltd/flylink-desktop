@@ -228,12 +228,23 @@ fun main() {
     // Theme: OS appearance for UiTheme.System, re-detected while
     // following the system so an OS switch repaints the app.
     var systemDark by remember { mutableStateOf(detectSystemDark()) }
-    LaunchedEffect(settings.theme) {
-        if (settings.theme == UiTheme.System) {
+    // Poll only while visible (v0.1.13): a tray-hidden window
+    // does not repaint, and restoring re-detects immediately.
+    LaunchedEffect(settings.theme, windowVisible) {
+        if (settings.theme == UiTheme.System && windowVisible) {
             while (true) {
                 systemDark = detectSystemDark()
                 delay(30_000L)
             }
+        }
+    }
+    // Hiding to the tray: hint a GC so the capped heap shrinks
+    // back toward the OS while the app sits idle in the tray
+    // (G1 returns free regions on a full GC). Restore is
+    // unaffected; composition/state are never disposed.
+    LaunchedEffect(windowVisible) {
+        if (!windowVisible) {
+            settingsSaveScope.launch { System.gc() }
         }
     }
     // Automatic update check once at launch (real GitHub
@@ -438,14 +449,29 @@ fun main() {
         }
     }
 
-    val skyArt = remember { loadArt("/art/sky.png") }
+    val skyArt = remember { loadArt("/art/sky.jpg") }
     // Official gradient-F window icon (site favicon.svg source,
     // Yi 2026-12-22) for taskbar / Alt-Tab on both windows.
     val windowIcon = remember {
         loadArt("/icon/flinkvpn-256.png")?.let { BitmapPainter(it) }
     }
-    val shieldArt = remember { loadArt("/art/shield.jpg") }
-    val mailArt = remember { loadArt("/art/mail.jpg") }
+    // Page-scoped art (v0.1.13 memory): shield/mail decoded
+    // bitmaps (~2 MiB each) exist only while an auth/NoPlan
+    // screen is current; on the main screens they are dropped
+    // instead of being held for the life of the process. The
+    // app reports screen changes via onScreenChanged below;
+    // first composition loads them if it starts on auth.
+    var shieldArt by remember { mutableStateOf<ImageBitmap?>(null) }
+    var mailArt by remember { mutableStateOf<ImageBitmap?>(null) }
+    fun onScreenChanged(screen: Screen) {
+        if (screen.isAuth || screen == Screen.NoPlan) {
+            if (shieldArt == null) shieldArt = loadArt("/art/shield.jpg")
+            if (mailArt == null) mailArt = loadArt("/art/mail.jpg")
+        } else {
+            shieldArt = null
+            mailArt = null
+        }
+    }
 
     // Swing tray menu with an explicit CJK font (see TrayMenu.kt):
     // the Windows native AWT tray menu ignores setFont, so on a
@@ -488,14 +514,28 @@ fun main() {
     // window anchored above the tray icon; left click opens main.
     var trayPopupVisible by remember { mutableStateOf(false) }
     val trayPopupState = rememberWindowState(width = 380.dp, height = 580.dp)
+    // Tray session timer, timestamp-based like the home one:
+    // ticks only while the popup is actually visible, so a
+    // tray-hidden app does no per-second recomposition, and
+    // opening the popup shows true elapsed time (v0.1.13).
     var trayConnectedSeconds by remember { mutableStateOf(0L) }
+    var trayConnectedMark by remember {
+        mutableStateOf<kotlin.time.TimeMark?>(null)
+    }
     LaunchedEffect(snapshot.state) {
+        trayConnectedMark = if (snapshot.state == ConnectionState.Connected) {
+            kotlin.time.TimeSource.Monotonic.markNow()
+        } else {
+            null
+        }
         trayConnectedSeconds = 0L
-        if (snapshot.state == ConnectionState.Connected) {
-            while (true) {
-                delay(1000L)
-                trayConnectedSeconds += 1
-            }
+    }
+    LaunchedEffect(trayConnectedMark, trayPopupVisible) {
+        val mark = trayConnectedMark ?: return@LaunchedEffect
+        if (!trayPopupVisible) return@LaunchedEffect
+        while (true) {
+            trayConnectedSeconds = mark.elapsedNow().inWholeSeconds
+            delay(1000L)
         }
     }
     if (trayAvailable) FlyLinkTray(
@@ -539,7 +579,7 @@ fun main() {
         title = if (backendConfig.isolated) tr("FlinkVPN（隔离模式）", "FlinkVPN (isolated)") else "FlinkVPN",
         state = mainWindowState,
         visible = windowVisible,
-        // Yi 2026-12-21: sky.png is the whole-window background,
+        // Yi 2026-12-21: sky.jpg is the whole-window background,
         // including the title strip — so the native title bar is
         // replaced by the in-app sky strip (logo left, drag area,
         // min/max/close right). Close still honours tray setting.
@@ -574,6 +614,18 @@ fun main() {
         val lastFocusSyncMs = remember { mutableStateOf(0L) }
         DisposableEffect(window) {
             mainAwtWindow = window
+            // Come to the foreground on first show (v0.1.13):
+            // after a manual install or capsule update the MSI
+            // launches us from the installer, and Windows may
+            // otherwise only flash the taskbar button. Momentary
+            // always-on-top is the reliable raise, same as
+            // openMain() for tray/second-launch wakes.
+            SwingUtilities.invokeLater {
+                window.isAlwaysOnTop = true
+                window.toFront()
+                window.requestFocus()
+                window.isAlwaysOnTop = false
+            }
             val listener = object : WindowAdapter() {
                 override fun windowActivated(e: WindowEvent) {
                     val now = System.currentTimeMillis()
@@ -652,6 +704,8 @@ fun main() {
             onWebLogin = accountController::loginWithWeb,
             onCancelWebLogin = accountController::cancelWebLogin,
             windowMaximized = mainWindowState.placement == WindowPlacement.Maximized,
+            windowVisible = windowVisible,
+            onScreenChanged = ::onScreenChanged,
             navRequest = navRequest,
             onNavRequestConsumed = { navRequest = null },
             titleBarDragContent = {

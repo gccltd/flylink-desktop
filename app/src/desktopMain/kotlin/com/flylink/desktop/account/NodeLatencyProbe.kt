@@ -2,8 +2,6 @@ package com.flylink.desktop.account
 
 import com.flylink.desktop.LatencyFailReason
 import com.flylink.desktop.NodeLatency
-import com.flylink.desktop.sendWithDirectFallback
-import com.flylink.desktop.windowsSystemProxyEndpoint
 import com.flylink.shared.core.account.NodeEndpoint
 import java.net.ConnectException
 import java.net.DatagramPacket
@@ -12,7 +10,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.security.SecureRandom
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -31,15 +28,16 @@ import java.util.concurrent.Future
  *   Negotiation packet, and the round trip is the latency. A
  *   server that silently drops it reports an honest timeout.
  *
- * Production probes first try the physical interface, bypassing
- * TUN/proxy routing + fake-IP DNS (see PhysicalDirectProbe).
- * Yi 2026-12-23 v0.1.2: every usable VLESS node still reported
- * Failed direct while HY2/TUIC answered in seconds — on his
- * network the direct TCP path to node ports is blackholed even
- * though the nodes work through the system route. A failed
- * direct attempt therefore falls back to a plain system-route
- * handshake to the same resolved public address; the reported
- * ms is that real handshake, never an estimate.
+ * Production probes ONLY through the physical interface,
+ * bypassing TUN/proxy routing + fake-IP DNS (see
+ * PhysicalDirectProbe). Yi 2026-12-23 v0.1.13: the earlier
+ * parallel race (system route / hostname / system-proxy
+ * CONNECT / DoH) let a local TUN answer in 1ms and win, so
+ * every non-direct path is deleted. If no physical interface
+ * can be bound + egress-forced, the result is
+ * Failed(NO_DIRECT_PATH) — 失败·无法直连测速, never a
+ * tunnel-measured ms. DNS is direct UDP bound to the physical
+ * interface; no system resolver, no DoH, no proxy.
  *
  * Only public addresses are probed: a subscription artifact must
  * never turn the client into a LAN port scanner, so loopback /
@@ -69,85 +67,69 @@ class NodeLatencyProbe(
                 probeTcp(addresses, endpoint.port, started)
             }
         }
-        // Production (Yi 2026-12-23, all third-party nodes timed
-        // out while owned nodes answered): the old serial chain
-        // (direct -> system route -> hostname -> proxy CONNECT)
-        // burned its budget on blackholed paths before reaching
-        // the path that works, and direct-DNS answers can be
-        // poisoned/blocked for third-party hosts. Now every real
-        // path races in parallel and the first genuine handshake
-        // wins; the reported ms is that handshake alone:
-        //   1. physical-interface direct (bypasses TUN/proxy)
-        //   2. plain system-route socket to the resolved address
-        //   3. system-route by hostname (resolver's own answer)
-        //   4. CONNECT through the Windows system proxy
-        // DNS merges direct-UDP and DoH answers (DoH always, not
-        // only when direct is empty) so one poisoned source
-        // cannot sink the probe.
-        // DoH answers come first from resolveMerged: direct-UDP
-        // answers for third-party hosts are routinely poisoned
-        // on Yi's network, and the old take(4) let four poisoned
-        // direct answers crowd the real DoH address out entirely
-        // (Yi 2026-12-23: every [3P] node 超时, owned nodes fine).
-        val addresses = resolveMerged(endpoint.server)
-            .filter { isPublicUnicast(it) }
+        // Production: physical-interface direct only (v0.1.13).
+        // DNS via bound direct UDP; TCP/QUIC via bound +
+        // egress-forced sockets. No system route, no hostname
+        // dial, no system proxy, no DoH — a TUN local answer
+        // can never win a race that no longer exists.
+        val addresses = when (
+            val resolved = PhysicalDirect.resolveDirect(
+                endpoint.server, DNS_BUDGET_MS,
+            )
+        ) {
+            is DirectResolveResult.Addresses -> resolved.addresses
+            DirectResolveResult.NoDirectPath -> return NodeLatency.Failed(
+                LatencyFailReason.NO_DIRECT_PATH,
+            )
+            DirectResolveResult.DnsFailed -> return NodeLatency.Failed(
+                LatencyFailReason.DNS,
+            )
+        }.filter { isPublicUnicast(it) }
             .sortedBy { it is java.net.Inet6Address }
             .take(6)
-        val udp = endpoint.protocol.lowercase() in UDP_PROTOCOLS
-        if (addresses.isEmpty() && udp) {
+        if (addresses.isEmpty()) {
             return NodeLatency.Failed(LatencyFailReason.DNS)
         }
-        val attempts = mutableListOf<Callable<NodeLatency>>()
-        for (address in addresses) {
-            attempts += Callable {
+        val udp = endpoint.protocol.lowercase() in UDP_PROTOCOLS
+        val attempts = addresses.map { address ->
+            Callable<NodeLatency> {
                 val startedAt = System.nanoTime()
-                if (udp) {
-                    val dcid = ByteArray(8).also { SecureRandom().nextBytes(it) }
-                    val scid = ByteArray(8).also { SecureRandom().nextBytes(it) }
-                    val outcome = PhysicalDirect.udpExchange(
+                val outcome = if (udp) {
+                    val dcid = ByteArray(8).also {
+                        SecureRandom().nextBytes(it)
+                    }
+                    val scid = ByteArray(8).also {
+                        SecureRandom().nextBytes(it)
+                    }
+                    PhysicalDirect.udpExchange(
                         address, endpoint.port,
                         quicVersionProbePacket(dcid, scid),
                         ATTEMPT_BUDGET_MS,
-                    ) { data, len -> isVersionNegotiation(data, len, dcid, scid) }
-                    when (outcome) {
-                        DirectOutcome.OK -> NodeLatency.Ok(
-                            elapsedMs(startedAt).coerceAtLeast(1))
-                        DirectOutcome.TIMEOUT -> NodeLatency.Timeout(
-                            LatencyFailReason.NO_ANSWER)
-                        DirectOutcome.REFUSED -> NodeLatency.Failed(
-                            LatencyFailReason.REFUSED)
-                        else -> NodeLatency.Failed(
-                            LatencyFailReason.UNREACHABLE)
+                    ) { data, len ->
+                        isVersionNegotiation(data, len, dcid, scid)
                     }
                 } else {
-                    when (PhysicalDirect.tcp(
-                        address, endpoint.port, ATTEMPT_BUDGET_MS)) {
-                        DirectOutcome.OK -> NodeLatency.Ok(
-                            elapsedMs(startedAt).coerceAtLeast(1))
-                        DirectOutcome.TIMEOUT -> NodeLatency.Timeout(
-                            LatencyFailReason.NO_ANSWER)
-                        DirectOutcome.REFUSED -> NodeLatency.Failed(
-                            LatencyFailReason.REFUSED)
-                        else -> NodeLatency.Failed(
-                            LatencyFailReason.UNREACHABLE)
-                    }
+                    PhysicalDirect.tcp(
+                        address, endpoint.port, ATTEMPT_BUDGET_MS,
+                    )
                 }
-            }
-            attempts += Callable {
-                val startedAt = System.nanoTime()
-                if (udp) {
-                    probeQuic(listOf(address), endpoint.port, startedAt)
-                } else {
-                    probeTcp(listOf(address), endpoint.port, startedAt)
+                when (outcome) {
+                    DirectOutcome.OK -> NodeLatency.Ok(
+                        elapsedMs(startedAt).coerceAtLeast(1),
+                    )
+                    DirectOutcome.TIMEOUT -> NodeLatency.Timeout(
+                        LatencyFailReason.NO_ANSWER,
+                    )
+                    DirectOutcome.REFUSED -> NodeLatency.Failed(
+                        LatencyFailReason.REFUSED,
+                    )
+                    DirectOutcome.NO_DIRECT_PATH -> NodeLatency.Failed(
+                        LatencyFailReason.NO_DIRECT_PATH,
+                    )
+                    DirectOutcome.FAILED -> NodeLatency.Failed(
+                        LatencyFailReason.UNREACHABLE,
+                    )
                 }
-            }
-        }
-        if (!udp) {
-            attempts += Callable {
-                probeTcpHost(endpoint.server, endpoint.port)
-            }
-            attempts += Callable {
-                probeTcpViaSystemProxy(endpoint.server, endpoint.port)
             }
         }
         return raceAttempts(attempts)
@@ -174,8 +156,10 @@ class NodeLatencyProbe(
                 is NodeLatency.Failed -> when (r.reason) {
                     LatencyFailReason.REFUSED -> 5
                     LatencyFailReason.DNS -> 4
-                    LatencyFailReason.PROXY -> 3
-                    LatencyFailReason.LOCAL_ANSWER -> 2
+                    // A bound attempt timing out (rank 3 below)
+                    // proves a direct path existed, so it
+                    // outranks another address's bind failure.
+                    LatencyFailReason.NO_DIRECT_PATH -> 2
                     else -> 1
                 }
                 is NodeLatency.Timeout -> 3
@@ -208,92 +192,8 @@ class NodeLatencyProbe(
         }
     }
 
-    /**
-     * Direct-UDP DNS and several DoH providers raced truly in
-     * parallel (public only), DoH answers first.
-     *
-     * Yi 2026-12-23 root cause, third-party all-超时: the old
-     * merge waited on the direct-UDP future first (up to its
-     * full 2.5s budget when UDP/53 is blackholed/poisoned) and
-     * only then gave DoH the leftover ~0.5s — a TLS handshake
-     * to 1.1.1.1 through TUN/system-proxy rarely fits, so the
-     * one trustworthy answer was discarded and every path
-     * dialed poisoned or no addresses. 1.1.1.1 DoH alone is
-     * also frequently blocked; AliDNS/DNSPod DoH stay reachable
-     * domestically, and through the connected TUN the foreign
-     * providers work too. Whichever answers, DoH outranks
-     * direct-UDP because direct answers are the poisoned ones.
-     */
-    private fun resolveMerged(host: String): List<InetAddress> {
-        literalPublic(host)?.let { return listOf(it) }
-        val now = System.currentTimeMillis()
-        mergedDnsCache[host]?.let {
-            if (it.first > now) return it.second
-        }
-        val pool = Executors.newCachedThreadPool { r ->
-            Thread(r, "flink-latency-dns").apply { isDaemon = true }
-        }
-        try {
-            val direct = pool.submit(Callable {
-                PhysicalDirect.resolve(host, DNS_BUDGET_MS)
-            })
-            val dohFutures = DOH_PROVIDERS.map { provider ->
-                pool.submit(Callable { resolveViaDoh(host, provider) })
-            }
-            val startedAt = System.nanoTime()
-            val deadline = startedAt + RESOLVE_BUDGET_MS * 1_000_000L
-            val dohFound = LinkedHashSet<InetAddress>()
-            var directFound: List<InetAddress> = emptyList()
-            var directDone = false
-            while (System.nanoTime() < deadline) {
-                for (f in dohFutures) {
-                    if (f.isDone) {
-                        runCatching { dohFound += f.get() }
-                    }
-                }
-                if (!directDone && direct.isDone) {
-                    directDone = true
-                    directFound = runCatching { direct.get() }
-                        .getOrDefault(emptyList())
-                }
-                val elapsed = (System.nanoTime() - startedAt) / 1_000_000
-                val dohDone = dohFutures.all { it.isDone }
-                // Enough: a DoH answer plus a short grace for a
-                // second provider, or everything finished.
-                if (dohFound.isNotEmpty() && elapsed >= 1_200) break
-                if (dohDone && directDone) break
-                if (dohDone && dohFound.isEmpty() && directDone) break
-                Thread.sleep(10)
-            }
-            // Final harvest of anything that landed at the wire.
-            for (f in dohFutures) {
-                if (f.isDone) runCatching { dohFound += f.get() }
-            }
-            if (direct.isDone) {
-                directFound = runCatching { direct.get() }
-                    .getOrDefault(emptyList())
-            }
-            val merged = (dohFound + directFound).distinct()
-            if (merged.isNotEmpty()) {
-                mergedDnsCache[host] =
-                    (now + 5 * 60_000) to merged
-            }
-            return merged
-        } finally {
-            pool.shutdownNow()
-        }
-    }
-
-    private fun literalPublic(host: String): InetAddress? {
-        val h = host.trim().removeSurrounding("[", "]")
-        val isV4 = h.matches(Regex("""\d{1,3}(\.\d{1,3}){3}"""))
-        val isV6 = h.contains(':') &&
-            h.all { it.isDigit() || it in "abcdefABCDEF:." }
-        if (!isV4 && !isV6) return null
-        return runCatching { InetAddress.getByName(h) }.getOrNull()
-            ?.takeIf { isPublicUnicast(it) }
-    }
-
+    /** Test seam only (allowNonPublic loopback fixtures).
+     *  Production never dials an unbound socket. */
     private fun probeTcp(
         addresses: List<InetAddress>,
         port: Int,
@@ -330,141 +230,8 @@ class NodeLatencyProbe(
         }
     }
 
-    private fun probeTcpHost(host: String, port: Int): NodeLatency {
-        val started = System.nanoTime()
-        return try {
-            Socket().use { it.connect(InetSocketAddress(host, port), 5_000) }
-            val ms = elapsedMs(started)
-            // <3ms means a local TUN/proxy answered, not the node:
-            // reporting it would be a fake 1ms (Yi 2026-12-23).
-            if (ms < 3) {
-                NodeLatency.Failed(LatencyFailReason.LOCAL_ANSWER)
-            } else {
-                NodeLatency.Ok(ms)
-            }
-        } catch (e: UnknownHostException) {
-            NodeLatency.Failed(LatencyFailReason.DNS)
-        } catch (e: SocketTimeoutException) {
-            NodeLatency.Timeout(LatencyFailReason.NO_ANSWER)
-        } catch (e: ConnectException) {
-            NodeLatency.Failed(LatencyFailReason.REFUSED)
-        } catch (e: Exception) {
-            NodeLatency.Failed(LatencyFailReason.UNREACHABLE)
-        }
-    }
-
-    /**
-     * CONNECT (HTTP proxy) or SOCKS5 CONNECT through the Windows
-     * system proxy. Yi 2026-12-23: this fallback never fired for
-     * a `socks=127.0.0.1:…` system-proxy entry (v2rayN-style) —
-     * the parser only recognised http/https entries and handed
-     * the raw "socks=…" string to the host parser, which failed,
-     * so the one path that resolves+dials third-party hosts
-     * through the user's existing proxy silently did nothing.
-     */
-    private fun probeTcpViaSystemProxy(host: String, port: Int): NodeLatency {
-        val endpoint = windowsSystemProxyEndpoint()
-            ?: return NodeLatency.Failed(LatencyFailReason.PROXY)
-        val started = System.nanoTime()
-        return try {
-            Socket().use { socket ->
-                socket.connect(
-                    InetSocketAddress(endpoint.host, endpoint.port), 3_000,
-                )
-                socket.soTimeout = 6_000
-                val ok = if (endpoint.socks) {
-                    socks5Connect(socket, host, port)
-                } else {
-                    httpConnect(socket, host, port)
-                }
-                if (!ok) {
-                    return NodeLatency.Failed(LatencyFailReason.PROXY)
-                }
-                val ms = elapsedMs(started)
-                if (ms < 3) {
-                    NodeLatency.Failed(LatencyFailReason.LOCAL_ANSWER)
-                } else {
-                    NodeLatency.Ok(ms)
-                }
-            }
-        } catch (e: SocketTimeoutException) {
-            NodeLatency.Timeout(LatencyFailReason.PROXY)
-        } catch (e: Exception) {
-            NodeLatency.Failed(LatencyFailReason.PROXY)
-        }
-    }
-
-    private fun httpConnect(socket: Socket, host: String, port: Int): Boolean {
-        val out = socket.getOutputStream()
-        out.write(
-            "CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n\r\n"
-                .toByteArray(Charsets.US_ASCII),
-        )
-        out.flush()
-        val head = ByteArray(256)
-        var read = 0
-        while (read < head.size) {
-            val n = socket.getInputStream()
-                .read(head, read, head.size - read)
-            if (n < 0) break
-            read += n
-            if (String(head, 0, read, Charsets.US_ASCII)
-                    .contains("\r\n\r\n")
-            ) break
-        }
-        return String(head, 0, read, Charsets.US_ASCII).contains(" 200")
-    }
-
-    /** SOCKS5 no-auth CONNECT by domain name (proxy resolves). */
-    private fun socks5Connect(socket: Socket, host: String, port: Int): Boolean {
-        val out = socket.getOutputStream()
-        val input = socket.getInputStream()
-        out.write(byteArrayOf(0x05, 0x01, 0x00))
-        out.flush()
-        val greeting = ByteArray(2)
-        if (!readFully(input, greeting)) return false
-        if (greeting[0] != 0x05.toByte() || greeting[1] != 0x00.toByte()) {
-            return false
-        }
-        val hostBytes = host.toByteArray(Charsets.US_ASCII)
-        if (hostBytes.isEmpty() || hostBytes.size > 255) return false
-        out.write(
-            byteArrayOf(0x05, 0x01, 0x00, 0x03, hostBytes.size.toByte()) +
-                hostBytes +
-                byteArrayOf((port shr 8).toByte(), port.toByte()),
-        )
-        out.flush()
-        val head = ByteArray(4)
-        if (!readFully(input, head)) return false
-        if (head[0] != 0x05.toByte() || head[1] != 0x00.toByte()) {
-            return false
-        }
-        val addrLen = when (head[3].toInt()) {
-            0x01 -> 4
-            0x04 -> 16
-            0x03 -> {
-                val lenByte = ByteArray(1)
-                if (!readFully(input, lenByte)) return false
-                lenByte[0].toInt() and 0xFF
-            }
-            else -> return false
-        }
-        return readFully(input, ByteArray(addrLen + 2))
-    }
-
-    private fun readFully(
-        input: java.io.InputStream,
-        buffer: ByteArray,
-    ): Boolean {
-        var read = 0
-        while (read < buffer.size) {
-            val n = input.read(buffer, read, buffer.size - read)
-            if (n < 0) return false
-            read += n
-        }
-        return true
-    }
-
+    /** Test seam only (allowNonPublic loopback fixtures).
+     *  Production never sends from an unbound socket. */
     private fun probeQuic(
         addresses: List<InetAddress>,
         port: Int,
@@ -521,60 +288,17 @@ class NodeLatencyProbe(
         return NodeLatency.Timeout(LatencyFailReason.NO_ANSWER)
     }
 
-    private fun resolveViaDoh(host: String, provider: String): List<InetAddress> = try {
-        val client = java.net.http.HttpClient.newBuilder()
-            .proxy(com.flylink.desktop.systemProxySelector())
-            .connectTimeout(java.time.Duration.ofSeconds(2))
-            .build()
-        val request = java.net.http.HttpRequest.newBuilder(
-            java.net.URI.create(
-                provider + "?name=" +
-                    java.net.URLEncoder.encode(host, "UTF-8") +
-                    "&type=A",
-            ),
-        ).header("accept", "application/dns-json")
-            .timeout(java.time.Duration.ofSeconds(3))
-            .GET().build()
-        val body = client.sendWithDirectFallback(
-            request,
-            java.net.http.HttpResponse.BodyHandlers.ofString(),
-        ).body()
-        Regex("\"data\"\\s*:\\s*\"(\\d{1,3}(?:\\.\\d{1,3}){3})\"")
-            .findAll(body)
-            .mapNotNull {
-                runCatching { InetAddress.getByName(it.groupValues[1]) }
-                    .getOrNull()
-            }
-            .distinct().toList()
-    } catch (e: Exception) {
-        emptyList()
-    }
-
     private fun elapsedMs(started: Long): Long =
         (System.nanoTime() - started) / 1_000_000
 
     companion object {
         const val DEFAULT_TIMEOUT_MS = 6_000
         const val DNS_BUDGET_MS = 2_500L
-        const val RESOLVE_BUDGET_MS = 4_000L
         const val ATTEMPT_BUDGET_MS = 5_000
         const val RACE_BUDGET_MS = 7_000L
         private val UDP_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
-        private val DOH_PROVIDERS = listOf(
-            "https://1.1.1.1/dns-query",
-            "https://8.8.8.8/dns-query",
-            "https://dns.alidns.com/dns-query",
-            "https://doh.pub/dns-query",
-        )
-        private val mergedDnsCache =
-            java.util.concurrent.ConcurrentHashMap<
-                String, Pair<Long, List<InetAddress>>>()
     }
 }
-
-private fun InetAddress.isPublicAddress(): Boolean =
-    !isLoopbackAddress && !isSiteLocalAddress && !isLinkLocalAddress &&
-        !isMulticastAddress && !isAnyLocalAddress
 
 /**
  * QUIC Initial-shaped long header with a reserved version, padded

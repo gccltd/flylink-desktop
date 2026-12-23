@@ -37,7 +37,7 @@ class DesktopRenderTest {
         fun art(path: String) = javaClass.getResourceAsStream(path)?.use {
             org.jetbrains.skia.Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap()
         }
-        val shield = art("/art/shield.jpg"); val mail = art("/art/mail.jpg"); val sky = art("/art/sky.png")
+        val shield = art("/art/shield.jpg"); val mail = art("/art/mail.jpg"); val sky = art("/art/sky.jpg")
         // Integration fixtures (test-only, labelled as fixtures in the
         // rendered text itself): prove the concept shell draws the
         // real account states — signed out, TOTP, signed in with

@@ -31,6 +31,18 @@
 #   msiexec /i FlyLink.msi FLYLINK_GRANT_KEYS_URL=<url>
 # where <url> is the isolated backend's grant-keys URL (http loopback
 # or https FlyLink-owned domain, path /api/desktop/grant-keys). A
+# Launch after install (v0.1.13, Yi): a manual install and the
+# in-app capsule update (/passive) both end with the main window
+# open in the foreground as the ordinary interactive user. A
+# commit custom action after InstallFinalize runs the helper's
+# launch-gui verb (SYSTEM -> console-session user token, never
+# elevated, never session 0). Suppression: silent installs never
+# launch (UILevel=2 for /quiet, so CI is covered by default) and
+# FLYLINK_LAUNCH_AFTER_INSTALL=0 suppresses any install
+# explicitly. Uninstall/major-upgrade removal never launches
+# (NOT REMOVE). Return="ignore": a launch failure can never roll
+# the install back.
+#
 # deferred, elevated custom action then runs the helper's
 # apply-grant-keys-url verb, which re-validates the URL and writes it
 # into the FlyLinkEngine service Environment registry value before
@@ -175,6 +187,11 @@ $wxs = @"
     <!-- Public, command-line settable; Secure so it survives into the
          elevated deferred phase. Empty = production grant-keys. -->
     <Property Id="FLYLINK_GRANT_KEYS_URL" Secure="yes" />
+    <!-- Launch the main window after install (default on for
+         interactive installs; =0 suppresses, /quiet never
+         launches via the UILevel condition). Secure so the
+         value survives into the commit phase. -->
+    <Property Id="FLYLINK_LAUNCH_AFTER_INSTALL" Secure="yes" Value="1" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="FlyLink" />
@@ -238,6 +255,14 @@ $($componentRefs.ToString())
     <CustomAction Id="EnsureEngineRunning" FileKey="$engineFileId"
         ExeCommand="service ensure-running" Execute="deferred"
         Impersonate="no" Return="ignore" />
+    <!-- Commit action: runs only after InstallFinalize succeeded
+         (never on rollback/uninstall), elevated as SYSTEM; the
+         helper verb re-targets the GUI to the interactive
+         ordinary user. BinaryKey (embedded copy) so the action
+         does not depend on installed-file state. -->
+    <CustomAction Id="LaunchFlyLinkGui" BinaryKey="EngineBinary"
+        ExeCommand="service launch-gui &quot;[INSTALLFOLDER]FlyLink.exe&quot;"
+        Execute="commit" Impersonate="no" Return="ignore" />
     <CustomAction Id="ApplyGrantKeysUrl" FileKey="$engineFileId"
         ExeCommand="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;"
         Execute="deferred" Impersonate="no" Return="check" />
@@ -251,6 +276,10 @@ $($componentRefs.ToString())
       <Custom Action="CaptureInstallUserElevated" After="CaptureInstallUser">NOT REMOVE</Custom>
       <Custom Action="ApplyGrantKeysUrl" After="InstallServices">FLYLINK_GRANT_KEYS_URL AND NOT REMOVE</Custom>
       <Custom Action="EnsureEngineRunning" After="StartServices">NOT REMOVE</Custom>
+      <!-- UILevel: 2=/quiet (silent/CI, never launch),
+           3=/passive (capsule update, relaunch to foreground),
+           5=full UI (manual double-click, launch). -->
+      <Custom Action="LaunchFlyLinkGui" After="InstallFinalize">NOT REMOVE AND FLYLINK_LAUNCH_AFTER_INSTALL&lt;&gt;"0" AND UILevel&gt;2</Custom>
     </InstallExecuteSequence>
     <UIRef Id="WixUI_Minimal" />
   </Product>

@@ -7,7 +7,7 @@ import (
 
 func TestIsOtherTunGateway(t *testing.T) {
 	for addr, want := range map[string]bool{
-		"198.18.0.2":    true,  // Clash/mihomo TUN gateway (KS window)
+		"198.18.0.2":    true, // Clash/mihomo TUN gateway (KS window)
 		"198.19.255.1":  true,
 		"198.20.0.1":    false,
 		"192.168.101.1": false, // physical WLAN gateway

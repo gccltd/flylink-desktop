@@ -484,7 +484,7 @@ jobs:
           # Isolated grant-keys wiring: installer property must land
           # in the FlyLinkEngine service Environment (helper verb
           # validates loopback/own-domain before writing).
-          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_GRANT_KEYS_URL=http://127.0.0.1:8787/api/desktop/grant-keys") -PassThru
+          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_LAUNCH_AFTER_INSTALL=0", "FLYLINK_GRANT_KEYS_URL=http://127.0.0.1:8787/api/desktop/grant-keys") -PassThru
           if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec install timed out after 300s (hung custom action? see msi-install.log)" }
           Write-Host "msiexec install exit: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) {
@@ -568,7 +568,7 @@ jobs:
             "com/flylink/desktop/account/AccountController.class",
             "com/flylink/desktop/account/DpapiSecureSessionStore.class",
             "com/flylink/desktop/account/HttpPortalApi.class",
-            "art/shield.jpg", "art/mail.jpg", "art/atlas.jpg"
+            "art/shield.jpg", "art/mail.jpg", "art/sky.jpg"
           )
           $found = @{}
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -590,17 +590,17 @@ jobs:
         run: |
           & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "install-0.1.0"
           Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.0): modules/probe/launch/responsive/exit OK"
-      - name: Build app image + MSI 0.1.12 and prove in-place upgrade (service survives)
+      - name: Build app image + MSI 0.1.13 and prove in-place upgrade (service survives)
         shell: pwsh
         run: |
-          & ./gradlew.bat :app:createDistributable "-Pflylink.packageVersion=0.1.12" --stacktrace
-          if ($LASTEXITCODE -ne 0) { throw "createDistributable 0.1.12 failed" }
+          & ./gradlew.bat :app:createDistributable "-Pflylink.packageVersion=0.1.13" --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw "createDistributable 0.1.13 failed" }
           $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
             Select-Object -First 1
-          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-0.1.12.msi"
-          & windows/ci/Build-Msi.ps1 -AppImageDir $exe.Directory.FullName -Version "0.1.12" -OutMsi $out
+          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-0.1.13.msi"
+          & windows/ci/Build-Msi.ps1 -AppImageDir $exe.Directory.FullName -Version "0.1.13" -OutMsi $out
           Add-Content $env:GITHUB_ENV "FLYLINK_MSI_UPGRADE_PATH=$out"
-      - name: Install 0.1.12 over 0.1.0 + verify version and service
+      - name: Install 0.1.13 over 0.1.0 + verify version and service
         shell: pwsh
         run: |
           # Upgrade while the GUI is running with minimize-to-tray
@@ -629,7 +629,7 @@ jobs:
           }
           Write-Host "pre-upgrade GUI running: root pid $($gui.Id)"
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-upgrade.log"
-          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log) -PassThru
+          $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_LAUNCH_AFTER_INSTALL=0") -PassThru
           if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec upgrade timed out after 300s" }
           Write-Host "msiexec upgrade exit: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) { throw "MSI upgrade failed" }
@@ -641,7 +641,7 @@ jobs:
           }
           $entry = $entries[0]
           Write-Host "registry DisplayVersion=$($entry.DisplayVersion)"
-          if ($entry.DisplayVersion -ne "0.1.12") { throw "upgrade did not land: $($entry.DisplayVersion)" }
+          if ($entry.DisplayVersion -ne "0.1.13") { throw "upgrade did not land: $($entry.DisplayVersion)" }
           $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
           if (-not $svc) { throw "FlyLinkEngine missing after upgrade" }
           if ($svc.Status -ne "Running") { throw "FlyLinkEngine not running after upgrade: $($svc.Status)" }
@@ -652,8 +652,11 @@ jobs:
           if ($leftover.Count) {
             throw "FlyLink.exe processes left after upgrade: $($leftover.ProcessId -join ',')"
           }
-          Write-Host "UPGRADE-CLOSES-GUI-OK: running tray GUI closed by upgrade, none left"
-          Write-Host "UPGRADE-OK: 0.1.0 -> 0.1.12 in place, service re-registered + running"
+          # Also proves launch suppression: this /quiet install
+          # with FLYLINK_LAUNCH_AFTER_INSTALL=0 must not relaunch
+          # the GUI (interactive installs launch by default).
+          Write-Host "UPGRADE-CLOSES-GUI-OK: running tray GUI closed by upgrade, none left, quiet install launched nothing"
+          Write-Host "UPGRADE-OK: 0.1.0 -> 0.1.13 in place, service re-registered + running"
           # Upgrade without the property clears the isolated
           # override: production grant-keys origin again.
           $svcEnv = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\FlyLinkEngine" -ErrorAction SilentlyContinue).Environment
@@ -665,13 +668,13 @@ jobs:
       - name: Upgraded app startup acceptance (modules + launch + exit)
         shell: pwsh
         run: |
-          & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "upgrade-0.1.12"
-          Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.12 after upgrade): OK"
+          & windows/ci/Test-InstalledApp.ps1 -AppRoot (Join-Path $env:ProgramFiles "FlyLink") -Label "upgrade-0.1.13"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Installed app startup (0.1.13 after upgrade): OK"
       - name: Uninstall + verify removal (app + service, no residue)
         shell: pwsh
         run: |
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-uninstall.log"
-          $p = Start-Process msiexec.exe -ArgumentList @("/x", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log) -PassThru
+          $p = Start-Process msiexec.exe -ArgumentList @("/x", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_LAUNCH_AFTER_INSTALL=0") -PassThru
           if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec uninstall timed out after 300s" }
           Write-Host "msiexec uninstall exit: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) { throw "MSI uninstall failed" }
@@ -686,7 +689,7 @@ jobs:
         run: |
           $log = Join-Path $env:GITHUB_WORKSPACE "msi-invalid-grant-keys.log"
           try {
-            $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_GRANT_KEYS_URL=https://evil.example/api/desktop/grant-keys") -PassThru
+            $p = Start-Process msiexec.exe -ArgumentList @("/i", $env:FLYLINK_MSI_UPGRADE_PATH, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_LAUNCH_AFTER_INSTALL=0", "FLYLINK_GRANT_KEYS_URL=https://evil.example/api/desktop/grant-keys") -PassThru
             if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec invalid grant-keys install timed out after 300s" }
             Write-Host "msiexec invalid grant-keys install exit: $($p.ExitCode)"
             if ($p.ExitCode -in 0, 3010) {
@@ -710,7 +713,7 @@ jobs:
           # Prove the rename upgrade path for real: build an
           # old-name package (same UpgradeCode, ProductName
           # FlyLink, like pre-rename test builds), install it,
-          # then install the FlinkVPN 0.1.12 MSI over it. Exactly
+          # then install the FlinkVPN 0.1.13 MSI over it. Exactly
           # one uninstall entry (FlinkVPN) may remain.
           $oldMsi = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlyLink-oldname-0.1.0.msi"
           $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
@@ -718,7 +721,7 @@ jobs:
           & windows/ci/Build-Msi.ps1 -AppImageDir $exe.Directory.FullName -Version "0.1.0" -OutMsi $oldMsi -ProductName "FlyLink"
           function Install-Msi([string]$path, [string]$logName) {
             $log = Join-Path $env:GITHUB_WORKSPACE $logName
-            $p = Start-Process msiexec.exe -ArgumentList @("/i", $path, "/quiet", "/norestart", "/L*v", $log) -PassThru
+            $p = Start-Process msiexec.exe -ArgumentList @("/i", $path, "/quiet", "/norestart", "/L*v", $log, "FLYLINK_LAUNCH_AFTER_INSTALL=0") -PassThru
             if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "msiexec install timed out: $path" }
             if ($p.ExitCode -notin 0, 3010) { throw "msiexec install failed ($($p.ExitCode)): $path" }
           }
@@ -739,7 +742,7 @@ jobs:
             if ($e.Count -ne 1) {
               throw "double install after rename upgrade: $($e.DisplayName -join ',')"
             }
-            if ($e[0].DisplayName -ne "FlinkVPN" -or $e[0].DisplayVersion -ne "0.1.12") {
+            if ($e[0].DisplayName -ne "FlinkVPN" -or $e[0].DisplayVersion -ne "0.1.13") {
               throw "rename upgrade entry unexpected: $($e[0].DisplayName) $($e[0].DisplayVersion)"
             }
             $svc = Get-Service FlyLinkEngine -ErrorAction SilentlyContinue
@@ -751,7 +754,7 @@ jobs:
             }
             $oldMenu = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlyLink\FlyLink.lnk"
             if (Test-Path $oldMenu) { throw "old FlyLink Start-menu shortcut survived rename upgrade" }
-            Write-Host "RENAME-UPGRADE-OK: FlyLink 0.1.0 -> FlinkVPN 0.1.12, single entry, no double install"
+            Write-Host "RENAME-UPGRADE-OK: FlyLink 0.1.0 -> FlinkVPN 0.1.13, single entry, no double install"
             Add-Content $env:GITHUB_STEP_SUMMARY "Rename upgrade: old FlyLink install upgraded in place to FlinkVPN, single entry"
           } finally {
             foreach ($path in @($env:FLYLINK_MSI_UPGRADE_PATH, $oldMsi)) {

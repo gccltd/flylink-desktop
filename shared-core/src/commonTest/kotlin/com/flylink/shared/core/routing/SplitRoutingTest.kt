@@ -170,6 +170,36 @@ class MihomoProjectionTest {
     }
 
     @Test
+    fun coveredSuffixRulesAreSlimmedFromProjection() {
+        // v0.1.13 engine rule slimming: rules already covered by
+        // an earlier same-action DOMAIN-SUFFIX never reach the
+        // engine; a different-action override stays in order.
+        val s = SplitSettings(
+            mode = SplitMode.RULE,
+            rules = listOf(
+                SplitRule("a", "QQ", RuleMatchType.DOMAIN_SUFFIX, "qq.com", RuleAction.DIRECT),
+                SplitRule("b", "mail", RuleMatchType.DOMAIN, "mail.qq.com", RuleAction.DIRECT),
+                SplitRule("c", "wx", RuleMatchType.DOMAIN_SUFFIX, "wx.qq.com", RuleAction.DIRECT),
+                SplitRule("d", "override", RuleMatchType.DOMAIN, "vip.qq.com", RuleAction.PROXY),
+                SplitRule("e", "other", RuleMatchType.DOMAIN_SUFFIX, "example.com", RuleAction.PROXY),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "DOMAIN-SUFFIX,qq.com,DIRECT",
+                "DOMAIN,vip.qq.com,PROXY",
+                "DOMAIN-SUFFIX,example.com,PROXY",
+                "MATCH,PROXY",
+            ),
+            projectToMihomo(s).rules,
+        )
+        // Default AUTO projection stays lean and MATCH-terminated.
+        val auto = projectToMihomo(SplitSettings.default())
+        assertEquals("MATCH,PROXY", auto.rules.last())
+        assertTrue(auto.rules.size <= 40, "auto rules=${auto.rules.size}")
+    }
+
+    @Test
     fun geoRulesRefusedUntilDataStaged() {
         val s = SplitSettings(
             mode = SplitMode.RULE,
