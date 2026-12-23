@@ -32,6 +32,7 @@ var serviceVerbs = map[string]bool{
 	// MSI deferred custom action (impersonated): records the
 	// installing user's SID for the LocalSystem service pipe DACL.
 	"capture-user": true,
+	"kill-gui":     true,
 }
 
 // cliAction is a validated service verb plus its single argument
@@ -56,7 +57,7 @@ func parseArgs(args []string) (cliAction, error) {
 		args[2] != "" {
 		return cliAction{verb: args[1], arg: args[2]}, nil
 	}
-	return cliAction{}, fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user|capture-user-for <account>|apply-grant-keys-url <url|--clear>] " +
+	return cliAction{}, fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user|kill-gui|capture-user-for <account>|apply-grant-keys-url <url|--clear>] " +
 		"(no other args; config is environment-only)")
 }
 

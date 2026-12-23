@@ -60,26 +60,7 @@ fun detectSystemDark(
 }
 
 private fun readThemeRegistryValue(key: String, valueName: String): String? =
-    try {
-        val process = ProcessBuilder("reg", "query", key, "/v", valueName)
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().readText()
-        if (!process.waitFor(2, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            null
-        } else if (process.exitValue() != 0) {
-            null
-        } else {
-            output.lineSequence()
-                .firstOrNull { it.trimStart().startsWith(valueName) }
-                ?.trim()
-                ?.split(Regex("\\s+"))
-                ?.lastOrNull()
-        }
-    } catch (e: Exception) {
-        null
-    }
+    readWindowsRegistryValue(key, valueName)
 
 private fun runThemeCommand(command: List<String>): String? = try {
     val process = ProcessBuilder(command)

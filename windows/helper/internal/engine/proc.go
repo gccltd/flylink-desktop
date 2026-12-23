@@ -135,6 +135,7 @@ func (p *MihomoProcess) Start(ctx context.Context, config []byte) error {
 		args = []string{"-d", sessionDir, "-f", "-"}
 	}
 	cmd := exec.Command(p.Path, args...)
+	hideChildWindow(cmd)
 	cmd.Dir = sessionDir
 	cmd.Env = append(os.Environ(),
 		"CLASH_OVERRIDE_EXTERNAL_CONTROLLER="+p.ctrl,

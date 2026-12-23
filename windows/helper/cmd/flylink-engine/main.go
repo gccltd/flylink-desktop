@@ -181,6 +181,10 @@ func main() {
 		}
 		return
 	}
+	if err == nil && verb == "kill-gui" {
+		killGui()
+		return
+	}
 	if err == nil && verb == "apply-grant-keys-url" {
 		// MSI deferred custom action (elevated, not impersonated):
 		// validate + persist the installer's grant-keys override

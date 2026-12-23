@@ -160,11 +160,15 @@ $wxs = @"
          being removed by MajorUpgrade still carries its own
          CloseApplication; closing FlyLink from the tray before
          this one upgrade avoids that path. -->
-    <CustomAction Id="CloseFlyLinkGui" Directory="SystemFolder"
-        ExeCommand="taskkill.exe /IM FlyLink.exe /T /F"
+    <!-- Engine binary (GUI subsystem) kills the GUI hidden:
+         taskkill ExeCommand flashed terminals, WixQuietExec
+         did not kill in CI (Yi 2026-12-23). -->
+    <Binary Id="EngineBinary" SourceFile="$($engineExe.FullName)" />
+    <CustomAction Id="CloseFlyLinkGui" BinaryKey="EngineBinary"
+        ExeCommand="service kill-gui"
         Execute="immediate" Return="ignore" />
-    <CustomAction Id="CloseFlyLinkGuiElevated" Directory="SystemFolder"
-        ExeCommand="taskkill.exe /IM FlyLink.exe /T /F"
+    <CustomAction Id="CloseFlyLinkGuiElevated" BinaryKey="EngineBinary"
+        ExeCommand="service kill-gui"
         Execute="deferred" Impersonate="no" Return="ignore" />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPCOMMENTS">开发构建。自签名测试包；SmartScreen 会弹出警告。非正式发布版。</Property>

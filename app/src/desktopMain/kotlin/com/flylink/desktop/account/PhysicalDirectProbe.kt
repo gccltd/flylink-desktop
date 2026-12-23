@@ -357,7 +357,7 @@ internal object PhysicalDirect {
                 while (System.nanoTime() < deadline) {
                     val left = ((deadline - System.nanoTime()) / 1_000_000)
                         .toInt().coerceAtLeast(1)
-                    val slice = minOf(left, 1_200)
+                    val slice = minOf(left, 350)
                     if (udpRequest(physical, target, port, packet, slice, accept) != null) {
                         outcome = DirectOutcome.OK
                         break

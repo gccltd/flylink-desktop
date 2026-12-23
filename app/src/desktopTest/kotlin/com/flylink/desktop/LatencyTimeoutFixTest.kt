@@ -40,7 +40,7 @@ class LatencyTimeoutFixTest {
         assertTrue("DNS_BUDGET_MS" in probe)
         assertTrue("val handshakeStarted = System.nanoTime()" in probe)
         // Resolve must not be given the handshake timeout.
-        assertTrue("timeoutMs.toLong()," !in probe)
+        assertTrue("resolve(\n            endpoint.server,\n            timeoutMs" !in probe)
     }
 
     @Test
@@ -110,5 +110,25 @@ class LatencyTimeoutFixTest {
             timeoutMs = 5_000,
         )
         assertEquals(DirectOutcome.REFUSED, outcome)
+    }
+
+    @Test
+    fun directFailureFallsBackToSystemRoute() {
+        // Yi 2026-12-23 v0.1.2: usable VLESS nodes all Failed
+        // direct, HY2/TUIC seconds. Fallback + 350ms QUIC
+        // retransmit + hidden install actions pinned.
+        val probe = source(
+            "src/desktopMain/kotlin/com/flylink/desktop/account/NodeLatencyProbe.kt",
+        )
+        assertTrue("DIRECT_BUDGET_MS" in probe)
+        assertTrue("probeTcp(addresses, endpoint.port, fallbackStarted)" in probe)
+        assertTrue("probeQuic(addresses, endpoint.port, fallbackStarted)" in probe)
+        val direct = source(
+            "src/desktopMain/kotlin/com/flylink/desktop/account/PhysicalDirectProbe.kt",
+        )
+        assertTrue("minOf(left, 350)" in direct)
+        val msi = source("../windows/ci/Build-Msi.ps1")
+        assertTrue("kill-gui" in msi)
+        assertTrue("ExeCommand=\"taskkill" !in msi)
     }
 }
