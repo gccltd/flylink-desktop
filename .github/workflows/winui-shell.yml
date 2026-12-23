@@ -22,6 +22,12 @@ jobs:
           dotnet --version
           dotnet build FlinkVPN.WinUI/FlinkVPN.WinUI.csproj `
             -c Release -p:Platform=x64 -v:d
+      - name: XamlCompiler output on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse windows/winui -Filter output.json |
+            ForEach-Object { Get-Content $_.FullName }
       - name: Screenshot (headless render)
         shell: pwsh
         continue-on-error: true
