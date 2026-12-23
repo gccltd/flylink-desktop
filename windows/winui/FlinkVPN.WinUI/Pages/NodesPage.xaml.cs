@@ -48,7 +48,7 @@ public sealed partial class NodesPage : Page
                 ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(255,0x20,0x29,0x38));
             // FlinkType.Tab 16/600, TabSelected 650: SemiBold both,
             // fill colour carries the selected state.
-            btn.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            btn.FontWeight = Microsoft.UI.Text.FontWeights.Medium;
         }
     }
     private void Mode_Click(object sender, RoutedEventArgs e)

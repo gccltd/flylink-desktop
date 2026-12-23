@@ -29,7 +29,7 @@ public sealed partial class HomePage : Page
             {
                 Text = $"{s.RemainingGb:0.00} GB",
                 FontSize = 18,
-                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                FontWeight = Microsoft.UI.Text.FontWeights.Medium,
                 Foreground = new SolidColorBrush(
                     Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF)),
             });

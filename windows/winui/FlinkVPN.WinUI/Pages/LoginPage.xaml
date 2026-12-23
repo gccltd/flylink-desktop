@@ -16,7 +16,7 @@
                    Margin="-36,-28" Opacity="0.85" />
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
                 <controls:BrandMark Width="25" Height="25" VerticalAlignment="Center" />
-                <TextBlock Text="FlinkVPN" FontSize="21" FontStyle="Italic" FontWeight="Black" CharacterSpacing="-40"
+                <TextBlock Text="FlinkVPN" FontSize="21" FontStyle="Italic" FontWeight="Bold" CharacterSpacing="-40"
                            VerticalAlignment="Center">
                     <TextBlock.Foreground>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -29,11 +29,11 @@
             </StackPanel>
             <StackPanel VerticalAlignment="Center" Spacing="14" Margin="24,0">
                 <StackPanel Orientation="Horizontal" Spacing="0" HorizontalAlignment="Center">
-                    <TextBlock Text="安全连接，" FontSize="34" FontWeight="Bold" />
-                    <TextBlock Text="隐私优先。" FontSize="34" FontWeight="Bold"
+                    <TextBlock Text="安全连接，" FontSize="34" FontWeight="Medium" />
+                    <TextBlock Text="隐私优先。" FontSize="34" FontWeight="Medium"
                                Foreground="{StaticResource BrandBlueBrush}" />
                 </StackPanel>
-                <TextBlock Text="登录后即可查看套餐、选择节点。" FontSize="15" FontWeight="Medium"
+                <TextBlock Text="登录后即可查看套餐、选择节点。" FontSize="15" FontWeight="Normal"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            HorizontalAlignment="Center" />
                 <!-- Round6: feathered-alpha shield, edges melt into
@@ -55,8 +55,8 @@
             </StackPanel>
             <Border Grid.Row="1" Background="White" CornerRadius="14,0,0,0"
                     BorderBrush="#CFDEF2" BorderThickness="1,1,0,0">
-            <ScrollViewer Padding="63,16,63,20">
-            <StackPanel Spacing="11" MaxWidth="420">
+            <ScrollViewer Padding="63,10,63,16">
+            <StackPanel Spacing="9" MaxWidth="420">
                 <Button FontFamily="{StaticResource FlinkFontFamily}" HorizontalAlignment="Right"
                         Background="Transparent" BorderThickness="0" Click="Lang_Click">
                     <StackPanel Orientation="Horizontal" Spacing="6">
@@ -70,18 +70,18 @@
                     <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="TabAccount" Content="账号登录" Click="TabAccount_Click"
                             HorizontalAlignment="Stretch" CornerRadius="9"
                             Background="White" Foreground="{StaticResource BrandBlueBrush}"
-                            BorderBrush="#CFDEF2" BorderThickness="1" Padding="0,10" FontWeight="SemiBold" />
+                            BorderBrush="#CFDEF2" BorderThickness="1" Padding="0,8" FontWeight="Medium" />
                     <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="TabSub" Grid.Column="1" Content="订阅链接"
                             Click="TabSub_Click" HorizontalAlignment="Stretch"
                             CornerRadius="9" Background="Transparent"
-                            BorderThickness="0" Padding="0,10" />
+                            BorderThickness="0" Padding="0,8" />
                 </Grid>
-                <TextBlock Text="欢迎回来" FontSize="32" FontWeight="Bold" Margin="0,6,0,0" />
-                <TextBlock x:Name="LoginSub" Text="使用邮箱和密码登录 FlinkVPN" FontSize="15" FontWeight="Medium"
+                <TextBlock Text="欢迎回来" FontSize="32" FontWeight="Medium" Margin="0,6,0,0" />
+                <TextBlock x:Name="LoginSub" Text="使用邮箱和密码登录 FlinkVPN" FontSize="15" FontWeight="Normal"
                            Foreground="{StaticResource TextSecondaryBrush}" />
 
-                <StackPanel x:Name="AccountForm" Spacing="12">
-                    <TextBlock Text="电子邮箱" FontSize="14" FontWeight="SemiBold" />
+                <StackPanel x:Name="AccountForm" Spacing="9">
+                    <TextBlock Text="电子邮箱" FontSize="14" FontWeight="Medium" />
                     <Grid>
                         <TextBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="EmailBox" PlaceholderText="邮箱" Height="46"
                                  CornerRadius="9" Padding="40,10,12,10" />
@@ -89,7 +89,7 @@
                                   HorizontalAlignment="Left" VerticalAlignment="Center"
                                   Stroke="{StaticResource TextSecondaryBrush}" />
                     </Grid>
-                    <TextBlock Text="密码" FontSize="14" FontWeight="SemiBold" />
+                    <TextBlock Text="密码" FontSize="14" FontWeight="Medium" />
                     <Grid>
                         <PasswordBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="PasswordBox" PlaceholderText="请输入密码"
                                      Height="46" CornerRadius="9" Padding="40,10,44,10" />
@@ -104,14 +104,14 @@
                                 Foreground="{StaticResource BrandPrimaryBrush}" />
                     </Grid>
                     <StackPanel x:Name="TotpPanel" Spacing="8" Visibility="Collapsed">
-                        <TextBlock Text="双重验证" FontSize="14" FontWeight="SemiBold" />
+                        <TextBlock Text="双重验证" FontSize="14" FontWeight="Medium" />
                         <TextBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="TotpBox" PlaceholderText="6 位验证码" Height="46"
                                  CornerRadius="9" MaxLength="6" />
                     </StackPanel>
                 </StackPanel>
 
                 <StackPanel x:Name="SubForm" Spacing="12" Visibility="Collapsed">
-                    <TextBlock Text="订阅链接" FontSize="14" FontWeight="SemiBold" />
+                    <TextBlock Text="订阅链接" FontSize="14" FontWeight="Medium" />
                     <TextBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="SubLinkBox" PlaceholderText="粘贴订阅链接"
                              Height="46" CornerRadius="9" />
                     <TextBlock Text="链接仅保存在本机（DPAPI 加密）。" FontSize="12"
@@ -120,7 +120,7 @@
 
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="LoginButton" Content="登录  →" HorizontalAlignment="Stretch"
                         Background="{StaticResource BrandBlueBrush}" Foreground="White"
-                        CornerRadius="10" Padding="0,13" FontSize="16" FontWeight="SemiBold"
+                        CornerRadius="10" Padding="0,11" FontSize="16" FontWeight="Medium"
                         Click="LoginButton_Click" />
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="RestoreLoginButton" Content="恢复登录" Click="RestoreLogin_Click"
                         Background="Transparent" BorderThickness="0" Padding="2"
@@ -128,13 +128,13 @@
                         Foreground="{StaticResource BrandPrimaryBrush}" />
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="WebLoginButton"
                         HorizontalAlignment="Stretch" Background="White"
-                        BorderBrush="#8FB8FF" CornerRadius="24" Padding="0,11"
+                        BorderBrush="#8FB8FF" CornerRadius="24" Padding="0,9"
                         Click="WebLogin_Click">
                     <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
                         <controls:BrandMark Width="22" Height="22" VerticalAlignment="Center" />
                         <TextBlock VerticalAlignment="Center" FontSize="15">
                             <Run Text="通过 " />
-                            <Run Text="FlinkVPN" FontStyle="Italic" FontWeight="Bold" Foreground="#006EFF" />
+                            <Run Text="FlinkVPN" FontStyle="Italic" FontWeight="Medium" Foreground="#006EFF" />
                             <Run Text=" 登录" />
                         </TextBlock>
                     </StackPanel>

@@ -12,10 +12,15 @@
                  YaHei ships only Regular/Bold, so SemiBold
                  titles synthesised extra-bold). Bundled copy is
                  byte-identical to the Compose resource; OFL
-                 licence ships beside it in Assets. System
-                 families remain as glyph fallback for user data
-                 outside the subset. -->
-            <FontFamily x:Key="FlinkFontFamily">ms-appx:///Assets/NotoSansSC-VF.ttf#Noto Sans SC, Microsoft YaHei UI, Segoe UI</FontFamily>
+                 licence ships beside it in Assets; DirectWrite
+                 system fallback covers glyphs outside the subset.
+                 Weights step one notch below the FlinkType tokens
+                 (700->Medium, 600->Medium, 500->Normal, logo
+                 900->Bold): the production Compose baseline
+                 renders those tokens visibly lighter than a true
+                 named-weight instantiation, and matching the
+                 baseline screenshot is the parity target. -->
+            <FontFamily x:Key="FlinkFontFamily">ms-appx:///Assets/NotoSansSC-VF.ttf#Noto Sans SC</FontFamily>
             <Style TargetType="TextBlock">
                 <Setter Property="FontFamily"
                         Value="{StaticResource FlinkFontFamily}" />

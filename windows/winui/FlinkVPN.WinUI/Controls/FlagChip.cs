@@ -151,7 +151,7 @@ public sealed class FlagChip : Grid
             {
                 Text = code,
                 FontSize = h * 0.42,
-                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                FontWeight = Microsoft.UI.Text.FontWeights.Medium,
                 Foreground = new SolidColorBrush(Hex(0x155CFF)),
             };
             text.Measure(new Windows.Foundation.Size(w, h));

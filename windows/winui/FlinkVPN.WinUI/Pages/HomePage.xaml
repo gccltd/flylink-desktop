@@ -4,8 +4,20 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FlinkVPN.WinUI.Controls">
     <Grid Padding="36,28,36,24" RowDefinitions="Auto,*,Auto">
+        <!-- Atlas backdrop spans the whole panel like Compose
+             HomeAtlasBackground (orbit centre / wave bases are
+             fractions of panel height): static pre-render of the
+             HomeAtlasGeometry static layer (2.1-degree dotted
+             continents + three tilted orbits, one bitmap instead
+             of ~3000 Ellipse elements) plus the round7 animated
+             overlay (meteors + waves, Compose ~20fps split). -->
+        <Image Source="ms-appx:///Assets/atlas.png" Stretch="Fill"
+               Grid.RowSpan="3" Margin="-36,-28,-36,-24"
+               IsHitTestVisible="False" />
+        <controls:AtlasOverlay Grid.RowSpan="3"
+                               Margin="-36,-28,-36,-24" />
         <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Text="连接首页" FontSize="26" FontWeight="Bold" />
+            <TextBlock Text="连接首页" FontSize="26" FontWeight="Medium" />
             <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="SyncButton" Grid.Column="1" Click="SyncButton_Click"
                     Background="Transparent" BorderThickness="0">
                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -18,20 +30,10 @@
         </Grid>
 
         <Grid Grid.Row="1">
-            <!-- Atlas backdrop: static pre-render of the Compose
-                 HomeAtlasGeometry static layer (2.1-degree dotted
-                 continents + three tilted orbits). One bitmap
-                 instead of ~3000 Ellipse elements. -->
-            <Image Source="ms-appx:///Assets/atlas.png" Stretch="Fill"
-                   Margin="-36,-10,-36,-24" IsHitTestVisible="False" />
-            <!-- Round7: meteors + waves animated over the static
-                 bitmap (Compose ~20fps split: static layer cached,
-                 only moving parts redraw). ~70 reused shapes. -->
-            <controls:AtlasOverlay Margin="-36,-10,-36,-24" />
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
                 <TextBlock x:Name="StatusText" Text="未连接" FontSize="30"
-                           FontWeight="Bold" HorizontalAlignment="Center" />
-                <TextBlock x:Name="StatusSub" Text="点击电源按钮开始连接" FontSize="15" FontWeight="Medium"
+                           FontWeight="Medium" HorizontalAlignment="Center" />
+                <TextBlock x:Name="StatusSub" Text="点击电源按钮开始连接" FontSize="15" FontWeight="Normal"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            HorizontalAlignment="Center" />
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Width="224" Height="224" CornerRadius="112"
@@ -54,7 +56,7 @@
             <Grid ColumnDefinitions="Auto,*,Auto,1.2*,Auto">
                 <controls:FlagChip x:Name="NodeFlag" Width="58" Height="42" />
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="18" FontWeight="Bold" />
+                    <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="18" FontWeight="Medium" />
                     <TextBlock x:Name="NodeSub" Text="已选择" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
@@ -63,7 +65,7 @@
                         Foreground="{StaticResource BrandPrimaryBrush}"
                         VerticalAlignment="Center" Margin="0,0,22,0" />
                 <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="5">
-                    <TextBlock x:Name="TrafficText" Text="剩余 —" FontSize="15" FontWeight="Medium" />
+                    <TextBlock x:Name="TrafficText" Text="剩余 —" FontSize="15" FontWeight="Normal" />
 <controls:RemainingBar x:Name="TrafficBar" Height="8" />
                     <TextBlock x:Name="PlanText" Text="" FontSize="12"
                                Foreground="{StaticResource TextSecondaryBrush}" />

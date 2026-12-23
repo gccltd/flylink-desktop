@@ -5,7 +5,7 @@
     xmlns:controls="using:FlinkVPN.WinUI.Controls">
     <Grid Padding="36,28,36,24" RowDefinitions="Auto,Auto,Auto,*,Auto">
         <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
-            <TextBlock Text="节点选择" FontSize="26" FontWeight="Bold" />
+            <TextBlock Text="节点选择" FontSize="26" FontWeight="Medium" />
             <TextBlock x:Name="CountText" Grid.Column="1" Text="" FontSize="13"
                        Foreground="{StaticResource TextSecondaryBrush}"
                        VerticalAlignment="Center" Margin="12,6,0,0" />
@@ -21,7 +21,7 @@
 
         <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="0,20,0,16">
             <StackPanel>
-                <TextBlock Text="全部节点" FontSize="16" FontWeight="SemiBold"
+                <TextBlock Text="全部节点" FontSize="16" FontWeight="Medium"
                            Foreground="{StaticResource BrandBlueBrush}" />
                 <Border Height="3" CornerRadius="2" Margin="0,6,0,0"
                         Background="{StaticResource BrandBlueBrush}" />
@@ -38,10 +38,10 @@
                     <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeAuto" Content="自动分流" Tag="auto" Click="Mode_Click"
                             Background="{StaticResource BrandBlueBrush}" Foreground="White"
                             BorderThickness="0" CornerRadius="8" Padding="22,7"
-                            FontWeight="SemiBold" />
+                            FontWeight="Medium" />
                 </StackPanel>
             </Border>
-            <ComboBox x:Name="SortBox" FontFamily="{StaticResource FlinkFontFamily}" FontSize="15" FontWeight="Medium" Grid.Column="3" SelectedIndex="0" Width="128"
+            <ComboBox x:Name="SortBox" FontFamily="{StaticResource FlinkFontFamily}" FontSize="15" FontWeight="Normal" Grid.Column="3" SelectedIndex="0" Width="128"
                       Background="Transparent" BorderThickness="0"
                       VerticalAlignment="Center" SelectionChanged="SortBox_SelectionChanged">
                 <ComboBoxItem Content="默认排序" />
@@ -63,12 +63,12 @@
 
         <Border Grid.Row="2" Background="#F2F7FF" CornerRadius="8" Padding="18,10">
             <Grid ColumnDefinitions="1.1*,1.6*,1*,0.7*">
-                <TextBlock Text="地区" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
-                <TextBlock Grid.Column="1" Text="节点名称" FontSize="14" FontWeight="SemiBold"
+                <TextBlock Text="地区" FontSize="14" FontWeight="Medium" Foreground="{StaticResource TextSecondaryBrush}" />
+                <TextBlock Grid.Column="1" Text="节点名称" FontSize="14" FontWeight="Medium"
                            Foreground="{StaticResource TextSecondaryBrush}" />
-                <TextBlock Grid.Column="2" Text="协议" FontSize="14" FontWeight="SemiBold"
+                <TextBlock Grid.Column="2" Text="协议" FontSize="14" FontWeight="Medium"
                            Foreground="{StaticResource TextSecondaryBrush}" />
-                <TextBlock Grid.Column="3" Text="延迟" FontSize="14" FontWeight="SemiBold"
+                <TextBlock Grid.Column="3" Text="延迟" FontSize="14" FontWeight="Medium"
                            Foreground="{StaticResource TextSecondaryBrush}" />
             </Grid>
         </Border>
@@ -92,7 +92,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <controls:FlagChip Code="{Binding Flag}" Width="42" Height="30"
                                                VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding Region}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Region}" FontSize="16" FontWeight="Medium" VerticalAlignment="Center" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10"
                                     VerticalAlignment="Center">
@@ -109,9 +109,9 @@
                                            Foreground="{Binding BadgeBrush}" />
                             </Border>
                         </StackPanel>
-                        <TextBlock Grid.Column="2" Text="{Binding Protocol}" FontSize="15" FontWeight="Medium"
+                        <TextBlock Grid.Column="2" Text="{Binding Protocol}" FontSize="15" FontWeight="Normal"
                                    VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="3" Text="{Binding Latency}" FontSize="15" FontWeight="Medium"
+                        <TextBlock Grid.Column="3" Text="{Binding Latency}" FontSize="15" FontWeight="Normal"
                                    VerticalAlignment="Center" />
                     </Grid>
                 </DataTemplate>
@@ -127,11 +127,11 @@
                            Foreground="{StaticResource TextSecondaryBrush}"
                            VerticalAlignment="Center" />
                 <TextBlock x:Name="SelectedName" Grid.Column="2" Text="自动推荐"
-                           FontSize="16" FontWeight="SemiBold" Margin="18,0,0,0" VerticalAlignment="Center" />
+                           FontSize="16" FontWeight="Medium" Margin="18,0,0,0" VerticalAlignment="Center" />
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="UseNodeButton" Grid.Column="3" Content="使用此节点"
                         Click="UseNode_Click" Background="{StaticResource BrandBlueBrush}"
                         Foreground="White" CornerRadius="10" Padding="34,12"
-                        FontWeight="SemiBold" />
+                        FontWeight="Medium" />
             </Grid>
         </Border>
         <InfoBar x:Name="NodesInfo" Grid.Row="4" IsOpen="False" IsClosable="True"
