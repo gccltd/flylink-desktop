@@ -40,7 +40,7 @@ public static class AccountSync
         {
             AuthFlow = "USER_SRP_AUTH", ClientId = MainClientId,
             AuthParameters = new Dictionary<string, string>
-            { ["USERNAME"] = email, ["SRP_A"] = largeA.ToString("x") },
+            { ["USERNAME"] = email, ["SRP_A"] = largeA.ToString("x").TrimStart('0') },
         }, ct);
         if (GetStr(initiate, "ChallengeName") != "PASSWORD_VERIFIER")
             throw LoginFailure(initiate);
@@ -723,6 +723,9 @@ public static class AccountSync
         AppState.Current.AccountId = session.AccountId;
         AppState.Current.RefreshToken = session.RefreshToken;
         AppState.Current.AuthKind = session.AuthKind;
+        // Web-kind refresh tokens belong to the desktop-login endpoint,
+        // never Cognito; until that flow is ported, ask for re-login.
+        if (session.AuthKind != "cognito") return false;
         try { await RefreshAsync(ct); return true; }
         catch { return false; }
     }
