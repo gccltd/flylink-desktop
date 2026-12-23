@@ -29,7 +29,7 @@ the production Compose shell yet; both live side by side until the
   Mica, NavigationView, account page per 2026-12-23 non-card spec.
 - IPC client ported 1:1 (`Services/EngineIpcClient.cs`): hello,
   `engine.status`, `engine.stop` are live against the real helper.
-- Tray icon (open / disconnect / exit), close-to-tray.
+- Close-to-tray window behavior; tray icon itself TODO (native Shell_NotifyIcon, H.NotifyIcon dropped after XamlCompiler crash in CI).
 - Update check skeleton (GitHub Releases latest).
 
 ## Not wired yet (honest list)

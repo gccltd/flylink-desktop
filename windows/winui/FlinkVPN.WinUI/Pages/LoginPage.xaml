@@ -11,10 +11,10 @@
             </Border>
             <TextBlock Text="登录 FlinkVPN" FontSize="24" FontWeight="SemiBold"
                        HorizontalAlignment="Center" />
-            <SelectorBar x:Name="LoginTabs">
-                <SelectorBarItem Text="账号登录" IsSelected="True" />
-                <SelectorBarItem Text="订阅链接" />
-            </SelectorBar>
+            <RadioButtons x:Name="LoginTabs" MaxColumns="2">
+                <RadioButton Content="账号登录" IsChecked="True" />
+                <RadioButton Content="订阅链接" />
+            </RadioButtons>
             <TextBox x:Name="EmailBox" PlaceholderText="邮箱" />
             <PasswordBox x:Name="PasswordBox" PlaceholderText="密码" />
             <Button x:Name="LoginButton" Content="登录" HorizontalAlignment="Stretch"

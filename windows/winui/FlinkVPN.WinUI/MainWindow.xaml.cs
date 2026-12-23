@@ -106,7 +106,6 @@ public sealed partial class MainWindow : Window
 
     private void TrayExit_Click(object sender, RoutedEventArgs e)
     {
-        TrayIcon.Dispose();
         Application.Current.Exit();
     }
 
