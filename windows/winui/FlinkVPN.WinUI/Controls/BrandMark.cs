@@ -38,8 +38,8 @@ public sealed class BrandMark : Grid
                 // Stops pulled toward violet so the small mark
                 // reads blue-violet like Compose, not cyan.
                 new GradientStop { Color = Color.FromArgb(255, 0x00, 0xD4, 0xFF), Offset = 0 },
-                new GradientStop { Color = Color.FromArgb(255, 0x00, 0x6E, 0xFF), Offset = 0.30 },
-                new GradientStop { Color = Color.FromArgb(255, 0x6E, 0x00, 0xFF), Offset = 0.72 },
+                new GradientStop { Color = Color.FromArgb(255, 0x00, 0x6E, 0xFF), Offset = 0.12 },
+                new GradientStop { Color = Color.FromArgb(255, 0x6E, 0x00, 0xFF), Offset = 0.45 },
             },
         };
         var canvas = new Canvas { Width = 552, Height = 528 };
