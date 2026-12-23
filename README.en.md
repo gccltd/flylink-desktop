@@ -1,0 +1,99 @@
+<div align="center">
+
+<img src="app/icon/flinkvpn-source-favicon.svg" width="80" alt="FlinkVPN logo" />
+
+# FlinkVPN Desktop
+
+**Connect. Secure. Simplify.**
+
+Desktop client for FlinkVPN · Windows released · macOS pending
+
+### [⬇ Download for Windows v0.1.0](https://github.com/gccltd/flylink-desktop/releases/download/v0.1.0/FlinkVPN-0.1.0.msi)
+
+[All releases](https://github.com/gccltd/flylink-desktop/releases) ·
+[Website](https://flinkvpn.com) ·
+[Portal](https://portal.flinkvpn.com) ·
+[中文](README.md)
+
+[![Release](https://img.shields.io/github/v/release/gccltd/flylink-desktop)](https://github.com/gccltd/flylink-desktop/releases/latest)
+
+> Status: Windows v0.1.0 is available for download; connecting a
+> production account to production nodes awaits production grant
+> enablement; macOS is pending. Project license not yet declared;
+> commercial distribution is pending license review.
+
+</div>
+
+![FlinkVPN home (UI demo, CI render, not a production connection)](docs/images/home.png)
+
+*UI demo rendered in CI; the "connected" state is illustrative and does not mean production connection is enabled.*
+
+**Overview | [Features](#features) | [Download](#download) | [Requirements](#requirements) | [Development](#development)**
+
+---
+
+## Features
+
+### Connection
+One-tap connect, connection status, node and traffic overlay, Atlas connection animation.
+
+### Nodes
+All nodes / global / rule / auto split routing, search, categories, sorting, and real latency testing (direct probes, unaffected by TUN).
+
+![Node selection](docs/images/nodes.png)
+
+*Node selection: routing modes, search, categories, latency.*
+
+### Account
+Password sign-in, web-login handoff, subscription-link import; account center with plan, usage, and gift-card entries to the web portal.
+
+### System
+Launch at login, Kill Switch, system/light/dark themes, standard/large font sizes, tray shortcuts, daily update checks.
+
+![Settings](docs/images/settings.png)
+
+*Settings: launch at login, Kill Switch, theme and font.*
+
+## Download
+
+| Platform | Status | Download |
+| --- | --- | --- |
+| Windows 10 / 11 x64 | v0.1.0 released | [FlinkVPN-0.1.0.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.1.0/FlinkVPN-0.1.0.msi) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.1.0)) |
+| macOS | Pending (unsigned, not notarized, no PacketTunnel, entitlement not yet granted, no release asset) | — |
+
+The website download section links here; files are served by GitHub Releases: <https://flinkvpn.com>
+
+> The current Windows build is self-signed, so SmartScreen may warn
+> about an unknown publisher; a formal OV code-signing certificate
+> is in progress. Production connection awaits grant enablement;
+> sign-in, node browsing, and latency testing work meanwhile.
+
+### Auto-update
+
+The app checks for updates daily (toggle in Settings). A "Download update" capsule appears when a new version is available; package integrity and signature are verified before install, and user data is preserved.
+
+Developer details (SHA-256, Authenticode, signer-fingerprint allowlist, failure cleanup) live in [docs/RELEASE.md](docs/RELEASE.md).
+
+## Requirements
+
+- Windows 10 / 11 (64-bit), admin rights to install the engine service
+- A FlinkVPN account or a valid subscription link
+- macOS build pending
+
+## Development
+
+Kotlin Multiplatform + Compose Multiplatform: shared core plus a separate privileged engine helper.
+
+```bash
+./gradlew :app:run          # run the desktop app
+./gradlew :app:desktopTest  # tests
+```
+
+- Architecture: [docs/FORMAL-DEVELOPMENT.md](docs/FORMAL-DEVELOPMENT.md) (earlier-stage status; this page is authoritative for platform release state)
+- Release process: [docs/RELEASE.md](docs/RELEASE.md)
+- CI covers Linux / Windows / macOS; Wintun, WFP, and macOS NetworkExtension need real-device verification — green CI is not device proof.
+
+## License
+
+Project license not yet declared; commercial distribution is pending license review. This should not be read as an open-source license or commercial distribution grant.
+Bundled third-party licenses live in `release/licenses/` and `THIRD-PARTY-NOTICES.md` (Mihomo GPL-3.0, Wintun, Lucide, Noto Sans SC OFL).
