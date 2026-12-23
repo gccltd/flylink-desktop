@@ -2473,15 +2473,6 @@ private fun SideNav(
             }
         }
         Spacer(Modifier.weight(1f))
-        // Help stays a plain row — no container wrap (Yi
-        // 2026-12-22 evening: 去掉帮助中心容器包裹感).
-        Box(
-            Modifier.clip(RoundedCornerShape(14.dp))
-                .clickable { onOpenExternal(FlinkLinks.Help) }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-        ) {
-            FlinkIconGlyph(FlinkIcon.CircleHelp, 20, FlinkColors.Ink)
-        }
         // Rail-bottom person card: COMPLETE rounded corners on
         // all four sides with the single soft shadow when
         // selected/hovered — the old top-square clip ate the
@@ -2575,6 +2566,16 @@ private fun SideNav(
                     color = FlinkColors.Ink, style = FlinkType.PersonSub,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+            }
+            Spacer(Modifier.weight(1f))
+            // Help ? at the account card's right edge (Yi
+            // 2026-12-23 annotation), icon only.
+            Box(
+                Modifier.clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpenExternal(FlinkLinks.Help) }
+                    .padding(6.dp),
+            ) {
+                FlinkIconGlyph(FlinkIcon.CircleHelp, 20, FlinkColors.Ink)
             }
         }
     }
