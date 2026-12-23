@@ -12,7 +12,7 @@
             </LinearGradientBrush>
         </Grid.Background>
 
-        <Image Source="ms-appx:///Assets/sky.jpg" Stretch="UniformToFill" Opacity="0.55" />
+        <Image Source="ms-appx:///Assets/sky-wave.jpg" Stretch="UniformToFill" Height="214" VerticalAlignment="Bottom" Opacity="0.7" />
         <NavigationView x:Name="Nav" PaneDisplayMode="Left" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
                         OpenPaneLength="216" SelectionChanged="Nav_SelectionChanged">

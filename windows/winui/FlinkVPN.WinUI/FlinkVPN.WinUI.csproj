@@ -22,7 +22,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Memory: cap GC heap + conserve; UI target <=100MB working set -->
-    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="50331648" />
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="33554432" />
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
     <RuntimeHostConfigurationOption Include="System.GC.RetainVM" Value="false" />
   </ItemGroup>
