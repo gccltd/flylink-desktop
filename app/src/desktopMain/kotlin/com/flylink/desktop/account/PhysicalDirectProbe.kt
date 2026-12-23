@@ -58,6 +58,17 @@ import javax.net.ssl.HttpsURLConnection
  * DNS: bound direct UDP first, then DoH to a literal
  * resolver IP with Proxy.NO_PROXY (encrypted, so no fake-IP;
  * never the system proxy / system resolver).
+ * v0.1.15: Yi still measured every node failing on v0.1.14.
+ * The sequential bound->ordinary chain could not rescue it:
+ * a poisoned-but-public bound-UDP DNS answer meant DoH
+ * never ran and every path dialed the poisoned IP, and
+ * connected+KillSwitch WFP blocks GUI physical egress to
+ * non-current nodes outright (only TUN-routed and loopback
+ * proxy routes live). NodeLatencyProbe therefore races
+ * this bound path as ONE path among the restored v0.1.12
+ * system-route / hostname / system-proxy paths (boundOnly),
+ * and resolveDirect is one parallel DNS source among
+ * multi-provider DoH, never the gatekeeper.
  * Endpoints and hostnames are never logged or persisted.
  */
 
@@ -482,9 +493,17 @@ internal object PhysicalDirect {
         port: Int,
         timeoutMs: Int,
         tunnelActive: Boolean,
+        boundOnly: Boolean = false,
     ): DirectResult {
         val physicals = currentPhysicalInterfaces().take(3)
-        val boundBudget = boundStageBudgetMs(timeoutMs)
+        // boundOnly (v0.1.15 race): the bound path gets the
+        // full budget as one racer among many; it must never
+        // gate or delay the ordinary routes behind a stage.
+        val boundBudget = if (boundOnly) {
+            timeoutMs
+        } else {
+            boundStageBudgetMs(timeoutMs)
+        }
         val boundAttempts: List<() -> DirectResult> =
             physicals.map { physical ->
                 {
@@ -508,7 +527,8 @@ internal object PhysicalDirect {
         } else {
             raceDirectResults(boundAttempts, boundBudget) { true }
         }
-        if (bound.outcome == DirectOutcome.OK ||
+        if (boundOnly ||
+            bound.outcome == DirectOutcome.OK ||
             bound.outcome == DirectOutcome.REFUSED
         ) {
             return bound
@@ -691,10 +711,15 @@ internal object PhysicalDirect {
         packet: ByteArray,
         timeoutMs: Int,
         tunnelActive: Boolean,
+        boundOnly: Boolean = false,
         accept: (ByteArray, Int) -> Boolean,
     ): DirectResult {
         val physicals = currentPhysicalInterfaces().take(3)
-        val boundBudget = boundStageBudgetMs(timeoutMs)
+        val boundBudget = if (boundOnly) {
+            timeoutMs
+        } else {
+            boundStageBudgetMs(timeoutMs)
+        }
         fun attempt(
             physical: PhysicalInterface?,
             mode: BindMode,
@@ -737,7 +762,9 @@ internal object PhysicalDirect {
         } else {
             raceDirectResults(boundAttempts, boundBudget) { true }
         }
-        if (bound.outcome == DirectOutcome.OK) return bound
+        if (boundOnly || bound.outcome == DirectOutcome.OK) {
+            return bound
+        }
         val remaining = (timeoutMs - boundBudget).coerceAtLeast(500)
         val ordinaryAttempts = physicals.map {
             attempt(it, BindMode.SOURCE_ONLY, remaining)

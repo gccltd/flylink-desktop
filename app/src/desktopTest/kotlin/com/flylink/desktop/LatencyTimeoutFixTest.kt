@@ -123,50 +123,48 @@ class LatencyTimeoutFixTest {
     }
 
     @Test
-    fun boundFirstOrdinaryFallbackNoSystemProxy() {
-        // Yi 2026-12-23 v0.1.14: v0.1.13 bound-only made
-        // every node fail (JDK index = Ipv6IfIndex fed to
-        // IP_UNICAST_IF). Bound path first with the true
-        // index; ordinary direct fallback (target IP, never
-        // a system proxy) when bound fails/unreachable;
-        // <3ms ordinary answers rejected while a TUN is up.
+    fun multiPathRaceRestoredBoundIsOneRacer() {
+        // Yi 2026-12-23 v0.1.15: v0.1.14 still failed every
+        // node (VLESS 不可达, hy2/tuic 超时). Its sequential
+        // bound->ordinary chain could not rescue it: poisoned-
+        // but-public bound-UDP DNS meant DoH never ran and
+        // every path dialed the poisoned IP, and connected+
+        // KillSwitch WFP blocks GUI physical egress to
+        // non-current nodes (only TUN-routed + loopback proxy
+        // live). Restore the v0.1.12 multi-path parallel race
+        // Yi measured all-normal; bound is one racer.
         val probe = source(
             "src/desktopMain/kotlin/com/flylink/desktop/account/NodeLatencyProbe.kt",
         )
         val direct = source(
             "src/desktopMain/kotlin/com/flylink/desktop/account/PhysicalDirectProbe.kt",
         )
-        for (forbidden in listOf(
+        // All v0.1.12 paths present again.
+        for (required in listOf(
             "windowsSystemProxyEndpoint",
             "systemProxySelector",
             "sendWithDirectFallback",
             "probeTcpViaSystemProxy",
             "probeTcpHost",
+            "probeQuicHost",
             "resolveMerged",
             "socks5Connect",
             "httpConnect",
+            "boundOnly = true",
+            "rejectLocalAnswer",
+            "PhysicalDirect.tunnelActive()",
+            "LatencyFailReason.LOCAL_ANSWER",
+            "https://dns.alidns.com/dns-query",
+            "https://doh.pub/dns-query",
         )) {
-            assertFalse(forbidden in probe, forbidden)
-            assertFalse(forbidden in direct, forbidden)
+            assertTrue(required in probe, required)
         }
-        // DNS: bound direct UDP, then DoH to literal IPs with
-        // Proxy.NO_PROXY; no system resolver race.
-        assertFalse("getAllByName" in direct)
+        // DNS merged in parallel, DoH first; direct is one
+        // source, never the gatekeeper.
         assertTrue("PhysicalDirect.resolveDirect" in probe)
         assertTrue("fun resolveDirect" in direct)
         assertTrue("Proxy.NO_PROXY" in direct)
         assertTrue("https://223.5.5.5/dns-query" in direct)
-        // Production dials resolved IPs only through
-        // PhysicalDirect; tunnel state gates the fallback.
-        val production = probe.substringAfter("// Production")
-            .substringBefore("private fun raceAttempts")
-        assertFalse("Socket(" in production, production)
-        assertFalse("DatagramSocket(" in production, production)
-        assertFalse("getAllByName" in production, production)
-        assertTrue("PhysicalDirect.tcp" in production)
-        assertTrue("PhysicalDirect.udpExchange" in production)
-        assertTrue("PhysicalDirect.tunnelActive()" in production)
-        assertTrue("LatencyFailReason.LOCAL_ANSWER" in production)
         // Windows FORCED: true index + setsockopt + readback
         // + source bind; unverified IPv4 index never forced.
         assertTrue("WindowsAdapterIndices.indexFor" in direct)
@@ -174,6 +172,7 @@ class LatencyTimeoutFixTest {
         assertTrue("lib.getsockopt(" in direct)
         assertTrue("lib.bind(s, bindAddr" in direct)
         assertTrue("acceptOrdinaryResult" in direct)
+        assertTrue("boundOnly: Boolean = false" in direct)
         // QUIC retransmit slice + hidden install actions pinned.
         assertTrue("minOf(left, 120)" in direct)
         val msi = source("../windows/ci/Build-Msi.ps1")
