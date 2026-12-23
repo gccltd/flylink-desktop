@@ -164,4 +164,53 @@ class ReleaseLicensesMacosSourceTest {
         val gradle = source("app/build.gradle.kts")
         assertTrue("menuGroup = \"FlinkVPN\"" in gradle)
     }
+
+    @Test
+    fun releaseWorkflowSignsVerifiesAndPublishes() {
+        // Yi 2026-12-23 fingerprint-whitelist release: tag
+        // vX.Y.Z builds the signed MSI, dual-accept verifies the
+        // real package, generates SHA-256, publishes the GitHub
+        // Release. Signing is required (never ship unsigned),
+        // secrets stay in Actions secrets, and the pinned
+        // thumbprint matches the in-app whitelist.
+        val release = source(".github/workflows/release.yml")
+        for (marker in listOf(
+            "tags: ['v*.*.*']",
+            "contents: write",
+            "FLYLINK_SIGNING_PFX_BASE64",
+            "refusing to ship unsigned",
+            "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB",
+            "DUAL-ACCEPT-OK",
+            "NotTrusted",
+            ".msi.sha256",
+            "gh release create",
+            "docs/release-notes/v",
+            "FlinkAppVersion",
+        )) {
+            assertTrue(marker in release, "release.yml missing $marker")
+        }
+        // CI windows-msi job proves the same dual-accept rule
+        // against its real signed MSI on every PR.
+        val ci = source(".github/workflows/ci.yml")
+        assertTrue("DUAL-ACCEPT-OK" in ci)
+        assertTrue(
+            "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB" in ci,
+        )
+        // v0.1.0 notes state the signing reality in Chinese:
+        // self-signed + whitelist, Certum OV in progress,
+        // SmartScreen may warn, system requirements.
+        val notes = source("docs/release-notes/v0.1.0.md")
+        for (marker in listOf(
+            "FlinkVPN-0.1.0.msi",
+            "自签名",
+            "指纹白名单",
+            "Certum OV",
+            "SmartScreen",
+            "系统要求",
+            "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB",
+        )) {
+            assertTrue(marker in notes, "v0.1.0 notes missing $marker")
+        }
+        assertTrue("0.1.0" in source("docs/RELEASE.md"))
+    }
 }

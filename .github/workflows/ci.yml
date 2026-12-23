@@ -436,6 +436,33 @@ jobs:
           } finally {
             if (Test-Path $pfx) { Remove-Item $pfx -Force }
           }
+      # In-app updater dual-accept against the REAL signed MSI
+      # (Yi 2026-12-23 fingerprint whitelist): the exact rule
+      # signatureAccepted() applies in UpdateChecker.kt must
+      # accept this package — Valid, or NotTrusted with the
+      # pinned self-signed signer thumbprint. HashMismatch or
+      # any other signer fails here, not on a user's machine.
+      - name: Verify MSI passes in-app dual-accept signature rule
+        shell: pwsh
+        env:
+          FLYLINK_SIGNING_PFX_BASE64: ${{ secrets.FLYLINK_SIGNING_PFX_BASE64 }}
+        run: |
+          if (-not $env:FLYLINK_SIGNING_PFX_BASE64) {
+            Write-Host "DUAL-ACCEPT-SKIPPED: MSI unsigned (no CI secrets)"
+            Add-Content $env:GITHUB_STEP_SUMMARY "Dual-accept verify: SKIPPED (unsigned)"
+            exit 0
+          }
+          $sig = Get-AuthenticodeSignature $env:FLYLINK_MSI_PATH
+          $status = [string]$sig.Status
+          $thumb = [string]$sig.SignerCertificate.Thumbprint
+          Write-Host "MSI-SIGNATURE status=$status thumbprint=$thumb"
+          $accepted = ($status -eq "Valid") -or `
+            ($status -eq "NotTrusted" -and $thumb -eq "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB")
+          if (-not $accepted) {
+            throw "MSI would be refused by in-app updater: status=$status thumbprint=$thumb"
+          }
+          Write-Host "DUAL-ACCEPT-OK: status=$status passes Valid-or-pinned-thumbprint rule"
+          Add-Content $env:GITHUB_STEP_SUMMARY "Dual-accept verify: OK (status $status)"
       - name: MSI size + SHA-256 (final, after signing)
         shell: pwsh
         run: |
