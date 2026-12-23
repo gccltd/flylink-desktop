@@ -311,6 +311,66 @@ internal fun parseProxyServer(value: String?): Proxy? {
     return Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
 }
 
+/** System-proxy endpoint incl. SOCKS entries, for the latency
+ *  probe's CONNECT/SOCKS5 fallback. The HTTP-only [parseProxyServer]
+ *  above feeds HttpClient (which cannot use SOCKS); a registry
+ *  value like `socks=127.0.0.1:10808` (v2rayN) or
+ *  `http=…;https=…;socks=…` must still reach the probe
+ *  (Yi 2026-12-23: third-party latency all timed out). */
+internal data class SystemProxyEndpoint(
+    val host: String,
+    val port: Int,
+    val socks: Boolean,
+)
+
+internal fun parseSystemProxyEndpoint(value: String?): SystemProxyEndpoint? {
+    val raw = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val entries = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+    fun entry(prefix: String): String? = entries
+        .firstOrNull { it.startsWith("$prefix=", true) }
+        ?.substringAfter('=')
+    val socksEntry = entry("socks")
+    val httpEntry = entry("https") ?: entry("http")
+    val (chosen, socks) = when {
+        httpEntry != null -> httpEntry to false
+        socksEntry != null -> socksEntry to true
+        entries.size == 1 && '=' !in entries[0] -> entries[0] to false
+        else -> return null
+    }
+    val hostPort = chosen.trim()
+        .removePrefix("http://").removePrefix("https://")
+        .removePrefix("socks5://").removePrefix("socks://")
+        .substringBefore('/')
+    val host = hostPort.substringBeforeLast(':').trim()
+        .removeSurrounding("[", "]")
+    val port = hostPort.substringAfterLast(':').toIntOrNull()
+    if (host.isEmpty() || port == null || port !in 1..65535) return null
+    return SystemProxyEndpoint(host, port, socks)
+}
+
+@Volatile private var cachedProxyEndpoint: SystemProxyEndpoint? = null
+@Volatile private var cachedProxyEndpointAtMs: Long = 0
+
+internal fun windowsSystemProxyEndpoint(): SystemProxyEndpoint? {
+    val now = System.currentTimeMillis()
+    if (now - cachedProxyEndpointAtMs < 3_000) return cachedProxyEndpoint
+    val fresh = try {
+        val key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion" +
+            "\\Internet Settings"
+        if (readWindowsRegistryValue(key, "ProxyEnable")?.trim() != "1") {
+            null
+        } else {
+            parseSystemProxyEndpoint(
+                readWindowsRegistryValue(key, "ProxyServer"),
+            )
+        }
+    } catch (e: Throwable) {
+        null
+    }
+    cachedProxyEndpoint = fresh; cachedProxyEndpointAtMs = now
+    return fresh
+}
+
 @Volatile private var cachedProxy: Proxy? = null
 @Volatile private var cachedProxyAtMs: Long = 0
 
