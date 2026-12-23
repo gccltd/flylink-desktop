@@ -163,10 +163,12 @@ $wxs = @"
     <!-- WixQuietExec: taskkill is a console exe; a plain
          ExeCommand flashed a terminal window per action during
          install (Yi 2026-12-23). QuietExec runs it hidden. -->
-    <Property Id="CloseFlyLinkGui" Value="[SystemFolder]taskkill.exe /IM FlyLink.exe /T /F" />
+    <CustomAction Id="SetCloseFlyLinkGui" Property="WixQuietExec"
+        Value="[SystemFolder]taskkill.exe /IM FlyLink.exe /T /F" />
     <CustomAction Id="CloseFlyLinkGui" BinaryKey="WixCA"
         DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
-    <Property Id="CloseFlyLinkGuiElevated" Value="[SystemFolder]taskkill.exe /IM FlyLink.exe /T /F" />
+    <CustomAction Id="SetCloseFlyLinkGuiElevated" Property="WixQuietExec"
+        Value="[SystemFolder]taskkill.exe /IM FlyLink.exe /T /F" />
     <CustomAction Id="CloseFlyLinkGuiElevated" BinaryKey="WixCA"
         DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
     <MediaTemplate EmbedCab="yes" />
@@ -233,10 +235,13 @@ $($componentRefs.ToString())
         ExeCommand="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;"
         Execute="deferred" Impersonate="no" Return="check" />
     <InstallUISequence>
+      <Custom Action="SetCloseFlyLinkGui" Before="CloseFlyLinkGui" />
       <Custom Action="CloseFlyLinkGui" Before="ExecuteAction" />
     </InstallUISequence>
     <InstallExecuteSequence>
+      <Custom Action="SetCloseFlyLinkGui" Before="CloseFlyLinkGui" />
       <Custom Action="CloseFlyLinkGui" Before="InstallInitialize" />
+      <Custom Action="SetCloseFlyLinkGuiElevated" Before="CloseFlyLinkGuiElevated" />
       <Custom Action="CloseFlyLinkGuiElevated" Before="InstallFiles" />
       <Custom Action="CaptureInstallUser" After="InstallFiles">NOT REMOVE</Custom>
       <Custom Action="CaptureInstallUserElevated" After="CaptureInstallUser">NOT REMOVE</Custom>
