@@ -19,7 +19,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet build windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj `
-            -c Release -p:Platform=x64
+            -c Release -p:Platform=x64 -v:d
       - name: Screenshot (headless render)
         shell: pwsh
         continue-on-error: true
