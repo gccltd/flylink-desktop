@@ -55,6 +55,28 @@ jobs:
           $p.Refresh()
           "working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
           "private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
+          Add-Type -TypeDefinition @"
+          using System; using System.Runtime.InteropServices;
+          public static class WsProbe {
+            [DllImport("psapi.dll")] static extern bool QueryWorkingSetEx(IntPtr h, IntPtr buf, int size);
+            public static double PrivateWsMb(IntPtr h) {
+              int cap = 1 << 20; IntPtr buf = Marshal.AllocHGlobal(cap);
+              try {
+                if (!QueryWorkingSetEx(h, buf, cap)) return -1;
+                long count = Marshal.ReadIntPtr(buf).ToInt64();
+                long priv = 0;
+                for (long i = 0; i < count; i++) {
+                  ulong v = (ulong)Marshal.ReadIntPtr(buf, 8 + (int)i * 8).ToInt64();
+                  bool valid = (v & 1UL) != 0;
+                  ulong share = (v >> 8) & 0x7UL;
+                  if (valid && share == 0) priv++;
+                }
+                return priv * 4096.0 / 1048576.0;
+              } finally { Marshal.FreeHGlobal(buf); }
+            }
+          }
+          "@
+          "private-working-set-mb=$([math]::Round([WsProbe]::PrivateWsMb($p.Handle),1))"
           if (-not $p.HasExited) { $p.Kill() }
 
       - name: Memory variant framework-dependent WASDK

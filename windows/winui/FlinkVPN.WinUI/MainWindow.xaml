@@ -15,8 +15,10 @@
         <Image Source="ms-appx:///Assets/sky-wave.jpg" Stretch="UniformToFill" Height="280" VerticalAlignment="Bottom" Opacity="0.95" />
         <NavigationView x:Name="Nav" PaneDisplayMode="Left" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
-                        OpenPaneLength="200" SelectionChanged="Nav_SelectionChanged">
+                        OpenPaneLength="208" SelectionChanged="Nav_SelectionChanged">
             <NavigationView.Resources>
+                <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
                 <Style TargetType="NavigationViewItem">
                     <Setter Property="CornerRadius" Value="20" />
                     <Setter Property="Margin" Value="12,3" />
@@ -56,7 +58,7 @@
                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="FooterEmail" Text="未登录" FontSize="13" />
+                            <TextBlock x:Name="FooterEmail" Text="未登录" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="128" />
                             <TextBlock x:Name="FooterSub" Text="点击登录 · 个人账户" FontSize="11"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
