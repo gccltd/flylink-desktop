@@ -71,8 +71,8 @@ public sealed class AppState
             : Info ? Windows.UI.Color.FromArgb(255,0x89,0x93,0xA3)
             : Windows.UI.Color.FromArgb(255,0x20,0x29,0x38));
         public Windows.UI.Text.FontWeight NameWeight => IsSaved
-            ? Windows.UI.Text.FontWeights.SemiBold
-            : Windows.UI.Text.FontWeights.Normal;
+            ? Microsoft.UI.Text.FontWeights.SemiBold
+            : Microsoft.UI.Text.FontWeights.Normal;
         public Brush BadgeBrush => new SolidColorBrush(Info
             ? Windows.UI.Color.FromArgb(255,0x89,0x93,0xA3)
             : Windows.UI.Color.FromArgb(255,0x15,0x5C,0xFF));
