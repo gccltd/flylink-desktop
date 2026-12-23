@@ -70,10 +70,18 @@ class NodeLatencyProbe(
         // slow direct-DNS walk consume everything and every
         // node reported timeout without a handshake attempt
         // (Yi 2026-12-22).
-        val addresses = PhysicalDirect.resolve(
+        var addresses = PhysicalDirect.resolve(
             endpoint.server,
             DNS_BUDGET_MS,
         ).filter { isPublicUnicast(it) }
+        if (addresses.isEmpty()) {
+            // DNS fallback (Yi 2026-12-23): direct UDP/53 can be
+            // blocked by Kill Switch WFP while connected, and the
+            // system resolver answers fake-IP — resolve via DoH
+            // over the system route so usable nodes still probe.
+            addresses = resolveViaDoh(endpoint.server)
+                .filter { isPublicUnicast(it) }
+        }
         if (addresses.isEmpty()) return NodeLatency.Failed
         val handshakeStarted = System.nanoTime()
         val udp = endpoint.protocol.lowercase() in UDP_PROTOCOLS
@@ -202,6 +210,34 @@ class NodeLatencyProbe(
             }
         }
         return NodeLatency.Timeout
+    }
+
+    private fun resolveViaDoh(host: String): List<InetAddress> = try {
+        val client = java.net.http.HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(3))
+            .build()
+        val request = java.net.http.HttpRequest.newBuilder(
+            java.net.URI.create(
+                "https://1.1.1.1/dns-query?name=" +
+                    java.net.URLEncoder.encode(host, "UTF-8") +
+                    "&type=A",
+            ),
+        ).header("accept", "application/dns-json")
+            .timeout(java.time.Duration.ofSeconds(4))
+            .GET().build()
+        val body = client.send(
+            request,
+            java.net.http.HttpResponse.BodyHandlers.ofString(),
+        ).body()
+        Regex("\"data\"\\s*:\\s*\"(\\d{1,3}(?:\\.\\d{1,3}){3})\"")
+            .findAll(body)
+            .mapNotNull {
+                runCatching { InetAddress.getByName(it.groupValues[1]) }
+                    .getOrNull()
+            }
+            .distinct().toList()
+    } catch (e: Exception) {
+        emptyList()
     }
 
     private fun elapsedMs(started: Long): Long =
