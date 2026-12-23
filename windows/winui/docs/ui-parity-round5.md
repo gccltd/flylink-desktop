@@ -15,7 +15,7 @@
 - 基线 self-contained：工作集 146.3MB、私有提交 54.9MB。
 - WASDK framework-dependent：winget 装 Microsoft.WindowsAppRuntime.1.7 成功、构建成功、应用真启动，工作集 146.2MB、私有 53.3MB，发布体积 115.0MB。工作集无收益，且安装链要额外链入约 60MB 运行时安装器（提权、失败面），不采用。
 - PublishTrimmed partial：构建成功、首页截图真渲染，工作集 147.0MB、私有 55.9MB，体积 172.2MB。无收益且有反射裁剪风险，不采用。
-- 结论：工作集含 WASDK/.NET 共享页，两条杠杆都降不到 100 内；私有提交约 54MB 已在 100 内。任务管理器「内存」列为私有工作集口径，本轮 CI 新增 QueryWorkingSetEx 私有工作集探针复测，不冒充达标，真机读数仍需确认。
+- 结论：工作集含 WASDK/.NET 共享页，两条杠杆都降不到 100 内；私有提交约 54MB 已在 100 内。任务管理器「内存」列为私有工作集口径：CI run 51411868582 性能计数器 Working Set - Private 实测 41.8MB，100MB 内（CI 软件渲染，真机读数仍需确认）。
 - 安装链：保持 self-contained 单 MSI（UpgradeCode 不变、引擎服务同包、安装后启动），草稿 MSI 103.0MB 产出；覆盖升级真机未验。
 
 ## 未证（真机项）
