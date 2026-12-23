@@ -40,6 +40,8 @@ data class DesktopBackendConfig(
     val isolated: Boolean,
     /** PortalApi + GrantBackend origin, no trailing slash. */
     val apiOrigin: String,
+    /** Grant register/issuance + grant-keys origin (relay host in production). */
+    val grantOrigin: String = apiOrigin,
     /** Only these origins may serve a subscription artifact. */
     val subscriptionOrigins: Set<String>,
     /**
@@ -68,7 +70,7 @@ data class DesktopBackendConfig(
     val isoLoginUrl: String get() = "$apiOrigin/api/desktop/iso-login"
 
     /** Where the helper must fetch grant-keys for this backend. */
-    val grantKeysUrl: String get() = "$apiOrigin/api/desktop/grant-keys"
+    val grantKeysUrl: String get() = "$grantOrigin/api/desktop/grant-keys"
 
     /**
      * Cache namespace: production keeps the historical locations;
@@ -104,6 +106,7 @@ data class DesktopBackendConfig(
         fun production(): DesktopBackendConfig = DesktopBackendConfig(
             isolated = false,
             apiOrigin = PortalConfig.API_ORIGIN,
+            grantOrigin = PortalConfig.GRANT_ORIGIN,
             subscriptionOrigins = PortalConfig.SUBSCRIPTION_ORIGINS,
             cognitoEndpoint = PortalConfig.COGNITO_ENDPOINT,
             cognitoPoolId = PortalConfig.COGNITO_USER_POOL_ID,

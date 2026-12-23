@@ -115,7 +115,7 @@ class LatencyTimeoutFixTest {
     @Test
     fun directFailureFallsBackToSystemRoute() {
         // Yi 2026-12-23 v0.1.2: usable VLESS nodes all Failed
-        // direct, HY2/TUIC seconds. Fallback + 350ms QUIC
+        // direct, HY2/TUIC seconds. Fallback + 120ms QUIC
         // retransmit + hidden install actions pinned.
         val probe = source(
             "src/desktopMain/kotlin/com/flylink/desktop/account/NodeLatencyProbe.kt",
@@ -126,7 +126,7 @@ class LatencyTimeoutFixTest {
         val direct = source(
             "src/desktopMain/kotlin/com/flylink/desktop/account/PhysicalDirectProbe.kt",
         )
-        assertTrue("minOf(left, 350)" in direct)
+        assertTrue("minOf(left, 120)" in direct)
         val msi = source("../windows/ci/Build-Msi.ps1")
         assertTrue("kill-gui" in msi)
         assertTrue("ExeCommand=\"taskkill" !in msi)

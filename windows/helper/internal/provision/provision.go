@@ -63,7 +63,7 @@ import (
 
 // DefaultKeysURL is the fixed grant-keys origin (same API origin the
 // client uses for register/grants). The path is contract-fixed.
-const DefaultKeysURL = "https://portal.gccwebos.com/api/desktop/grant-keys"
+const DefaultKeysURL = "https://agent-control.flinkvpn.com/api/desktop/grant-keys"
 
 // ChallengeTTLSec bounds a provision challenge.
 const ChallengeTTLSec = 180

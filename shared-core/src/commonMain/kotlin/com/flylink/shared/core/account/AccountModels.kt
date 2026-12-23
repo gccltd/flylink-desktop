@@ -35,6 +35,9 @@ object PortalConfig {
     /** Native-client API origin (Android productionRepository). */
     const val API_ORIGIN = "https://portal.gccwebos.com"
 
+    /** Desktop Grant routes live only on the relay host (portal host 404s). */
+    const val GRANT_ORIGIN = "https://agent-control.flinkvpn.com"
+
     /** Only these origins may serve a subscription artifact download. */
     val SUBSCRIPTION_ORIGINS = setOf(
         "https://sub.flinkvpn.com",
