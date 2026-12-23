@@ -173,6 +173,64 @@ internal fun signatureAccepted(
 }
 
 /**
+ * Plain-language signature failure for the settings UI
+ * (Yi 2026-12-23): never echo the raw PowerShell output —
+ * a CLIXML progress blob ("Preparing modules for first
+ * use") once landed in the status field and was shown to
+ * the user verbatim. Only the known status category
+ * shapes the sentence; anything else is "cannot confirm".
+ */
+internal fun signatureFailureMessage(info: SignatureInfo?): String =
+    when (info?.status?.trim()) {
+        "HashMismatch" ->
+            "签名校验未通过：文件内容与签名不一致（可能已损坏），" +
+                "更新未安装，请重新下载或从官网手动安装"
+        "NotSigned" ->
+            "签名校验未通过：安装包没有签名，更新未安装，" +
+                "请从官网手动下载安装"
+        else ->
+            "签名校验未通过：无法确认安装包签名，更新未安装，" +
+                "请重试或从官网手动下载安装"
+    }
+
+/**
+ * Extract `Status|Thumbprint` from PowerShell output
+ * tolerantly (Yi 2026-12-23): first use of a module makes
+ * PowerShell serialize a progress record as CLIXML
+ * ("Preparing modules for first use") onto stderr; with
+ * streams merged that blob became the last line, the old
+ * last-line parser took the XML as the status, and a
+ * perfectly valid pinned signature was refused. The
+ * command now prints a `FLINK-SIG:` marker line and
+ * suppresses progress, streams are separated, and this
+ * parser still finds the marker anywhere in the output
+ * (CLIXML before or after it) instead of trusting line
+ * position. Legacy bare `Status|Thumbprint` lines from
+ * older output shapes are accepted as a fallback.
+ */
+internal fun parseSignatureInfoOutput(output: String): SignatureInfo? {
+    val marker = Regex(
+        "FLINK-SIG:([A-Za-z]+)\\|([0-9A-Fa-f]*)",
+    ).findAll(output).lastOrNull()
+    val legacy = if (marker == null) {
+        Regex(
+            "(?m)^(Valid|NotTrusted|UnknownError|HashMismatch|" +
+                "NotSigned|Incompatible)\\|([0-9A-Fa-f]*)",
+        ).findAll(output).lastOrNull()
+    } else {
+        null
+    }
+    val match = marker ?: legacy ?: return null
+    val status = match.groupValues[1].trim()
+    if (status.isEmpty()) return null
+    return SignatureInfo(
+        status = status,
+        thumbprint = match.groupValues[2].trim()
+            .takeIf { it.isNotEmpty() },
+    )
+}
+
+/**
  * Download → verify → launch, in that order, installing
  * nothing on any failure (Yi 2026-12-23):
  * 1. MSI asset downloads to a temp directory.
@@ -246,9 +304,7 @@ class UpdateInstaller(
                 if (!signatureAccepted(info)) {
                     target.delete()
                     return@withContext UpdateInstallResult.Failed(
-                        "签名校验未通过（signature not valid）: " +
-                            "${info?.status ?: "unreadable"} " +
-                            "thumbprint=${info?.thumbprint ?: "none"}",
+                        signatureFailureMessage(info),
                     )
                 }
                 onProgress(UpdateDownloadProgress(
@@ -554,30 +610,32 @@ private fun downloadOnce(
  */
 private fun authenticodeInfo(file: File): SignatureInfo? = try {
     val path = file.absolutePath.replace("'", "''")
-    val command = "\$s = Get-AuthenticodeSignature -LiteralPath '$path'; " +
-        "\"\$(\$s.Status)|\$(\$s.SignerCertificate.Thumbprint)\""
+    // Suppress progress/information/warning streams at the
+    // source: first module use otherwise emits a CLIXML
+    // progress record ("Preparing modules for first use")
+    // that polluted the parse and refused a valid pinned
+    // signature on Yi's machine (2026-12-23). The result
+    // is one marker line, parsed tolerantly anywhere in
+    // stdout; stderr never reaches the parser.
+    val command =
+        "\$ProgressPreference = 'SilentlyContinue'; " +
+            "\$InformationPreference = 'SilentlyContinue'; " +
+            "\$WarningPreference = 'SilentlyContinue'; " +
+            "\$VerbosePreference = 'SilentlyContinue'; " +
+            "\$s = Get-AuthenticodeSignature -LiteralPath '$path'; " +
+            "\"FLINK-SIG:\$(\$s.Status)|" +
+            "\$(\$s.SignerCertificate.Thumbprint)\""
     // 113 MB MSI + antivirus scan can exceed 30 s on a real
     // machine (Yi 2026-12-23); 120 s, and if the hidden
-    // CreateProcess path yields nothing, retry via a plain
-    // ProcessBuilder PowerShell before refusing.
+    // CreateProcess path yields no marker line, retry via a
+    // plain ProcessBuilder PowerShell before refusing.
     val result = runHiddenPowerShell(command, timeoutSeconds = 120)
-        ?.takeIf { it.first == 0 && it.second.contains("|") }
+        ?.takeIf { it.first == 0 && "FLINK-SIG:" in it.second }
         ?: runPlainPowerShell(command, timeoutSeconds = 120)
-    val output = result?.second.orEmpty()
     if (result == null || result.first != 0) {
         null
     } else {
-        val line = output.trim().lines().lastOrNull()?.trim()
-        val parts = line?.split("|", limit = 2)
-        if (parts.isNullOrEmpty() || parts[0].isBlank()) {
-            null
-        } else {
-            SignatureInfo(
-                status = parts[0].trim(),
-                thumbprint = parts.getOrNull(1)?.trim()
-                    ?.takeIf { it.isNotEmpty() },
-            )
-        }
+        parseSignatureInfoOutput(result.second)
     }
 } catch (e: Exception) {
     null
@@ -658,7 +716,8 @@ private fun launchMsiViaPowerShell(file: File, visible: Boolean = false) {
     val log = File(file.parentFile, "flinkvpn-update-install.log")
         .absolutePath.replace("'", "''")
     val command =
-        "\$p = Start-Process msiexec.exe -Verb RunAs -PassThru " +
+        "\$ProgressPreference = 'SilentlyContinue'; " +
+            "\$p = Start-Process msiexec.exe -Verb RunAs -PassThru " +
             "-ArgumentList '/i','\"$msi\"','/passive','/norestart'," +
             "'/L*v','\"$log\"' -ErrorAction Stop; " +
             "Start-Sleep -Milliseconds 1500; " +
@@ -679,8 +738,10 @@ private fun launchMsiViaPowerShell(file: File, visible: Boolean = false) {
             ?: throw IllegalStateException("installer launch timed out")
     }
     val output = result.second
+    // Never echo raw PowerShell output to the user: it can
+    // carry CLIXML progress XML (Yi 2026-12-23).
     check(result.first == 0 && "MSI-LAUNCHED" in output) {
-        "installer launch failed: ${output.trim().take(300)}"
+        "安装程序未能启动，请重试或手动安装"
     }
 }
 
@@ -696,7 +757,7 @@ private fun runPlainPowerShell(
         "powershell.exe", "-NoProfile", "-NonInteractive",
         "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
         "-EncodedCommand", encoded,
-    ).redirectErrorStream(true).start()
+    ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
     if (!proc.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)) {
         proc.destroyForcibly(); null
     } else {
@@ -748,25 +809,44 @@ internal fun runHiddenPowerShell(
 ): Pair<Int, String>? {
     val lib = kernel32Hidden ?: return null
     val outFile = File.createTempFile("flinkvpn-ps-", ".log")
+    val errFile = File.createTempFile("flinkvpn-ps-err-", ".log")
     try {
         val security = Memory(24)
         security.setInt(0, 24)
         security.setPointer(8, null)
         security.setInt(16, 1) // bInheritHandle
-        val handle = lib.CreateFileW(
-            WString(outFile.absolutePath), 0x40000000, // GENERIC_WRITE
-            0x00000003, security, 2, // CREATE_ALWAYS
-            0x00000080, null, // FILE_ATTRIBUTE_NORMAL
+        fun createHandle(path: String, access: Int): Pointer? {
+            val h = lib.CreateFileW(
+                WString(path), access,
+                0x00000003, security, 2, // CREATE_ALWAYS
+                0x00000080, null, // FILE_ATTRIBUTE_NORMAL
+            ) ?: return null
+            return if (Pointer.nativeValue(h) == -1L) null else h
+        }
+        // stdout and stderr MUST be separate files: merged
+        // streams let a CLIXML progress record on stderr
+        // ("Preparing modules for first use") pollute the
+        // stdout result parse and refuse a valid signature
+        // (Yi 2026-12-23). Only stdout is returned.
+        val handle = createHandle(
+            outFile.absolutePath, 0x40000000, // GENERIC_WRITE
         ) ?: return null
-        if (Pointer.nativeValue(handle) == -1L) return null
+        val errHandle = createHandle(
+            errFile.absolutePath, 0x40000000,
+        )
+        val nulHandle = lib.CreateFileW(
+            WString("NUL"), 0x80000000.toInt(), // GENERIC_READ
+            0x00000003, security, 3, // OPEN_EXISTING
+            0x00000080, null,
+        )?.takeIf { Pointer.nativeValue(it) != -1L }
         val startup = Memory(104)
         startup.clear()
         startup.setInt(0, 104)
         startup.setInt(60, 0x00000100) // STARTF_USESTDHANDLES
         startup.setShort(64, 0) // SW_HIDE
-        startup.setPointer(80, handle)
+        startup.setPointer(80, nulHandle ?: handle)
         startup.setPointer(88, handle)
-        startup.setPointer(96, handle)
+        startup.setPointer(96, errHandle ?: handle)
         val processInfo = Memory(24)
         processInfo.clear()
         val encoded = Base64.getEncoder().encodeToString(
@@ -781,6 +861,8 @@ internal fun runHiddenPowerShell(
             null, null, startup, processInfo,
         )
         lib.CloseHandle(handle)
+        errHandle?.let { lib.CloseHandle(it) }
+        nulHandle?.let { lib.CloseHandle(it) }
         if (!created) return null
         val process = processInfo.getPointer(0)
         val thread = processInfo.getPointer(8)
@@ -803,5 +885,6 @@ internal fun runHiddenPowerShell(
         return null
     } finally {
         outFile.delete()
+        errFile.delete()
     }
 }

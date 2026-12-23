@@ -401,6 +401,86 @@ class FormalBatch1BTest {
     }
 
     @Test
+    fun signatureParseToleratesClixmlProgressPollution() {
+        // Yi 2026-12-23 real-machine shape: PowerShell first
+        // module use serializes a progress record as CLIXML
+        // ("Preparing modules for first use"); merged streams
+        // made that blob the parsed status and a valid pinned
+        // signature was refused, raw XML shown to the user.
+        val pinned = TrustedSignerThumbprints.single()
+        val clixml = "<Objs Version=\"1.1.0.1\" " +
+            "xmlns=\"http://schemas.microsoft.com/powershell/" +
+            "2004/04\"><Obj S=\"progress\" RefId=\"0\">" +
+            "<TN RefId=\"0\"><T>System.Management.Automation." +
+            "PSCustomObject</T><T>System.Object</T></TN><MS>" +
+            "<I64 N=\"SourceId\">1</I64><PR N=\"Record\"><AV>" +
+            "Preparing modules for first use.</AV><AI>0</AI>" +
+            "<Nil /><PI>-1</PI></PR></MS></Obj></Objs>"
+        // Marker after CLIXML, and CLIXML after marker: both
+        // must parse and pass dual-accept with the pin.
+        for (output in listOf(
+            clixml + "\r\nFLINK-SIG:UnknownError|$pinned\r\n",
+            "FLINK-SIG:NotTrusted|$pinned\r\n" + clixml,
+            clixml + "FLINK-SIG:Valid|" + "C".repeat(40),
+            // Legacy bare line amid junk lines.
+            "junk line\r\nUnknownError|$pinned\r\n" + clixml,
+        )) {
+            val info = parseSignatureInfoOutput(output)
+            assertTrue(
+                signatureAccepted(info),
+                "polluted output must still verify: $info",
+            )
+        }
+        // Refusals stay refusals even with pollution present.
+        assertFalse(
+            signatureAccepted(
+                parseSignatureInfoOutput(
+                    clixml + "\nFLINK-SIG:HashMismatch|$pinned",
+                ),
+            ),
+        )
+        assertFalse(
+            signatureAccepted(
+                parseSignatureInfoOutput(
+                    "FLINK-SIG:NotSigned|\n" + clixml,
+                ),
+            ),
+        )
+        assertFalse(
+            signatureAccepted(
+                parseSignatureInfoOutput(
+                    clixml + "\nFLINK-SIG:UnknownError|" +
+                        "D".repeat(40),
+                ),
+            ),
+        )
+        // CLIXML alone / empty output: unreadable, refused.
+        assertEquals(null, parseSignatureInfoOutput(clixml))
+        assertEquals(null, parseSignatureInfoOutput(""))
+        // Failure text is plain language: no raw XML, no
+        // status blob, no thumbprint echoed to the user.
+        for (info in listOf(
+            SignatureInfo(clixml, pinned),
+            SignatureInfo("HashMismatch", pinned),
+            SignatureInfo("NotSigned", null),
+            null,
+        )) {
+            val message = signatureFailureMessage(info)
+            assertTrue("签名校验未通过" in message)
+            assertFalse("<Objs" in message)
+            assertFalse(pinned in message)
+        }
+        // Source guards: progress suppressed at the source,
+        // marker line printed, stderr separated/discarded.
+        val checker = mainSource("UpdateChecker.kt")
+        assertTrue("ProgressPreference" in checker)
+        assertTrue("SilentlyContinue" in checker)
+        assertTrue("FLINK-SIG:" in checker)
+        assertTrue("parseSignatureInfoOutput" in checker)
+        assertTrue("Redirect.DISCARD" in checker)
+    }
+
+    @Test
     fun updateCheckReallyTargetsGithubReleasesAndVerifiesBeforeInstall() {
         val checker = mainSource("UpdateChecker.kt")
         assertTrue(
@@ -410,7 +490,7 @@ class FormalBatch1BTest {
         // Verification order: digest and signature checks both
         // precede the installer launch in source.
         val digestAt = checker.indexOf("SHA-256 与发布摘要不一致")
-        val signatureAt = checker.indexOf("signature not valid")
+        val signatureAt = checker.indexOf("签名校验未通过")
         val launchAt = checker.indexOf("launch(target)")
         assertTrue(digestAt in 0 until launchAt, "digest before launch")
         assertTrue(signatureAt in 0 until launchAt, "signature before launch")
