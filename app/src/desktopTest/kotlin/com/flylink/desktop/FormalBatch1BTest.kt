@@ -311,7 +311,8 @@ class FormalBatch1BTest {
             // Unsigned / unreadable signature: refuse.
             for (info in listOf(
                 SignatureInfo("NotSigned", null),
-                SignatureInfo("UnknownError", pinned),
+                SignatureInfo("NotSigned", pinned),
+                SignatureInfo("Incompatible", pinned),
                 SignatureInfo(null, pinned),
                 null,
             )) {
@@ -360,7 +361,11 @@ class FormalBatch1BTest {
         // Formal OV path: Valid accepts any signer.
         assertTrue(signatureAccepted(SignatureInfo("Valid", "C".repeat(40))))
         assertTrue(signatureAccepted(SignatureInfo("valid", null)))
-        // Whitelist path: NotTrusted + pinned thumbprint only.
+        // Whitelist path: untrusted-chain status + pinned
+        // thumbprint only. The real self-signed MSI reports
+        // UnknownError on the CI runner (measured PR #76), not
+        // NotTrusted, so both statuses must pass with the pin
+        // and neither passes with any other signer.
         assertTrue(signatureAccepted(SignatureInfo("NotTrusted", pinned)))
         assertTrue(
             signatureAccepted(
@@ -374,10 +379,17 @@ class FormalBatch1BTest {
         )
         assertFalse(signatureAccepted(SignatureInfo("NotTrusted", null)))
         assertFalse(signatureAccepted(SignatureInfo("NotTrusted", "")))
+        assertTrue(signatureAccepted(SignatureInfo("UnknownError", pinned)))
+        assertFalse(
+            signatureAccepted(
+                SignatureInfo("UnknownError", "D".repeat(40)),
+            ),
+        )
+        assertFalse(signatureAccepted(SignatureInfo("UnknownError", null)))
         // Tampered / unsigned / unreadable never pass, pinned or not.
         assertFalse(signatureAccepted(SignatureInfo("HashMismatch", pinned)))
         assertFalse(signatureAccepted(SignatureInfo("NotSigned", pinned)))
-        assertFalse(signatureAccepted(SignatureInfo("UnknownError", pinned)))
+        assertFalse(signatureAccepted(SignatureInfo("Incompatible", pinned)))
         assertFalse(signatureAccepted(SignatureInfo(null, pinned)))
         assertFalse(signatureAccepted(null))
         // The pinned set is exactly the self-signed cert CI signs

@@ -8,7 +8,7 @@ package com.flylink.desktop
  * downloads the release's MSI asset to a temp directory,
  * verifies its SHA-256 against the release asset digest and
  * its Authenticode signature (dual-accept: Valid formal
- * certificate, or NotTrusted with the pinned self-signed
+ * certificate, or untrusted-chain status with the pinned
  * signer thumbprint — see UpdateChecker.kt), and starts the
  * installer only when both pass. Any failure installs
  * nothing and deletes the download. No release

@@ -107,8 +107,10 @@ internal fun parseMsiAsset(releaseJson: String): UpdateAsset? {
  * self-signed FlinkVPN code-signing certificate (expires
  * 2029-12-19; the same thumbprint CI asserts after signing,
  * see .github/workflows/ci.yml). A self-signed MSI reports
- * Authenticode status NotTrusted on Windows even though its
- * signature is intact, so the in-app updater accepts that
+ * Authenticode status NotTrusted — on the CI runner it
+ * actually reports UnknownError (untrusted chain; measured
+ * 2026-12-23, PR #76) — even though its signature is intact,
+ * so the in-app updater accepts that
  * exact signer by thumbprint until the Certum OV certificate
  * lands; a formally signed package passes via Valid instead.
  * This is a public certificate fingerprint, not a secret.
@@ -133,12 +135,17 @@ internal fun normalizeThumbprint(thumbprint: String?): String =
  * Dual-accept signature decision (Yi 2026-12-23):
  * - Valid: a CA-issued (e.g. Certum OV) signature whose chain
  *   Windows trusts and whose hash matches — accept any signer.
- * - NotTrusted + pinned thumbprint: the signature hash matches
- *   but the chain is untrusted because the cert is self-signed;
- *   accept only our exact pinned signer.
+ * - NotTrusted/UnknownError + pinned thumbprint: the chain is
+ *   untrusted because the cert is self-signed (Windows reports
+ *   either status for that; the real signed MSI measured
+ *   UnknownError on the CI runner, PR #76). Chain trust is
+ *   exactly what the thumbprint pin replaces, so accept only
+ *   our exact pinned signer in those two statuses.
  * Everything else refuses — in particular HashMismatch (file
  * tampered after signing) refuses even when the thumbprint is
- * pinned, and NotSigned/UnknownError/unreadable never pass.
+ * pinned, and NotSigned/Incompatible/unreadable never pass.
+ * The SHA-256-vs-release-digest check runs before this, so a
+ * swapped file fails there first regardless of signature.
  */
 internal fun signatureAccepted(
     info: SignatureInfo?,
@@ -146,7 +153,9 @@ internal fun signatureAccepted(
 ): Boolean {
     val status = info?.status?.trim().orEmpty()
     if (status.equals("Valid", ignoreCase = true)) return true
-    if (!status.equals("NotTrusted", ignoreCase = true)) return false
+    val untrustedChain = status.equals("NotTrusted", ignoreCase = true) ||
+        status.equals("UnknownError", ignoreCase = true)
+    if (!untrustedChain) return false
     val thumbprint = normalizeThumbprint(info?.thumbprint)
     if (thumbprint.isEmpty()) return false
     return trustedThumbprints.any { normalizeThumbprint(it) == thumbprint }
@@ -159,7 +168,8 @@ internal fun signatureAccepted(
  * 2. SHA-256 of the downloaded file must equal the release
  *    asset digest (missing digest = refuse).
  * 3. Authenticode signature must pass [signatureAccepted]:
- *    Valid formal certificate OR NotTrusted with the pinned
+ *    Valid formal certificate OR untrusted-chain status
+ *    (NotTrusted/UnknownError) with the pinned
  *    self-signed signer thumbprint (Windows
  *    Get-AuthenticodeSignature; other hosts cannot verify an
  *    MSI signature and refuse rather than guess).

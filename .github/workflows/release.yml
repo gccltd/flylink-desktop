@@ -194,9 +194,9 @@ jobs:
           $sig = Get-AuthenticodeSignature $env:FLYLINK_MSI_PATH
           $status = [string]$sig.Status
           $thumb = [string]$sig.SignerCertificate.Thumbprint
-          Write-Host "MSI-SIGNATURE status=$status thumbprint=$thumb"
+          Write-Host "MSI-SIGNATURE status=$status thumbprint=$thumb message=$($sig.StatusMessage)"
           $accepted = ($status -eq "Valid") -or `
-            ($status -eq "NotTrusted" -and $thumb -eq "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB")
+            (($status -eq "NotTrusted" -or $status -eq "UnknownError") -and $thumb -eq "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB")
           if (-not $accepted) {
             throw "MSI would be refused by in-app updater: status=$status thumbprint=$thumb"
           }

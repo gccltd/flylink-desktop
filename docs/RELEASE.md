@@ -24,13 +24,14 @@ Yi 2026-12-23 定：先指纹白名单发 Release，同时办 Certum OV 正式�
 
 1. **Valid**：CA 正式证书（Certum OV 到位后）链受信任且
    哈希匹配，任何签名者可过；
-2. **NotTrusted + 指纹白名单**：自签名证书链不受信任但
-   签名完整，且签名者指纹等于钉入应用的
+2. **指纹白名单**：自签名证书链不受信任（Windows 状态为
+   NotTrusted 或 UnknownError；真包在 CI runner 实测为
+   UnknownError，PR #76），且签名者指纹等于钉入应用的
    `DD8FF7A83D71D59C9BB393DF0596D550AF157BFB`
    （与 CI 签名后断言的指纹同一值，到期 2029-12-19）。
 
 `HashMismatch`（签后被篡改）即使指纹对也拒绝；
-`NotSigned` / `UnknownError` / 读不到一律拒绝。正式 OV
+`NotSigned` / `Incompatible` / 读不到一律拒绝。正式 OV
 证书到位后换 CI 签名密钥即可，应用无需改代码；白名单
 届时可保留或移除，另行决定。
 
