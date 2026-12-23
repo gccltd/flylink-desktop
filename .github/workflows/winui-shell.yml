@@ -17,8 +17,10 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Build WinUI shell
         shell: pwsh
+        working-directory: windows/winui
         run: |
-          dotnet build windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj `
+          dotnet --version
+          dotnet build FlinkVPN.WinUI/FlinkVPN.WinUI.csproj `
             -c Release -p:Platform=x64 -v:d
       - name: Screenshot (headless render)
         shell: pwsh
