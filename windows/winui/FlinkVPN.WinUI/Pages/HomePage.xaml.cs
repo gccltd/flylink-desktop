@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media.Animation;
 
 namespace FlinkVPN.WinUI.Pages;
@@ -16,7 +18,6 @@ public sealed partial class HomePage : Page
     private bool _hasSample;
     private static readonly HttpClient _http = MakeHttp();
     private int _exitIpGen;
-    private Storyboard? _breath;
     private string? _latencyProbeKey;
     private static HttpClient MakeHttp()
     {
@@ -44,7 +45,7 @@ public sealed partial class HomePage : Page
         {
             ApplyAccount(); await RefreshStatusAsync(); _tick.Start();
         };
-        Unloaded += (_, _) => { _tick.Stop(); _breath?.Stop(); };
+        Unloaded += (_, _) => _tick.Stop();
     }
     private void ApplyAccount()
     {
@@ -183,39 +184,39 @@ public sealed partial class HomePage : Page
     // on the button itself is untouched.
     private void StartBreathing(bool connected)
     {
-        _breath?.Stop();
-        var scale = new ScaleTransform();
-        PowerHalo.RenderTransform = scale;
-        var ringScale = new ScaleTransform();
-        PowerRing.RenderTransform = ringScale;
-        var dur = new Duration(TimeSpan.FromMilliseconds(1400));
-        DoubleAnimation Anim(double from, double to) => new()
+        // Official Windows Composition key-frame animations
+        // (compositor thread) instead of XAML Storyboard.
+        foreach (var (el, from, to, scaleTo) in new[]
         {
-            From = from, To = to, Duration = dur,
-            AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = new SineEase
-                { EasingMode = EasingMode.EaseInOut },
-        };
-        var sb = new Storyboard();
-        void Add(DependencyObject target, string prop,
-            DoubleAnimation a)
+            (PowerHalo as UIElement, connected ? 0.55f : 0.22f,
+                connected ? 1.0f : 0.45f, connected ? 1.13f : 1.05f),
+            (PowerRing as UIElement, connected ? 0.45f : 0.3f,
+                connected ? 0.95f : 0.55f, connected ? 1.045f : 1.02f),
+        })
         {
-            Storyboard.SetTarget(a, target);
-            Storyboard.SetTargetProperty(a, prop);
-            sb.Children.Add(a);
+            var visual = ElementCompositionPreview.GetElementVisual(el);
+            visual.CenterPoint = new System.Numerics.Vector3(
+                (float)((FrameworkElement)el).ActualWidth / 2,
+                (float)((FrameworkElement)el).ActualHeight / 2, 0);
+            var c = visual.Compositor;
+            var opacity = c.CreateScalarKeyFrameAnimation();
+            opacity.InsertKeyFrame(0, from);
+            opacity.InsertKeyFrame(1, to);
+            opacity.Duration = TimeSpan.FromMilliseconds(1400);
+            opacity.IterationBehavior =
+                AnimationIterationBehavior.Forever;
+            opacity.Direction = AnimationDirection.Alternate;
+            visual.StartAnimation("Opacity", opacity);
+            var scale = c.CreateVector3KeyFrameAnimation();
+            scale.InsertKeyFrame(0, System.Numerics.Vector3.One);
+            scale.InsertKeyFrame(1,
+                new System.Numerics.Vector3(scaleTo, scaleTo, 1));
+            scale.Duration = TimeSpan.FromMilliseconds(1400);
+            scale.IterationBehavior =
+                AnimationIterationBehavior.Forever;
+            scale.Direction = AnimationDirection.Alternate;
+            visual.StartAnimation("Scale", scale);
         }
-        Add(PowerHalo, "Opacity",
-            Anim(connected ? 0.55 : 0.22, connected ? 1.0 : 0.45));
-        var haloTo = connected ? 1.13 : 1.05;
-        Add(scale, "ScaleX", Anim(1.0, haloTo));
-        Add(scale, "ScaleY", Anim(1.0, haloTo));
-        Add(PowerRing, "Opacity",
-            Anim(connected ? 0.45 : 0.3, connected ? 0.95 : 0.55));
-        var ringTo = connected ? 1.045 : 1.02;
-        Add(ringScale, "ScaleX", Anim(1.0, ringTo));
-        Add(ringScale, "ScaleY", Anim(1.0, ringTo));
-        _breath = sb;
-        sb.Begin();
     }
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
     {
@@ -376,39 +377,30 @@ public sealed partial class HomePage : Page
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
         ShowInfo(InfoBarSeverity.Success, "出口 IP 已复制");
     }
-    private void Mode_Click(object sender, RoutedEventArgs e)
+    private bool _paintingMode;
+    private void ModeSegmented_SelectionChanged(object sender,
+        SelectionChangedEventArgs e)
     {
-        if (sender is Button b && b.Tag is string mode)
+        if (_paintingMode) return;
+        if (ModeSegmented.SelectedItem is
+            CommunityToolkit.WinUI.Controls.SegmentedItem item
+            && item.Tag is string mode)
         {
             SettingsStore.Current.Mode = mode;
             AppState.Current.Mode = mode;
             SettingsStore.Save();
-            PaintMode();
-            ShowInfo(InfoBarSeverity.Informational, "分流模式已保存，下次连接生效");
+            ShowInfo(InfoBarSeverity.Informational,
+                "分流模式已保存，下次连接生效");
         }
     }
     private void PaintMode()
     {
-        var mode = SettingsStore.Current.Mode;
-        var dark = ActualTheme == ElementTheme.Dark;
-        foreach (var (btn, key) in new[] { (ModeGlobal, "global"), (ModeRule, "rule"), (ModeAuto, "auto") })
+        _paintingMode = true;
+        ModeSegmented.SelectedIndex = SettingsStore.Current.Mode switch
         {
-            var on = mode == key;
-            // Round17 concept: grey track, selected segment blue,
-            // unselected transparent on the track.
-            btn.Background = on
-                ? new SolidColorBrush(
-                    Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF))
-                : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            btn.Foreground = new SolidColorBrush(on
-                ? Microsoft.UI.Colors.White
-                : dark
-                    ? Windows.UI.Color.FromArgb(255, 0xC7, 0xD5, 0xE8)
-                    : Windows.UI.Color.FromArgb(255, 0x3A, 0x46, 0x58));
-            btn.FontWeight = on
-                ? Microsoft.UI.Text.FontWeights.SemiBold
-                : Microsoft.UI.Text.FontWeights.Normal;
-        }
+            "global" => 0, "rule" => 1, _ => 2,
+        };
+        _paintingMode = false;
     }
     private void AutoReconnect_Toggled(object sender, RoutedEventArgs e)
     {

@@ -127,7 +127,7 @@
                            Foreground="{ThemeResource TextSecondaryBrush}" />
                 <TextBlock x:Name="TrafficText" Grid.Column="1" Text="—" FontSize="13" />
             </Grid>
-<controls:RemainingBar x:Name="TrafficBar" Height="7" />
+<ProgressBar x:Name="TrafficBar" Height="8" CornerRadius="4" Minimum="0" Maximum="100" Background="{ThemeResource DividerBrush}"><ProgressBar.Foreground><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#286CF6" Offset="0" /><GradientStop Color="#72A9FF" Offset="1" /></LinearGradientBrush></ProgressBar.Foreground></ProgressBar>
             <Border Height="1" Background="{ThemeResource DividerBrush}" />
             <Grid ColumnDefinitions="*,Auto">
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Click="OpenMain_Click" Background="Transparent" BorderThickness="0"

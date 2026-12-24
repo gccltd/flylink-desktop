@@ -91,7 +91,7 @@
                                    Foreground="{ThemeResource TextSecondaryBrush}" />
                         <TextBlock x:Name="RatioText" Grid.Column="1" Text="—" FontSize="18" FontWeight="Normal" />
                     </Grid>
-<controls:RemainingBar x:Name="TrafficBar" Height="8" />
+<ProgressBar x:Name="TrafficBar" Height="8" CornerRadius="4" Minimum="0" Maximum="100" Background="{ThemeResource DividerBrush}"><ProgressBar.Foreground><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#286CF6" Offset="0" /><GradientStop Color="#72A9FF" Offset="1" /></LinearGradientBrush></ProgressBar.Foreground></ProgressBar>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Spacing="4" Margin="0,4,22,0">
                     <StackPanel Orientation="Horizontal" Spacing="7">
