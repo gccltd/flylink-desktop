@@ -20,9 +20,9 @@ class V0117GuiMemoryTest {
 
     @Test
     fun versionAndJvmCaps() {
-        assertEquals("0.1.17", FlinkAppVersion)
+        assertEquals("0.2.0", FlinkAppVersion)
         val gradle = source("build.gradle.kts")
-        assertTrue(".orElse(\"0.1.17\")" in gradle)
+        assertTrue(".orElse(\"0.2.0\")" in gradle)
         for (opt in listOf(
             "-Xms16m", "-Xmx192m", "-Xss512k", "-XX:+UseSerialGC",
             "-XX:MaxMetaspaceSize=96m", "-XX:ReservedCodeCacheSize=64m",

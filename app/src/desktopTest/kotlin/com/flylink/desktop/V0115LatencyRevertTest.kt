@@ -120,6 +120,6 @@ class V0115LatencyRevertTest {
         // LAN-scan guard covers hostname/proxy paths too.
         assertTrue("isNonPublicLiteral(endpoint.server)" in probe)
         // Version bump.
-        assertEquals("0.1.17", FlinkAppVersion)
+        assertEquals("0.2.0", FlinkAppVersion)
     }
 }
