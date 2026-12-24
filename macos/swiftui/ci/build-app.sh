@@ -13,6 +13,23 @@ lipo -info "$BIN" | grep -q "arm64" && lipo -info "$BIN" | grep -q "x86_64"
 APP="$OUT/FlinkVPN.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/FlinkVPN"
+cp Resources/logo.png "$APP/Contents/Resources/logo.png"
+# Original app icon from logo.png
+ICONSET="$OUT/AppIcon.iconset"; mkdir -p "$ICONSET"
+for sz in 16 32 64 128 256; do sips -z $sz $sz Resources/logo.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null; done
+for sz in 16 32 64 128; do d=$((sz*2)); sips -z $d $d Resources/logo.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null; done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+# Bundled Mihomo engine (darwin, same pinned version as Windows v1.19.35)
+MIHOMO_VERSION="v1.19.35"
+for arch in amd64 arm64; do
+  curl -fsSL -o "$OUT/mihomo-$arch.gz" "https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO_VERSION/mihomo-darwin-$arch-$MIHOMO_VERSION.gz"
+  gzip -dc "$OUT/mihomo-$arch.gz" > "$OUT/mihomo-$arch"
+done
+echo "83649fde02efe951e6256e67b657ee69784984480fe9c98710fc599a2ece1c7d  $OUT/mihomo-amd64" | shasum -a 256 -c -
+echo "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05  $OUT/mihomo-arm64" | shasum -a 256 -c -
+lipo -create "$OUT/mihomo-amd64" "$OUT/mihomo-arm64" -output "$APP/Contents/Resources/mihomo"
+chmod +x "$APP/Contents/Resources/mihomo"
+lipo -info "$APP/Contents/Resources/mihomo"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -26,6 +43,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 </dict></plist>
 PLIST
 codesign --force --deep --sign - "$APP"

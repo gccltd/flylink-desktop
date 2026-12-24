@@ -35,7 +35,13 @@ Windows MSI 同批补齐 Lucide/Noto 随包（`windows/ci/Stage-Engine.ps1`
 
 Yi 定 Mac 用原生：SwiftUI 四页（首页/节点/账户/设置）+ 菜单栏，
 通用包 arm64+x86_64，最低 macOS 13（2018 Intel 老 Mac 可装验 UI）。
-IPC 契约按 Windows EngineIpcClient 移植（白名单/64KiB/hello），
-但 PacketTunnel entitlement 未获批、引擎未接入：电源键如实提示
-未接入，不造假连接。CI `macos-swiftui.yml` 出 .app zip+dmg
-（ad-hoc 签名，未公证，Gatekeeper 首次打开会警告）+ 页面渲染截图。
+2026-12-24 补齐：随包 Mihomo darwin v1.19.35（与 Windows 同钉版，
+双架构哈希校验后 lipo 通用包）TUN 引擎、网页 PKCE 登录+订阅链接
+登录（Keychain 存会话）、门户同步节点/套餐/用量、节点页/账户页/
+设置页、菜单栏弹窗（状态/节点/开关/分流）、液态玻璃模拟
+（macOS 13 无系统 Liquid Glass API，vibrancy+高光描边）、
+外壳+圆角内容面板、左上原版 logo 与原版应用图标。
+诚实边界：PacketTunnel entitlement 未获批，TUN 靠管理员授权启动
+引擎（系统弹密码）；账号模式 Grant 设备密钥签发未移植，现走订阅
+配置直连；邮箱密码 SRP 未移植。CI `macos-swiftui.yml` 出 .app
+zip+dmg（ad-hoc 签名，未公证，Gatekeeper 首次打开会警告）。

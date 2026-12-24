@@ -1,0 +1,443 @@
+import Foundation
+import CryptoKit
+import Security
+import AppKit
+
+struct NodeItem: Identifiable, Equatable {
+    var id: String; var name: String; var protocolName: String
+    var host: String; var port: Int; var info: Bool
+    var delayMs: Int? = nil
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    static let shared = AppState()
+    @Published var email: String? = nil
+    @Published var authKind: String = ""        // web | sublink
+    @Published var nodes: [NodeItem] = []
+    @Published var selectedNode: String = ""
+    @Published var planName: String = ""
+    @Published var usageText: String = ""
+    @Published var syncState: String = "未同步"
+    @Published var notice: String? = nil
+    @Published var busy: String? = nil
+    var accessToken: String? = nil
+    var refreshToken: String? = nil
+    var accountId: String? = nil
+    var artifactYAML: String? = nil   // retained subscription config (0600 file too)
+    var isSignedIn: Bool { email != nil || authKind == "sublink" }
+
+    private let apiOrigin = "https://portal.gccwebos.com"
+    private let portalWeb = "https://web.flinkvpn.com"
+
+    // MARK: Keychain
+    func keychainSet(_ key: String, _ value: String?) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: "com.flinkvpn.desktop",
+                                kSecAttrAccount as String: key]
+        SecItemDelete(q as CFDictionary)
+        guard let value, let data = value.data(using: .utf8) else { return }
+        var add = q; add[kSecValueData as String] = data
+        SecItemAdd(add as CFDictionary, nil)
+    }
+    func keychainGet(_ key: String) -> String? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: "com.flinkvpn.desktop",
+                                kSecAttrAccount as String: key,
+                                kSecReturnData as String: true]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private var supportDir: URL {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("FlinkVPN", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    func saveArtifact(_ yaml: String) {
+        artifactYAML = yaml
+        let f = supportDir.appendingPathComponent("subscription.yaml")
+        try? yaml.write(to: f, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f.path)
+    }
+    func loadArtifact() -> String? {
+        if let artifactYAML { return artifactYAML }
+        let f = supportDir.appendingPathComponent("subscription.yaml")
+        artifactYAML = try? String(contentsOf: f, encoding: .utf8)
+        return artifactYAML
+    }
+
+    func restore() {
+        if let link = keychainGet("sublink"), !link.isEmpty {
+            authKind = "sublink"; email = "订阅链接"
+            Task { await syncSubLink(link) }
+            return
+        }
+        if let refresh = keychainGet("web-refresh"), let mail = keychainGet("email") {
+            refreshToken = refresh; email = mail; authKind = "web"
+            accountId = keychainGet("account-id")
+            Task { await refreshWebAndSync() }
+        }
+    }
+
+    func signOut() {
+        if authKind == "web", let refreshToken {
+            Task { _ = try? await desktopLoginPost("/desktop-login/revoke", ["refreshToken": refreshToken]) }
+        }
+        email = nil; authKind = ""; nodes = []; selectedNode = ""
+        accessToken = nil; refreshToken = nil; accountId = nil
+        planName = ""; usageText = ""; syncState = "未同步"
+        for k in ["web-refresh", "email", "account-id", "sublink"] { keychainSet(k, nil) }
+        try? FileManager.default.removeItem(at: supportDir.appendingPathComponent("subscription.yaml"))
+        artifactYAML = nil
+    }
+
+    // MARK: HTTP helpers
+    private func jsonPost(_ url: String, _ body: [String: Any], token: String? = nil) async throws -> [String: Any] {
+        var req = URLRequest(url: URL(string: url)!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.timeoutInterval = 25
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if status == 503 { throw Err("网页登录暂未开启，请先用订阅链接登录。") }
+        if status == 429 { throw Err("操作太频繁，请稍后再试。") }
+        if !(200..<300).contains(status) { throw Err("请求失败（\(status)），请稍后重试。") }
+        return obj
+    }
+    private func jsonGet(_ path: String, token: String) async throws -> [String: Any] {
+        var req = URLRequest(url: URL(string: apiOrigin + path)!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        req.timeoutInterval = 25
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 || status == 403 { throw Err("登录已过期，请重新登录。") }
+        if !(200..<300).contains(status) { throw Err("同步失败（\(status)）。") }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+    struct Err: LocalizedError { var errorDescription: String?; init(_ s: String) { errorDescription = s } }
+
+    private func desktopLoginPost(_ suffix: String, _ body: [String: Any]) async throws -> [String: Any] {
+        try await jsonPost(apiOrigin + "/api/write/v1" + suffix, body)
+    }
+
+    // MARK: Web login (PKCE loopback, same contract as Windows)
+    func loginWithWeb() async {
+        busy = "等待浏览器确认…"; notice = nil
+        defer { busy = nil }
+        do {
+            let state = b64url(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
+            let verifier = b64url(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
+            let challenge = b64url(Data(SHA256.hash(data: Data(verifier.utf8))))
+            let listener = try LoopbackListener()
+            let url = "\(portalWeb)/#portal=desktop-login&state=\(state)&challenge=\(challenge)&port=\(listener.port)"
+            guard NSWorkspace.shared.open(URL(string: url)!) else {
+                throw Err("无法打开浏览器，请检查默认浏览器后重试。")
+            }
+            let code = try await listener.waitCallback(expectedState: state)
+            let root = try await desktopLoginPost("/desktop-login/redeem",
+                ["code": code, "codeVerifier": verifier, "state": state])
+            guard let access = root["accessToken"] as? String,
+                  let refresh = root["refreshToken"] as? String,
+                  let mail = root["email"] as? String, mail.contains("@"),
+                  let acct = root["accountId"] as? String else {
+                throw Err("服务器返回了无法识别的数据，请稍后重试。")
+            }
+            accessToken = access; refreshToken = refresh; email = mail
+            accountId = acct; authKind = "web"
+            keychainSet("web-refresh", refresh); keychainSet("email", mail)
+            keychainSet("account-id", acct); keychainSet("sublink", nil)
+            notice = "登录成功，正在同步…"
+            await syncPortal()
+        } catch {
+            notice = (error as? LocalizedError)?.errorDescription ?? "网页登录失败，请重试。"
+        }
+    }
+
+    private func refreshWebAndSync() async {
+        guard let refreshToken else { return }
+        do {
+            let root = try await desktopLoginPost("/desktop-login/refresh", ["refreshToken": refreshToken])
+            guard let access = root["accessToken"] as? String else { throw Err("登录已过期，请重新登录。") }
+            accessToken = access
+            if let newRefresh = root["refreshToken"] as? String {
+                self.refreshToken = newRefresh; keychainSet("web-refresh", newRefresh)
+            }
+            await syncPortal()
+        } catch {
+            syncState = "登录已过期"
+            notice = "登录已过期，请重新登录。"
+            email = nil; authKind = ""
+        }
+    }
+
+    // MARK: Portal sync (entitlements/usage/subscription -> nodes)
+    func syncPortal() async {
+        guard let token = accessToken else { return }
+        syncState = "同步中…"
+        do {
+            let ent = try await jsonGet("/api/read/v1/me/entitlements", token: token)
+            applyEntitlements(ent)
+            if let usage = try? await jsonGet("/api/read/v1/me/usage", token: token) {
+                applyUsage(usage)
+            }
+            let requests = try await jsonGet("/api/read/v1/me/subscription/requests", token: token)
+            var subURL = findSubscriptionURL(requests)
+            if subURL == nil, let planId = findPlanId(ent) {
+                let gen = try await jsonPost(apiOrigin + "/api/write/v1/me/subscription/generate",
+                                             ["planId": planId], token: token)
+                subURL = gen["subscriptionUrl"] as? String
+            }
+            guard let subURL else { syncState = "已同步（暂无订阅）"; return }
+            let yaml = try await downloadArtifact(subURL)
+            applyArtifact(yaml)
+            syncState = "已同步"
+        } catch {
+            syncState = "同步失败"
+            notice = (error as? LocalizedError)?.errorDescription ?? "同步失败，请重试。"
+        }
+    }
+
+    private func applyEntitlements(_ obj: [String: Any]) {
+        let list = (obj["entitlements"] as? [[String: Any]]) ?? (obj["items"] as? [[String: Any]]) ?? []
+        if let first = list.first {
+            planName = (first["planName"] as? String) ?? (first["plan_name"] as? String)
+                ?? (first["name"] as? String) ?? "订阅套餐"
+        }
+    }
+    private func findPlanId(_ obj: [String: Any]) -> String? {
+        let list = (obj["entitlements"] as? [[String: Any]]) ?? []
+        for e in list {
+            if let p = e["planId"] as? String { return p }
+            if let p = e["plan_id"] as? String { return p }
+        }
+        return nil
+    }
+    private func applyUsage(_ obj: [String: Any]) {
+        func num(_ keys: [String]) -> Double? {
+            for k in keys { if let v = obj[k] as? Double { return v }
+                            if let v = obj[k] as? Int { return Double(v) } }
+            return nil
+        }
+        if let used = num(["usedBytes", "used_bytes", "used"]),
+           let total = num(["totalBytes", "total_bytes", "total", "quotaBytes"]), total > 0 {
+            usageText = "\(fmtBytes(used)) / \(fmtBytes(total))"
+        }
+    }
+    private func findSubscriptionURL(_ obj: Any) -> String? {
+        if let dict = obj as? [String: Any] {
+            if let u = dict["subscriptionUrl"] as? String, u.hasPrefix("https://") { return u }
+            for v in dict.values { if let u = findSubscriptionURL(v) { return u } }
+        }
+        if let arr = obj as? [Any] {
+            for v in arr { if let u = findSubscriptionURL(v) { return u } }
+        }
+        return nil
+    }
+
+    // MARK: Subscription link login
+    func loginWithSubLink(_ link: String) async {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("https://") else { notice = "请输入 https 订阅链接。"; return }
+        busy = "正在验证订阅链接…"; notice = nil
+        defer { busy = nil }
+        keychainSet("sublink", trimmed)
+        authKind = "sublink"; email = "订阅链接"
+        await syncSubLink(trimmed)
+        if nodes.isEmpty { notice = "订阅链接里没有可用节点，请核对链接。" }
+        else { notice = "订阅链接登录成功，已同步 \(nodes.count) 个节点。" }
+    }
+    func syncSubLink(_ link: String) async {
+        syncState = "同步中…"
+        do {
+            let yaml = try await downloadArtifact(link)
+            applyArtifact(yaml)
+            syncState = "已同步"
+        } catch {
+            syncState = "同步失败"
+            notice = (error as? LocalizedError)?.errorDescription ?? "订阅同步失败。"
+        }
+    }
+
+    private func downloadArtifact(_ urlString: String) async throws -> String {
+        var req = URLRequest(url: URL(string: urlString)!)
+        req.setValue("ClashMeta", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 30
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status), data.count < 4_000_000,
+              var text = String(data: data, encoding: .utf8) else {
+            throw Err("订阅下载失败（\(status)），链接可能已失效。")
+        }
+        if !text.contains("proxies:") {
+            // base64-wrapped artifact
+            let cleaned = text.filter { !$0.isWhitespace }
+            if let decoded = Data(base64Encoded: cleaned),
+               let s = String(data: decoded, encoding: .utf8) { text = s }
+        }
+        return text
+    }
+
+    func applyArtifact(_ yaml: String) {
+        saveArtifact(yaml)
+        nodes = Self.parseNodes(yaml)
+        if !nodes.contains(where: { $0.name == selectedNode }) {
+            selectedNode = nodes.first(where: { !$0.info })?.name ?? ""
+        }
+    }
+
+    static func parseNodes(_ yaml: String) -> [NodeItem] {
+        var result: [NodeItem] = []
+        var inProxies = false
+        var current: [String: String]? = nil
+        func flush() {
+            guard let f = current, let name = f["name"], !name.isEmpty,
+                  let type = f["type"], !type.isEmpty else { current = nil; return }
+            let info = name.contains("剩余") || name.contains("到期") || name.contains("过期")
+                || name.lowercased().contains("expire") || name.lowercased().contains("traffic")
+            result.append(NodeItem(id: name + "|" + type, name: name,
+                                   protocolName: type.uppercased(),
+                                   host: f["server"] ?? "", port: Int(f["port"] ?? "") ?? 0,
+                                   info: info))
+            current = nil
+        }
+        for raw in yaml.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(raw)
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            let indent = line.count - line.drop(while: { $0 == " " }).count
+            if indent == 0 {
+                if trimmed.hasPrefix("proxies:") { inProxies = true; continue }
+                if inProxies { flush(); inProxies = false }
+                continue
+            }
+            guard inProxies else { continue }
+            if trimmed.hasPrefix("- ") || trimmed == "-" {
+                flush()
+                if result.count >= 512 { break }
+                current = [:]
+                let rest = String(trimmed.dropFirst(1)).trimmingCharacters(in: .whitespaces)
+                if rest.hasPrefix("{"), rest.hasSuffix("}") {
+                    for pair in rest.dropFirst().dropLast().split(separator: ",") {
+                        let kv = pair.split(separator: ":", maxSplits: 1)
+                        if kv.count == 2 {
+                            current?[kv[0].trimmingCharacters(in: .whitespaces)] =
+                                unquote(String(kv[1]))
+                        }
+                    }
+                } else if let c = rest.firstIndex(of: ":") {
+                    current?[String(rest[..<c]).trimmingCharacters(in: .whitespaces)] =
+                        unquote(String(rest[rest.index(after: c)...]))
+                }
+                continue
+            }
+            if let c = trimmed.firstIndex(of: ":") {
+                let key = String(trimmed[..<c]).trimmingCharacters(in: .whitespaces)
+                if ["name", "type", "server", "port"].contains(key), current?[key] == nil {
+                    current?[key] = unquote(String(trimmed[trimmed.index(after: c)...]))
+                }
+            }
+        }
+        flush()
+        var seen = Set<String>()
+        return result.filter { seen.insert($0.id).inserted }
+    }
+    private static func unquote(_ s: String) -> String {
+        var v = s.trimmingCharacters(in: .whitespaces)
+        if (v.hasPrefix("\"") && v.hasSuffix("\"")) || (v.hasPrefix("'") && v.hasSuffix("'")) {
+            v = String(v.dropFirst().dropLast())
+        }
+        return v
+    }
+
+    func fmtBytes(_ v: Double) -> String {
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var x = v; var i = 0
+        while x >= 1024 && i < units.count - 1 { x /= 1024; i += 1 }
+        return String(format: i == 0 ? "%.0f %@" : "%.1f %@", x, units[i])
+    }
+    private func b64url(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+}
+
+// MARK: Loopback callback listener (POSIX socket, single use)
+final class LoopbackListener {
+    private var fd: Int32 = -1
+    var port: Int = 0
+    init() throws {
+        fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw AppState.Err("本机登录回调监听失败，请重试。") }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let ok = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard ok == 0, listen(fd, 4) == 0 else {
+            close(fd); throw AppState.Err("本机登录回调监听失败，请重试。")
+        }
+        var bound = sockaddr_in(); var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        withUnsafeMutablePointer(to: &bound) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+        }
+        port = Int(UInt16(bigEndian: bound.sin_port))
+    }
+    func waitCallback(expectedState: String) async throws -> String {
+        let fd = self.fd
+        return try await Task.detached(priority: .userInitiated) {
+            defer { close(fd) }
+            var tv = timeval(tv_sec: 300, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+            var stray = 0
+            while true {
+                let client = accept(fd, nil, nil)
+                if client < 0 { throw AppState.Err("网页登录等待超时（5 分钟），请重新点登录。") }
+                var buf = [UInt8](repeating: 0, count: 8192)
+                let n = recv(client, &buf, buf.count, 0)
+                let text = n > 0 ? String(bytes: buf[0..<n], encoding: .utf8) ?? "" : ""
+                let firstLine = text.split(separator: "\r\n").first.map(String.init) ?? ""
+                let parts = firstLine.split(separator: " ")
+                let target = parts.count > 1 ? String(parts[1]) : ""
+                func respond(_ status: String, _ body: String) {
+                    let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                    _ = resp.withCString { send(client, $0, strlen($0), 0) }
+                    close(client)
+                }
+                guard target.hasPrefix("/callback") else {
+                    stray += 1
+                    respond("404 Not Found", "<html><body>Not found</body></html>")
+                    if stray > 8 { throw AppState.Err("网页登录回调异常，请重新登录。") }
+                    continue
+                }
+                let query = target.split(separator: "?", maxSplits: 1).last.map(String.init) ?? ""
+                var params: [String: String] = [:]
+                for pair in query.split(separator: "&") {
+                    let kv = pair.split(separator: "=", maxSplits: 1)
+                    if kv.count == 2 {
+                        params[String(kv[0])] = String(kv[1]).removingPercentEncoding ?? String(kv[1])
+                    }
+                }
+                guard params["state"] == expectedState, let code = params["code"],
+                      !code.isEmpty, code.count <= 512 else {
+                    respond("400 Bad Request", "<html><body>登录校验失败，请回到 FlinkVPN 重试。</body></html>")
+                    throw AppState.Err("网页登录回调校验失败，请重新登录。")
+                }
+                respond("200 OK", "<html><body style=\"font-family:sans-serif;text-align:center;padding-top:80px\"><h2>登录成功</h2><p>可以关闭此页面，回到 FlinkVPN。</p></body></html>")
+                return code
+            }
+        }.value
+    }
+}
