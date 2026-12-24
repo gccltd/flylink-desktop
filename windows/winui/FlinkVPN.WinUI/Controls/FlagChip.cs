@@ -28,16 +28,16 @@ public sealed class FlagChip : Grid
         set => SetValue(CodeProperty, value);
     }
 
-    public static readonly DependencyProperty CircleProperty =
-        DependencyProperty.Register(nameof(Circle), typeof(bool),
+    public static readonly DependencyProperty IsCircleProperty =
+        DependencyProperty.Register(nameof(IsCircle), typeof(bool),
             typeof(FlagChip), new PropertyMetadata(false,
                 (d, _) => ((FlagChip)d).Redraw()));
 
     /// <summary>Round17 concept: circular flag (home node bar).</summary>
-    public bool Circle
+    public bool IsCircle
     {
-        get => (bool)GetValue(CircleProperty);
-        set => SetValue(CircleProperty, value);
+        get => (bool)GetValue(IsCircleProperty);
+        set => SetValue(IsCircleProperty, value);
     }
 
     private readonly Canvas _canvas = new();
@@ -145,7 +145,7 @@ public sealed class FlagChip : Grid
         var w = ActualWidth;
         var h = ActualHeight;
         if (w <= 4 || h <= 4) return;
-        var corner = new CornerRadius(Circle ? Math.Min(w, h) / 2 : 8);
+        var corner = new CornerRadius(IsCircle ? Math.Min(w, h) / 2 : 8);
         if (_bg != null) _bg.CornerRadius = corner;
         if (_gloss != null) _gloss.CornerRadius = corner;
         var code = Normalize(Code);
@@ -178,7 +178,7 @@ public sealed class FlagChip : Grid
             return;
         }
         // Flag inset like Compose (chip padding + rounded clip).
-        var inset = Circle ? 1.0 : 3.0;
+        var inset = IsCircle ? 1.0 : 3.0;
         var fx = inset;
         var fy = inset;
         var fw = w - inset * 2;
@@ -187,7 +187,7 @@ public sealed class FlagChip : Grid
         {
             Width = fw,
             Height = fh,
-            Clip = Circle
+            Clip = IsCircle
                 ? new EllipseGeometry
                 {
                     Center = new Windows.Foundation.Point(fw / 2, fh / 2),
