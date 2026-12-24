@@ -24,6 +24,8 @@ final class AppState: ObservableObject {
     @Published var syncState: String = "未同步"
     @Published var notice: String? = nil
     @Published var busy: String? = nil
+    @Published var webWaiting = false   // browser confirm pending
+    private var webListener: LoopbackListener? = nil
     var accessToken: String? = nil
     var refreshToken: String? = nil
     private var totpSession: String? = nil
@@ -349,18 +351,29 @@ final class AppState: ObservableObject {
     }
 
     // MARK: Web login (PKCE loopback, same contract as Windows)
+    func cancelWebLogin() {
+        webListener?.cancel()
+    }
+
     func loginWithWeb() async {
-        busy = "等待浏览器确认…"; notice = nil
-        defer { busy = nil }
+        guard !webWaiting else {
+            notice = "正在等待网页登录确认，请先在浏览器完成或取消。"
+            return
+        }
+        busy = "等待浏览器确认…"; notice = nil; webWaiting = true
+        defer { busy = nil; webWaiting = false; webListener = nil }
         do {
             let state = b64url(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
             let verifier = b64url(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
             let challenge = b64url(Data(SHA256.hash(data: Data(verifier.utf8))))
             let listener = try LoopbackListener()
+            webListener = listener
             let url = "\(portalWeb)/#portal=desktop-login&state=\(state)&challenge=\(challenge)&port=\(listener.port)"
-            guard NSWorkspace.shared.open(URL(string: url)!) else {
+            guard let target = URL(string: url),
+                  NSWorkspace.shared.open(target) else {
                 throw Err("无法打开浏览器，请检查默认浏览器后重试。")
             }
+            notice = "请在浏览器打开的用户中心确认登录，确认后自动回到这里（5 分钟内有效）。"
             let code = try await listener.waitCallback(expectedState: state)
             let root = try await desktopLoginPost("/desktop-login/redeem",
                 ["code": code, "codeVerifier": verifier, "state": state])
@@ -596,6 +609,27 @@ final class AppState: ObservableObject {
 final class LoopbackListener {
     private var fd: Int32 = -1
     var port: Int = 0
+    private(set) var cancelled = false
+    /// Unblock a pending accept() (Windows CancelWebLogin parity).
+    func cancel() {
+        cancelled = true
+        // Wake the blocked accept() with a self-connect; closing
+        // a listening fd from another thread does not reliably
+        // unblock accept() on macOS.
+        let probe = socket(AF_INET, SOCK_STREAM, 0)
+        if probe >= 0 {
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = UInt16(port).bigEndian
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            _ = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(probe, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            close(probe)
+        }
+    }
     init() throws {
         fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw AppState.Err("本机登录回调监听失败，请重试。") }
@@ -626,7 +660,14 @@ final class LoopbackListener {
             var stray = 0
             while true {
                 let client = accept(fd, nil, nil)
-                if client < 0 { throw AppState.Err("网页登录等待超时（5 分钟），请重新点登录。") }
+                if client < 0 {
+                    if self.cancelled { throw AppState.Err("已取消网页登录。") }
+                    throw AppState.Err("网页登录等待超时（5 分钟），请重新点“通过 FlinkVPN 登录”。")
+                }
+                if self.cancelled {
+                    close(client)
+                    throw AppState.Err("已取消网页登录。")
+                }
                 var buf = [UInt8](repeating: 0, count: 8192)
                 let n = recv(client, &buf, buf.count, 0)
                 let text = n > 0 ? String(bytes: buf[0..<n], encoding: .utf8) ?? "" : ""
@@ -661,5 +702,48 @@ final class LoopbackListener {
                 return code
             }
         }.value
+    }
+}
+
+/// Loopback callback self-test (--weblogin-selftest): correct
+/// state returns the code, wrong state is rejected, cancel
+/// unblocks the wait, and a default https handler exists.
+/// No browser is opened and no production call is made.
+enum WebLoginSelfTest {
+    static func run() async -> Bool {
+        func hit(_ port: Int, _ path: String) {
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                _ = try? await URLSession.shared.data(
+                    from: URL(string: "http://127.0.0.1:\(port)\(path)")!)
+            }
+        }
+        do {
+            let l1 = try LoopbackListener()
+            hit(l1.port, "/callback?code=selftest-code&state=st1")
+            let code = try await l1.waitCallback(expectedState: "st1")
+            guard code == "selftest-code" else { return false }
+            let l2 = try LoopbackListener()
+            hit(l2.port, "/callback?code=x&state=wrong")
+            do {
+                _ = try await l2.waitCallback(expectedState: "st2")
+                return false
+            } catch { /* rejected as expected */ }
+            let l3 = try LoopbackListener()
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                l3.cancel()
+            }
+            do {
+                _ = try await l3.waitCallback(expectedState: "st3")
+                return false
+            } catch let e as AppState.Err {
+                guard e.errorDescription == "已取消网页登录。" else { return false }
+            }
+            guard NSWorkspace.shared.urlForApplication(
+                toOpen: URL(string: "https://web.flinkvpn.com/")!) != nil
+            else { return false }
+            return true
+        } catch { return false }
     }
 }

@@ -19,7 +19,9 @@ final class Engine: ObservableObject {
     @Published var downHistory: [Double] = []
     @Published var upHistory: [Double] = []
     @Published var exitIP: String = "未连接"
-    @Published var mode: Int = UserDefaults.standard.integer(forKey: "splitMode") // 0 global 1 rule 2 auto
+    // 0 global 1 rule 2 auto; Windows default is auto.
+    @Published var mode: Int = UserDefaults.standard.object(forKey: "splitMode") == nil
+        ? 2 : UserDefaults.standard.integer(forKey: "splitMode")
     private var pollTask: Task<Void, Never>? = nil
     private let controller = "http://127.0.0.1:19090"
     private let secret = "flinkvpn-mac-local"
@@ -77,14 +79,9 @@ final class Engine: ObservableObject {
         guard proxiesLines.count > 1 else { return nil }
         let modeName = mode == 0 ? "global" : "rule"
         let node = selectedNode.replacingOccurrences(of: "\"", with: "")
-        var rules = "  - MATCH,PROXY\n"
-        if mode != 0 {
-            rules = """
-              - GEOSITE,cn,DIRECT
-              - GEOIP,CN,DIRECT
-              - MATCH,PROXY
-            """
-        }
+        let composed = (try? SplitRules.composeLines(
+            mode: mode, rules: SplitRules.load())) ?? ["MATCH,PROXY"]
+        let rules = composed.map { "  - \($0)" }.joined(separator: "\n")
         return """
         mixed-port: 17890
         allow-lan: false

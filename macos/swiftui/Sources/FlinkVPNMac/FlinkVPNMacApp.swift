@@ -5,6 +5,15 @@ import AppKit
 struct FlinkVPNMacMain {
     static func main() {
         let args = CommandLine.arguments
+        if args.contains("--weblogin-selftest") {
+            Task {
+                let ok = await WebLoginSelfTest.run()
+                print("WEBLOGIN_SELFTEST", ok ? "PASS" : "FAIL")
+                exit(ok ? 0 : 3)
+            }
+            RunLoop.main.run()
+            return
+        }
         if args.contains("--srp-selftest") {
             print("SRP_SELFTEST", SRP.selfTest() ? "PASS" : "FAIL")
             exit(SRP.selfTest() ? 0 : 3)
@@ -108,8 +117,12 @@ struct HoverHighlight: ViewModifier {
     @State private var hover = false
     func body(content: Content) -> some View {
         content
+            // Hit-testing off: the wash must never swallow the
+            // click meant for the button underneath (web-login
+            // button looked alive but never opened the browser).
             .overlay(RoundedRectangle(cornerRadius: corner)
-                .fill(Color.blue.opacity(hover ? 0.07 : 0)))
+                .fill(Color.blue.opacity(hover ? 0.07 : 0))
+                .allowsHitTesting(false))
             .onHover { h in
                 hover = h
                 if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
@@ -148,10 +161,11 @@ struct SegControl: View {
 /// Custom switch matching Windows toggle.
 struct FlinkToggle: View {
     @Binding var isOn: Bool
+    var onColor: Color = .blue
     var body: some View {
         Button { withAnimation(.spring(response: 0.28, dampingFraction: 0.75)) { isOn.toggle() } } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
-                Capsule().fill(isOn ? Color.blue : Color.gray.opacity(0.45))
+                Capsule().fill(isOn ? onColor : Color.gray.opacity(0.45))
                     .frame(width: 46, height: 26)
                 Circle().fill(Color.white).frame(width: 20, height: 20).padding(3)
             }
@@ -274,7 +288,8 @@ struct GlassCard<Content: View>: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 18)
                     .stroke(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.12)],
-                                           startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                                           startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                    .allowsHitTesting(false))
     }
 }
 
@@ -366,14 +381,15 @@ struct ContentView: View {
                 LoginView()
             }
         } else {
+        // Two parts like Windows MainWindow: (1) navigation pane
+        // (208pt, transparent) sitting on the shared shell
+        // background, (2) content as its own rounded panel inset
+        // from the shell (margin 0/44/12/12, radius 16). The
+        // shell strip above the panel carries the top-right
+        // logos at the window corner, outside the content.
         HStack(spacing: 0) {
             sidebar
-                .frame(width: 216)
-                .background(LinearGradient(colors: [Color(red: 0.94, green: 0.97, blue: 1.0), .white],
-                                           startPoint: .top, endPoint: .bottom))
-                .overlay(alignment: .trailing) {
-                    Rectangle().fill(Color.white.opacity(0.35)).frame(width: 1)
-                }
+                .frame(width: 208)
             // Two-part shell like Windows: outer shell + rounded
             // content panel inset. The F/Telegram/GitHub logos sit
             // in the shell strip at the window's top-right corner,
@@ -397,20 +413,20 @@ struct ContentView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16)
                     .stroke(Color.white.opacity(0.65), lineWidth: 1))
-                .overlay(alignment: .topTrailing) {
-                    statusCapsule.padding(.top, 16).padding(.trailing, 22)
-                }
-                .padding(.trailing, 10).padding(.bottom, 10)
+                .padding(.trailing, 12).padding(.bottom, 12)
             }
-            .background(Color(red: 0.90, green: 0.94, blue: 1.0))
         }
+        .background(LinearGradient(
+            colors: [Color(red: 0.88, green: 0.93, blue: 1.0),
+                     Color(red: 0.94, green: 0.97, blue: 1.0)],
+            startPoint: .top, endPoint: .bottom))
         }
     }
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 9) {
                 if let logo = logoImage() {
-                    Image(nsImage: logo).resizable().frame(width: 38, height: 38)
+                    Image(nsImage: logo).resizable().frame(width: 34, height: 34)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text("FlinkVPN").font(.title3.bold())
@@ -426,13 +442,13 @@ struct ContentView: View {
                         Spacer()
                     }
                     .foregroundStyle(page == p ? Color.blue : Color.primary)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .padding(.horizontal, 12).frame(minHeight: 44)
                     .background(page == p ? Color.blue.opacity(0.14) : .clear,
                                 in: Capsule())
                     .hoverHighlight(corner: 20)
                 }
                 .buttonStyle(PressStyle())
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12).padding(.vertical, 3)
             }
             Spacer()
             // Bottom account block like Windows (avatar + plan + email + buy/renew)
@@ -468,7 +484,7 @@ struct ContentView: View {
             Spacer()
             SocialLogos(order: .home)
         }
-        .padding(.trailing, 18).frame(height: 46)
+        .padding(.trailing, 18).frame(height: 44)
     }
 
     private var statusCapsule: some View {
@@ -517,73 +533,105 @@ struct LoginView: View {
     @State private var remember = true
     @State private var totpCode = ""
     @State private var subLink = ""
+    @State private var english = false
+    private func t(_ zh: String, _ en: String) -> String { english ? en : zh }
     var body: some View {
+        // Windows LoginPage grid is 1.05* / 1* (left ~51%).
+        GeometryReader { geo in
         HStack(spacing: 0) {
-            // Left shield panel like Windows login
-            VStack(alignment: .leading, spacing: 14) {
+            // Left shield panel like Windows login: brand top-left
+            // (below the traffic lights), slogan + shield centred
+            // in the left half.
+            VStack(spacing: 14) {
                 HStack(spacing: 9) {
                     if let logo = logoImage() {
-                        Image(nsImage: logo).resizable().frame(width: 36, height: 36)
+                        Image(nsImage: logo).resizable().frame(width: 28, height: 28)
                     }
                     Text("FlinkVPN").font(.title3.bold()).italic()
                         .foregroundStyle(Color(red: 0, green: 0.43, blue: 1))
+                    Spacer()
                 }
                 Spacer()
-                Text("安全连接，").font(.system(size: 32, weight: .regular))
-                    + Text("隐私优先。").font(.system(size: 32, weight: .regular))
+                HStack(spacing: 0) {
+                    Text("安全连接，").font(.system(size: 34, weight: .regular))
+                    Text("隐私优先。").font(.system(size: 34, weight: .regular))
                         .foregroundColor(Color(red: 0.10, green: 0.42, blue: 1))
-                Text("登录后即可查看套餐、选择节点。").foregroundStyle(.secondary)
+                }
+                Text("登录后即可查看套餐、选择节点。")
+                    .font(.system(size: 15)).foregroundStyle(.secondary)
                 if let shield = resourceImage("shield.png") {
                     Image(nsImage: shield).resizable().scaledToFit()
-                        .frame(maxWidth: 340)
+                        .frame(maxWidth: 500, maxHeight: 333)
+                        .padding(.top, 16)
                 }
                 Spacer()
             }
-            .padding(.top, 56).padding(.horizontal, 36).padding(.bottom, 32)
-            .frame(width: 400) // logo 在红绿灯按钮下方
+            .padding(.top, 52).padding(.horizontal, 36).padding(.bottom, 28)
+            .frame(width: geo.size.width * 1.05 / 2.05)
             // Right: shell strip (logos at window top-right) + form panel
             VStack(spacing: 0) {
                 HStack(spacing: 14) {
                     Spacer()
                     SocialLogos(order: .login)
                 }
-                .padding(.trailing, 18).frame(height: 46)
+                .padding(.trailing, 18).frame(height: 44)
                 ScrollView {
                     form
                         .frame(maxWidth: 420, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 48).padding(.vertical, 18)
+                        .frame(minHeight: max(0, geo.size.height - 44 - 26),
+                               alignment: .top)
+                        .padding(.horizontal, 63)
+                        .padding(.top, 10).padding(.bottom, 16)
                 }
                 .background(Color.white.opacity(0.72))
-                .clipShape(TopLeadingRounded(radius: 16))
-                .overlay(TopLeadingRounded(radius: 16)
-                    .stroke(Color.white.opacity(0.65), lineWidth: 1))
+                .clipShape(TopLeadingRounded(radius: 14))
+                .overlay(TopLeadingRounded(radius: 14)
+                    .stroke(Color.white.opacity(0.65), lineWidth: 1)
+                    .allowsHitTesting(false))
             }
+        }
         }
     }
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SegControl(options: ["账号登录", "订阅链接"], selection: $tab)
-            Text("欢迎回来").font(.system(size: 30, weight: .regular))
-                .padding(.top, 4)
-            Text(tab == 0 ? "使用邮箱和密码登录 FlinkVPN"
-                          : "粘贴订阅链接即可使用")
+        VStack(alignment: .leading, spacing: 9) {
+          Group {
+            // Windows: globe + EN above the tabs, right aligned.
+            HStack {
+                Spacer()
+                Button { english.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "globe")
+                        Text(english ? "中文" : "EN")
+                    }.font(.callout)
+                }.buttonStyle(PressStyle()).hoverHighlight(corner: 8)
+                    .help(english ? "切换中文" : "Switch to English")
+            }
+            SegControl(options: english ? ["Account", "Subscription link"]
+                                        : ["账号登录", "订阅链接"],
+                       selection: $tab)
+            Text(english ? "Welcome back" : "欢迎回来")
+                .font(.system(size: 32, weight: .regular))
+                .padding(.top, 6)
+            Text(tab == 0 ? t("使用邮箱和密码登录 FlinkVPN", "Sign in with email and password")
+                          : t("粘贴订阅链接即可使用", "Paste a subscription link"))
                 .foregroundStyle(.secondary)
+          }
             if tab == 0 {
-                fieldLabel("电子邮箱")
+                fieldLabel(t("电子邮箱", "Email"))
                 loginField(icon: "envelope") {
-                    TextField("邮箱", text: $email)
+                    TextField(t("邮箱", "Email"), text: $email)
                         .textFieldStyle(.plain)
                         .autocorrectionDisabled()
                 }
-                fieldLabel("密码")
+                fieldLabel(t("密码", "Password"))
                 loginField(icon: "lock") {
                     Group {
                         if showPassword {
-                            TextField("请输入密码", text: $password)
+                            TextField(t("请输入密码", "Password"), text: $password)
                         } else {
-                            SecureField("请输入密码", text: $password)
+                            SecureField(t("请输入密码", "Password"), text: $password)
                         }
                     }
                     .textFieldStyle(.plain)
@@ -610,19 +658,19 @@ struct LoginView: View {
                                         .foregroundStyle(.white)
                                 }
                             }
-                            Text("记住我")
+                            Text(t("记住我", "Remember me"))
                         }
                     }.buttonStyle(PressStyle()).hoverHighlight(corner: 8)
                     Spacer()
-                    Button("忘记密码？") { openURL("https://web.flinkvpn.com/") }
+                    Button(t("忘记密码？", "Forgot password?")) { openURL("https://web.flinkvpn.com/") }
                         .buttonStyle(PressStyle()).foregroundStyle(.blue)
                         .hoverHighlight(corner: 8)
                 }
                 .font(.callout)
                 if state.totpRequired {
-                    fieldLabel("双重验证")
+                    fieldLabel(t("双重验证", "Two-factor verification"))
                     loginField(icon: "number") {
-                        TextField("6 位验证码", text: $totpCode)
+                        TextField(t("6 位验证码", "6-digit code"), text: $totpCode)
                             .textFieldStyle(.plain)
                             .autocorrectionDisabled()
                     }
@@ -630,9 +678,9 @@ struct LoginView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                fieldLabel("订阅链接")
+                fieldLabel(t("订阅链接", "Subscription link"))
                 loginField(icon: "link") {
-                    TextField("粘贴订阅链接", text: $subLink)
+                    TextField(t("粘贴订阅链接", "Paste subscription link"), text: $subLink)
                         .textFieldStyle(.plain)
                         .autocorrectionDisabled()
                 }
@@ -662,7 +710,7 @@ struct LoginView: View {
                 Text(notice).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button("恢复登录") { state.restore() }
+            Button(t("恢复登录", "Restore sign-in")) { state.restore() }
                 .buttonStyle(PressStyle()).foregroundStyle(.blue)
                 .font(.callout).hoverHighlight(corner: 8)
             Button {
@@ -684,10 +732,21 @@ struct LoginView: View {
             }
             .buttonStyle(PressStyle()).disabled(state.busy != nil)
             .hoverHighlight(corner: 24)
+            if state.webWaiting {
+                HStack {
+                    Spacer()
+                    Button(t("取消网页登录", "Cancel web sign-in")) { state.cancelWebLogin() }
+                        .buttonStyle(PressStyle()).foregroundStyle(.blue)
+                        .font(.callout).hoverHighlight(corner: 8)
+                    Spacer()
+                }
+            }
+            Spacer(minLength: 12)
+          Group {
             HStack(spacing: 6) {
                 Spacer()
-                Text("还没有账户？").foregroundStyle(.secondary)
-                Button("立即注册") {
+                Text(t("还没有账户？", "No account yet?")).foregroundStyle(.secondary)
+                Button(t("立即注册", "Register")) {
                     openURL("https://web.flinkvpn.com/web/register/")
                 }.buttonStyle(PressStyle()).foregroundStyle(.blue)
                     .hoverHighlight(corner: 8)
@@ -696,15 +755,16 @@ struct LoginView: View {
             .font(.callout)
             HStack(spacing: 10) {
                 Spacer()
-                Button("帮助中心") { openURL("https://flinkvpn.com/use") }
+                Button(t("帮助中心", "Help")) { openURL("https://flinkvpn.com/use") }
                 Text("|").foregroundStyle(.secondary)
-                Button("服务条款") { openURL("https://flinkvpn.com/terms") }
+                Button(t("服务条款", "Terms")) { openURL("https://flinkvpn.com/terms") }
                 Text("|").foregroundStyle(.secondary)
-                Button("隐私政策") { openURL("https://flinkvpn.com/privacy") }
+                Button(t("隐私政策", "Privacy")) { openURL("https://flinkvpn.com/privacy") }
                 Spacer()
             }
             .buttonStyle(PressStyle()).font(.callout)
             .foregroundStyle(.secondary)
+          }
         }
     }
 
@@ -736,8 +796,15 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("首页").font(.largeTitle.bold())
-                Text("安全、快速、稳定地连接全球网络").foregroundStyle(.secondary)
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("首页").font(.system(size: 27, weight: .semibold))
+                        Text("安全、快速、稳定地连接全球网络")
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    homeStatusCapsule
+                }
                 if let notice = state.notice {
                     Text(notice).font(.callout)
                         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -747,10 +814,10 @@ struct HomeView: View {
                 powerButton
                 GlassCard {
                     HStack(spacing: 12) {
-                        FlagChip(nodeName: state.selectedNode)
+                        FlagChip(nodeName: state.selectedNode, size: 44)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(state.selectedNode.isEmpty ? "未选择节点" : state.selectedNode)
-                                .font(.headline).lineLimit(1)
+                            Text(state.selectedNode.isEmpty ? "自动推荐" : state.selectedNode)
+                                .font(.system(size: 17, weight: .semibold)).lineLimit(1)
                             Text(selected.map { "\($0.protocolName.lowercased()) · 已选择" } ?? "登录并同步订阅后显示")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -763,6 +830,14 @@ struct HomeView: View {
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(Color.gray.opacity(0.10), in: Capsule())
                         Button("切换节点 ›") { goNodes() }.buttonStyle(PressStyle()).foregroundStyle(.blue).bold()
+                        Button { goNodes() } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.7), in: Circle())
+                                .overlay(Circle().stroke(Color.gray.opacity(0.25)))
+                        }.buttonStyle(PressStyle()).help("切换节点")
                     }
                 }
                 HStack(spacing: 14) {
@@ -788,7 +863,8 @@ struct HomeView: View {
                         }
                     }
                 }
-                .frame(height: 152)
+                .frame(height: 148)
+                GeometryReader { rowGeo in
                 HStack(spacing: 14) {
                     GlassCard {
                         VStack(alignment: .leading, spacing: 6) {
@@ -805,6 +881,7 @@ struct HomeView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    .frame(width: (rowGeo.size.width - 28) / 3.2)
                     GlassCard {
                         VStack(alignment: .leading, spacing: 8) {
                             CardTitle(title: "分流模式", icon: "square.stack.3d.up", color: .indigo)
@@ -815,6 +892,7 @@ struct HomeView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    .frame(width: (rowGeo.size.width - 28) * 1.2 / 3.2)
                     GlassCard {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
@@ -826,10 +904,12 @@ struct HomeView: View {
                             FlinkToggle(isOn: $autoReconnect)
                         }
                     }
+                    .frame(width: (rowGeo.size.width - 28) / 3.2)
                 }
-                .frame(height: 110)
+                }
+                .frame(height: 104)
             }
-            .padding(24)
+            .padding(.horizontal, 32).padding(.vertical, 24)
         }
         .onAppear {
             breathing = true
@@ -843,27 +923,46 @@ struct HomeView: View {
             }
         }
     }
+    private var homeStatusCapsule: some View {
+        HStack(spacing: 8) {
+            Circle().fill(engine.connected ? Color.green : Color.gray)
+                .frame(width: 10, height: 10)
+            Text(engine.connected ? "已连接" : (engine.connecting ? "连接中…" : "未连接"))
+                .font(.system(size: 14, weight: .semibold))
+            if engine.connected, let since = engine.connectedSince {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(elapsedText(since)).font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Color.white.opacity(0.75), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.6))
+            .allowsHitTesting(false))
+    }
+    private func elapsedText(_ since: Date) -> String {
+        let s = Int(Date().timeIntervalSince(since))
+        return String(format: "%02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+    }
     private var powerButton: some View {
         let on = engine.connected
         return ZStack {
             Circle().fill((on ? Color.green : Color.blue).opacity(0.20))
-                .frame(width: 204, height: 204)
+                .frame(width: 240, height: 240)
                 .scaleEffect(breathing ? 1.10 : 0.94)
                 .opacity(breathing ? 0.45 : 0.9)
                 .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: breathing)
             Circle().stroke((on ? Color.green : Color.blue).opacity(0.35),
                             style: StrokeStyle(lineWidth: 1, dash: [4, 6]))
-                .frame(width: 172, height: 172)
+                .frame(width: 156, height: 156)
             Button {
                 Task { on ? await engine.disconnect() : await engine.connect() }
             } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "power").font(.system(size: 44, weight: .semibold))
-                    Text(engine.connecting ? "连接中…" : (on ? "已连接" : "点击连接"))
-                        .font(.caption.bold())
-                }
+                Image(systemName: "power")
+                    .font(.system(size: 52, weight: .light))
                 .foregroundStyle(.white)
-                .frame(width: 122, height: 122)
+                .frame(width: 118, height: 118)
                 .background(LinearGradient(colors: on ? [.green, Color(red: 0.05, green: 0.65, blue: 0.35)]
                                                    : [.blue, Color(red: 0.1, green: 0.45, blue: 1)],
                                            startPoint: .top, endPoint: .bottom), in: Circle())
@@ -872,7 +971,7 @@ struct HomeView: View {
             .buttonStyle(PressStyle())
             .disabled(engine.connecting)
         }
-        .frame(maxWidth: .infinity).frame(height: 196)
+        .frame(maxWidth: .infinity).frame(height: 184)
     }
     private func signalBars(delay: Int?) -> some View {
         let level = delay == nil ? 0 : (delay! < 120 ? 3 : (delay! < 300 ? 2 : 1))
@@ -930,68 +1029,406 @@ struct NodesView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var engine: Engine
     @State private var probing = false
+    @State private var sort = 0
+    @State private var showSort = false          // 0 default 1 latency 2 name
+    @State var showRules = false
+    @State var draft: [SplitRule] = []
+    @State private var pendingNode: String = ""
+
+    private var visibleNodes: [NodeItem] {
+        switch sort {
+        case 1: return state.nodes.sorted {
+            ($0.delayMs ?? Int.max) < ($1.delayMs ?? Int.max) }
+        case 2: return state.nodes.sorted { $0.name < $1.name }
+        default: return state.nodes
+        }
+    }
+    private var chosen: String {
+        pendingNode.isEmpty ? state.selectedNode : pendingNode
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("节点选择").font(.largeTitle.bold())
-                    Text("\(state.nodes.count) 个节点 · \(state.syncState)").foregroundStyle(.secondary)
-                }
-                Spacer()
-                PillButton(title: probing ? "测速中…" : "刷新延迟", disabled: probing) { probeAll() }
-                PillButton(title: state.syncState == "同步中…" ? "同步中…" : "同步", disabled: state.syncState == "同步中…") {
-                    Task {
-                        if state.authKind == "sublink",
-                           let link = state.keychainGet("sublink") { await state.syncSubLink(link) }
-                        else { await state.syncPortal() }
+        ZStack(alignment: .trailing) {
+            VStack(alignment: .leading, spacing: 0) {
+                // Title row: 节点选择 共N个 + gauge/refresh capsule
+                HStack(spacing: 12) {
+                    Text("节点选择").font(.system(size: 26))
+                    Text("共 \(state.nodes.filter { !$0.info }.count) 个")
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                        .padding(.top, 6)
+                    Spacer()
+                    HStack(spacing: 18) {
+                        Button { probeAll() } label: {
+                            Image(systemName: "speedometer")
+                                .font(.system(size: 19))
+                                .foregroundStyle(probing ? .blue : .secondary)
+                        }.buttonStyle(PressStyle()).disabled(probing)
+                            .help("测延迟").hoverHighlight(corner: 10)
+                        Button { refresh() } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 18, weight: .semibold))
+                        }.buttonStyle(PressStyle())
+                            .disabled(state.syncState == "同步中…")
+                            .help("刷新节点").hoverHighlight(corner: 10)
                     }
+                    .padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(Color.white.opacity(0.75), in: Capsule())
+                    .overlay(Capsule().stroke(Color.gray.opacity(0.22))
+                        .allowsHitTesting(false))
                 }
-            }
-            if state.nodes.isEmpty {
-                GlassCard { Text("暂无节点，请先同步订阅。").foregroundStyle(.secondary) }
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(state.nodes) { node in
-                            Button {
-                                if !node.info { state.selectedNode = node.name }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    FlagChip(nodeName: node.name, size: 36)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(node.name).font(.body.weight(
-                                            state.selectedNode == node.name ? .bold : .regular))
-                                            .lineLimit(1)
-                                        Text(node.info ? "提示信息" : node.protocolName)
-                                            .font(.caption).foregroundStyle(.secondary)
+                // Toolbar: 全部节点 | 全局/规则/自动分流 | 排序 | 管理规则
+                HStack(spacing: 28) {
+                    VStack(spacing: 6) {
+                        Text("全部节点").font(.system(size: 16))
+                            .foregroundStyle(.blue)
+                        Capsule().fill(Color.blue).frame(height: 3)
+                    }
+                    .fixedSize()
+                    ModeSegmented(selection: Binding(
+                        get: { engine.mode },
+                        set: { engine.setMode($0)
+                               state.notice = "模式已保存，下次连接生效。" }))
+                    Spacer()
+                    Button { showSort.toggle() } label: {
+                        HStack(spacing: 24) {
+                            Text(["默认排序", "延迟优先", "名称排序"][sort])
+                                .font(.system(size: 15))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .hoverHighlight(corner: 9)
+                    }
+                    .buttonStyle(PressStyle())
+                    .popover(isPresented: $showSort, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(["默认排序", "延迟优先", "名称排序"].indices,
+                                    id: \.self) { i in
+                                Button {
+                                    sort = i; showSort = false
+                                } label: {
+                                    HStack {
+                                        Text(["默认排序", "延迟优先", "名称排序"][i])
+                                        Spacer()
+                                        if sort == i {
+                                            Image(systemName: "checkmark")
+                                                .foregroundStyle(.blue)
+                                        }
                                     }
-                                    Spacer()
-                                    Text(node.delayMs.map { "\($0) ms" } ?? "— ms")
-                                        .foregroundStyle(delayColor(node.delayMs))
-                                    if state.selectedNode == node.name {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.blue)
-                                    }
-                                }
-                                .padding(.horizontal, 14).padding(.vertical, 10)
-                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(
-                                    state.selectedNode == node.name ? Color.blue.opacity(0.55)
-                                                                    : Color.white.opacity(0.4)))
-                                .hoverHighlight(corner: 14)
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .frame(width: 168, alignment: .leading)
+                                    .background(sort == i
+                                                ? Color.blue.opacity(0.10) : .clear,
+                                                in: RoundedRectangle(cornerRadius: 8))
+                                    .hoverHighlight(corner: 8)
+                                }.buttonStyle(PressStyle())
                             }
-                            .buttonStyle(PressStyle())
-                            .disabled(node.info)
+                        }
+                        .padding(6)
+                    }
+                    Button {
+                        draft = SplitRules.load()
+                        withAnimation(.easeOut(duration: 0.22)) { showRules = true }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "slider.horizontal.3")
+                            Text("管理规则")
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .font(.system(size: 15)).foregroundStyle(.blue)
+                        .padding(.horizontal, 8).padding(.vertical, 7)
+                        .hoverHighlight(corner: 9)
+                    }.buttonStyle(PressStyle())
+                }
+                .padding(.top, 20).padding(.bottom, 16)
+                // Table header 地区/节点名称/协议/延迟 (1.1/1.6/1/0.7)
+                GeometryReader { geo in
+                    HStack(spacing: 0) {
+                        Text("地区").frame(width: geo.size.width * 1.1 / 4.4,
+                                          alignment: .leading)
+                        Text("节点名称").frame(width: geo.size.width * 1.6 / 4.4,
+                                              alignment: .leading)
+                        Text("协议").frame(width: geo.size.width * 1.0 / 4.4,
+                                          alignment: .leading)
+                        Text("延迟").frame(width: geo.size.width * 0.7 / 4.4,
+                                          alignment: .leading)
+                    }
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 40)
+                    .background(Color.blue.opacity(0.05),
+                                in: RoundedRectangle(cornerRadius: 8))
+                }
+                .frame(height: 40)
+                if state.nodes.isEmpty {
+                    GlassCard { Text("暂无节点，请先同步订阅。")
+                        .foregroundStyle(.secondary) }
+                        .padding(.top, 14)
+                    Spacer()
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(visibleNodes) { node in
+                                nodeRow(node)
+                                Divider().padding(.horizontal, 14)
+                            }
                         }
                     }
                 }
+                // Bottom saved bar
+                HStack(spacing: 16) {
+                    RectFlag(nodeName: chosen)
+                    Text("已保存").font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                    Text(chosen.isEmpty ? "自动推荐" : chosen)
+                        .font(.system(size: 16)).lineLimit(1)
+                    Spacer()
+                    Button("使用此节点") {
+                        if !chosen.isEmpty {
+                            state.selectedNode = chosen
+                            pendingNode = ""
+                            state.notice = engine.connected
+                                ? "节点已保存，重新连接后生效。"
+                                : "节点已保存，连接时生效。"
+                        }
+                    }
+                    .buttonStyle(PressStyle())
+                    .font(.system(size: 15)).foregroundStyle(.white)
+                    .padding(.horizontal, 34).padding(.vertical, 12)
+                    .background(Color(red: 0.08, green: 0.36, blue: 1),
+                                in: RoundedRectangle(cornerRadius: 10))
+                    .hoverHighlight(corner: 10)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+                .background(Color.white.opacity(0.65),
+                            in: RoundedRectangle(cornerRadius: 14))
+                .padding(.top, 14)
             }
-            Spacer()
+            .padding(.horizontal, 36).padding(.top, 28).padding(.bottom, 24)
+
+            if showRules {
+                Color(red: 0.06, green: 0.16, blue: 0.29).opacity(0.36)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.2)) { showRules = false }
+                    }
+                rulesDrawer
+                    .transition(.move(edge: .trailing))
+            }
+        }
+    }
+
+    private func nodeRow(_ node: NodeItem) -> some View {
+        let selected = chosen == node.name
+        return Button {
+            if !node.info { pendingNode = node.name }
+        } label: {
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        RectFlag(nodeName: node.name)
+                        Text(region(of: node.name))
+                            .font(.system(size: 16)).lineLimit(1)
+                    }
+                    .frame(width: geo.size.width * 1.1 / 4.4, alignment: .leading)
+                    HStack(spacing: 10) {
+                        Text(node.name)
+                            .font(.system(size: 16,
+                                          weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? .blue : .primary)
+                            .lineLimit(1)
+                        if state.selectedNode == node.name {
+                            Text("已保存").font(.system(size: 11))
+                                .foregroundStyle(.blue)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .overlay(RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Color.blue.opacity(0.5))
+                                    .allowsHitTesting(false))
+                        }
+                    }
+                    .frame(width: geo.size.width * 1.6 / 4.4, alignment: .leading)
+                    Text(node.info ? "提示信息" : node.protocolName)
+                        .font(.system(size: 15))
+                        .frame(width: geo.size.width * 1.0 / 4.4, alignment: .leading)
+                    Text(node.delayMs.map { "\($0) ms" } ?? "—")
+                        .font(.system(size: 15))
+                        .foregroundStyle(delayColor(node.delayMs))
+                        .frame(width: geo.size.width * 0.7 / 4.4, alignment: .leading)
+                }
+                .padding(.horizontal, 18)
+            }
+            .frame(height: 58)
+            .background(selected ? Color.blue.opacity(0.08) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .leading) {
+                if selected {
+                    Capsule().fill(Color.blue).frame(width: 3)
+                        .padding(.vertical, 6)
+                }
+            }
+            .hoverHighlight(corner: 12)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(node.info)
+    }
+
+    // MARK: Rules drawer (Windows SplitRuleDrawer parity)
+    private var rulesDrawer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "slider.horizontal.3")
+                    .foregroundStyle(.blue).font(.system(size: 20, weight: .semibold))
+                Text("分流规则").font(.system(size: 24))
+                Spacer()
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { showRules = false }
+                } label: {
+                    Image(systemName: "xmark").foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                        .hoverHighlight(corner: 9)
+                }.buttonStyle(PressStyle()).help("关闭")
+            }
+            Text("按顺序匹配，首条命中的规则生效。")
+                .foregroundStyle(.secondary).padding(.top, 10)
+            Divider().padding(.vertical, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(SplitRules.groups(draft).enumerated()),
+                            id: \.element.id) { idx, group in
+                        ruleGroupRow(idx + 1, group)
+                        Divider()
+                    }
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("\(SplitRules.groups(draft).count + 1)")
+                            .foregroundStyle(.blue)
+                            .frame(width: 28, height: 28)
+                            .background(Color.blue.opacity(0.08), in: Circle())
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("其余流量（兜底）").font(.system(size: 17, weight: .semibold))
+                            Text("未命中以上规则的流量")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 16)
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle").foregroundStyle(.blue)
+                        Text("自动分流也会优先使用已启用的规则。")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            HStack(spacing: 14) {
+                Spacer()
+                Button("取消") {
+                    withAnimation(.easeOut(duration: 0.2)) { showRules = false }
+                }
+                .buttonStyle(PressStyle()).font(.system(size: 15))
+                .padding(.horizontal, 44).padding(.vertical, 13)
+                .overlay(RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color.gray.opacity(0.45)).allowsHitTesting(false))
+                .hoverHighlight(corner: 10)
+                Button("保存规则") {
+                    SplitRules.save(draft)
+                    withAnimation(.easeOut(duration: 0.2)) { showRules = false }
+                    state.notice = engine.connected
+                        ? "规则已保存，下次连接生效。"
+                        : "规则已保存，连接时生效。"
+                }
+                .buttonStyle(PressStyle()).font(.system(size: 15))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 44).padding(.vertical, 13)
+                .background(Color(red: 0.08, green: 0.36, blue: 1),
+                            in: RoundedRectangle(cornerRadius: 10))
+                .hoverHighlight(corner: 10)
+            }
+            .padding(.top, 14)
         }
         .padding(24)
+        .frame(width: 440)
+        .frame(maxHeight: .infinity)
+        .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.18))
+        .background(Color.white.opacity(0.96),
+                    in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20)
+            .stroke(Color.white.opacity(0.7)).allowsHitTesting(false))
+        .padding(12)
+    }
+
+    private func ruleGroupRow(_ index: Int, _ group: SplitRules.RuleGroup) -> some View {
+        let meta: (String, String, String) = {
+            switch group.id {
+            case "domestic": return ("国内域名与服务", "微信、支付宝、淘宝等",
+                                     "\(group.ruleIds.count) 条规则")
+            case "proxy-services": return ("Google · YouTube · ChatGPT",
+                                           "国外常用服务", "\(group.ruleIds.count) 条规则")
+            case "lan": return ("局域网", "本机与局域网设备",
+                                "\(group.ruleIds.count) 个网段")
+            case "geoip-cn": return ("国内 IP 段", "需 GeoIP 数据，暂不可开启",
+                                     "\(group.ruleIds.count) 条规则")
+            default: return ("自定义规则", "手动添加的规则",
+                             "\(group.ruleIds.count) 条规则")
+            }
+        }()
+        return HStack(alignment: .top, spacing: 12) {
+            Text("\(index)").foregroundStyle(.blue)
+                .frame(width: 28, height: 28)
+                .background(Color.blue.opacity(0.08), in: Circle())
+            VStack(alignment: .leading, spacing: 5) {
+                Text(meta.0).font(.system(size: 17, weight: .semibold))
+                    .lineLimit(1)
+                Text(meta.1).font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Text(group.action == "direct" ? "直连" : "走节点")
+                        .font(.caption.bold())
+                        .foregroundStyle(group.action == "direct" ? .green : .blue)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background((group.action == "direct"
+                                     ? Color.green : Color.blue).opacity(0.10),
+                                    in: RoundedRectangle(cornerRadius: 6))
+                    Text(meta.2).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            FlinkToggle(isOn: Binding(
+                get: { SplitRules.groups(draft)
+                    .first(where: { $0.id == group.id })?.enabled ?? false },
+                set: { SplitRules.setGroupEnabled(&draft, groupId: group.id,
+                                                   enabled: $0) }),
+                        onColor: Color(red: 0.36, green: 0.42, blue: 0.51))
+                .disabled(!group.canTurnOn && !group.enabled)
+                .opacity(!group.canTurnOn && !group.enabled ? 0.45 : 1)
+        }
+        .padding(.vertical, 16)
+    }
+
+    private func region(of name: String) -> String {
+        let map = ["日本": "日本", "东京": "日本", "大阪": "日本",
+                   "新加坡": "新加坡", "香港": "中国香港", "台湾": "中国台湾",
+                   "台北": "中国台湾", "韩国": "韩国", "首尔": "韩国",
+                   "美国": "美国", "洛杉矶": "美国", "澳门": "中国澳门",
+                   "英国": "英国", "伦敦": "英国", "德国": "德国",
+                   "法国": "法国", "加拿大": "加拿大", "澳大利亚": "澳大利亚",
+                   "悉尼": "澳大利亚", "荷兰": "荷兰", "印度": "印度",
+                   "泰国": "泰国", "越南": "越南", "马来西亚": "马来西亚",
+                   "菲律宾": "菲律宾", "印尼": "印度尼西亚",
+                   "俄罗斯": "俄罗斯", "土耳其": "土耳其", "巴西": "巴西",
+                   "墨西哥": "墨西哥", "西班牙": "西班牙", "意大利": "意大利",
+                   "瑞士": "瑞士", "瑞典": "瑞典", "波兰": "波兰"]
+        for (k, v) in map where name.contains(k) { return v }
+        return "其他"
     }
     private func delayColor(_ d: Int?) -> Color {
         guard let d else { return .secondary }
         return d < 120 ? .green : (d < 300 ? .orange : .red)
+    }
+    private func refresh() {
+        Task {
+            if state.authKind == "sublink",
+               let link = state.keychainGet("sublink") {
+                await state.syncSubLink(link)
+            } else { await state.syncPortal() }
+        }
     }
     private func probeAll() {
         probing = true
@@ -1004,6 +1441,55 @@ struct NodesView: View {
             }
             probing = false
         }
+    }
+}
+
+/// Rectangular flag chip like Windows node rows (42x30).
+struct RectFlag: View {
+    var nodeName: String
+    var body: some View {
+        Text(FlagChip(nodeName: nodeName).flag)
+            .font(.system(size: 24))
+            .frame(width: 42, height: 30)
+            .background(Color.white.opacity(0.85),
+                        in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6)
+                .stroke(Color.gray.opacity(0.20)).allowsHitTesting(false))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// Mode segmented with blue sliding fill (Windows ModeTrack:
+/// three fixed 96pt segments, selected = brand blue, white text).
+struct ModeSegmented: View {
+    @Binding var selection: Int
+    private let options = ["全局", "规则", "自动分流"]
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(Color.blue)
+                .frame(width: 96, height: 38)
+                .offset(x: CGFloat(selection) * 98 + 4)
+                .animation(.spring(response: 0.32, dampingFraction: 0.72),
+                           value: selection)
+            HStack(spacing: 2) {
+                ForEach(options.indices, id: \.self) { i in
+                    Button {
+                        withAnimation(.spring(response: 0.32,
+                                              dampingFraction: 0.72)) {
+                            selection = i
+                        }
+                    } label: {
+                        Text(options[i])
+                            .font(.system(size: 15))
+                            .foregroundStyle(selection == i ? .white : .primary)
+                            .frame(width: 96, height: 38)
+                            .hoverHighlight(corner: 19)
+                    }.buttonStyle(PressStyle())
+                }
+            }
+            .padding(4)
+        }
+        .background(Color.blue.opacity(0.06), in: Capsule())
     }
 }
 
@@ -1358,15 +1844,20 @@ enum Snapshot {
         let pages: [(String, Page, Bool)] = [
             ("mac-login", .home, true), ("mac-login-totp", .home, true),
             ("mac-home", .home, false),
-            ("mac-nodes", .nodes, false), ("mac-account", .account, false),
+            ("mac-nodes", .nodes, false), ("mac-nodes-rules", .nodes, false), ("mac-account", .account, false),
             ("mac-settings", .settings, false),
         ]
         for (name, page, login) in pages {
             state.totpRequired = (name == "mac-login-totp")
-            let view = ContentView(page: page, forceLogin: login)
+            let view = name == "mac-nodes-rules"
+                ? AnyView(NodesView(showRules: true, draft: SplitRules.defaultRules())
+                    .environmentObject(state).environmentObject(engine)
+                    .frame(width: 912, height: 744)
+                    .background(GlassBackground()))
+                : AnyView(ContentView(page: page, forceLogin: login)
                 .environmentObject(state).environmentObject(engine)
                 .frame(width: 1120, height: 744).preferredColorScheme(.light)
-                .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.18))
+                .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.18)))
             let host = NSHostingView(rootView: view)
             host.frame = NSRect(x: 0, y: 0, width: 1120, height: 744)
             let win = NSWindow(contentRect: host.frame, styleMask: [.titled],
