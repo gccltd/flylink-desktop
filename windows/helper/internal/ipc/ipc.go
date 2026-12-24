@@ -45,6 +45,7 @@ var Whitelist = map[string]bool{
 	// projection, no Grant; whitelist-validated in engine.
 	"engine.startLocal": true,
 	"engine.subscribe":  true, "engine.diagnostics": true,
+	"engine.traffic": true,
 	// Provisioning (BE-GRANT-01 config delivery): the client triggers
 	// and proves device-key possession; issuer/keys/paths are never
 	// accepted from the pipe (see internal/provision).
@@ -455,6 +456,18 @@ func (s *Server) dispatch(e Envelope) Envelope {
 			return ok(e.ID, e.Type, sess, map[string]any{"state": engine.StateDisconnected})
 		}
 		return ok(e.ID, e.Type, sess, statusPayload(s.engine.Status()))
+	case "engine.traffic":
+		// Real TUN octet counters for home speed curve (Yi
+		// concept); no TUN -> zeros, never simulated.
+		rx, tx, ifIndex := uint64(0), uint64(0), 0
+		if s.engine != nil {
+			ifIndex = s.engine.Status().TunIfIndex
+			rx, tx, _ = engine.TrafficCounters(ifIndex)
+		}
+		return ok(e.ID, e.Type, sess, map[string]any{
+			"state": s.state(), "tunIfIndex": ifIndex,
+			"rxBytes": rx, "txBytes": tx,
+		})
 	case "engine.diagnostics":
 		payload := map[string]any{
 			"service": ServiceName, "version": "dev", "state": s.state(),

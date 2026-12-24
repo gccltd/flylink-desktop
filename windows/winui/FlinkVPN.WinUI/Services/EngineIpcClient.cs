@@ -25,7 +25,7 @@ public sealed class EngineIpcClient : IDisposable
         "ipc.hello", "config.begin", "config.chunk", "config.commit",
         "config.abort", "grant.challenge", "engine.start", "engine.stop",
         "engine.startLocal", "engine.status", "engine.subscribe",
-        "engine.diagnostics", "helper.provisionChallenge",
+        "engine.diagnostics", "engine.traffic", "helper.provisionChallenge",
         "helper.provision", "helper.provisionStatus",
         "helper.update", "helper.updateStatus",
     };
@@ -36,7 +36,7 @@ public sealed class EngineIpcClient : IDisposable
         ["engine.subscribe"] = 5_000, ["config.begin"] = 10_000,
         ["config.commit"] = 10_000, ["config.abort"] = 10_000,
         ["engine.start"] = 60_000, ["engine.startLocal"] = 60_000,
-        ["engine.stop"] = 60_000, ["engine.diagnostics"] = 10_000,
+        ["engine.stop"] = 60_000, ["engine.diagnostics"] = 10_000, ["engine.traffic"] = 5_000,
         ["grant.challenge"] = 10_000,
         ["helper.provisionChallenge"] = 10_000,
         ["helper.provision"] = 30_000,
@@ -153,6 +153,14 @@ public sealed class EngineIpcClient : IDisposable
         var resp = await RequestAsync("engine.status", ct: ct);
         return resp.GetProperty("payload").TryGetProperty("state", out var st)
             ? st.GetString() ?? "UNKNOWN" : "UNKNOWN";
+    }
+
+    public async Task<(ulong Rx, ulong Tx)> TrafficAsync(CancellationToken ct = default)
+    {
+        var resp = await RequestAsync("engine.traffic", ct: ct);
+        var p = resp.GetProperty("payload");
+        return (p.TryGetProperty("rxBytes", out var rx) ? rx.GetUInt64() : 0,
+                p.TryGetProperty("txBytes", out var tx) ? tx.GetUInt64() : 0);
     }
 
     public async Task<string> StopEngineAsync(CancellationToken ct = default)
