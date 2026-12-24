@@ -11,22 +11,23 @@ namespace FlinkVPN.WinUI.Controls;
 /// (CanvasControl, GPU Direct2D): smooth cubic path + gradient
 /// fill of real 1s samples, stretched full card width.
 /// Replaces the hand-drawn Polygon/Polyline (Yi 2026-12-24).</summary>
-public sealed class SpeedCurve : CanvasControl
+public sealed class SpeedCurve : Microsoft.UI.Xaml.Controls.Grid
 {
+    private readonly CanvasControl _canvas = new();
     private readonly List<double> _samples = new();
     public Color CurveColor { get; set; } =
         Color.FromArgb(255, 0x15, 0x5C, 0xFF);
 
-    public SpeedCurve() => Draw += OnDraw;
+    public SpeedCurve() { Children.Add(_canvas); _canvas.Draw += OnDraw; }
 
     public void Push(double bytesPerSecond)
     {
         _samples.Add(bytesPerSecond);
         if (_samples.Count > 60) _samples.RemoveAt(0);
-        Invalidate();
+        _canvas.Invalidate();
     }
 
-    public void Clear() { _samples.Clear(); Invalidate(); }
+    public void Clear() { _samples.Clear(); _canvas.Invalidate(); }
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
