@@ -23,7 +23,7 @@
                                 </Border.RenderTransform>
                                 <Grid>
                                     <Border x:Name="PowerOverlay" CornerRadius="112"
-                                            Background="White" Opacity="0" />
+                                            Background="{ThemeResource PanelBrush}" Opacity="0" />
                                     <ContentPresenter HorizontalAlignment="Center"
                                                       VerticalAlignment="Center" />
                                 </Grid>
@@ -77,7 +77,7 @@
                  into a top-right capsule; 同步订阅 removed from
                  home (nodes refresh + settings interval cover it). -->
             <Border Grid.Column="1" CornerRadius="20" Padding="16,8"
-                    BorderBrush="#C7DDF7" BorderThickness="1"
+                    BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
                     VerticalAlignment="Center">
                 <Border.Background>
                     <AcrylicBrush TintColor="#FFFFFF" TintOpacity="0.65"
@@ -91,7 +91,7 @@
                                FontSize="14" FontWeight="Normal"
                                VerticalAlignment="Center" />
                     <TextBlock x:Name="StatusTimer" Text="" FontSize="14"
-                               Foreground="{StaticResource TextSecondaryBrush}"
+                               Foreground="{ThemeResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />
                 </StackPanel>
             </Border>
@@ -102,7 +102,7 @@
                 <TextBlock x:Name="StatusText" Text="未连接" FontSize="30"
                            FontWeight="Normal" HorizontalAlignment="Center" />
                 <TextBlock x:Name="StatusSub" Text="点击电源按钮开始连接" FontSize="15" FontWeight="Normal"
-                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Foreground="{ThemeResource TextSecondaryBrush}"
                            HorizontalAlignment="Center" />
                 <!-- Round8: Compose power halo - two soft rings
                      behind the button (white inner ring + pale
@@ -130,13 +130,13 @@
             </StackPanel>
         </Grid>
 
-        <Border Grid.Row="2" Background="#EEF6FF" CornerRadius="16" Padding="22,16">
+        <Border Grid.Row="2" Background="{ThemeResource CardBrush}" CornerRadius="16" Padding="22,16">
             <Grid ColumnDefinitions="Auto,*,Auto,1.2*,Auto">
                 <controls:FlagChip x:Name="NodeFlag" Width="58" Height="42" />
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="18" FontWeight="Normal" />
                     <TextBlock x:Name="NodeSub" Text="已选择" FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="2" Content="切换节点 ›" Click="SwitchNode_Click"
                         Background="Transparent" BorderThickness="0"
@@ -146,7 +146,7 @@
                     <TextBlock x:Name="TrafficText" Text="剩余 —" FontSize="15" FontWeight="Normal" />
 <controls:RemainingBar x:Name="TrafficBar" Height="8" />
                     <TextBlock x:Name="PlanText" Text="" FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="4" Content="管理套餐 ↗" Click="ManagePlan_Click"
                         Background="Transparent" BorderThickness="0"

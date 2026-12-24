@@ -170,7 +170,9 @@ public sealed class LucideIcon : Grid
         Children.Clear();
         if (Icon == null || !Icons.TryGetValue(Icon, out var entry)) return;
         var brush = Stroke ?? new SolidColorBrush(
-            Color.FromArgb(255, 0x20, 0x29, 0x38));
+            ActualTheme == ElementTheme.Dark
+                ? Color.FromArgb(255, 0xED, 0xF3, 0xFB)
+                : Color.FromArgb(255, 0x20, 0x29, 0x38));
         var canvas = new Canvas { Width = 24, Height = 24 };
         foreach (var data in entry.Paths)
         {

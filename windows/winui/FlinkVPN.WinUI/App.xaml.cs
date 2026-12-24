@@ -20,7 +20,8 @@ public partial class App : Application
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_SELFTEST")))
             Environment.Exit(AccountSync.SrpSelfTest() && SubLinkLocal.SelfTest() ? 0 : 3);
         _window = new MainWindow();
-        ApplyTheme(SettingsStore.Current.Theme);
+        ApplyTheme(Environment.GetEnvironmentVariable("FLINK_CAPTURE_THEME")
+            ?? SettingsStore.Current.Theme);
         _window.Activate();
         // FLINK_KEEP_HOME: CI memory probe only — stay on the
         // home page so the atlas animation runs during measuring.

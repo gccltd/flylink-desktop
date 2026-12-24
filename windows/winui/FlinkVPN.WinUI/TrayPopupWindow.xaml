@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FlinkVPN.WinUI.Controls"
     Title="FlinkVPN">
-    <Grid x:Name="RootGrid" Background="White" Padding="24,18"
+    <Grid x:Name="RootGrid" Background="{ThemeResource PanelBrush}" Padding="24,18"
           IsTabStop="True" PreviewKeyDown="Root_PreviewKeyDown">
         <!-- Scrolls only when the popup height is clamped to a
              short work area (200% DPI); hidden otherwise. -->
@@ -34,7 +34,7 @@
                     <controls:LucideIcon Icon="Ellipsis" Width="17" Height="17" />
                 </Button>
             </Grid>
-            <Border Height="1" Background="{StaticResource DividerBrush}" />
+            <Border Height="1" Background="{ThemeResource DividerBrush}" />
             <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Width="104" Height="104" CornerRadius="52"
                     HorizontalAlignment="Center" Click="Power_Click"
                     Background="#12B981" Foreground="White" BorderThickness="6"
@@ -50,12 +50,12 @@
                                FontWeight="Normal" HorizontalAlignment="Center" />
                 </StackPanel>
                 <TextBlock x:Name="DurationText" Text="" FontSize="13"
-                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Foreground="{ThemeResource TextSecondaryBrush}"
                            HorizontalAlignment="Center" />
             </StackPanel>
             <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Node_Click" HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch" Background="White"
-                    BorderBrush="{StaticResource DividerBrush}" CornerRadius="10"
+                    HorizontalContentAlignment="Stretch" Background="{ThemeResource PanelBrush}"
+                    BorderBrush="{ThemeResource DividerBrush}" CornerRadius="10"
                     Padding="14,10">
                 <Grid ColumnDefinitions="Auto,*,Auto">
                     <controls:FlagChip x:Name="NodeFlag" Width="44" Height="32"
@@ -63,20 +63,20 @@
                     <StackPanel Grid.Column="1" Margin="12,0,0,0">
                         <TextBlock x:Name="NodeName" Text="自动推荐" FontSize="15" FontWeight="Normal" />
                         <TextBlock x:Name="NodeSub" Text="已选择节点" FontSize="12"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </StackPanel>
                     <controls:LucideIcon Grid.Column="2" Icon="ChevronRight" Width="16" Height="16"
-                              Stroke="{StaticResource TextSecondaryBrush}"
+                              Stroke="{ThemeResource TextSecondaryBrush}"
                               VerticalAlignment="Center" />
                 </Grid>
             </Button>
             <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Text="剩余流量" FontSize="13"
-                           Foreground="{StaticResource TextSecondaryBrush}" />
+                           Foreground="{ThemeResource TextSecondaryBrush}" />
                 <TextBlock x:Name="TrafficText" Grid.Column="1" Text="—" FontSize="13" />
             </Grid>
 <controls:RemainingBar x:Name="TrafficBar" Height="7" />
-            <Border Height="1" Background="{StaticResource DividerBrush}" />
+            <Border Height="1" Background="{ThemeResource DividerBrush}" />
             <Grid ColumnDefinitions="*,Auto">
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Click="OpenMain_Click" Background="Transparent" BorderThickness="0"
                         HorizontalAlignment="Left" Padding="4">

@@ -78,7 +78,7 @@ public sealed partial class HomePage : Page
         StatusText.Text = state switch { "CONNECTED" => "已连接", "BUSY" => "连接中…", "DISCONNECTED" => "未连接", _ => "状态未知" };
         StatusText.Foreground = new SolidColorBrush(_connected
             ? Windows.UI.Color.FromArgb(255, 0x0E, 0x9F, 0x6E)
-            : Windows.UI.Color.FromArgb(255, 0x20, 0x29, 0x38));
+            : SettingsStore.IsDark ? Windows.UI.Color.FromArgb(255, 0xED, 0xF3, 0xFB) : Windows.UI.Color.FromArgb(255, 0x20, 0x29, 0x38));
         StatusCapsuleText.Text = StatusText.Text;
         StatusCapsuleText.Foreground = StatusText.Foreground;
         StatusDot.Fill = new SolidColorBrush(_connected

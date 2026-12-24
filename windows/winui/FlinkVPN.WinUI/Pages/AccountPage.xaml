@@ -10,7 +10,7 @@
             <Setter Property="Height" Value="56" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
-            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource DividerBrush}" />
             <Setter Property="CornerRadius" Value="0" />
             <Setter Property="Padding" Value="12,0" />
         </Style>
@@ -21,16 +21,16 @@
                 <StackPanel Spacing="4">
                     <TextBlock Text="账户中心" FontSize="24" FontWeight="Normal" />
                     <TextBlock Text="管理您的账户信息、套餐和服务" FontSize="14" FontWeight="Normal"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="LogoutButton" Grid.Column="1" Content="退出登录"
                         Click="Logout_Click" Background="Transparent" BorderThickness="0"
-                        Foreground="{StaticResource TextSecondaryBrush}"
+                        Foreground="{ThemeResource TextSecondaryBrush}"
                         VerticalAlignment="Top" />
             </Grid>
 
             <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,18,0,0" Padding="0,0,0,16">
-                <Border Width="58" Height="58" CornerRadius="29" Background="#EAF2FF">
+                <Border Width="58" Height="58" CornerRadius="29" Background="{ThemeResource TileBrush}">
                     <TextBlock x:Name="AvatarText" Text="F" FontSize="28" FontWeight="Normal"
                                Foreground="{StaticResource BrandPrimaryBrush}"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -38,20 +38,20 @@
                 <StackPanel Grid.Column="1" Margin="18,0,0,0" VerticalAlignment="Center" Spacing="3">
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <TextBlock x:Name="EmailText" Text="未登录" FontSize="18" FontWeight="Normal" />
-                        <Border CornerRadius="10" Padding="9,2" Background="#E2F6EE"
+                        <Border CornerRadius="10" Padding="9,2" Background="{ThemeResource SuccessBgBrush}"
                                 VerticalAlignment="Center">
                             <TextBlock x:Name="SyncBadge" Text="未同步" FontSize="11"
                                        Foreground="{StaticResource SuccessBrush}" />
                         </Border>
                     </StackPanel>
                     <TextBlock Text="个人账户" FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
                     <TextBlock x:Name="SyncText" Text="登录后同步账户与套餐" FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="SyncButton" Grid.Column="2" Click="SyncButton_Click"
                         VerticalAlignment="Center" CornerRadius="18" Padding="18,8"
-                        Background="White" BorderBrush="#BFD7FF">
+                        Background="{ThemeResource PanelBrush}" BorderBrush="#BFD7FF">
                     <StackPanel Orientation="Horizontal" Spacing="7">
                         <controls:LucideIcon Icon="RefreshCw" Width="14" Height="14" VerticalAlignment="Center"
                                   Stroke="{StaticResource BrandPrimaryBrush}" />
@@ -59,19 +59,19 @@
                     </StackPanel>
                 </Button>
             </Grid>
-            <Border Height="1" Background="{StaticResource DividerBrush}" />
+            <Border Height="1" Background="{ThemeResource DividerBrush}" />
 
             <Grid Margin="0,16,0,0" ColumnDefinitions="*,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <TextBlock Text="我的套餐" FontSize="18" FontWeight="Normal" />
-                    <Border CornerRadius="10" Padding="9,2" Background="#E2F6EE"
+                    <Border CornerRadius="10" Padding="9,2" Background="{ThemeResource SuccessBgBrush}"
                             VerticalAlignment="Center">
                         <TextBlock x:Name="PlanStateText" Text="—" FontSize="11"
                                    Foreground="{StaticResource SuccessBrush}" />
                     </Border>
                 </StackPanel>
                 <TextBlock x:Name="PlanNameText" Grid.Column="1" Text="" FontSize="13"
-                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Foreground="{ThemeResource TextSecondaryBrush}"
                            VerticalAlignment="Center" />
             </Grid>
 
@@ -80,12 +80,12 @@
                     <TextBlock x:Name="RemainingText" Text="— GB" FontSize="30" FontWeight="Normal"
                                Foreground="{StaticResource BrandBlueBrush}" />
                     <TextBlock x:Name="TotalText" Text="剩余可用流量 / 总流量 —" FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Margin="28,4,28,0" Spacing="7">
                     <Grid ColumnDefinitions="*,Auto">
                         <TextBlock Text="剩余比例" FontSize="12"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                         <TextBlock x:Name="RatioText" Grid.Column="1" Text="—" FontSize="18" FontWeight="Normal" />
                     </Grid>
 <controls:RemainingBar x:Name="TrafficBar" Height="8" />
@@ -97,7 +97,7 @@
                         <TextBlock x:Name="ExpiryText" Text="—" FontSize="18" FontWeight="Normal" VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock Text="套餐到期时间" FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="3" Content="购买与续费  ›" Click="WebEntry_Click"
                         Tag="marketplace" Background="{StaticResource BrandBlueBrush}"
@@ -105,8 +105,8 @@
                         FontWeight="Normal" VerticalAlignment="Center" />
             </Grid>
             <TextBlock x:Name="TrafficMetaText" Text="" FontSize="12" Margin="0,12,0,0"
-                       Foreground="{StaticResource TextSecondaryBrush}" />
-            <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,14,0,0" />
+                       Foreground="{ThemeResource TextSecondaryBrush}" />
+            <Border Height="1" Background="{ThemeResource DividerBrush}" Margin="0,14,0,0" />
 
             <Grid Margin="0,14,0,4" ColumnDefinitions="*,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="9">
@@ -114,108 +114,108 @@
                     <TextBlock Text="网页服务" FontSize="18" FontWeight="Normal" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="将在默认浏览器中打开" FontSize="12"
-                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Foreground="{ThemeResource TextSecondaryBrush}"
                            VerticalAlignment="Center" />
             </Grid>
             <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="26">
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Row="0" Grid.Column="0" Style="{StaticResource WebEntryButton}"
                         Tag="marketplace" Click="WebEntry_Click">
                     <Grid ColumnDefinitions="Auto,*,Auto">
-                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="{ThemeResource TileBrush}">
                             <controls:LucideIcon Icon="Package" Width="20" Height="20" Stroke="{StaticResource BrandPrimaryBrush}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="购买与续费" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="套餐管理及服务续费" FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                       Foreground="{ThemeResource TextSecondaryBrush}" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </Grid>
                 </Button>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Row="0" Grid.Column="1" Style="{StaticResource WebEntryButton}"
                         Tag="redeem" Click="WebEntry_Click">
                     <Grid ColumnDefinitions="Auto,*,Auto">
-                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="{ThemeResource TileBrush}">
                             <controls:LucideIcon Icon="Gift" Width="20" Height="20" Stroke="{StaticResource BrandPrimaryBrush}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="礼品卡" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="兑换和管理礼品卡" FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                       Foreground="{ThemeResource TextSecondaryBrush}" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </Grid>
                 </Button>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Row="1" Grid.Column="0" Style="{StaticResource WebEntryButton}"
                         Tag="wallet" Click="WebEntry_Click">
                     <Grid ColumnDefinitions="Auto,*,Auto">
-                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="{ThemeResource TileBrush}">
                             <controls:LucideIcon Icon="Wallet" Width="20" Height="20" Stroke="{StaticResource BrandPrimaryBrush}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="钱包充值" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="账户余额管理" FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                       Foreground="{ThemeResource TextSecondaryBrush}" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </Grid>
                 </Button>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Row="1" Grid.Column="1" Style="{StaticResource WebEntryButton}"
                         Tag="referrals" Click="WebEntry_Click">
                     <Grid ColumnDefinitions="Auto,*,Auto">
-                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="{ThemeResource TileBrush}">
                             <controls:LucideIcon Icon="UserPlus" Width="20" Height="20" Stroke="{StaticResource BrandPrimaryBrush}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="邀请好友" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="邀请奖励与推广" FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                       Foreground="{ThemeResource TextSecondaryBrush}" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </Grid>
                 </Button>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Row="2" Grid.Column="0" Style="{StaticResource WebEntryButton}"
                         Tag="orders" Click="WebEntry_Click">
                     <Grid ColumnDefinitions="Auto,*,Auto">
-                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="{ThemeResource TileBrush}">
                             <controls:LucideIcon Icon="ReceiptText" Width="20" Height="20" Stroke="{StaticResource BrandPrimaryBrush}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="我的订单" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="查看历史订单和支付记录" FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                       Foreground="{ThemeResource TextSecondaryBrush}" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </Grid>
                 </Button>
                 <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Row="2" Grid.Column="1" Style="{StaticResource WebEntryButton}"
                         Tag="profile" Click="WebEntry_Click">
                     <Grid ColumnDefinitions="Auto,*,Auto">
-                        <Border Width="38" Height="38" CornerRadius="9" Background="#EAF2FF">
+                        <Border Width="38" Height="38" CornerRadius="9" Background="{ThemeResource TileBrush}">
                             <controls:LucideIcon Icon="ShieldCheck" Width="20" Height="20" Stroke="{StaticResource BrandPrimaryBrush}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="账户安全" FontSize="14" FontWeight="Normal" />
                             <TextBlock Text="登录和安全设置" FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                       Foreground="{ThemeResource TextSecondaryBrush}" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="↗" VerticalAlignment="Center"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </Grid>
                 </Button>
             </Grid>
-            <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,14,0,0" />
+            <Border Height="1" Background="{ThemeResource DividerBrush}" Margin="0,14,0,0" />
             <Grid Margin="0,14,0,0" ColumnDefinitions="0.85*,25,1.2*,25,1.2*">
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <controls:LucideIcon Icon="ShieldCheck" Width="22" Height="22"
@@ -224,7 +224,7 @@
                     <TextBlock Text="账户服务状态" FontSize="14" FontWeight="Normal"
                                VerticalAlignment="Center" />
                 </StackPanel>
-                <Border Grid.Column="1" Width="1" Background="{StaticResource DividerBrush}" Margin="0,2" HorizontalAlignment="Center" />
+                <Border Grid.Column="1" Width="1" Background="{ThemeResource DividerBrush}" Margin="0,2" HorizontalAlignment="Center" />
                 <Grid Grid.Column="2" ColumnDefinitions="Auto,*,Auto">
                     <controls:LucideIcon Icon="RefreshCw" Width="20" Height="20"
                               Stroke="{StaticResource BrandPrimaryBrush}"
@@ -232,15 +232,15 @@
                     <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="数据同步" FontSize="14" FontWeight="Normal" />
                         <TextBlock x:Name="SyncStateText" Text="账户数据待同步" FontSize="12"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </StackPanel>
                     <Border Grid.Column="2" CornerRadius="10" Padding="10,3"
-                            Background="#E2F6EE" VerticalAlignment="Center">
+                            Background="{ThemeResource SuccessBgBrush}" VerticalAlignment="Center">
                         <TextBlock x:Name="SyncOkText" Text="待同步" FontSize="11"
                                    Foreground="{StaticResource SuccessBrush}" />
                     </Border>
                 </Grid>
-                <Border Grid.Column="3" Width="1" Background="{StaticResource DividerBrush}" Margin="0,2" HorizontalAlignment="Center" />
+                <Border Grid.Column="3" Width="1" Background="{ThemeResource DividerBrush}" Margin="0,2" HorizontalAlignment="Center" />
                 <Grid Grid.Column="4" ColumnDefinitions="Auto,*,Auto">
                     <controls:LucideIcon Icon="Monitor" Width="20" Height="20"
                               Stroke="{StaticResource BrandPrimaryBrush}"
@@ -248,10 +248,10 @@
                     <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="设备管理" FontSize="14" FontWeight="Normal" />
                         <TextBlock x:Name="DeviceText" Text="设备上限 —" FontSize="12"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </StackPanel>
                     <Border Grid.Column="2" CornerRadius="10" Padding="10,3"
-                            Background="#EAF2FF" VerticalAlignment="Center">
+                            Background="{ThemeResource TileBrush}" VerticalAlignment="Center">
                         <TextBlock x:Name="DeviceBadgeText" Text="—" FontSize="11"
                                    Foreground="{StaticResource BrandPrimaryBrush}" />
                     </Border>

@@ -24,6 +24,8 @@
             <Style TargetType="TextBlock">
                 <Setter Property="FontFamily"
                         Value="{StaticResource FlinkFontFamily}" />
+                <Setter Property="Foreground"
+                        Value="{ThemeResource TextPrimaryBrush}" />
             </Style>
             <!-- Brand tokens (account spec 2026-12-23) -->
             <Color x:Key="BrandBlue">#155CFF</Color>
@@ -35,21 +37,64 @@
             <Color x:Key="Success">#16A779</Color>
             <SolidColorBrush x:Key="BrandBlueBrush" Color="{StaticResource BrandBlue}" />
             <SolidColorBrush x:Key="BrandPrimaryBrush" Color="{StaticResource BrandPrimary}" />
-            <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondary}" />
-            <SolidColorBrush x:Key="DividerBrush" Color="{StaticResource Divider}" />
             <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource Success}" />
-            <!-- Nav selected pill (Compose parity: light-blue capsule,
-                 blue text/icon, no left indicator bar) -->
-            <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#DCEBFF" />
-            <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#DCEBFF" />
-            <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#CFE4FF" />
-            <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#155CFF" />
-            <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="#155CFF" />
-            <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="#EAF3FF" />
-            <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
-            <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#EAF3FF" />
-            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#EAF3FF" />
-            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#DCEBFF" />
+            <!-- Round11 dark adaptation (Yi): every surface/text
+                 token resolves per theme; hardcoded light fills
+                 with theme-white text were invisible in dark. -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ShellBrush" Color="#DCEEFF" />
+                    <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="CardBrush" Color="#EEF6FF" />
+                    <SolidColorBrush x:Key="TileBrush" Color="#EAF2FF" />
+                    <SolidColorBrush x:Key="SubtleBrush" Color="#F2F7FF" />
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#202938" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#8993A3" />
+                    <SolidColorBrush x:Key="DividerBrush" Color="#E7ECF3" />
+                    <SolidColorBrush x:Key="SoftBorderBrush" Color="#DCE9F7" />
+                    <SolidColorBrush x:Key="SuccessBgBrush" Color="#E2F6EE" />
+                    <SolidColorBrush x:Key="WarningBgBrush" Color="#FFF4E0" />
+                    <SolidColorBrush x:Key="RowHoverBrush" Color="#F5F9FF" />
+                    <SolidColorBrush x:Key="RowSelectedBrush" Color="#EAF2FF" />
+                    <SolidColorBrush x:Key="RowPressedBrush" Color="#DCEBFF" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#DCEBFF" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#DCEBFF" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#CFE4FF" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#155CFF" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="#155CFF" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="#EAF3FF" />
+                    <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#EAF3FF" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#EAF3FF" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#DCEBFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="ShellBrush" Color="#0B1420" />
+                    <SolidColorBrush x:Key="PanelBrush" Color="#121C2B" />
+                    <SolidColorBrush x:Key="CardBrush" Color="#1A283C" />
+                    <SolidColorBrush x:Key="TileBrush" Color="#1E3049" />
+                    <SolidColorBrush x:Key="SubtleBrush" Color="#162336" />
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#EDF3FB" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#9FB0C3" />
+                    <SolidColorBrush x:Key="DividerBrush" Color="#26364C" />
+                    <SolidColorBrush x:Key="SoftBorderBrush" Color="#2A3D57" />
+                    <SolidColorBrush x:Key="SuccessBgBrush" Color="#123528" />
+                    <SolidColorBrush x:Key="WarningBgBrush" Color="#3A2E12" />
+                    <SolidColorBrush x:Key="RowHoverBrush" Color="#18273C" />
+                    <SolidColorBrush x:Key="RowSelectedBrush" Color="#1D3352" />
+                    <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#1D3352" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#1D3352" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#24426A" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#7FB2FF" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="#7FB2FF" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="#16273E" />
+                    <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#1D3352" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#1D3352" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#24426A" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

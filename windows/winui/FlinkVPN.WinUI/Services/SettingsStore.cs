@@ -50,6 +50,17 @@ public static class SettingsStore
 
     public static bool IsEnglish => Current.Language == "en";
 
+    /// <summary>Effective dark for code-drawn colours: explicit
+    /// dark, or system + Windows app theme dark.</summary>
+    public static bool IsDark => Current.Theme switch
+    {
+        "dark" => true,
+        "light" => false,
+        _ => Microsoft.Win32.Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "AppsUseLightTheme", 1) is int v && v == 0,
+    };
+
     /// <summary>Pick the string for the current UI language
     /// (Compose I18n.tr parity).</summary>
     public static string Tr(string zh, string en) => IsEnglish ? en : zh;

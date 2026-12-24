@@ -52,6 +52,15 @@ jobs:
             $p.WaitForExit(30000) | Out-Null
             if (-not $p.HasExited) { $p.Kill() }
           }
+          foreach ($page in @("login","home","nodes","account","settings","tray")) {
+            $env:FLINK_CAPTURE = "$PWD/shots/winui-dark-$page.png"
+            $env:FLINK_CAPTURE_PAGE = $page
+            $env:FLINK_CAPTURE_THEME = "dark"
+            $p = Start-Process $exe.FullName -PassThru
+            $p.WaitForExit(30000) | Out-Null
+            if (-not $p.HasExited) { $p.Kill() }
+          }
+          Remove-Item Env:FLINK_CAPTURE_THEME -ErrorAction SilentlyContinue
           Get-ChildItem shots | Select-Object Name, Length
       - name: Memory probe (UI working set)
         shell: pwsh

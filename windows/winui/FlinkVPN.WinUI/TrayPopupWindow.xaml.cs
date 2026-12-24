@@ -112,7 +112,7 @@ public sealed partial class TrayPopupWindow : Window
             ? Visibility.Visible : Visibility.Collapsed;
         StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
             connected ? Windows.UI.Color.FromArgb(255, 0x0E, 0x9F, 0x6E)
-                      : Windows.UI.Color.FromArgb(255, 0x20, 0x29, 0x38));
+                      : SettingsStore.IsDark ? Windows.UI.Color.FromArgb(255, 0xED, 0xF3, 0xFB) : Windows.UI.Color.FromArgb(255, 0x20, 0x29, 0x38));
         DurationText.Text = connected
             ? AppState.Current.ConnectedDurationText : "";
         TrafficText.Text = s.TotalGb > 0 ? $"{s.RemainingGb:0.00} GB / {s.TotalGb:0.00} GB" : "—";

@@ -34,7 +34,7 @@
                                Foreground="{StaticResource BrandBlueBrush}" />
                 </StackPanel>
                 <TextBlock x:Name="HeroSub" Text="登录后即可查看套餐、选择节点。" FontSize="15" FontWeight="Normal"
-                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Foreground="{ThemeResource TextSecondaryBrush}"
                            HorizontalAlignment="Center" />
                 <!-- Round6: feathered-alpha shield, edges melt into
                      the sky (the jpg showed a rectangular seam) -->
@@ -59,8 +59,8 @@
                     <Path Width="24" Height="24" Stretch="Uniform" Fill="#181717" VerticalAlignment="Center" Data="M12 .297c-6.63 0-12 5.373-12 12c0 5.303 3.438 9.8 8.205 11.385c.6.113.82-.258.82-.577c0-.285-.01-1.04-.015-2.04c-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729c1.205.084 1.838 1.236 1.838 1.236c1.07 1.835 2.809 1.305 3.495.998c.108-.776.417-1.305.76-1.605c-2.665-.3-5.466-1.332-5.466-5.93c0-1.31.465-2.38 1.235-3.22c-.135-.303-.54-1.523.105-3.176c0 0 1.005-.322 3.3 1.23c.96-.267 1.98-.399 3-.405c1.02.006 2.04.138 3 .405c2.28-1.552 3.285-1.23 3.285-1.23c.645 1.653.24 2.873.12 3.176c.765.84 1.23 1.91 1.23 3.22c0 4.61-2.805 5.625-5.475 5.92c.42.36.81 1.096.81 2.22c0 1.606-.015 2.896-.015 3.286c0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
                     </Button>
             </StackPanel>
-            <Border Grid.Row="1" Background="White" CornerRadius="14,0,0,0"
-                    BorderBrush="#CFDEF2" BorderThickness="1,1,0,0">
+            <Border Grid.Row="1" Background="{ThemeResource PanelBrush}" CornerRadius="14,0,0,0"
+                    BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1,1,0,0">
             <ScrollViewer Padding="63,10,63,16">
             <StackPanel Spacing="9" MaxWidth="420">
                 <Button FontFamily="{StaticResource FlinkFontFamily}" HorizontalAlignment="Right"
@@ -70,13 +70,13 @@
                         <TextBlock x:Name="LangText" Text="EN" />
                     </StackPanel>
                 </Button>
-                <Grid Background="#EDF4FF" CornerRadius="12" Padding="4"
-                      BorderBrush="#CFDEF2" BorderThickness="1"
+                <Grid Background="{ThemeResource SubtleBrush}" CornerRadius="12" Padding="4"
+                      BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
                       ColumnDefinitions="*,*">
                     <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="TabAccount" Content="账号登录" Click="TabAccount_Click"
                             HorizontalAlignment="Stretch" CornerRadius="9"
-                            Background="White" Foreground="{StaticResource BrandBlueBrush}"
-                            BorderBrush="#CFDEF2" BorderThickness="1" Padding="0,8" FontWeight="Medium" />
+                            Background="{ThemeResource PanelBrush}" Foreground="{StaticResource BrandBlueBrush}"
+                            BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" Padding="0,8" FontWeight="Medium" />
                     <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="TabSub" Grid.Column="1" Content="订阅链接"
                             Click="TabSub_Click" HorizontalAlignment="Stretch"
                             CornerRadius="9" Background="Transparent"
@@ -84,7 +84,7 @@
                 </Grid>
                 <TextBlock x:Name="WelcomeTitle" Text="欢迎回来" FontSize="32" FontWeight="Normal" Margin="0,6,0,0" />
                 <TextBlock x:Name="LoginSub" Text="使用邮箱和密码登录 FlinkVPN" FontSize="15" FontWeight="Normal"
-                           Foreground="{StaticResource TextSecondaryBrush}" />
+                           Foreground="{ThemeResource TextSecondaryBrush}" />
 
                 <StackPanel x:Name="AccountForm" Spacing="9">
                     <TextBlock x:Name="EmailLabel" Text="电子邮箱" FontSize="14" FontWeight="Normal" />
@@ -93,7 +93,7 @@
                                  CornerRadius="9" Padding="40,10,12,10" />
                         <controls:LucideIcon Icon="Mail" Width="17" Height="17" Margin="14,0,0,0"
                                   HorizontalAlignment="Left" VerticalAlignment="Center"
-                                  Stroke="{StaticResource TextSecondaryBrush}" />
+                                  Stroke="{ThemeResource TextSecondaryBrush}" />
                     </Grid>
                     <TextBlock x:Name="PasswordLabel" Text="密码" FontSize="14" FontWeight="Normal" />
                     <Grid>
@@ -101,7 +101,7 @@
                                      Height="46" CornerRadius="9" Padding="40,10,44,10" />
                         <controls:LucideIcon Icon="Lock" Width="17" Height="17" Margin="14,0,0,0"
                                   HorizontalAlignment="Left" VerticalAlignment="Center"
-                                  Stroke="{StaticResource TextSecondaryBrush}" />
+                                  Stroke="{ThemeResource TextSecondaryBrush}" />
                     </Grid>
                     <Grid ColumnDefinitions="*,Auto">
                         <CheckBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="RememberBox" Content="记住我" IsChecked="True" />
@@ -121,7 +121,7 @@
                     <TextBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="SubLinkBox" PlaceholderText="粘贴订阅链接"
                              Height="46" CornerRadius="9" />
                     <TextBlock x:Name="SubNote" Text="链接仅保存在本机（DPAPI 加密）。" FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
 
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="LoginButton" Content="登录  →" HorizontalAlignment="Stretch"
@@ -133,7 +133,7 @@
                         HorizontalAlignment="Left"
                         Foreground="{StaticResource BrandPrimaryBrush}" />
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="WebLoginButton"
-                        HorizontalAlignment="Stretch" Background="White"
+                        HorizontalAlignment="Stretch" Background="{ThemeResource PanelBrush}"
                         BorderBrush="#8FB8FF" CornerRadius="24" Padding="0,9"
                         Click="WebLogin_Click">
                     <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
@@ -150,7 +150,7 @@
                         HorizontalAlignment="Center" Visibility="Collapsed"
                         Foreground="{StaticResource BrandPrimaryBrush}" />
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                    <TextBlock x:Name="NoAccountText" Text="还没有账户？" Foreground="{StaticResource TextSecondaryBrush}"
+                    <TextBlock x:Name="NoAccountText" Text="还没有账户？" Foreground="{ThemeResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />
                     <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="RegisterButton" Content="立即注册" Click="Register_Click"
                             Background="Transparent" BorderThickness="0"
@@ -159,21 +159,21 @@
                 <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center"
                             Margin="0,6,0,0">
                     <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Help_Click" Background="Transparent"
-                            BorderThickness="0" Foreground="{StaticResource TextSecondaryBrush}">
+                            BorderThickness="0" Foreground="{ThemeResource TextSecondaryBrush}">
                         <StackPanel Orientation="Horizontal" Spacing="5">
                             <controls:LucideIcon Icon="CircleHelp" Width="15" Height="15" VerticalAlignment="Center"
-                                                 Stroke="{StaticResource TextSecondaryBrush}" />
+                                                 Stroke="{ThemeResource TextSecondaryBrush}" />
                             <TextBlock x:Name="HelpText" Text="帮助中心" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <TextBlock Text="|" Foreground="{StaticResource TextSecondaryBrush}"
+                    <TextBlock Text="|" Foreground="{ThemeResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />
                     <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="TermsButton" Content="服务条款" Click="Terms_Click" Background="Transparent"
-                            BorderThickness="0" Foreground="{StaticResource TextSecondaryBrush}" />
-                    <TextBlock Text="|" Foreground="{StaticResource TextSecondaryBrush}"
+                            BorderThickness="0" Foreground="{ThemeResource TextSecondaryBrush}" />
+                    <TextBlock Text="|" Foreground="{ThemeResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />
                     <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PrivacyButton" Content="隐私政策" Click="Privacy_Click" Background="Transparent"
-                            BorderThickness="0" Foreground="{StaticResource TextSecondaryBrush}" />
+                            BorderThickness="0" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </StackPanel>
             </ScrollViewer>
