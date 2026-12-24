@@ -376,7 +376,7 @@
             <!-- Discard-unsaved confirm, centred over the drawer. -->
             <Grid x:Name="DiscardOverlay" Visibility="Collapsed"
                   Background="#47000000">
-                <Border Width="340" CornerRadius="16" Background="{ThemeResource PanelBrush}"
+                <Border Width="340" CornerRadius="20" Background="{ThemeResource PanelBrush}"
                         BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" Padding="24"
                         HorizontalAlignment="Center" VerticalAlignment="Center">
                     <StackPanel>

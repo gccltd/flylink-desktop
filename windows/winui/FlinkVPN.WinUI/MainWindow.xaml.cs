@@ -421,8 +421,130 @@ public sealed partial class MainWindow : Window
     public void RefreshFooter()
     {
         var s = AppState.Current;
-        FooterEmail.Text = s.Email ?? "未登录";
-        FooterSub.Text = s.Email == null ? "点击登录 · 个人账户" : "个人账户";
+        // Concept bottom-left, real data only: connection state,
+        // installed version, real plan name (never a fake 免费版).
+        FooterStatusText.Text = s.EngineState switch
+        {
+            "CONNECTED" => "已连接",
+            "BUSY" => "连接中…",
+            _ => "未连接",
+        };
+        FooterStatusDot.Fill = new SolidColorBrush(s.EngineState switch
+        {
+            "CONNECTED" => Color.FromArgb(255, 0x16, 0xA7, 0x79),
+            "BUSY" => Color.FromArgb(255, 0xD9, 0x7A, 0x06),
+            _ => Color.FromArgb(255, 0x89, 0x93, 0xA3),
+        });
+        FooterVersionText.Text =
+            $"v{UpdateChecker.CurrentVersion} · WinUI 3";
+        FooterPlan.Text = s.IsSignedIn ? s.PlanName : "未登录";
+        FooterEmail.Text = s.Email ?? "点击登录 · 个人账户";
+        FooterAvatarText.Text = string.IsNullOrEmpty(s.Email)
+            ? "F" : char.ToUpperInvariant(s.Email[0]).ToString();
+        UpgradeButton.Visibility = s.IsSignedIn
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void Upgrade_Click(object sender, RoutedEventArgs e) =>
+        await Windows.System.Launcher.LaunchUriAsync(
+            new Uri("https://web.flinkvpn.com/#portal=marketplace"));
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        var asset = await UpdateChecker.CheckLatestAsync();
+        if (asset == null)
+        {
+            ShowToast(InfoBarSeverity.Informational,
+                "已是最新版本，或暂时无法检查更新。");
+            return;
+        }
+        await OfferUpdateAsync(asset, manual: true);
+    }
+
+    private bool _updateDialogOpen;
+    /// <summary>Concept update dialog: frosted rounded card with
+    /// version + release notes, 立即更新 runs the silent chain,
+    /// 稍后 silences this version for auto-checks.</summary>
+    public async Task OfferUpdateAsync(UpdateChecker.UpdateAsset asset,
+        bool manual)
+    {
+        if (_updateDialogOpen) return;
+        if (!manual && SettingsStore.Current.DismissedUpdateVersion
+                == asset.Version) return;
+        _updateDialogOpen = true;
+        try
+        {
+            var notes = (asset.Notes ?? "").Trim();
+            if (notes.Length > 600) notes = notes[..600] + "…";
+            var body = new StackPanel { Spacing = 8, MaxWidth = 420 };
+            body.Children.Add(new TextBlock
+            {
+                Text = $"新版本 v{asset.Version}（当前 v{UpdateChecker.CurrentVersion}）",
+                FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            if (notes.Length > 0)
+                body.Children.Add(new TextBlock
+                {
+                    Text = notes, FontSize = 13,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = (Brush)Application.Current.Resources[
+                        "TextSecondaryBrush"],
+                });
+            var dialog = new ContentDialog
+            {
+                Title = "发现新版本",
+                Content = body,
+                PrimaryButtonText = "立即更新",
+                CloseButtonText = "稍后",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = Content.XamlRoot,
+            };
+            dialog.Resources["ContentDialogBackground"] = new AcrylicBrush
+            {
+                TintColor = Color.FromArgb(255, 255, 255, 255),
+                TintOpacity = 0.72, TintLuminosityOpacity = 0.9,
+                FallbackColor = Color.FromArgb(255, 244, 249, 255),
+            };
+            dialog.Resources["ContentDialogCornerRadius"] =
+                new CornerRadius(18);
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+                await RunUpdateAsync(asset);
+            else
+            {
+                SettingsStore.Current.DismissedUpdateVersion =
+                    asset.Version;
+                SettingsStore.Save();
+            }
+        }
+        finally { _updateDialogOpen = false; }
+    }
+
+    private async Task RunUpdateAsync(UpdateChecker.UpdateAsset asset)
+    {
+        try
+        {
+            var gen = BeginProgressToast("正在下载更新…");
+            void Progress(string stage, int percent) =>
+                DispatcherQueue.TryEnqueue(() => UpdateProgressToast(gen,
+                    percent >= 0 ? $"{stage} {percent}%…" : $"{stage}…"));
+            if (await UpdateChecker.TrySilentUpdateAsync(asset, Progress))
+            {
+                ShowToast(InfoBarSeverity.Success,
+                    $"新版本 {asset.Version} 正在静默安装，完成后自动重启。");
+                return;
+            }
+            await UpdateChecker.DownloadVerifyAndLaunchAsync(asset, Progress);
+            ShowToast(InfoBarSeverity.Success,
+                $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。");
+            await Task.Delay(800);
+            ExitApp();
+        }
+        catch (Exception ex)
+        {
+            ShowToast(InfoBarSeverity.Error, ex.Message);
+        }
     }
 
     private void Nav_SelectionChanged(NavigationView sender,

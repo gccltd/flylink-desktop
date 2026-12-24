@@ -107,7 +107,7 @@
             </StackPanel>
             <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Node_Click" HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch" Background="{ThemeResource PanelBrush}"
-                    BorderBrush="{ThemeResource DividerBrush}" CornerRadius="10"
+                    BorderBrush="{ThemeResource SoftBorderBrush}" CornerRadius="16"
                     Padding="14,10">
                 <Grid ColumnDefinitions="Auto,*,Auto">
                     <controls:FlagChip x:Name="NodeFlag" Width="44" Height="32"

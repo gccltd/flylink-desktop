@@ -49,7 +49,7 @@
                  Item margin insets the fill from the panel edge
                  so the rounded corners actually show. -->
             <Style TargetType="ComboBoxItem">
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="10" />
                 <Setter Property="Margin" Value="4,2" />
                 <Setter Property="Padding" Value="12,8" />
                 <Setter Property="FontFamily"

@@ -127,6 +127,7 @@ public sealed partial class HomePage : Page
             },
         };
         StartBreathing(_connected);
+        MainWindow.Instance?.RefreshFooter();
         if (_connected) _ = RefreshExitIpAsync();
         else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); SetSpeed(DownSpeed, 0); SetSpeed(UpSpeed, 0); }
         PowerButton.BorderBrush = new SolidColorBrush(

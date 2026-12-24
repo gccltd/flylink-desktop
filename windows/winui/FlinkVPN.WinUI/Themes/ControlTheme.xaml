@@ -22,7 +22,8 @@
             <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#DCEBFF" />
             <!-- Round15 dropdown: white rounded panel,
             light-blue rounded selected/hover. -->
-            <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+            <CornerRadius x:Key="OverlayCornerRadius">18</CornerRadius>
+            <CornerRadius x:Key="ContentDialogCornerRadius">18</CornerRadius>
             <Thickness x:Key="ComboBoxDropdownBorderPadding">4</Thickness>
             <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#FFFFFF" />
             <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#DCE9F7" />
@@ -43,7 +44,8 @@
             <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#24426A" />
             <!-- Round15 dropdown, dark twin of the light
             white panel: dark panel, blue selected. -->
-            <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+            <CornerRadius x:Key="OverlayCornerRadius">18</CornerRadius>
+            <CornerRadius x:Key="ContentDialogCornerRadius">18</CornerRadius>
             <Thickness x:Key="ComboBoxDropdownBorderPadding">4</Thickness>
             <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#162336" />
             <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#2A3D57" />

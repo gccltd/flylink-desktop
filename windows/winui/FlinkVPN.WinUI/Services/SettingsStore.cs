@@ -23,6 +23,9 @@ public sealed class ShellSettings
     public List<SplitRule>? Rules { get; set; }
     /// <summary>其余流量（兜底）: proxy|direct.</summary>
     public string FallbackAction { get; set; } = "proxy";
+    /// <summary>Update version the user tapped 稍后 on; the
+    /// auto-check dialog stays silent for that version.</summary>
+    public string DismissedUpdateVersion { get; set; } = "";
 
     [JsonIgnore]
     public List<SplitRule> EffectiveRules =>
