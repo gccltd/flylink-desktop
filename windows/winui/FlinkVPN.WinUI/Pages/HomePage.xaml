@@ -59,7 +59,7 @@
         </Style>
     </Page.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-    <Grid Padding="32,22,32,20" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="14">
+    <Grid Padding="32,22,32,20" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="10">
         <Image Source="ms-appx:///Assets/atlas.png" Stretch="Fill"
                Grid.RowSpan="5" Margin="-32,-22,-32,-20" Opacity="0.4"
                IsHitTestVisible="False" />
@@ -140,7 +140,7 @@
                     <TextBlock Text="连接信息" FontSize="15" />
                     <Grid ColumnDefinitions="*,Auto"><TextBlock Text="协议" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="ProtoText" Grid.Column="1" Text="—" /></Grid>
                     <Grid ColumnDefinitions="*,Auto"><TextBlock Text="延迟" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="LatencyText2" Grid.Column="1" Text="—" /></Grid>
-                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="剩余流量" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="TrafficText" Grid.Column="1" Text="—" /></Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="剩余" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" /><TextBlock x:Name="TrafficText" Text="—" VerticalAlignment="Center" /></StackPanel>
                     <controls:RemainingBar x:Name="TrafficBar" Height="8" />
                     <TextBlock x:Name="PlanText" Text="" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
@@ -162,9 +162,9 @@
                 <StackPanel Spacing="8">
                     <TextBlock Text="分流模式" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" />
                     <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
-                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeGlobal" Content="全局模式" Tag="global" Click="Mode_Click" CornerRadius="10" HorizontalAlignment="Stretch" />
-                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeRule" Grid.Column="1" Content="规则模式" Tag="rule" Click="Mode_Click" CornerRadius="10" HorizontalAlignment="Stretch" />
-                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeAuto" Grid.Column="2" Content="自动分流" Tag="auto" Click="Mode_Click" CornerRadius="10" HorizontalAlignment="Stretch" />
+                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeGlobal" Content="全局模式" Tag="global" Click="Mode_Click" FontSize="13" Padding="4,6" CornerRadius="10" HorizontalAlignment="Stretch" />
+                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeRule" Grid.Column="1" Content="规则模式" Tag="rule" Click="Mode_Click" FontSize="13" Padding="4,6" CornerRadius="10" HorizontalAlignment="Stretch" />
+                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeAuto" Grid.Column="2" Content="自动分流" Tag="auto" Click="Mode_Click" FontSize="13" Padding="4,6" CornerRadius="10" HorizontalAlignment="Stretch" />
                     </Grid>
                 </StackPanel>
             </Border>
