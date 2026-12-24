@@ -8,7 +8,8 @@ struct FlinkVPNMacMain {
         if let i = args.firstIndex(of: "--render-shots"), i + 1 < args.count {
             // CI screenshot mode: render each page to PNG and exit.
             let dir = args[i + 1]
-            MainActor.assumeIsolated { RenderShots.run(dir: dir) }
+            Task { @MainActor in RenderShots.run(dir: dir); exit(0) }
+            RunLoop.main.run()
             return
         }
         FlinkVPNApp.main()
@@ -95,8 +96,8 @@ struct Card<Content: View>: View {
 struct HomeView: View {
     @State private var notice: String?
     @State private var breathing = false
-    var body: some View {
-        ScrollView {
+    var body: some View { ScrollView { content } }
+    var content: some View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("首页").font(.largeTitle.bold())
                 Text("安全、快速、稳定地连接全球网络").foregroundStyle(.secondary)
@@ -160,7 +161,6 @@ struct HomeView: View {
                 }
             }
             .padding(24)
-        }
         .onAppear { breathing = true }
     }
 
@@ -272,12 +272,11 @@ struct MenuBarView: View {
     }
 }
 
-@MainActor
 enum RenderShots {
-    static func run(dir: String) {
+    @MainActor static func run(dir: String) {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let pages: [(String, AnyView)] = [
-            ("mac-home", AnyView(ContentView().frame(width: 1120, height: 760))),
+            ("mac-home", AnyView(HomeView().content.frame(width: 900, height: 760))),
             ("mac-menubar", AnyView(MenuBarView())),
         ]
         for (name, view) in pages {

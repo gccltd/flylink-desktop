@@ -1,4 +1,4 @@
-// swift-tools-version:5.9
+// swift-tools-version:5.8
 import PackageDescription
 
 // FlinkVPN macOS native shell (SwiftUI). Universal binary (arm64 + x86_64)
