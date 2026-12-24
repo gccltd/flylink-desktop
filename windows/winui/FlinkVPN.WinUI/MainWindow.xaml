@@ -113,7 +113,7 @@
                          Fill="#16A779" VerticalAlignment="Center" />
                 <TextBlock x:Name="ToastText" FontSize="14" Foreground="#202938" MaxWidth="560"
                            TextWrapping="Wrap" VerticalAlignment="Center" />
-                <Button FontFamily="{StaticResource FlinkFontFamily}" Content="✕"
+                <Button x:Name="ToastClose" FontFamily="{StaticResource FlinkFontFamily}" Content="✕"
                         Click="ToastClose_Click" Background="Transparent"
                         BorderThickness="0" Padding="6,2" FontSize="12"
                         Foreground="{ThemeResource TextSecondaryBrush}" />

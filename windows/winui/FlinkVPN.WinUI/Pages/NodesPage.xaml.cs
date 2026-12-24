@@ -114,14 +114,11 @@ public sealed partial class NodesPage : Page
 
     // ---------- probe / refresh feedback ----------
 
-    private void SetBusy(bool busy, string status)
+    private void SetBusy(bool busy)
     {
         _busy = busy;
         ProbeButton.IsEnabled = !busy;
         RefreshButton.IsEnabled = !busy;
-        BusyRing.IsActive = busy;
-        BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        StatusText.Text = status;
     }
 
     private async void ProbeButton_Click(object sender, RoutedEventArgs e)
@@ -133,16 +130,17 @@ public sealed partial class NodesPage : Page
             ShowInfo("暂无可测节点，请先登录或导入订阅链接，再测延迟。");
             return;
         }
-        SetBusy(true, $"延迟测试中 0/{targets}…");
+        SetBusy(true);
+        MainWindow.ShowProgressToast($"延迟测试中 0/{targets}…");
         try
         {
             var (ok, failed, total) = await LatencyProbe.ProbeAllAsync(
                 AppState.Current.Nodes,
                 (done, all) => DispatcherQueue.TryEnqueue(() =>
-                    StatusText.Text = $"延迟测试中 {done}/{all}…"));
+                    MainWindow.ShowProgressToast(
+                        $"延迟测试中 {done}/{all}…")));
             if (SortBox.SelectedIndex == 1) Bind();
-            SetBusy(false,
-                $"延迟测试完成 · {DateTime.Now:HH:mm:ss}");
+            SetBusy(false);
             ShowInfo(failed == 0
                     ? $"延迟测试完成：{ok} 个节点全部正常。"
                     : $"延迟测试完成：{ok} 个正常，{failed} 个超时/失败（见每行结果）。",
@@ -151,28 +149,28 @@ public sealed partial class NodesPage : Page
         }
         catch (Exception ex)
         {
-            SetBusy(false, "延迟测试失败");
-            ShowInfo(ex.Message);
+            SetBusy(false);
+            ShowInfo($"延迟测试失败：{ex.Message}", InfoBarSeverity.Error);
         }
     }
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        SetBusy(true, "正在刷新节点…");
+        SetBusy(true);
+        MainWindow.ShowProgressToast("同步中…");
         try
         {
             await AccountSync.SyncAsync();
             Bind();
             var count = AppState.Current.Nodes.Count;
-            SetBusy(false,
-                $"已刷新 · 共 {count} 个 · {DateTime.Now:HH:mm:ss}");
-            ShowInfo($"节点已刷新，共 {count} 个。",
+            SetBusy(false);
+            ShowInfo($"同步完成：共 {count} 个节点。",
                 InfoBarSeverity.Success);
         }
         catch (Exception ex)
         {
-            SetBusy(false, "刷新失败");
-            ShowInfo(ex.Message);
+            SetBusy(false);
+            ShowInfo($"同步失败：{ex.Message}", InfoBarSeverity.Error);
         }
     }
     private void SortBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => Bind();

@@ -26,9 +26,21 @@ public sealed partial class MainWindow : Window
     public static void ShowToast(InfoBarSeverity severity, string message) =>
         Instance?.ShowToastCore(severity, message);
 
-    private void ShowToastCore(InfoBarSeverity severity, string message)
+    /// <summary>Round12 (Yi): in-progress work (latency probe
+    /// 16/16, sync) lives in the same top-centre capsule, not
+    /// as separate page-corner text. Progress stays until the
+    /// completion ShowToast replaces it in place
+    /// (延迟测试中 → 延迟测试完成, 同步中 → 同步完成).</summary>
+    public static void ShowProgressToast(string message) =>
+        Instance?.ShowToastCore(InfoBarSeverity.Informational, message,
+            progress: true);
+
+    private void ShowToastCore(InfoBarSeverity severity, string message,
+        bool progress = false)
     {
         ToastText.Text = message;
+        ToastClose.Visibility = progress
+            ? Visibility.Collapsed : Visibility.Visible;
         ToastDot.Fill = new SolidColorBrush(severity switch
         {
             InfoBarSeverity.Success => Windows.UI.Color.FromArgb(255, 0x16, 0xA7, 0x79),
@@ -39,7 +51,7 @@ public sealed partial class MainWindow : Window
         ToastCapsule.Visibility = Visibility.Visible;
         ToastCapsule.Opacity = 1;
         _toastTimer.Stop();
-        _toastTimer.Start();
+        if (!progress) _toastTimer.Start();
     }
 
     private void ToastClose_Click(object sender, RoutedEventArgs e)
@@ -147,8 +159,11 @@ public sealed partial class MainWindow : Window
         }
 
         if (!string.IsNullOrEmpty(capture) && capturePage is "home" or "nodes")
-            ShowToastCore(InfoBarSeverity.Success,
-                capturePage == "home" ? "同步完成。" : "延迟测试完成：节点全部正常。");
+            if (capturePage == "home")
+                ShowToastCore(InfoBarSeverity.Success, "同步完成。");
+            else
+                ShowToastCore(InfoBarSeverity.Informational,
+                    "延迟测试中 12/16…", progress: true);
         if (!string.IsNullOrEmpty(capture))
             _ = CaptureAsync(capture, capturePage == "tray" ? _trayPopup!.Content : Content);
     }

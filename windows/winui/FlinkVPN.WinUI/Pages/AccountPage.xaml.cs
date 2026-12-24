@@ -46,6 +46,7 @@ public sealed partial class AccountPage : Page
         SyncButton.IsEnabled = false;
         AppState.Current.SyncState = "同步中";
         Apply();
+        MainWindow.ShowProgressToast("同步中…");
         try
         {
             await AccountSync.SyncAsync();
@@ -54,7 +55,7 @@ public sealed partial class AccountPage : Page
         catch (Exception ex)
         {
             AppState.Current.SyncState = "同步失败";
-            MainWindow.ShowToast(InfoBarSeverity.Error, ex.Message);
+            MainWindow.ShowToast(InfoBarSeverity.Error, $"同步失败：{ex.Message}");
         }
         finally { SyncButton.IsEnabled = true; Apply(); }
     }
