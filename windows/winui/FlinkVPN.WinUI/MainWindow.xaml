@@ -88,15 +88,26 @@
                 <StackPanel Orientation="Horizontal" Spacing="14"
                             HorizontalAlignment="Right" VerticalAlignment="Top"
                             Margin="0,10,168,0">
+                    <!-- Round14 (Yi): F mark first = message notifications,
+                         red dot when unread > 0, click opens web
+                         portal. No backend unread source yet, dot
+                         stays hidden until a real count arrives. -->
+                    <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Social_Click" Tag="messages" Background="Transparent"
+                            BorderThickness="0" Padding="4" ToolTipService.ToolTip="消息通知">
+                        <Grid Width="26" Height="26">
+                            <controls:BrandMark Width="22" Height="22"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Ellipse x:Name="UnreadDot" Width="9" Height="9" Fill="#E5484D"
+                                     Stroke="White" StrokeThickness="1.5"
+                                     HorizontalAlignment="Right" VerticalAlignment="Top"
+                                     Visibility="Collapsed" />
+                        </Grid>
+                    </Button>
                     <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Social_Click" Tag="telegram" Background="Transparent"
                             BorderThickness="0" Padding="4" ToolTipService.ToolTip="Telegram">
                         <Border Width="26" Height="26" CornerRadius="13" Background="#229ED9">
                             <Path Width="15" Height="15" Stretch="Uniform" Fill="White" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M21.9 4.4 19 19.1c-.2 1-.8 1.2-1.7.8l-4.6-3.4-2.2 2.1c-.3.3-.5.5-1 .5l.4-4.7L18.4 7c.4-.3-.1-.5-.6-.2L7.3 13.4 2.8 12c-1-.3-1-1 .2-1.4l17.6-6.8c.8-.3 1.5.2 1.3.6Z" />
                         </Border>
-                    </Button>
-                    <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Social_Click" Tag="site" Background="Transparent"
-                            BorderThickness="0" Padding="4" ToolTipService.ToolTip="官网">
-<controls:BrandMark Width="22" Height="22" />
                     </Button>
                     <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Social_Click" Tag="github" Background="Transparent"
                             BorderThickness="0" Padding="4" ToolTipService.ToolTip="GitHub">

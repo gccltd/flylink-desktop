@@ -159,7 +159,11 @@ public sealed partial class MainWindow : Window
 
         var capture = Environment.GetEnvironmentVariable("FLINK_CAPTURE");
         var capturePage = Environment.GetEnvironmentVariable("FLINK_CAPTURE_PAGE") ?? "home";
-        if (!string.IsNullOrEmpty(capture)) AppState.ApplyCaptureFixture();
+        if (!string.IsNullOrEmpty(capture))
+        {
+            AppState.ApplyCaptureFixture();
+            SetUnreadCount(1); // fixture only: verify red dot renders
+        }
 
         ApplyLanguage();
         SettingsStore.LanguageChanged += ApplyLanguage;
@@ -392,12 +396,26 @@ public sealed partial class MainWindow : Window
         else ShowLogin();
     }
 
+    /// <summary>Unread message count for the F-mark red dot.
+    /// No backend notification source exists yet (portal has
+    /// no unread API), so this stays 0 and the dot hidden
+    /// until a real count is wired in - never faked.</summary>
+    public void SetUnreadCount(int count) =>
+        UnreadDot.Visibility = count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+
     private async void Social_Click(object sender, RoutedEventArgs e)
     {
         var url = (sender as Button)?.Tag as string switch
         {
             "telegram" => "https://t.me/flyline_vpn_bot",
             "github" => "https://github.com/gccltd/flylink-desktop",
+            // Yi round14: F mark = message notifications. The
+            // web portal has no message-list page yet
+            // (/messages, /web/messages, /notifications all
+            // 404, checked 2026-12-23), so land on the portal
+            // itself instead of a dead link.
+            "messages" => "https://portal.flinkvpn.com",
             _ => "https://flinkvpn.com",
         };
         await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
