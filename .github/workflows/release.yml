@@ -49,10 +49,8 @@ jobs:
           if ($csproj -ne $version) {
             throw "WinUI csproj Version $csproj does not equal tag version $version"
           }
-          $app = Get-Content app/src/commonMain/kotlin/com/flylink/desktop/App.kt -Raw
-          if ($app -notmatch ('const val FlinkAppVersion = "' + [regex]::Escape($version) + '"')) {
-            throw "FlinkAppVersion does not equal tag version $version"
-          }
+          # Compose GUI frozen at 0.1.17; WinUI csproj is the
+          # single release version source since v0.2.0.
           $notes = "docs/release-notes/v$version.md"
           if (-not (Test-Path $notes)) { throw "release notes missing: $notes" }
           Add-Content $env:GITHUB_ENV "FLYLINK_VERSION=$version"

@@ -185,7 +185,7 @@ class ReleaseLicensesMacosSourceTest {
             ".msi.sha256",
             "gh release create",
             "docs/release-notes/v",
-            "FlinkAppVersion",
+            "FlinkVPN.WinUI.csproj",
         )) {
             assertTrue(marker in release, "release.yml missing $marker")
         }
