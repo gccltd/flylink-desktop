@@ -9,7 +9,6 @@ public sealed class ShellSettings
     public bool AutoStart { get; set; }
     public bool AutoConnect { get; set; }
     public bool KillSwitch { get; set; }
-    public string CloseBehavior { get; set; } = "tray"; // tray|exit
     public string Theme { get; set; } = "system";
     public string FontSize { get; set; } = "standard";
     public string Language { get; set; } = "zh"; // zh|en

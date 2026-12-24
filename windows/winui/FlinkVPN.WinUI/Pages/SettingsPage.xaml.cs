@@ -15,7 +15,6 @@ public sealed partial class SettingsPage : Page
         AutoStartToggle.IsOn = s.AutoStart;
         AutoConnectToggle.IsOn = s.AutoConnect;
         KillSwitchToggle.IsOn = s.KillSwitch;
-        SelectByTag(CloseBox, s.CloseBehavior);
         SelectByTag(ThemeBox, s.Theme);
         SelectByTag(FontSizeBox, s.FontSize);
         SelectByTag(LanguageBox, s.Language);
@@ -44,7 +43,6 @@ public sealed partial class SettingsPage : Page
         s.AutoStart = AutoStartToggle.IsOn;
         s.AutoConnect = AutoConnectToggle.IsOn;
         s.KillSwitch = KillSwitchToggle.IsOn;
-        s.CloseBehavior = TagOf(CloseBox);
         s.Theme = TagOf(ThemeBox);
         s.FontSize = TagOf(FontSizeBox);
         s.Language = TagOf(LanguageBox);

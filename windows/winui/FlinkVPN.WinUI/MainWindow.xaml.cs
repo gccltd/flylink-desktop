@@ -227,17 +227,10 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += (_, e) =>
         {
             if (_exiting) return;
+            // Yi 2026-12-24: closing the main window exits the
+            // app directly, never minimizes to tray.
             e.Cancel = true;
-            if (SettingsStore.Current.CloseBehavior == "exit") ExitApp();
-            else
-            {
-                AppWindow.Hide();
-                // Tray-resident: return resident pages to the OS;
-                // they fault back in on show. Private memory is
-                // already ~46MB; this trims the shared-page set.
-                GC.Collect();
-                EmptyWorkingSet(GetCurrentProcess());
-            }
+            ExitApp();
         };
 
         var capture = Environment.GetEnvironmentVariable("FLINK_CAPTURE");
