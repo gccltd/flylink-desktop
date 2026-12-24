@@ -39,9 +39,16 @@ public sealed class SpeedCurve : Grid
         { _fill.Points.Clear(); _line.Points.Clear(); return; }
         var max = Math.Max(_samples.Max(), 1024);
         var pts = new PointCollection();
-        for (var i = 0; i < _samples.Count; i++)
+        // Stretch the samples we have across the full card
+        // width (Yi: blank right half while history fills).
+        if (_samples.Count == 1)
         {
-            var x = _samples.Count == 1 ? w : w * i / 59.0;
+            var y1 = h - 2 - (h - 6) * (_samples[0] / max);
+            pts.Add(new Point(0, y1)); pts.Add(new Point(w, y1));
+        }
+        for (var i = 0; _samples.Count > 1 && i < _samples.Count; i++)
+        {
+            var x = w * i / (_samples.Count - 1.0);
             var y = h - 2 - (h - 6) * (_samples[i] / max);
             pts.Add(new Point(x, y));
         }

@@ -17,6 +17,7 @@ public sealed partial class HomePage : Page
     private static readonly HttpClient _http = MakeHttp();
     private int _exitIpGen;
     private Storyboard? _breath;
+    private string? _latencyProbeKey;
     private static HttpClient MakeHttp()
     {
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
@@ -72,9 +73,33 @@ public sealed partial class HomePage : Page
         LatencyText.Text = node?.Latency ?? "— ms";
         PaintLatency(node?.Latency);
         LatencyText2.Text = node?.Latency ?? "—";
+        EnsureLatency(node);
         ProtoText.Text = string.IsNullOrEmpty(s.SelectedProtocol) ? "—" : s.SelectedProtocol.ToUpperInvariant();
         AutoReconnectToggle.IsOn = SettingsStore.Current.AutoConnect;
         PaintMode();
+    }
+    // Home latency must be a real measured ms, not "—":
+    // probe the selected node once per selection/connection
+    // when no measured value exists yet (Yi).
+    private void EnsureLatency(AppState.NodeItem? node)
+    {
+        if (node == null || string.IsNullOrEmpty(node.Host)) return;
+        if (node.Latency?.EndsWith(" ms") == true) return;
+        var key = node.Id + "|" + _connected;
+        if (_latencyProbeKey == key) return;
+        _latencyProbeKey = key;
+        LatencyText.Text = "测试中";
+        _ = Task.Run(async () =>
+        {
+            var result = await LatencyProbe.ProbeNodeAsync(node);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (AppState.Current.SelectedNodeId != node.Id) return;
+                LatencyText.Text = result;
+                LatencyText2.Text = result;
+                PaintLatency(result);
+            });
+        });
     }
     private async Task RefreshStatusAsync()
     {
@@ -141,6 +166,9 @@ public sealed partial class HomePage : Page
             ? Windows.UI.Color.FromArgb(255, 0x9F, 0xE3, 0xC8)
             : Windows.UI.Color.FromArgb(255, 0xB9, 0xD4, 0xF5));
         StartBreathing(_connected);
+        if (_connected)
+            EnsureLatency(AppState.Current.Nodes.FirstOrDefault(
+                n => n.Id == AppState.Current.SelectedNodeId));
         MainWindow.Instance?.RefreshFooter();
         if (_connected) _ = RefreshExitIpAsync();
         else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); SetSpeed(DownSpeed, 0); SetSpeed(UpSpeed, 0); }
