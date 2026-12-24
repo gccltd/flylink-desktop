@@ -508,7 +508,6 @@ public sealed partial class MainWindow : Window
             };
             dialog.Resources["ContentDialogBackground"] = new AcrylicBrush
             {
-                BackgroundSource = AcrylicBackgroundSource.Backdrop,
                 TintColor = Color.FromArgb(255, 255, 255, 255),
                 TintOpacity = 0.72, TintLuminosityOpacity = 0.9,
                 FallbackColor = Color.FromArgb(255, 244, 249, 255),

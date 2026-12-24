@@ -302,7 +302,7 @@
                 <!-- Round11: near-opaque acrylic so node rows and
                      the bottom bar no longer ghost through. -->
                 <Border.Background>
-                    <AcrylicBrush BackgroundSource="Backdrop" TintColor="#F4F9FF" TintOpacity="0.92"
+                    <AcrylicBrush TintColor="#F4F9FF" TintOpacity="0.92"
                                   TintLuminosityOpacity="0.95"
                                   FallbackColor="#F4F9FF" />
                 </Border.Background>
