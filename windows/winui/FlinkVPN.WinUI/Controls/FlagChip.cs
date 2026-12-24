@@ -188,13 +188,13 @@ public sealed class FlagChip : Grid
             Width = fw,
             Height = fh,
             Clip = IsCircle
-                ? new EllipseGeometry
+                ? (Geometry)new EllipseGeometry
                 {
                     Center = new Windows.Foundation.Point(fw / 2, fh / 2),
                     RadiusX = fw / 2,
                     RadiusY = fh / 2,
                 }
-                : new RectangleGeometry
+                : (Geometry)new RectangleGeometry
                 {
                     Rect = new Windows.Foundation.Rect(0, 0, fw, fh),
                 },
