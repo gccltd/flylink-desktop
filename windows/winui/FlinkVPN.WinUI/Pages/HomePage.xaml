@@ -67,7 +67,7 @@
              of ~3000 Ellipse elements) plus the round7 animated
              overlay (meteors + waves, Compose ~20fps split). -->
         <Image Source="ms-appx:///Assets/atlas.png" Stretch="Fill"
-               Grid.RowSpan="3" Margin="-36,-28,-36,-24"
+               Grid.RowSpan="3" Margin="-36,-28,-36,-24" Opacity="0.55"
                IsHitTestVisible="False" />
         <controls:AtlasOverlay Grid.RowSpan="3"
                                Margin="-36,-28,-36,-24" />

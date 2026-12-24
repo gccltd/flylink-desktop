@@ -90,12 +90,14 @@ public sealed partial class TrayPopupWindow : Window
             p.SetBorderAndTitleBar(true, false);
         }
         AppWindow.Closing += (_, e) => { e.Cancel = true; HidePopup(); };
+        Refresh();
+        FitHeightToContent();
+        WindowChrome.ResizeLogical(this, LogicalWidth, LogicalHeight);
         Activated += (_, e) =>
         {
             if (e.WindowActivationState == WindowActivationState.Deactivated)
                 HidePopup();
         };
-        Refresh();
     }
 
     public void Refresh()
