@@ -7,10 +7,13 @@ using System.Text.RegularExpressions;
 
 namespace FlinkVPN.WinUI.Services;
 
-/// <summary>Grant connect chain ported from EngineController.kt +
-/// GrantBackend.kt + CngDeviceKey.kt. Same device key name, same proof
-/// payloads, same order: register -> provision -> challenge -> grant
-/// -> config staging -> engine.start. Grant never cached/logged.</summary>
+/// <summary>Connect chains ported from EngineController.kt +
+/// GrantBackend.kt + CngDeviceKey.kt. Account mode: register ->
+/// provision -> challenge -> grant -> config staging ->
+/// engine.start (same device key name and proof payloads; Grant
+/// never cached/logged). Subscription-link mode: locally generated
+/// single-node projection (SubLinkLocal) staged the same way and
+/// started through engine.startLocal, no Grant involved.</summary>
 public static class GrantConnect
 {
     private const string GrantOrigin = "https://agent-control.flinkvpn.com";
@@ -33,16 +36,29 @@ public static class GrantConnect
         if (!ipc.IsConnected)
         {
             var hello = await ipc.ConnectAsync(ct);
-            if (hello.EngineState == "CONNECTED") return "CONNECTED";
+            if (hello.EngineState == "CONNECTED")
+            {
+                state.ObserveEngineState("CONNECTED");
+                return "CONNECTED";
+            }
             if (hello.EngineState == "BUSY") throw new InvalidOperationException("连接服务忙，请稍后再试。(ENGINE_BUSY)");
         }
-        else if (await ipc.StatusAsync(ct) == "CONNECTED") return "CONNECTED";
+        else if (await ipc.StatusAsync(ct) == "CONNECTED")
+        {
+            state.ObserveEngineState("CONNECTED");
+            return "CONNECTED";
+        }
+
+        // Subscription-link identity connects locally; it has no
+        // access token and must never fall into the Grant chain.
+        if (state.AuthKind == "sublink")
+            return await ConnectLocalLockedAsync(ipc, ct);
 
         if (string.IsNullOrEmpty(state.AccessToken))
             throw new InvalidOperationException("还不能连接：请先登录。(NOT_SIGNED_IN)");
         var node = state.Nodes.FirstOrDefault(n => n.Id == state.SelectedNodeId)
-            ?? state.Nodes.FirstOrDefault();
-        if (node == null)
+            ?? state.Nodes.FirstOrDefault(n => !n.Info);
+        if (node == null || node.Info)
             throw new InvalidOperationException("还不能连接：没有可用的节点。(NO_NODE_SELECTED)");
         var nodeId = string.IsNullOrEmpty(node.GrantNodeId) ? node.Id : node.GrantNodeId;
         if (string.IsNullOrEmpty(nodeId))
@@ -80,7 +96,9 @@ public static class GrantConnect
                         throw new InvalidOperationException("连接失败：引擎未确认连接。(START_NOT_CONNECTED)");
                     }
                     state.SelectedNodeId = node.Id;
-                    state.EngineState = "CONNECTED";
+                    state.SelectedNodeName = node.Name;
+                    state.SelectedProtocol = node.Protocol.ToLowerInvariant();
+                    state.ObserveEngineState("CONNECTED");
                     return "CONNECTED";
                 }
                 finally { CryptographicOperations.ZeroMemory(issued.Projection); }
@@ -93,6 +111,113 @@ public static class GrantConnect
             }
         }
         throw new InvalidOperationException("连接失败，请重试。");
+    }
+
+    /// <summary>
+    /// Subscription-link connect (Compose localIntentProvider +
+    /// engine.startLocal): build the single-node projection for the
+    /// selected node with the current split mode / kill-switch
+    /// setting, stage it in chunks like the Grant path, and start
+    /// it on the local channel. Only a CONNECTED receipt shows
+    /// connected; anything else rolls back via engine.stop. The
+    /// projection copy is wiped either way.
+    /// </summary>
+    private static async Task<string> ConnectLocalLockedAsync(
+        EngineIpcClient ipc, CancellationToken ct)
+    {
+        var state = AppState.Current;
+        AppState.NodeItem? node;
+        if (!string.IsNullOrEmpty(state.SelectedNodeId))
+        {
+            node = state.Nodes.FirstOrDefault(
+                n => n.Id == state.SelectedNodeId);
+            if (node == null)
+                throw new InvalidOperationException(
+                    "所选节点已失效，请同步订阅后重新选择。(LOCAL_NODE_VANISHED)");
+        }
+        else
+        {
+            node = state.Nodes.FirstOrDefault(n => !n.Info);
+        }
+        if (node == null)
+            throw new InvalidOperationException(
+                "还不能连接：请先选择一个节点，再点连接。(NO_NODE_SELECTED)");
+        if (node.Info)
+            throw new InvalidOperationException(
+                "这个节点暂时不能连接，请同步订阅后重试或换一个节点。(LOCAL_NODE_UNAVAILABLE)");
+
+        var intent = await SubLinkLocal.BuildIntentAsync(
+            node.Id, node.Name,
+            SettingsStore.Current.Mode,
+            SettingsStore.Current.KillSwitch, ct);
+        try
+        {
+            var stagedRef = await StageConfigAsync(ipc, intent.Projection, ct);
+            var reported = await ipc.StartLocalAsync(stagedRef, ct);
+            if (reported != "CONNECTED")
+            {
+                try { await ipc.StopEngineAsync(ct); } catch { }
+                state.ObserveEngineState("DISCONNECTED");
+                throw new InvalidOperationException(
+                    "连接没有成功，当前未连接，请稍后再试。(START_NOT_CONNECTED)");
+            }
+            state.SelectedNodeId = node.Id;
+            state.SelectedNodeName = node.Name;
+            state.SelectedProtocol = node.Protocol.ToLowerInvariant();
+            state.ObserveEngineState("CONNECTED");
+            return "CONNECTED";
+        }
+        catch (IpcException ex)
+        {
+            // Helper refusal categories surface as a plain cause
+            // plus the code; the helper message itself is never
+            // echoed (it must not carry config content to the UI).
+            state.ObserveEngineState("FAILED");
+            throw MapLocalIpc(ex);
+        }
+        finally
+        {
+            intent.Wipe();
+        }
+    }
+
+    private static InvalidOperationException MapLocalIpc(IpcException ex)
+    {
+        var plain = ex.Code switch
+        {
+            "LOCAL_CONFIG_INVALID" or "CONFIG_INVALID" or
+            "CONFIG_UPLOAD_INVALID" or "CONFIG_DIGEST_MISMATCH" =>
+                "连接准备没有通过检查，当前未连接，请重新点连接。",
+            "CONFIG_PROJECTION_INVALID" =>
+                "节点连接信息不完整（节点地址未解析），当前未连接，请同步订阅后重试。",
+            "ENGINE_NOT_CONFIGURED" or "ENGINE_NOT_READY" =>
+                "连接服务尚未就绪，当前未连接，请稍后再试。",
+            "KILL_SWITCH_NOT_ENABLED" =>
+                "断网保护还没有就绪，当前未连接，请稍后再试。",
+            "OTHER_TUN_ACTIVE" =>
+                "检测到其他代理软件（如 Clash）接管了网络，请先关闭它的 TUN 模式再连接。",
+            "ENGINE_HEALTH_FAILED" =>
+                "连接引擎启动后没有响应，当前未连接，请稍后再试。",
+            "ENGINE_START_FAILED" =>
+                "连接引擎启动失败，当前未连接，请稍后再试。",
+            "ENGINE_BINARY_MISSING" or "ENGINE_BINARY_HASH_MISMATCH" =>
+                "连接组件缺失或损坏，当前未连接，请重新安装 FlinkVPN 后再试。",
+            "TUN_FAILED" or "TUN_MODE_UNSUPPORTED" =>
+                "虚拟网卡创建失败，当前未连接，请稍后再试。",
+            "NETTX_FAILED" or "GATEWAY_DISCOVERY_FAILED" =>
+                "网络路由设置失败，当前未连接，请稍后再试。",
+            "RECOVERY_REQUIRED" =>
+                "上次连接残留还没有清理完，当前未连接，请稍后再试。",
+            "ENGINE_ALREADY_CONNECTED" =>
+                "已经在连接中，请稍候。",
+            "IPC_UNKNOWN_TYPE" or "IPC_VERSION_UNSUPPORTED" =>
+                "客户端版本过旧，请更新 FlinkVPN 后再试。",
+            "IPC_TIMEOUT" or "IPC_CLOSED" or "IPC_UNAUTHORIZED" or
+            "IPC_MESSAGE_TOO_LARGE" or "ENGINE_NOT_RUNNING" =>
+                "连接服务还没有准备好，当前未连接，请稍后再试。",
+            _ => "连接失败，当前未连接，请稍后再试。",
+        };
+        return new InvalidOperationException($"{plain}({ex.Code})");
     }
 
     // ---- device key (CNG, shared with the Compose shell) ----

@@ -35,15 +35,16 @@ public static class SettingsStore
         return new();
     }
 
-    public static void Save()
+    public static bool Save()
     {
         try
         {
             Directory.CreateDirectory(Dir);
             File.WriteAllText(FilePath, JsonSerializer.Serialize(Current));
             ApplyAutoStart(Current.AutoStart);
+            return true;
         }
-        catch { /* settings save failure surfaces via UI badge */ }
+        catch { return false; }
     }
 
     private static void ApplyAutoStart(bool enabled)

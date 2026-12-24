@@ -14,6 +14,8 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_SELFTEST")))
+            Environment.Exit(AccountSync.SrpSelfTest() && SubLinkLocal.SelfTest() ? 0 : 3);
         _window = new MainWindow();
         ApplyTheme(SettingsStore.Current.Theme);
         _window.Activate();
@@ -33,6 +35,12 @@ public partial class App : Application
                 _window?.RefreshFooter();
                 await AccountSync.SyncAsync();
                 _window?.RefreshFooter();
+                if (SettingsStore.Current.AutoConnect)
+                {
+                    try { await GrantConnect.ConnectAsync(); }
+                    catch { /* home page shows real state + error on tap */ }
+                    _window?.RefreshFooter();
+                }
             }
             else
             {

@@ -41,7 +41,10 @@ public sealed partial class MainWindow : Window
         // No Mica/Acrylic backdrop: composition surfaces cost
         // working set; the sky gradient + wave strip carry the look.
         ExtendsContentIntoTitleBar = true;
-        AppWindow.Resize(new SizeInt32(1120, 744));
+        WindowChrome.ApplyIcon(this);
+        // Logical 1120x744 scaled by DPI: a raw physical resize
+        // squeezed the window to half size at 200% (Yi 2026-12-24).
+        WindowChrome.ResizeLogicalCentered(this, 1120, 744);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.Closing += (_, e) =>
         {
@@ -232,7 +235,17 @@ public sealed partial class MainWindow : Window
             }
             catch { /* status refresh shows real state */ }
         }
-        else { _trayPopup?.AppWindow.Hide(); ShowWindow(); Navigate("home"); }
+        else
+        {
+            // Tray power connects for real (was: only opened home).
+            try
+            {
+                AppState.Current.ObserveEngineState(
+                    await GrantConnect.ConnectAsync());
+            }
+            catch { ShowWindow(); Navigate("home"); }
+            _trayPopup?.Refresh();
+        }
     }
 
     public void Navigate(string tag)

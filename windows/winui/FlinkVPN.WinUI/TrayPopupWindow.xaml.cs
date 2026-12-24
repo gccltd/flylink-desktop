@@ -17,15 +17,25 @@ public sealed partial class TrayPopupWindow : Window
     {
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
-        AppWindow.Resize(new SizeInt32(360, 560));
+        WindowChrome.ApplyIcon(this);
+        // Logical size scaled by DPI (physical 360x560 was half
+        // size at 200% and read as "no tray UI", Yi 2026-12-24).
+        WindowChrome.ResizeLogical(this, 360, 560);
+        AppWindow.IsShownInSwitchers = false;
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
             p.IsResizable = false;
             p.IsMaximizable = false;
             p.IsMinimizable = false;
+            p.IsAlwaysOnTop = true;
             p.SetBorderAndTitleBar(true, false);
         }
-        AppWindow.Closing += (_, e) => { e.Cancel = true; AppWindow.Hide(); };
+        AppWindow.Closing += (_, e) => { e.Cancel = true; HidePopup(); };
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated)
+                HidePopup();
+        };
         Refresh();
     }
 
@@ -53,22 +63,40 @@ public sealed partial class TrayPopupWindow : Window
         TrafficBar.Value = s.TotalGb > 0 ? s.RemainingGb / s.TotalGb * 100 : 0;
     }
 
+    private DateTimeOffset _hiddenAt = DateTimeOffset.MinValue;
+
+    private void HidePopup()
+    {
+        if (!AppWindow.IsVisible) return;
+        AppWindow.Hide();
+        _hiddenAt = DateTimeOffset.Now;
+    }
+
     public void ToggleNearTray()
     {
-        if (AppWindow.IsVisible) { AppWindow.Hide(); return; }
+        if (AppWindow.IsVisible) { HidePopup(); return; }
+        // Clicking the tray icon deactivates (auto-hides) the popup
+        // first; without this guard the same click reopens it and
+        // left-click looks broken.
+        if (DateTimeOffset.Now - _hiddenAt < TimeSpan.FromMilliseconds(300)) return;
         Refresh();
+        var scale = WindowChrome.Scale(this);
+        var w = (int)Math.Round(360 * scale);
+        var h = (int)Math.Round(560 * scale);
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        AppWindow.Move(new PointInt32(area.X + area.Width - 380, area.Y + area.Height - 580));
+        AppWindow.MoveAndResize(new RectInt32(
+            area.X + area.Width - w - (int)Math.Round(12 * scale),
+            area.Y + area.Height - h - (int)Math.Round(12 * scale), w, h));
         AppWindow.Show();
         Activate();
     }
 
     private void OpenMain_Click(object sender, RoutedEventArgs e)
-    { AppWindow.Hide(); OpenMainRequested?.Invoke(); }
+    { HidePopup(); OpenMainRequested?.Invoke(); }
     private void Settings_Click(object sender, RoutedEventArgs e)
-    { AppWindow.Hide(); SettingsRequested?.Invoke(); }
+    { HidePopup(); SettingsRequested?.Invoke(); }
     private void Node_Click(object sender, RoutedEventArgs e)
-    { AppWindow.Hide(); NodesRequested?.Invoke(); }
+    { HidePopup(); NodesRequested?.Invoke(); }
     private void Power_Click(object sender, RoutedEventArgs e) => PowerRequested?.Invoke();
     private void More_Click(object sender, RoutedEventArgs e) => OpenMain_Click(sender, e);
     private void Exit_Click(object sender, RoutedEventArgs e) => ExitRequested?.Invoke();

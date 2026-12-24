@@ -16,6 +16,7 @@ public sealed class TrayIcon : IDisposable
     private const uint WM_USER = 0x0400;
     public const uint CallbackMessage = WM_USER + 0x51;
     private const uint WM_LBUTTONUP = 0x0202;
+    private const uint WM_LBUTTONDBLCLK = 0x0203;
     private const uint WM_RBUTTONUP = 0x0205;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -62,6 +63,8 @@ public sealed class TrayIcon : IDisposable
     private static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X; public int Y; }
@@ -101,7 +104,10 @@ public sealed class TrayIcon : IDisposable
 
     public TrayIcon(IntPtr hwnd, string iconPath)
     {
-        var hIcon = LoadImage(IntPtr.Zero, iconPath, 1 /*IMAGE_ICON*/, 32, 32,
+        // System small-icon metric (DPI-aware) instead of fixed 32.
+        var size = GetSystemMetrics(49 /*SM_CXSMICON*/);
+        if (size <= 0) size = 32;
+        var hIcon = LoadImage(IntPtr.Zero, iconPath, 1 /*IMAGE_ICON*/, size, size,
             0x00000010 /*LR_LOADFROMFILE*/);
         _data = new NOTIFYICONDATA
         {
@@ -133,7 +139,7 @@ public sealed class TrayIcon : IDisposable
     {
         if (msg != CallbackMessage) return false;
         var evt = (uint)(lParam.ToInt64() & 0xFFFF);
-        if (evt == WM_LBUTTONUP) LeftClick?.Invoke();
+        if (evt == WM_LBUTTONUP) LeftClick?.Invoke(); // DBLCLK ignored: would open+close
         else if (evt == WM_RBUTTONUP) RightClick?.Invoke();
         return true;
     }

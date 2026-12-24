@@ -23,7 +23,8 @@ public sealed partial class NodesPage : Page
             items = items.OrderBy(n => n.DisplayName).ToList();
         NodeList.ItemsSource = items;
         CountText.Text = items.Count > 0 ? $"共 {items.Count} 个" : "";
-        var sel = s.Nodes.FirstOrDefault(n => n.Id == s.SelectedNodeId);
+        var keepId = (NodeList.SelectedItem as AppState.NodeItem)?.Id;
+        var sel = s.Nodes.FirstOrDefault(n => n.Id == (keepId ?? s.SelectedNodeId));
         if (sel != null)
         {
             SelectedFlag.Code = sel.Flag;
@@ -55,6 +56,8 @@ public sealed partial class NodesPage : Page
     {
         SettingsStore.Current.Mode = (sender as Button)?.Tag as string ?? "auto";
         SettingsStore.Save(); ApplyMode();
+        if (AppState.Current.EngineState == "CONNECTED")
+            ShowInfo("模式已保存，下次连接生效。");
     }
     private void NodeList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -81,7 +84,14 @@ public sealed partial class NodesPage : Page
                 await MainWindow.Ipc.StopEngineAsync();
                 AppState.Current.EngineState = await GrantConnect.ConnectAsync();
             }
-            catch (Exception ex) { ShowInfo(ex.Message); }
+            catch (Exception ex)
+            {
+                // Stay on this page so the error is visible; engine
+                // was stopped, so state must not claim CONNECTED.
+                AppState.Current.ObserveEngineState("DISCONNECTED");
+                ShowInfo(ex.Message);
+                return;
+            }
             finally { UseNodeButton.IsEnabled = true; }
         }
         MainWindow.Instance?.Navigate("home");
@@ -105,8 +115,10 @@ public sealed partial class NodesPage : Page
         finally { RefreshButton.IsEnabled = true; }
     }
     private void SortBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => Bind();
-    private async void Rules_Click(object sender, RoutedEventArgs e) =>
-        await Windows.System.Launcher.LaunchUriAsync(new Uri("https://web.flinkvpn.com/#portal=dashboard"));
+    private void Rules_Click(object sender, RoutedEventArgs e) =>
+        // Rule drawer not ported yet; say so instead of jumping to
+        // the portal dashboard pretending it is rules.
+        ShowInfo("规则编辑暂未开放，当前按所选模式（全局/规则/自动）连接。");
     private void ShowInfo(string msg)
     { NodesInfo.Severity = InfoBarSeverity.Warning; NodesInfo.Message = msg; NodesInfo.IsOpen = true; }
 }

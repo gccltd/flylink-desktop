@@ -96,6 +96,15 @@ public static class AccountSync
             if (remember && refresh != null)
                 SaveSession(email, accountId, refresh, "cognito");
             SetSubLinkActive(false);
+            // Identity switch: the previous subscription identity's
+            // retained credentials and node list must not survive
+            // into account mode (Compose clearMemorySession +
+            // rawSubProxies reset). Sync repopulates account nodes.
+            SubLinkLocal.Clear();
+            AppState.Current.Nodes.Clear();
+            AppState.Current.SelectedNodeId = "";
+            AppState.Current.SelectedNodeName = "自动推荐";
+            AppState.Current.SelectedProtocol = "";
             return new LoginResult(false, null, null);
         }
         if (GetStr(response, "ChallengeName") == "SOFTWARE_TOKEN_MFA")
@@ -167,7 +176,10 @@ public static class AccountSync
             return new InvalidOperationException("动态验证码不正确或已过期，请重试。");
         if (sessionContext && (type.Contains("NotAuthorized") || type.Contains("UserNotFound")))
             return new InvalidOperationException("登录已过期，请重新登录。");
-        return new InvalidOperationException("邮箱或密码不正确，请核对后重试。");
+        if (type.Contains("NotAuthorized") || type.Contains("UserNotFound"))
+            return new InvalidOperationException("邮箱或密码不正确，请核对后重试。");
+        return new InvalidOperationException(
+            $"登录失败（{type.Split('#').LastOrDefault() ?? "未知错误"}），请稍后重试。");
     }
 
     // ---------- SRP ----------
@@ -190,8 +202,13 @@ public static class AccountSync
         "43DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF",
         NumberStyles.HexNumber);
     private static readonly BigInteger G = 2;
+    // TrimStart('0') is load-bearing: BigInteger.ToString("x")
+    // prepends a 0 when the top bit is set (N starts FF..), making
+    // 769 chars; without it K hashed an extra 00 byte and every
+    // SRP login failed as "wrong password" (Yi real-machine
+    // 2026-12-24). Correct K starts 538282c4.
     private static readonly BigInteger K = HexBig(HexHash("00" +
-        BigN.ToString("x").PadLeft(768, '0') + "02"));
+        BigN.ToString("x").TrimStart('0').PadLeft(768, '0') + "02"));
 
     private static (BigInteger, BigInteger) SrpClientKey()
     {
@@ -206,7 +223,9 @@ public static class AccountSync
         string secretBlockBase64, string timestamp)
     {
         var serverB = HexBig(serverBHex);
+        if (Mod(serverB, BigN) == 0) throw Protocol();
         var u = HexBig(HexHash(PadHex(largeA) + PadHex(serverB)));
+        if (u == 0) throw Protocol();
         var userPassHash = Sha256Hex(Encoding.UTF8.GetBytes($"{PoolName}{userId}:{password}"));
         var x = HexBig(HexHash(PadHex(saltHex) + userPassHash));
         var s = Mod(serverB - K * BigInteger.ModPow(G, x, BigN), BigN);
@@ -223,11 +242,14 @@ public static class AccountSync
     private static BigInteger Mod(BigInteger v, BigInteger m) => ((v % m) + m) % m;
     private static BigInteger HexBig(string hex) =>
         BigInteger.Parse("0" + hex, NumberStyles.HexNumber);
-    private static string PadHex(BigInteger v) => PadHex(v.ToString("x"));
+    private static string PadHex(BigInteger v) =>
+        PadHex(v.ToString("x").TrimStart('0'));
     private static string PadHex(string hex)
     {
-        var r = hex.ToLowerInvariant().TrimStart('0');
-        if (r.Length == 0) r = "0";
+        // No TrimStart: server SALT hex keeps its leading 00 bytes
+        // (Kotlin padHex parity); trimming broke ~1/512 users.
+        var r = hex.ToLowerInvariant();
+        if (r.Length == 0) r = "00";
         if (r.Length % 2 == 1) r = "0" + r;
         else if ("89abcdef".Contains(r[0])) r = "00" + r;
         return r;
@@ -249,6 +271,15 @@ public static class AccountSync
         return h2.ComputeHash(info)[..16];
     }
 
+    /// <summary>Offline known-answer check (CI FLINK_SELFTEST):
+    /// K must equal the Kotlin/Cognito value and PadHex must keep
+    /// a server SALT leading 00. No network, no credentials.</summary>
+    public static bool SrpSelfTest() =>
+        K.ToString("x").TrimStart('0') ==
+            "538282c4354742d7cbbde2359fcf67f9f5b3a6b08791e5011b43b8a5b66d9ee6"
+        && PadHex("007f") == "007f"
+        && PadHex("ff") == "00ff";
+
     // ---------- Portal sync ----------
     public static async Task SyncAsync(CancellationToken ct = default)
     {
@@ -256,8 +287,9 @@ public static class AccountSync
         if (state.AuthKind == "sublink")
         {
             var link = LoadSubLink() ?? throw new InvalidOperationException("订阅链接不存在，请重新登录。");
-            var artifact = await DownloadArtifactAsync(link, ct);
-            ApplyNodes(ParseNodes(artifact));
+            var artifact = await DownloadArtifactAsync(link, ct,
+                allowAnyOrigin: true);
+            ApplySubLinkArtifact(artifact);
             state.SyncState = "已同步";
             state.LastSync = DateTimeOffset.Now;
             return;
@@ -275,7 +307,8 @@ public static class AccountSync
         state.LastSync = DateTimeOffset.Now;
     }
 
-    private sealed class SessionExpiredException : Exception { }
+    private sealed class SessionExpiredException : Exception
+    { public SessionExpiredException() : base("登录已过期，请重新登录。") { } }
 
     private static async Task SyncPortalAsync(CancellationToken ct)
     {
@@ -394,12 +427,17 @@ public static class AccountSync
         }
     }
 
-    private static async Task<string> DownloadArtifactAsync(string url, CancellationToken ct)
+    private static async Task<string> DownloadArtifactAsync(string url,
+        CancellationToken ct, bool allowAnyOrigin = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.UserInfo.Length > 0)
             throw Protocol();
         var origin = $"{uri.Scheme}://{uri.Host}" + (uri.IsDefaultPort ? "" : $":{uri.Port}");
-        if (!SubscriptionOrigins.Contains(origin) && AppState.Current.AuthKind != "sublink")
+        // Account artifacts only from the portal subscription
+        // origins; a user-pasted subscription link is by definition
+        // any origin (allowAnyOrigin, set only on the sublink path
+        // so a failed import cannot flip AuthKind early).
+        if (!SubscriptionOrigins.Contains(origin) && !allowAnyOrigin)
             throw new InvalidOperationException("订阅地址不在允许范围内，已拒绝下载。");
         async Task<HttpResponseMessage> Send(HttpClient client)
         {
@@ -517,7 +555,13 @@ public static class AccountSync
         return (url, plan);
     }
 
-    private static List<AppState.NodeItem> ParseNodes(string artifact)
+    /// <summary>Display nodes only; credentials never enter
+    /// NodeItem. In subscription mode nodes carry no Grant node id
+    /// (local channel only, SubLinkLocal retains the raw config)
+    /// and URI nodes without a #name / vmess ps names are shown
+    /// under their endpoint, matching Compose.</summary>
+    private static List<AppState.NodeItem> ParseNodes(string artifact,
+        bool subLink = false)
     {
         var nodes = new List<AppState.NodeItem>();
         if (artifact.Length > 4_000_000) return nodes;
@@ -533,14 +577,15 @@ public static class AccountSync
             if (!f.TryGetValue("name", out var name) || string.IsNullOrWhiteSpace(name)) return;
             var protocol = f.GetValueOrDefault("type", "").ToLowerInvariant();
             if (protocol.Length == 0) return;
-            if (Regex.IsMatch(name, "(剩余流量|已用流量|总流量|流量|套餐到期|到期时间|过期时间|到期|官网|网址|客服|重置)\\s*[:：]|(?i)\\b(?:remaining\\s+traffic|traffic|expire|expiry|expiration|website)\\s*[:：]"))
+            if (IsInfoNodeName(name))
             {
                 // Provider notice shaped like a node (Compose parity):
                 // shown and counted, never selectable/connectable.
                 nodes.Add(new AppState.NodeItem
                 {
                     Id = Fingerprint(name, "info"),
-                    GrantNodeId = name, Region = "未知地区", Flag = "🌐",
+                    GrantNodeId = subLink ? "" : name,
+                    Region = "未知地区", Flag = "🌐",
                     Name = name, Protocol = "INFO", Info = true,
                 });
                 return;
@@ -552,7 +597,7 @@ public static class AccountSync
             {
                 Id = Fingerprint(name, protocol, f.GetValueOrDefault("server", ""),
                     f.GetValueOrDefault("port", "")),
-                GrantNodeId = explicitId ?? name,
+                GrantNodeId = subLink ? "" : explicitId ?? name,
                 Region = region, Flag = flag, Name = display,
                 Protocol = protocol.ToUpperInvariant(),
                 Host = f.GetValueOrDefault("server", ""),
@@ -579,9 +624,18 @@ public static class AccountSync
                 current = new Dictionary<string, string>();
                 childIndent = null;
                 var rest = trimmed[1..].Trim();
-                var colon = rest.IndexOf(':');
-                if (colon > 0 && fields.Contains(rest[..colon].Trim()))
-                    current[rest[..colon].Trim()] = Unquote(rest[(colon + 1)..]);
+                if (rest.StartsWith("{") && rest.EndsWith("}"))
+                {
+                    // Flow-style proxy: - {name: X, type: vless, ...}
+                    foreach (var (k, v) in FlowMapFields(rest[1..^1], fields))
+                        current[k] = v;
+                }
+                else
+                {
+                    var colon = rest.IndexOf(':');
+                    if (colon > 0 && fields.Contains(rest[..colon].Trim()))
+                        current[rest[..colon].Trim()] = Unquote(rest[(colon + 1)..]);
+                }
                 continue;
             }
             if (current == null) continue;
@@ -605,29 +659,113 @@ public static class AccountSync
             var schemeEnd = line.IndexOf("://", StringComparison.Ordinal);
             if (schemeEnd <= 0) continue;
             var protocol = line[..schemeEnd].ToLowerInvariant();
+            if (subLink && protocol == "vmess" &&
+                SubLinkLocal.VmessDisplay(line) is { } vmess)
+            {
+                var vmessInfo = IsInfoNodeName(vmess.Name);
+                var (vRegion, vFlag, vDisplay) = vmessInfo
+                    ? ("未知地区", "🌐", vmess.Name)
+                    : RegionOf(vmess.Name);
+                nodes.Add(new AppState.NodeItem
+                {
+                    Info = vmessInfo,
+                    Id = vmess.Id,
+                    GrantNodeId = "",
+                    Region = vRegion, Flag = vFlag, Name = vDisplay,
+                    Protocol = vmessInfo ? "INFO" : "VMESS",
+                    Host = vmess.Host, Port = vmess.Port,
+                });
+                if (nodes.Count >= 512) break;
+                continue;
+            }
             var hash = line.IndexOf('#');
-            if (hash < 0) continue;
-            var name = Uri.UnescapeDataString(line[(hash + 1)..]);
-            if (string.IsNullOrWhiteSpace(name)) continue;
-            var authority = line[(schemeEnd + 3)..hash].Split('?')[0];
+            if (hash < 0 && !subLink) continue;
+            var name = hash >= 0
+                ? Uri.UnescapeDataString(line[(hash + 1)..])
+                : "";
+            var authority = (hash >= 0
+                ? line[(schemeEnd + 3)..hash]
+                : line[(schemeEnd + 3)..]).Split('?')[0];
             var at = authority.LastIndexOf('@');
             if (at >= 0) authority = authority[(at + 1)..];
             var hostPort = authority.Split('/')[0];
             var colon = hostPort.LastIndexOf(':');
             var host = colon > 0 ? hostPort[..colon].Trim('[', ']') : hostPort;
             var port = colon > 0 && int.TryParse(hostPort[(colon + 1)..], out var pp) ? pp : 0;
-            var isInfo = Regex.IsMatch(name, "(剩余流量|已用流量|总流量|流量|套餐到期|到期时间|过期时间|到期|官网|网址|客服|重置)\\s*[:：]");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                // Subscription URIs without a #name are shown under
+                // their endpoint (Compose parity); account artifacts
+                // keep requiring a name.
+                if (!subLink || host.Length == 0) continue;
+                name = port > 0 ? $"{host}:{port}" : host;
+            }
+            var isInfo = IsInfoNodeName(name);
             var (region, flag, display) = isInfo ? ("未知地区", "🌐", name) : RegionOf(name);
             nodes.Add(new AppState.NodeItem
             {
                 Info = isInfo,
                 Id = Fingerprint(name, protocol, authority),
-                GrantNodeId = name, Region = region, Flag = flag, Name = display,
+                GrantNodeId = subLink ? "" : name,
+                Region = region, Flag = flag, Name = display,
                 Protocol = isInfo ? "INFO" : protocol.ToUpperInvariant(), Host = host, Port = port,
             });
             if (nodes.Count >= 512) break;
         }
         return nodes.GroupBy(n => n.Id).Select(g => g.First()).ToList();
+    }
+
+    private static bool IsInfoNodeName(string name) =>
+        Regex.IsMatch(name,
+            "(剩余流量|已用流量|总流量|流量|套餐到期|到期时间|过期时间|到期|官网|网址|客服|重置)\\s*[:：]|(?i)\\b(?:remaining\\s+traffic|traffic|expire|expiry|expiration|website)\\s*[:：]");
+
+    /// <summary>Display fields from a flow map body
+    /// (name: X, type: vless, ...): split on commas outside
+    /// quotes/nesting, keep only the display field set. Ported
+    /// from PortalParsers.flowMapFields.</summary>
+    private static Dictionary<string, string> FlowMapFields(
+        string text, HashSet<string> fields)
+    {
+        var output = new Dictionary<string, string>();
+        var depth = 0;
+        var inSingle = false;
+        var inDouble = false;
+        var start = 0;
+        void Emit(int end)
+        {
+            var part = text[start..end];
+            var colon = part.IndexOf(':');
+            if (colon > 0)
+            {
+                var key = part[..colon].Trim().Trim('"', '\'');
+                if (fields.Contains(key) && !output.ContainsKey(key))
+                    output[key] = Unquote(part[(colon + 1)..]);
+            }
+        }
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (inSingle)
+            {
+                if (c == '\'') inSingle = false;
+            }
+            else if (inDouble)
+            {
+                if (c == '"' && (i == 0 || text[i - 1] != '\\'))
+                    inDouble = false;
+            }
+            else if (c == '\'') inSingle = true;
+            else if (c == '"') inDouble = true;
+            else if (c is '{' or '[') depth++;
+            else if (c is '}' or ']') depth--;
+            else if (c == ',' && depth == 0)
+            {
+                Emit(i);
+                start = i + 1;
+            }
+        }
+        Emit(text.Length);
+        return output;
     }
 
     private static string Unquote(string raw)
@@ -639,7 +777,27 @@ public static class AccountSync
             if (hash >= 0) v = v[..hash].Trim();
         }
         if (v.Length >= 2 && v[0] == '"' && v[^1] == '"')
-            return v[1..^1].Replace("\\\"", "\"").Replace("\\\\", "\\");
+        {
+            // YAML double-quoted escapes, in order (the raw-side
+            // parser in SubLinkLocal does the same, so display and
+            // raw names stay identical).
+            var sb = new StringBuilder();
+            for (var i = 1; i < v.Length - 1; i++)
+            {
+                if (v[i] == '\\' && i + 1 < v.Length - 1)
+                {
+                    var next = v[++i];
+                    sb.Append(next switch
+                    {
+                        'n' => '\n',
+                        't' => '\t',
+                        _ => next,
+                    });
+                }
+                else sb.Append(v[i]);
+            }
+            return sb.ToString();
+        }
         if (v.Length >= 2 && v[0] == '\'' && v[^1] == '\'')
             return v[1..^1].Replace("''", "'");
         return v;
@@ -690,7 +848,8 @@ public static class AccountSync
         var state = AppState.Current;
         state.Nodes.Clear();
         state.Nodes.AddRange(nodes);
-        var selected = nodes.FirstOrDefault(n => n.Id == SettingsStore.Current.SelectedNodeId)
+        var selected = nodes.FirstOrDefault(n =>
+                !n.Info && n.Id == SettingsStore.Current.SelectedNodeId)
             ?? nodes.FirstOrDefault(n => !n.Info);
         if (selected != null)
         {
@@ -698,24 +857,69 @@ public static class AccountSync
             state.SelectedNodeName = selected.Name;
             state.SelectedProtocol = selected.Protocol.ToLowerInvariant();
         }
+        else
+        {
+            state.SelectedNodeId = "";
+            state.SelectedNodeName = "自动推荐";
+            state.SelectedProtocol = "";
+        }
+    }
+
+    /// <summary>
+    /// Apply one fetched subscription artifact: decode the
+    /// base64-wrapped form, parse display nodes, retain the
+    /// whitelist-filtered raw proxies in memory (SubLinkLocal) and
+    /// publish the node list. A link with no nodes, or only
+    /// unsupported/info nodes, fails plainly and leaves the
+    /// previous identity's nodes and retained credentials untouched
+    /// (Compose syncSubLinkLocked keepExisting / ALL_UNSUPPORTED).
+    /// </summary>
+    private static void ApplySubLinkArtifact(string artifact)
+    {
+        var decoded = SubLinkLocal.DecodeArtifact(artifact);
+        var nodes = ParseNodes(decoded, subLink: true);
+        var (connectable, extra) = SubLinkLocal.TryRetain(decoded, nodes);
+        if (nodes.Count == 0 && extra.Count == 0)
+            throw new InvalidOperationException(
+                "这个链接里没有解析出节点，请确认是 Clash 或通用订阅链接。");
+        if (connectable == 0)
+            throw new InvalidOperationException(
+                "订阅里的节点协议暂不支持，暂时不能连接。");
+        nodes.AddRange(extra);
+        ApplyNodes(nodes);
     }
 
     // ---------- subscription link ----------
     public static async Task LoginWithSubLinkAsync(string url, CancellationToken ct = default)
     {
+        // Compose validateSubLinkUrl parity: https only, http
+        // solely for loopback test subscriptions. A stored http
+        // link from an older build still syncs; only import is
+        // gated. Identity state flips only after the artifact
+        // actually produced connectable nodes, so a failed import
+        // keeps the previous identity and stored link working.
         if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ||
-            uri.Scheme is not ("http" or "https"))
+            !(uri.Scheme == "https" ||
+              uri.Scheme == "http" && uri.IsLoopback))
             throw new InvalidOperationException("订阅链接格式不正确。");
-        AppState.Current.AuthKind = "sublink";
-        var artifact = await DownloadArtifactAsync(url.Trim(), ct);
-        var nodes = ParseNodes(artifact);
-        if (nodes.Count == 0)
-            throw new InvalidOperationException("订阅链接里没有可用节点。");
+        var artifact = await DownloadArtifactAsync(url.Trim(), ct,
+            allowAnyOrigin: true);
+        ApplySubLinkArtifact(artifact);
         SaveSubLink(url.Trim(), active: true);
-        AppState.Current.Email = "订阅链接";
-        ApplyNodes(nodes);
-        AppState.Current.SyncState = "已同步";
-        AppState.Current.LastSync = DateTimeOffset.Now;
+        var state = AppState.Current;
+        state.AuthKind = "sublink";
+        state.Email = "订阅链接";
+        state.AccessToken = null;
+        state.RefreshToken = null;
+        state.AccountId = null;
+        state.PlanId = null;
+        state.PlanName = "暂无套餐";
+        state.PlanState = "—";
+        state.TotalGb = 0;
+        state.RemainingGb = 0;
+        state.Expiry = "—";
+        state.SyncState = "已同步";
+        state.LastSync = DateTimeOffset.Now;
     }
 
     // ---------- session restore / sign out ----------
@@ -738,7 +942,12 @@ public static class AccountSync
         // Web-kind refresh tokens belong to the desktop-login endpoint,
         // never Cognito; until that flow is ported, ask for re-login.
         if (session.AuthKind != "cognito") return false;
-        try { await RefreshAsync(ct); return true; }
+        try
+        {
+            await RefreshAsync(ct);
+            SubLinkLocal.Clear();
+            return true;
+        }
         catch { return false; }
     }
 
@@ -748,9 +957,12 @@ public static class AccountSync
         catch { }
         DeleteQuiet(SessionFile);
         SetSubLinkActive(false);
+        SubLinkLocal.Clear();
         var s = AppState.Current;
         s.Email = null; s.AccessToken = null; s.RefreshToken = null; s.AccountId = null;
         s.Nodes.Clear(); s.SyncState = "未同步"; s.LastSync = null;
+        s.SelectedNodeId = ""; s.SelectedNodeName = "自动推荐";
+        s.SelectedProtocol = "";
         s.PlanName = "暂无套餐"; s.PlanState = "—"; s.TotalGb = 0; s.RemainingGb = 0;
     }
 

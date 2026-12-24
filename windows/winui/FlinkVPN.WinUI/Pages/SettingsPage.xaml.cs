@@ -41,8 +41,8 @@ public sealed partial class SettingsPage : Page
         s.Theme = TagOf(ThemeBox);
         s.FontSize = TagOf(FontSizeBox);
         s.Language = TagOf(LanguageBox);
-        SettingsStore.Save();
-        SaveBadge.Text = "●  已保存到本机";
+        SaveBadge.Text = SettingsStore.Save()
+            ? "●  已保存到本机" : "●  保存失败，请重试";
         if (Application.Current is App app) app.ApplyTheme(s.Theme);
     }
     private void RefreshToggleLabels()
@@ -76,8 +76,10 @@ public sealed partial class SettingsPage : Page
                     UpdateButton.Content = percent >= 0
                         ? $"{stage} {percent}%" : $"{stage}…"));
             SettingsInfo.Severity = InfoBarSeverity.Success;
-            SettingsInfo.Message = $"新版本 {asset.Version} 安装程序已启动。";
+            SettingsInfo.Message = $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。";
             SettingsInfo.IsOpen = true;
+            await Task.Delay(800);
+            MainWindow.Instance?.ExitApp();
         }
         catch (Exception ex)
         {

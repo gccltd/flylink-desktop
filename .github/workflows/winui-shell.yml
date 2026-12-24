@@ -28,6 +28,16 @@ jobs:
         run: |
           Get-ChildItem -Recurse windows/winui -Include output.json,input.json |
             ForEach-Object { Get-Content $_.FullName }
+      - name: SRP known-answer self-test (login regression lock)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          $env:FLINK_SELFTEST = "1"
+          $p = Start-Process $exe.FullName -PassThru -Wait
+          "selftest-exit=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "SRP self-test failed" }
+          Remove-Item Env:FLINK_SELFTEST -ErrorAction SilentlyContinue
       - name: Screenshots (every page, UI review loop)
         shell: pwsh
         continue-on-error: true

@@ -9,10 +9,21 @@ namespace FlinkVPN.WinUI.Pages;
 public sealed partial class HomePage : Page
 {
     private bool _connected;
+    private readonly DispatcherTimer _tick = new()
+        { Interval = TimeSpan.FromSeconds(1) };
     public HomePage()
     {
         InitializeComponent();
-        Loaded += async (_, _) => { ApplyAccount(); await RefreshStatusAsync(); };
+        _tick.Tick += (_, _) =>
+        {
+            if (_connected)
+                StatusSub.Text = $"本次连接 {AppState.Current.ConnectedDurationText}";
+        };
+        Loaded += async (_, _) =>
+        {
+            ApplyAccount(); await RefreshStatusAsync(); _tick.Start();
+        };
+        Unloaded += (_, _) => _tick.Stop();
     }
     private void ApplyAccount()
     {

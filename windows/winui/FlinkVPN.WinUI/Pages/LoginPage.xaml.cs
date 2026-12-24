@@ -35,7 +35,8 @@ public sealed partial class LoginPage : Page
 
     private void TabAccount_Click(object sender, RoutedEventArgs e) => ShowTab(true);
     private void TabSub_Click(object sender, RoutedEventArgs e) => ShowTab(false);
-    private void Lang_Click(object sender, RoutedEventArgs e) { }
+    private void Lang_Click(object sender, RoutedEventArgs e) =>
+        ShowError("英文界面暂未开放。");
 
     private void ShowError(string message)
     {
@@ -102,14 +103,24 @@ public sealed partial class LoginPage : Page
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
+    private async void Social_Click(object sender, RoutedEventArgs e)
+    {
+        var url = (sender as Button)?.Tag as string switch
+        {
+            "telegram" => "https://t.me/flyline_vpn_bot",
+            "github" => "https://github.com/gccltd/flylink-desktop",
+            _ => "https://flinkvpn.com",
+        };
+        await Launcher.LaunchUriAsync(new Uri(url));
+    }
     private async void WebLogin_Click(object sender, RoutedEventArgs e) =>
         await Launcher.LaunchUriAsync(new Uri("https://web.flinkvpn.com/"));
     private async void Register_Click(object sender, RoutedEventArgs e) =>
-        await Launcher.LaunchUriAsync(new Uri("https://web.flinkvpn.com/"));
+        await Launcher.LaunchUriAsync(new Uri("https://web.flinkvpn.com/web/register/"));
     private async void Forgot_Click(object sender, RoutedEventArgs e) =>
         await Launcher.LaunchUriAsync(new Uri("https://web.flinkvpn.com/"));
     private async void Help_Click(object sender, RoutedEventArgs e) =>
-        await Launcher.LaunchUriAsync(new Uri("https://flinkvpn.com/"));
+        await Launcher.LaunchUriAsync(new Uri("https://flinkvpn.com/use"));
     private async void Terms_Click(object sender, RoutedEventArgs e) =>
         await Launcher.LaunchUriAsync(new Uri("https://flinkvpn.com/terms"));
     private async void Privacy_Click(object sender, RoutedEventArgs e) =>

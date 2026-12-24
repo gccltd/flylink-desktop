@@ -47,7 +47,13 @@ public static class UpdateChecker
                 await resp.Content.ReadAsStringAsync(ct));
             var tag = doc.RootElement.GetProperty("tag_name").GetString();
             var latest = tag?.TrimStart('v');
-            if (latest == null || latest == CurrentVersion) return null;
+            // Semver compare: only a strictly newer release is an
+            // update (was string equality vs default 1.0.0, so it
+            // always "updated" to an older MSI).
+            if (latest == null ||
+                !Version.TryParse(latest, out var latestV) ||
+                !Version.TryParse(CurrentVersion, out var currentV) ||
+                latestV <= currentV) return null;
             if (!doc.RootElement.TryGetProperty("assets", out var assets))
                 return null;
             foreach (var asset in assets.EnumerateArray())

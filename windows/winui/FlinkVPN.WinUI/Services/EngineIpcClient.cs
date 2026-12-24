@@ -1,3 +1,4 @@
+using System.Collections;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
@@ -159,6 +160,25 @@ public sealed class EngineIpcClient : IDisposable
             ? st.GetString() ?? "UNKNOWN" : "UNKNOWN";
     }
 
+    /// <summary>
+    /// Subscription-link start (engine.startLocal). The payload is
+    /// exactly {stagedConfigRef, source:"subscription"}: the helper
+    /// decodes with DisallowUnknownFields and refuses anything else
+    /// (a Grant smuggled into the local channel refuses whole), so
+    /// this shape is built here and nowhere else.
+    /// </summary>
+    public async Task<string> StartLocalAsync(string stagedConfigRef,
+        CancellationToken ct = default)
+    {
+        var resp = await RequestAsync("engine.startLocal", new()
+        {
+            ["stagedConfigRef"] = stagedConfigRef,
+            ["source"] = "subscription",
+        }, ct);
+        return resp.GetProperty("payload").TryGetProperty("state", out var st)
+            ? st.GetString() ?? "UNKNOWN" : "UNKNOWN";
+    }
+
     private async Task<JsonElement> RequestLockedAsync(string type,
         Dictionary<string, object?> payload, CancellationToken ct)
     {
@@ -235,15 +255,19 @@ public sealed class EngineIpcClient : IDisposable
     {
         switch (value)
         {
-            case IDictionary<string, object?> map:
-                foreach (var (k, v) in map)
+            // Any dictionary shape (Dictionary<string, object?>,
+            // Dictionary<string, string>, ...): a forbidden key
+            // must not slip through in a differently-typed map.
+            case IDictionary map:
+                foreach (DictionaryEntry entry in map)
                 {
-                    if (ForbiddenKeys.Contains(k.ToLowerInvariant()))
-                        throw new IpcException("IPC_BAD_REQUEST", $"forbidden payload key: {k}");
-                    RejectForbiddenKeys(v);
+                    var key = entry.Key?.ToString() ?? "";
+                    if (ForbiddenKeys.Contains(key.ToLowerInvariant()))
+                        throw new IpcException("IPC_BAD_REQUEST", $"forbidden payload key: {key}");
+                    RejectForbiddenKeys(entry.Value);
                 }
                 break;
-            case IEnumerable<object?> list:
+            case IEnumerable list when value is not string:
                 foreach (var item in list) RejectForbiddenKeys(item);
                 break;
         }
@@ -260,8 +284,12 @@ public sealed class EngineIpcClient : IDisposable
 
     public void Dispose()
     {
+        // Disconnect only: the shell owns one process-lifetime
+        // client (MainWindow.Ipc) and reconnects it after helper
+        // restarts, so the gate must survive Dispose. SemaphoreSlim
+        // needs no disposal unless its wait handle was materialised,
+        // which never happens here.
         DisconnectLocked();
-        _gate.Dispose();
     }
 }
 

@@ -66,8 +66,17 @@ public sealed partial class AccountPage : Page
         await Windows.System.Launcher.LaunchUriAsync(
             new Uri($"https://web.flinkvpn.com/#portal={tag}"));
     }
-    private void Logout_Click(object sender, RoutedEventArgs e)
+    private async void Logout_Click(object sender, RoutedEventArgs e)
     {
+        // Disconnect first: never leave the tunnel running under
+        // the signed-out identity (Compose parity).
+        try
+        {
+            if (AppState.Current.EngineState == "CONNECTED")
+                AppState.Current.ObserveEngineState(
+                    await MainWindow.Ipc.StopEngineAsync());
+        }
+        catch { /* sign-out proceeds; engine state rechecked on login */ }
         AccountSync.SignOut();
         MainWindow.Instance?.RefreshFooter();
         MainWindow.Instance?.ShowLogin();
