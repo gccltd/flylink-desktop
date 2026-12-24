@@ -128,7 +128,10 @@ public sealed partial class TrayPopupWindow : Window
     {
         ContentPanel.Measure(new Windows.Foundation.Size(
             LogicalWidth - 48, double.PositiveInfinity));
-        var desired = ContentPanel.DesiredSize.Height + 36; // padding
+        // +36 padding, +4 slack so rounding/border never leaves
+        // the content a hair taller than the window (which made
+        // the ScrollViewer think it had something to scroll).
+        var desired = ContentPanel.DesiredSize.Height + 40;
         if (desired > 200) LogicalHeight = Math.Ceiling(desired);
     }
 
