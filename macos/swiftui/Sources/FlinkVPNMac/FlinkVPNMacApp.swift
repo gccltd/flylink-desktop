@@ -53,14 +53,17 @@ struct FlinkVPNApp: App {
             // Menu-bar icon: brand F (18pt, menu-bar height) with a
             // green dot when connected; dimmed when not. Replaces
             // the generic SF shield, which read as a system icon.
+            // Top menu-bar icon (not Dock): drawn F badge so macOS
+            // cannot template it white like a label image.
             ZStack(alignment: .bottomTrailing) {
-                if let logo = logoImage() {
-                    Image(nsImage: logo).resizable()
-                        .frame(width: 18, height: 18)
-                        .opacity(engine.connected ? 1 : 0.55)
-                } else {
-                    Image(systemName: "shield.lefthalf.filled")
-                }
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(LinearGradient(colors: [Color(red: 0, green: 0.66, blue: 1),
+                                                  Color(red: 0.35, green: 0.3, blue: 1)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 18, height: 18)
+                Text("F").font(.system(size: 12, weight: .heavy).italic())
+                    .foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
                 if engine.connected {
                     Circle().fill(Color.green).frame(width: 6, height: 6)
                         .overlay(Circle().stroke(Color.white, lineWidth: 1))
@@ -166,7 +169,7 @@ struct SegControl: View {
                             .frame(width: 22, height: 3)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 6)
-                    .background(selection == i ? Color.white.opacity(0.85) : Color.clear,
+                    .background(selection == i ? Color.white.opacity(0.75) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 9))
                 }.buttonStyle(PressStyle())
             }
@@ -221,7 +224,7 @@ struct PillButton: View {
             Text(title).font(.callout.weight(.medium))
                 .foregroundStyle(destructive ? Color.red : Color(red: 0.12, green: 0.14, blue: 0.18))
                 .padding(.horizontal, 14).padding(.vertical, 7)
-                .background(Color.white.opacity(0.85), in: Capsule())
+                .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().stroke(Color.gray.opacity(0.22)))
         }.buttonStyle(PressStyle()).disabled(disabled).opacity(disabled ? 0.5 : 1)
     }
@@ -313,12 +316,23 @@ struct GitHubMark: Shape {
 /// before macOS 26): vibrancy material + specular top highlight +
 /// hairline border, no drop shadow (matches Windows concept).
 struct GlassCard<Content: View>: View {
+    var fillHeight = false
     @ViewBuilder var content: Content
     var body: some View {
         content
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(ZStack { RoundedRectangle(cornerRadius: 18).fill(.ultraThinMaterial); RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(0.45)) })
+            // Windows card padding 18,10; Mac SF line heights run
+            // taller, so 18/12 and no fixed card heights that clip.
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .frame(maxWidth: .infinity,
+                   maxHeight: fillHeight ? .infinity : nil,
+                   alignment: .topLeading)
+            .background(ZStack {
+                // 莹白模糊玻璃: vibrancy blur + milky white gradient
+                RoundedRectangle(cornerRadius: 18).fill(.regularMaterial)
+                RoundedRectangle(cornerRadius: 18).fill(LinearGradient(
+                    colors: [Color.white.opacity(0.72), Color.white.opacity(0.38)],
+                    startPoint: .top, endPoint: .bottom))
+            })
             .overlay(
                 RoundedRectangle(cornerRadius: 18)
                     .stroke(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.12)],
@@ -339,6 +353,13 @@ struct GlassBackground: View {
                            center: .topTrailing, startRadius: 0, endRadius: 460)
             RadialGradient(colors: [Color.blue.opacity(0.08), .clear],
                            center: .bottomTrailing, startRadius: 0, endRadius: 420)
+            // Blurred colour blobs under the glass cards (莹白模糊)
+            Circle().fill(Color.blue.opacity(0.20)).frame(width: 420, height: 420)
+                .blur(radius: 90).offset(x: -260, y: -220)
+            Circle().fill(Color.cyan.opacity(0.16)).frame(width: 380, height: 380)
+                .blur(radius: 90).offset(x: 320, y: -180)
+            Circle().fill(Color.indigo.opacity(0.12)).frame(width: 460, height: 460)
+                .blur(radius: 110).offset(x: 240, y: 300)
         }
         .ignoresSafeArea()
     }
@@ -406,6 +427,7 @@ struct ContentView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var engine: Engine
     @State var page: Page = .home
+    @Namespace private var navNS
     var forceLogin = false
     var body: some View {
         // 未登录:整窗登录区,不进侧栏+内容面板(与 Windows 一致)。
@@ -414,6 +436,7 @@ struct ContentView: View {
                 GlassBackground()
                 LoginView()
             }
+            .ignoresSafeArea(.container, edges: .top)
         } else {
         // Two parts like Windows MainWindow: (1) navigation pane
         // (208pt, transparent) sitting on the shared shell
@@ -443,6 +466,8 @@ struct ContentView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: .topLeading)
+                    .id(page)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16)
@@ -454,10 +479,17 @@ struct ContentView: View {
             colors: [Color(red: 0.88, green: 0.93, blue: 1.0),
                      Color(red: 0.94, green: 0.97, blue: 1.0)],
             startPoint: .top, endPoint: .bottom))
+        // hiddenTitleBar still insets content by the titlebar
+        // safe area (~28pt), pushing nav/logo/content down vs
+        // Windows (logo top 16, panel top 44). Yi 2026-12-24:
+        // 导航区域和 logo 需要上移. Ignore it and place
+        // explicitly: logo top 34 (just below traffic lights),
+        // shell strip 44, panel top 44 like Windows.
+        .ignoresSafeArea(.container, edges: .top)
         .onReceive(NotificationCenter.default.publisher(
             for: Notification.Name("FlinkOpenPage"))) { note in
             if let raw = note.object as? String, let p = Page(rawValue: raw) {
-                page = p
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) { page = p }
             }
         }
         }
@@ -473,9 +505,9 @@ struct ContentView: View {
                     Text("Fast. Secure. Free.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 20).padding(.top, 52).padding(.bottom, 16) // logo 在红绿灯(关闭/缩放)按钮下方
+            .padding(.horizontal, 20).padding(.top, 34).padding(.bottom, 14) // logo 紧贴红绿灯下方(Win 顶16,Mac 灯占~28)
             ForEach(Page.allCases) { p in
-                Button { page = p } label: {
+                Button { withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) { page = p } } label: {
                     HStack(spacing: 10) {
                         Image(systemName: p.icon).frame(width: 20)
                         Text(p.rawValue).font(.body.weight(page == p ? .semibold : .regular))
@@ -483,8 +515,16 @@ struct ContentView: View {
                     }
                     .foregroundStyle(page == p ? Color.blue : Color.primary)
                     .padding(.horizontal, 12).frame(minHeight: 44)
-                    .background(page == p ? Color.blue.opacity(0.14) : .clear,
-                                in: Capsule())
+                    .background {
+                        if page == p {
+                            Capsule().fill(.regularMaterial)
+                                .overlay(Capsule().fill(Color.blue.opacity(0.16)))
+                                .overlay(Capsule().stroke(LinearGradient(
+                                    colors: [.white.opacity(0.8), .white.opacity(0.15)],
+                                    startPoint: .top, endPoint: .bottom)))
+                                .matchedGeometryEffect(id: "navPill", in: navNS)
+                        }
+                    }
                     .hoverHighlight(corner: 20)
                 }
                 .buttonStyle(PressStyle())
@@ -524,7 +564,7 @@ struct ContentView: View {
             Spacer()
             SocialLogos(order: .home)
         }
-        .padding(.trailing, 18).frame(height: 44)
+        .padding(.trailing, 18).frame(height: 36) // 内容区上距缩小(Yi)
     }
 
     private var statusCapsule: some View {
@@ -606,7 +646,7 @@ struct LoginView: View {
                 }
                 Spacer()
             }
-            .padding(.top, 52).padding(.horizontal, 36).padding(.bottom, 28)
+            .padding(.top, 34).padding(.horizontal, 36).padding(.bottom, 28)
             .frame(width: geo.size.width * 1.05 / 2.05)
             // Right: shell strip (logos at window top-right) + form panel
             VStack(spacing: 0) {
@@ -614,17 +654,18 @@ struct LoginView: View {
                     Spacer()
                     SocialLogos(order: .login)
                 }
-                .padding(.trailing, 18).frame(height: 44)
+                .padding(.trailing, 18).frame(height: 36)
                 ScrollView {
                     form
                         .frame(maxWidth: 420, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(minHeight: max(0, geo.size.height - 44 - 26),
+                        .frame(minHeight: max(0, geo.size.height - 36 - 26),
                                alignment: .top)
                         .padding(.horizontal, max(24, min(63, (geo.size.width * 1.0 / 2.05 - 420) / 2)))
                         .padding(.top, 10).padding(.bottom, 16)
                 }
-                .background(Color.white.opacity(0.72))
+                .background(.regularMaterial)
+                .background(Color.white.opacity(0.45))
                 .clipShape(TopLeadingRounded(radius: 14))
                 .overlay(TopLeadingRounded(radius: 14)
                     .stroke(Color.white.opacity(0.65), lineWidth: 1)
@@ -766,7 +807,7 @@ struct LoginView: View {
                         .font(.body)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 10)
-                .background(Color.white.opacity(0.85), in: Capsule())
+                .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().stroke(
                     Color(red: 0.56, green: 0.72, blue: 1), lineWidth: 1))
             }
@@ -845,12 +886,6 @@ struct HomeView: View {
                     Spacer()
                     homeStatusCapsule
                 }
-                if let notice = state.notice {
-                    Text(notice).font(.callout)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.6)))
-                }
                 powerButton
                 GlassCard {
                     HStack(spacing: 12) {
@@ -885,8 +920,8 @@ struct HomeView: View {
                               speed: engine.downSpeed, total: engine.downTotal, history: engine.downHistory)
                     speedCard(title: "上传速度", icon: "arrow.up", color: .purple,
                               speed: engine.upSpeed, total: engine.upTotal, history: engine.upHistory)
-                    GlassCard {
-                        VStack(alignment: .leading, spacing: 8) {
+                    GlassCard(fillHeight: true) {
+                        VStack(alignment: .leading, spacing: 5) {
                             CardTitle(title: "连接信息", icon: "shield", color: .green)
                             row("协议", selected?.protocolName ?? "—"); Divider()
                             row("延迟", selected?.delayMs.map { "\($0) ms" } ?? "—"); Divider()
@@ -903,10 +938,10 @@ struct HomeView: View {
                         }
                     }
                 }
-                .frame(height: 148)
+                .frame(height: 150)
                 GeometryReader { rowGeo in
                 HStack(spacing: 14) {
-                    GlassCard {
+                    GlassCard(fillHeight: true) {
                         VStack(alignment: .leading, spacing: 6) {
                             CardTitle(title: "出口 IP", icon: "globe", color: .blue)
                             HStack {
@@ -922,7 +957,7 @@ struct HomeView: View {
                         }
                     }
                     .frame(width: (rowGeo.size.width - 28) / 3.2)
-                    GlassCard {
+                    GlassCard(fillHeight: true) {
                         VStack(alignment: .leading, spacing: 8) {
                             CardTitle(title: "分流模式", icon: "square.stack.3d.up", color: .indigo)
                             SegControl(options: ["全局模式", "规则模式", "自动分流"],
@@ -933,7 +968,7 @@ struct HomeView: View {
                         }
                     }
                     .frame(width: (rowGeo.size.width - 28) * 1.2 / 3.2)
-                    GlassCard {
+                    GlassCard(fillHeight: true) {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 CardTitle(title: "自动重连", icon: "info.circle", color: .blue)
@@ -947,9 +982,21 @@ struct HomeView: View {
                     .frame(width: (rowGeo.size.width - 28) / 3.2)
                 }
                 }
-                .frame(height: 104)
+                .frame(height: 118)
             }
             .padding(.horizontal, 32).padding(.vertical, 24)
+        }
+        // Notice is a top-centre toast overlay (Windows), not a
+        // layout row -- in-flow it pushed the six cards off-panel.
+        .overlay(alignment: .top) {
+            if let notice = state.notice {
+                Text(notice).font(.callout)
+                    .padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.6))
+                        .allowsHitTesting(false))
+                    .padding(.top, 14)
+            }
         }
         .onAppear {
             breathing = true
@@ -977,7 +1024,7 @@ struct HomeView: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
-        .background(Color.white.opacity(0.75), in: Capsule())
+        .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().stroke(Color.white.opacity(0.6))
             .allowsHitTesting(false))
     }
@@ -987,15 +1034,31 @@ struct HomeView: View {
     }
     private var powerButton: some View {
         let on = engine.connected
+        let halo = on ? Color(red: 0.07, green: 0.73, blue: 0.51)
+                      : Color(red: 0.08, green: 0.42, blue: 1)
         return ZStack {
-            Circle().fill((on ? Color.green : Color.blue).opacity(0.20))
-                .frame(width: 240, height: 240)
-                .scaleEffect(breathing ? 1.10 : 0.94)
-                .opacity(breathing ? 0.45 : 0.9)
-                .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: breathing)
-            Circle().stroke((on ? Color.green : Color.blue).opacity(0.35),
+            // Breathing halo: two soft radial glows (no hard disc
+            // edge), outer slower/wider, inner tighter; dashed
+            // orbit ring counter-phases. Blue idle, green connected.
+            Circle().fill(RadialGradient(
+                colors: [halo.opacity(0.28), halo.opacity(0.10), .clear],
+                center: .center, startRadius: 40, endRadius: 132))
+                .frame(width: 264, height: 264)
+                .scaleEffect(breathing ? 1.08 : 0.96)
+                .opacity(breathing ? 0.65 : 1)
+                .animation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true), value: breathing)
+            Circle().fill(RadialGradient(
+                colors: [halo.opacity(0.34), halo.opacity(0.12), .clear],
+                center: .center, startRadius: 30, endRadius: 92))
+                .frame(width: 184, height: 184)
+                .scaleEffect(breathing ? 0.97 : 1.06)
+                .opacity(breathing ? 1 : 0.7)
+                .animation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true), value: breathing)
+            Circle().stroke(halo.opacity(0.35),
                             style: StrokeStyle(lineWidth: 1, dash: [4, 6]))
                 .frame(width: 156, height: 156)
+                .rotationEffect(.degrees(breathing ? 12 : -12))
+                .animation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true), value: breathing)
             Button {
                 Task { on ? await engine.disconnect() : await engine.connect() }
             } label: {
@@ -1025,11 +1088,11 @@ struct HomeView: View {
     }
     private func speedCard(title: String, icon: String, color: Color,
                            speed: Double, total: Double, history: [Double]) -> some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: 8) {
+        GlassCard(fillHeight: true) {
+            VStack(alignment: .leading, spacing: 6) {
                 CardTitle(title: title, icon: icon, color: color)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(speedText(speed).0).font(.system(size: 30, weight: .bold))
+                    Text(speedText(speed).0).font(.system(size: 28, weight: .bold))
                     Text(speedText(speed).1).foregroundStyle(.secondary)
                 }
                 GeometryReader { geo in
@@ -1049,7 +1112,7 @@ struct HomeView: View {
                     }
                     .stroke(color, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
                 }
-                .frame(height: 38)
+                .frame(height: 30)
                 Text("\(title == "下载速度" ? "总下载" : "总上传") \(state.fmtBytes(total))").font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -1069,6 +1132,7 @@ struct NodesView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var engine: Engine
     @State private var probing = false
+    @State private var probeToast: String? = nil
     @State private var sort = 0
     @State private var showSort = false          // 0 default 1 latency 2 name
     @State var showRules = false
@@ -1112,7 +1176,7 @@ struct NodesView: View {
                             .help("刷新节点").hoverHighlight(corner: 10)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 9)
-                    .background(Color.white.opacity(0.75), in: Capsule())
+                    .background(.regularMaterial, in: Capsule())
                     .overlay(Capsule().stroke(Color.gray.opacity(0.22))
                         .allowsHitTesting(false))
                 }
@@ -1241,7 +1305,7 @@ struct NodesView: View {
                     .hoverHighlight(corner: 10)
                 }
                 .padding(.horizontal, 20).padding(.vertical, 14)
-                .background(Color.white.opacity(0.65),
+                .background(.regularMaterial,
                             in: RoundedRectangle(cornerRadius: 14))
                 .padding(.top, 14)
             }
@@ -1255,6 +1319,28 @@ struct NodesView: View {
                     }
                 rulesDrawer
                     .transition(.move(edge: .trailing))
+            }
+            // Latency-refresh capsule popup (top-centre toast).
+            if let probeToast {
+                HStack(spacing: 8) {
+                    if probing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    }
+                    Text(probeToast).font(.callout.weight(.medium))
+                }
+                .padding(.horizontal, 16).padding(.vertical, 9)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.65))
+                    .allowsHitTesting(false))
+                .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: .top)
+                .padding(.top, 14)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .allowsHitTesting(false)
             }
         }
     }
@@ -1298,7 +1384,7 @@ struct NodesView: View {
                 }
                 .padding(.horizontal, 18)
             }
-            .frame(height: 58)
+            .frame(height: 46)
             .background(selected ? Color.blue.opacity(0.08) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 12))
             .overlay(alignment: .leading) {
@@ -1388,7 +1474,7 @@ struct NodesView: View {
         .frame(width: 440)
         .frame(maxHeight: .infinity)
         .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.18))
-        .background(Color.white.opacity(0.96),
+        .background(.regularMaterial,
                     in: RoundedRectangle(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20)
             .stroke(Color.white.opacity(0.7)).allowsHitTesting(false))
@@ -1478,14 +1564,24 @@ struct NodesView: View {
     }
     private func probeAll() {
         probing = true
+        let total = state.nodes.filter { !$0.info }.count
+        var done = 0
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            probeToast = "正在刷新延迟… 0/\(total)"
+        }
         Task {
             for node in state.nodes where !node.info {
                 if let d = await engine.probeDelay(node: node),
                    let i = state.nodes.firstIndex(where: { $0.name == node.name }) {
                     state.nodes[i].delayMs = d
                 }
+                done += 1
+                probeToast = "正在刷新延迟… \(done)/\(total)"
             }
             probing = false
+            withAnimation { probeToast = "延迟已刷新（\(total) 个节点）" }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            withAnimation { probeToast = nil }
         }
     }
 }
@@ -1495,8 +1591,8 @@ struct RectFlag: View {
     var nodeName: String
     var body: some View {
         Text(FlagChip(nodeName: nodeName).flag)
-            .font(.system(size: 24))
-            .frame(width: 42, height: 30)
+            .font(.system(size: 20))
+            .frame(width: 36, height: 26)
             .background(Color.white.opacity(0.85),
                         in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6)
@@ -1599,6 +1695,16 @@ struct AccountView: View {
                         }.font(.callout)
                     }
                 }
+                HStack(spacing: 6) {
+                    Text(state.planState).font(.caption.bold())
+                        .foregroundStyle(state.planState == "生效中" ? .green : .orange)
+                    Text("· 到期 \(state.expiryText) · 最多 \(state.maxDevices) 台设备 · 用量更新 \(state.usageUpdatedText)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.6)))
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("网页服务").font(.headline)
@@ -1630,7 +1736,7 @@ struct AccountView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("账户服务状态").font(.headline)
-                            Text("数据同步 · \(state.syncState)").font(.caption).foregroundStyle(.secondary)
+                            Text(state.lastSyncText.isEmpty ? "数据同步 · \(state.syncState)" : "最近同步：\(state.lastSyncText) · \(state.syncState)").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         PillButton(title: "退出登录", destructive: true) { state.signOut() }
@@ -1753,10 +1859,10 @@ struct MenuBarView: View {
     @EnvironmentObject var engine: Engine
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 if let logo = logoImage() {
-                    Image(nsImage: logo).resizable().frame(width: 24, height: 24)
+                    Image(nsImage: logo).resizable().frame(width: 22, height: 22)
                 }
                 Text("FlinkVPN").font(.system(size: 18, weight: .semibold).italic())
                     .foregroundStyle(LinearGradient(
@@ -1778,14 +1884,16 @@ struct MenuBarView: View {
             Button {
                 Task { engine.connected ? await engine.disconnect() : await engine.connect() }
             } label: {
-                Image(systemName: "power").font(.system(size: 42, weight: .light))
-                    .foregroundStyle(.white).frame(width: 104, height: 104)
+                Image(systemName: "power").font(.system(size: 36, weight: .light))
+                    .foregroundStyle(.white).frame(width: 88, height: 88)
                     .background(engine.connected
                         ? Color(red: 0.07, green: 0.73, blue: 0.51)   // #12B981
                         : Color(red: 0.08, green: 0.36, blue: 1),      // #155CFF
                         in: Circle())
                     .overlay(Circle().stroke(
-                        Color(red: 0.85, green: 0.96, blue: 0.91), lineWidth: 6))
+                        engine.connected
+                            ? Color(red: 0.85, green: 0.96, blue: 0.91)
+                            : Color(red: 0.85, green: 0.91, blue: 1), lineWidth: 6))
             }.buttonStyle(PressStyle()).disabled(engine.connecting)
                 .frame(maxWidth: .infinity)
             VStack(spacing: 2) {
@@ -1797,7 +1905,7 @@ struct MenuBarView: View {
                     }
                     Text(engine.connected ? "已连接"
                          : engine.connecting ? "连接中…" : "未连接")
-                        .font(.system(size: 24))
+                        .font(.system(size: 20))
                         .foregroundStyle(engine.connected
                             ? Color(red: 0.05, green: 0.62, blue: 0.43)
                             : Color(red: 0.12, green: 0.14, blue: 0.18))
@@ -1828,6 +1936,16 @@ struct MenuBarView: View {
                 .overlay(RoundedRectangle(cornerRadius: 16)
                     .stroke(Color.gray.opacity(0.22)))
             }.buttonStyle(PressStyle())
+            VStack(alignment: .leading, spacing: 6) {
+                Text("分流模式").font(.system(size: 13)).foregroundStyle(.secondary)
+                SegControl(options: ["全局模式", "规则模式", "自动分流"],
+                           selection: Binding(get: { engine.mode },
+                                              set: { engine.setMode($0) }))
+                Text(engine.mode == 0 ? "全部流量走节点"
+                     : engine.mode == 1 ? "按规则匹配，首条命中的规则生效"
+                     : "自动选择每条连接的走向")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
             HStack {
                 Text("剩余流量").font(.system(size: 13)).foregroundStyle(.secondary)
                 Spacer()
@@ -1853,9 +1971,14 @@ struct MenuBarView: View {
                 }.buttonStyle(PressStyle())
             }
         }
-        .padding(.horizontal, 24).padding(.vertical, 18).frame(width: 360)
-        // Windows popup is a plain white panel, not glass.
-        .background(Color.white)
+        .padding(.horizontal, 20).padding(.vertical, 14).frame(width: 320)
+        // Liquid-glass popup: milky material over soft gradient.
+        .background(ZStack {
+            LinearGradient(colors: [Color(red: 0.90, green: 0.94, blue: 1),
+                                    Color.white],
+                           startPoint: .top, endPoint: .bottom)
+            Color.white.opacity(0.35)
+        })
     }
     private func openMain(page: Page?) {
         NSApp.activate(ignoringOtherApps: true)
@@ -1922,6 +2045,7 @@ enum Snapshot {
         state.selectedNode = "日本 · 东京 01"
         state.usageText = "23.29 GB / 93.13 GB"
         state.remainingText = "69.84 GB"; state.trafficText = "69.84 GB / 200.00 GB"; state.usageFraction = 0.75
+        state.planState = "生效中"; state.expiryText = "2027-01-31"; state.maxDevices = 5; state.usageUpdatedText = "2026-12-24"; state.lastSyncText = "2026-12-24 07:30"
         let pages: [(String, Page, Bool)] = [
             ("mac-login", .home, true), ("mac-login-totp", .home, true),
             ("mac-home", .home, false),

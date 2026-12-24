@@ -23,6 +23,11 @@ final class AppState: ObservableObject {
     @Published var remainingText: String = ""
     @Published var trafficText: String = ""  // "remaining / total", tray popup like Windows
     @Published var syncState: String = "未同步"
+    @Published var planState: String = "—"
+    @Published var expiryText: String = "—"
+    @Published var maxDevices: Int = 0
+    @Published var usageUpdatedText: String = "—"
+    @Published var lastSyncText: String = ""
     @Published var notice: String? = nil
     @Published var busy: String? = nil
     @Published var webWaiting = false   // browser confirm pending
@@ -105,7 +110,7 @@ final class AppState: ObservableObject {
         email = nil; authKind = ""; nodes = []; selectedNode = ""
         accessToken = nil; refreshToken = nil; accountId = nil
         totpRequired = false; totpSession = nil; totpUsername = nil
-        planName = ""; usageText = ""; usageFraction = nil; remainingText = ""; trafficText = ""; syncState = "未同步"
+        planName = ""; usageText = ""; usageFraction = nil; remainingText = ""; trafficText = ""; syncState = "未同步"; planState = "—"; expiryText = "—"; maxDevices = 0; usageUpdatedText = "—"; lastSyncText = ""
         for k in ["web-refresh", "cognito-refresh", "email", "account-id", "sublink"] {
             keychainSet(k, nil)
         }
@@ -264,7 +269,7 @@ final class AppState: ObservableObject {
                 keychainSet("cognito-refresh", nil)
                 keychainSet("email", nil); keychainSet("account-id", nil)
             }
-            notice = "登录成功，正在同步…"
+            notice = nil // 同步静默,不弹胶囊(Yi)
             await syncPortal()
             return
         }
@@ -389,7 +394,7 @@ final class AppState: ObservableObject {
             keychainSet("web-refresh", refresh); keychainSet("email", mail)
             keychainSet("account-id", acct); keychainSet("sublink", nil)
             keychainSet("cognito-refresh", nil)
-            notice = "登录成功，正在同步…"
+            notice = nil // 同步静默,不弹胶囊(Yi)
             await syncPortal()
         } catch {
             notice = (error as? LocalizedError)?.errorDescription ?? "网页登录失败，请重试。"
@@ -419,10 +424,8 @@ final class AppState: ObservableObject {
         syncState = "同步中…"
         do {
             let ent = try await jsonGet("/api/read/v1/me/entitlements", token: token)
-            applyEntitlements(ent)
-            if let usage = try? await jsonGet("/api/read/v1/me/usage", token: token) {
-                applyUsage(usage)
-            }
+            let usage = try? await jsonGet("/api/read/v1/me/usage", token: token)
+            applyEntitlements(ent, usage: usage)
             let requests = try await jsonGet("/api/read/v1/me/subscription/requests", token: token)
             var subURL = findSubscriptionURL(requests)
             if subURL == nil, let planId = findPlanId(ent) {
@@ -430,44 +433,108 @@ final class AppState: ObservableObject {
                                              ["planId": planId], token: token)
                 subURL = gen["subscriptionUrl"] as? String
             }
-            guard let subURL else { syncState = "已同步（暂无订阅）"; return }
+            guard let subURL else { syncState = "已同步（暂无订阅）"; markSynced(); return }
             let yaml = try await downloadArtifact(subURL)
             applyArtifact(yaml)
-            syncState = "已同步"
+            syncState = "已同步"; markSynced()
         } catch {
             syncState = "同步失败"
             notice = (error as? LocalizedError)?.errorDescription ?? "同步失败，请重试。"
         }
     }
 
-    private func applyEntitlements(_ obj: [String: Any]) {
-        let list = (obj["entitlements"] as? [[String: Any]]) ?? (obj["items"] as? [[String: Any]]) ?? []
-        if let first = list.first {
-            planName = (first["planName"] as? String) ?? (first["plan_name"] as? String)
-                ?? (first["name"] as? String) ?? "订阅套餐"
+    private func markSynced() {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
+        lastSyncText = f.string(from: Date())
+    }
+    /// Windows AccountSync.ApplySubscription port: real field names
+    /// entitlements[].{plan,planLabel,trafficLimitBytes,validFrom,
+    /// validUntil,maxDevices,status,id} + usage[].{entitlementId,
+    /// totalBytes,lastObservedAt}. (Mac previously guessed
+    /// planName/usedBytes, which never matched -> empty account.)
+    private func applyEntitlements(_ obj: [String: Any], usage: [String: Any]?) {
+        func str(_ d: [String: Any], _ k: String) -> String? { d[k] as? String }
+        func long(_ d: [String: Any], _ k: String) -> Double? {
+            if let v = d[k] as? Double { return v }
+            if let v = d[k] as? Int { return Double(v) }
+            if let v = d[k] as? NSNumber { return v.doubleValue }
+            return nil
+        }
+        func date(_ v: String?) -> Date? {
+            guard let v else { return nil }
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let d = iso.date(from: v) { return d }
+            iso.formatOptions = [.withInternetDateTime]
+            return iso.date(from: v)
+        }
+        let rows = (obj["entitlements"] as? [[String: Any]]) ?? []
+        if rows.isEmpty {
+            planName = "暂无套餐"; planState = "—"
+            usageText = ""; remainingText = ""; trafficText = ""; usageFraction = nil
+            return
+        }
+        let now = Date()
+        func until(_ r: [String: Any]) -> Date { date(str(r, "validUntil")) ?? .distantPast }
+        let current = rows.filter { r in
+            let from = date(str(r, "validFrom"))
+            return str(r, "status") == "active"
+                && (from == nil || now >= from!) && now < until(r)
+        }.sorted { until($0) > until($1) }.first
+        let row = current ?? rows.sorted { until($0) > until($1) }.first!
+        let planId = str(row, "plan")
+        let label = str(row, "planLabel")
+        planName = (label != nil && label != planId) ? label! : Self.planLabel(planId)
+        let limit = long(row, "trafficLimitBytes")
+        let unlimited = limit == 0
+        var used: Double? = nil
+        var usageUpdated: Date? = nil
+        if let usageRows = usage?["usage"] as? [[String: Any]] {
+            for u in usageRows where str(u, "entitlementId") == str(row, "id") {
+                used = long(u, "totalBytes")
+                usageUpdated = date(str(u, "lastObservedAt"))
+            }
+        }
+        if let limit, limit > 0, !unlimited {
+            let u = used ?? 0
+            usageText = "\(fmtBytes(u)) / \(fmtBytes(limit))"
+            remainingText = fmtBytes(max(0, limit - u))
+            trafficText = "\(fmtBytes(max(0, limit - u))) / \(fmtBytes(limit))"
+            usageFraction = min(1, max(0, (limit - u) / limit))
+        } else {
+            usageText = ""; remainingText = unlimited ? "不限流量" : ""
+            trafficText = ""; usageFraction = nil
+        }
+        let untilDate = date(str(row, "validUntil"))
+        let fromDate = date(str(row, "validFrom"))
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        expiryText = untilDate.map { df.string(from: $0) } ?? "—"
+        maxDevices = Int(long(row, "maxDevices") ?? 0)
+        usageUpdatedText = usageUpdated.map { df.string(from: $0) } ?? "—"
+        planState = (planId == nil || str(row, "status") == nil) ? "待确认"
+            : (untilDate != nil && now >= untilDate!) ? "已到期"
+            : (fromDate != nil && now < fromDate!) ? "未生效"
+            : str(row, "status") != "active" ? "已停用"
+            : (!unlimited && (limit ?? 0) > 0 && used != nil && used! >= limit!) ? "流量已用完"
+            : "生效中"
+    }
+    private static func planLabel(_ planId: String?) -> String {
+        switch planId {
+        case "yearly": return "年度套餐"
+        case "monthly_basic": return "基础月付"
+        case "monthly_plus": return "标准月付"
+        case "trial": return "7 天订阅"
+        case "monthly": return "月付套餐"
+        default: return "订阅套餐"
         }
     }
     private func findPlanId(_ obj: [String: Any]) -> String? {
-        let list = (obj["entitlements"] as? [[String: Any]]) ?? []
-        for e in list {
-            if let p = e["planId"] as? String { return p }
-            if let p = e["plan_id"] as? String { return p }
+        let rows = (obj["entitlements"] as? [[String: Any]]) ?? []
+        for r in rows {
+            if let v = r["plan"] as? String { return v }
+            if let v = r["planId"] as? String { return v }
         }
         return nil
-    }
-    private func applyUsage(_ obj: [String: Any]) {
-        func num(_ keys: [String]) -> Double? {
-            for k in keys { if let v = obj[k] as? Double { return v }
-                            if let v = obj[k] as? Int { return Double(v) } }
-            return nil
-        }
-        if let used = num(["usedBytes", "used_bytes", "used"]),
-           let total = num(["totalBytes", "total_bytes", "total", "quotaBytes"]), total > 0 {
-            usageText = "\(fmtBytes(used)) / \(fmtBytes(total))"
-            remainingText = fmtBytes(max(0, total - used))
-            trafficText = "\(fmtBytes(max(0, total - used))) / \(fmtBytes(total))"
-            usageFraction = min(1, max(0, (total - used) / total))
-        }
     }
     private func findSubscriptionURL(_ obj: Any) -> String? {
         if let dict = obj as? [String: Any] {
@@ -497,7 +564,7 @@ final class AppState: ObservableObject {
         do {
             let yaml = try await downloadArtifact(link)
             applyArtifact(yaml)
-            syncState = "已同步"
+            syncState = "已同步"; markSynced()
         } catch {
             syncState = "同步失败"
             notice = (error as? LocalizedError)?.errorDescription ?? "订阅同步失败。"
