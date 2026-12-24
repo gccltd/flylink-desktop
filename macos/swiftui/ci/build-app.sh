@@ -14,6 +14,7 @@ APP="$OUT/FlinkVPN.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/FlinkVPN"
 cp Resources/logo.png "$APP/Contents/Resources/logo.png"
+cp Resources/shield.png "$APP/Contents/Resources/shield.png"
 # Original app icon from logo.png
 ICONSET="$OUT/AppIcon.iconset"; mkdir -p "$ICONSET"
 for sz in 16 32 64 128 256; do sips -z $sz $sz Resources/logo.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null; done
@@ -49,7 +50,7 @@ PLIST
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 mkdir -p "$OUT/shots"
-"$APP/Contents/MacOS/FlinkVPN" --render-shots "$OUT/shots" || true
+"$APP/Contents/MacOS/FlinkVPN" --snapshot "$OUT/shots" || true
 ls -la "$OUT/shots"
 ditto -c -k --keepParent "$APP" "$OUT/FlinkVPN-mac-$VERSION.zip"
 hdiutil create -volname FlinkVPN -srcfolder "$APP" -ov -format UDZO "$OUT/FlinkVPN-mac-$VERSION.dmg"
