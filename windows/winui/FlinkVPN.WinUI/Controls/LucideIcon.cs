@@ -18,6 +18,8 @@ namespace FlinkVPN.WinUI.Controls;
 /// </summary>
 public sealed class LucideIcon : Grid
 {
+    public LucideIcon() => ActualThemeChanged += (_, _) => Redraw();
+
     public static readonly DependencyProperty IconProperty =
         DependencyProperty.Register(nameof(Icon), typeof(string),
             typeof(LucideIcon), new PropertyMetadata(null,

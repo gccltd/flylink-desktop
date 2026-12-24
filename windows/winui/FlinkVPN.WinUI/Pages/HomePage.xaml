@@ -71,6 +71,11 @@
                IsHitTestVisible="False" />
         <controls:AtlasOverlay Grid.RowSpan="3"
                                Margin="-36,-28,-36,-24" />
+        <!-- Dark: dim the light atlas artwork so theme-white
+             text stays readable. -->
+        <Border Grid.RowSpan="3" Margin="-36,-28,-36,-24"
+                Background="{ThemeResource AtlasOverlayBrush}"
+                IsHitTestVisible="False" />
         <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="连接首页" FontSize="26" FontWeight="Normal" />
             <!-- Round11 (Yi): connection status + timer collect

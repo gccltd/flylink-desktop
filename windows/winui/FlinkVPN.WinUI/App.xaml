@@ -55,6 +55,7 @@
                     <SolidColorBrush x:Key="SuccessBgBrush" Color="#E2F6EE" />
                     <SolidColorBrush x:Key="WarningBgBrush" Color="#FFF4E0" />
                     <SolidColorBrush x:Key="RowHoverBrush" Color="#F5F9FF" />
+                    <SolidColorBrush x:Key="AtlasOverlayBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#EAF2FF" />
                     <SolidColorBrush x:Key="RowPressedBrush" Color="#DCEBFF" />
                     <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#DCEBFF" />
@@ -81,6 +82,7 @@
                     <SolidColorBrush x:Key="SuccessBgBrush" Color="#123528" />
                     <SolidColorBrush x:Key="WarningBgBrush" Color="#3A2E12" />
                     <SolidColorBrush x:Key="RowHoverBrush" Color="#18273C" />
+                    <SolidColorBrush x:Key="AtlasOverlayBrush" Color="#D90B1420" />
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#1D3352" />
                     <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
                     <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#1D3352" />
