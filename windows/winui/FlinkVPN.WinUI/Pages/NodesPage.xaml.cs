@@ -18,6 +18,7 @@ public sealed partial class NodesPage : Page
     public NodesPage()
     {
         InitializeComponent();
+        Loaded += (_, _) => Controls.DropdownChrome.Attach(this);
         Loaded += (_, _) =>
         {
             // Capture fixture: force a mode segment for the

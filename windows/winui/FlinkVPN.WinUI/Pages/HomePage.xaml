@@ -2,7 +2,8 @@
     x:Class="FlinkVPN.WinUI.Pages.HomePage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:FlinkVPN.WinUI.Controls">
+    xmlns:controls="using:FlinkVPN.WinUI.Controls"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls">
     <Page.Resources>
         <!-- Round11: default Button template swaps Background to
              theme grey on PointerOver/Pressed/Disabled, washing
@@ -58,102 +59,188 @@
             </Setter>
         </Style>
     </Page.Resources>
-    <Grid Padding="36,28,36,24" RowDefinitions="Auto,*,Auto">
-        <!-- Atlas backdrop spans the whole panel like Compose
-             HomeAtlasBackground (orbit centre / wave bases are
-             fractions of panel height): static pre-render of the
-             HomeAtlasGeometry static layer (2.1-degree dotted
-             continents + three tilted orbits, one bitmap instead
-             of ~3000 Ellipse elements) plus the round7 animated
-             overlay (meteors + waves, Compose ~20fps split). -->
-        <Image Source="ms-appx:///Assets/atlas.png" Stretch="Fill"
-               Grid.RowSpan="3" Margin="-36,-28,-36,-24" Opacity="0.55"
-               IsHitTestVisible="False" />
-        <controls:AtlasOverlay Grid.RowSpan="3"
-                               Margin="-36,-28,-36,-24" />
-        <!-- Dark: dim the light atlas artwork so theme-white
-             text stays readable. -->
-        <Border Grid.RowSpan="3" Margin="-36,-28,-36,-24"
-                Background="{ThemeResource AtlasOverlayBrush}"
-                IsHitTestVisible="False" />
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <!-- Round20 (Yi): bottom cards clipped at panel edge; shift card region down, keep a clear bottom margin inside the panel. -->
+    <Grid Padding="32,24,32,24" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="12">
+        <!-- Round17 concept: soft blue-white gradient + glow,
+             dotted atlas map removed; orbit/wave motion kept at
+             low opacity only. -->
+        <Border Grid.RowSpan="5" Margin="-32,-24,-32,-24"
+                Background="{ThemeResource HomeBgBrush}" IsHitTestVisible="False" />
+        <Ellipse Grid.RowSpan="5" Width="560" Height="560"
+                 HorizontalAlignment="Right" VerticalAlignment="Top"
+                 Margin="0,-300,-180,0" Fill="{ThemeResource HomeGlowBrush}"
+                 IsHitTestVisible="False" />
+        <Ellipse Grid.RowSpan="5" Width="420" Height="420"
+                 HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                 Margin="-220,0,0,0" Fill="{ThemeResource HomeGlowBrush}"
+                 IsHitTestVisible="False" />
+        <!-- Colour pools behind the cards so the acrylic frost
+             has something visible to blur (Yi: frost absent). -->
+        <Ellipse Grid.RowSpan="5" Width="520" Height="360"
+                 HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                 Margin="-160,0,0,0" IsHitTestVisible="False">
+            <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#8A7FB8FF" Offset="0" /><GradientStop Color="#007FB8FF" Offset="1" /></RadialGradientBrush></Ellipse.Fill>
+        </Ellipse>
+        <Ellipse Grid.RowSpan="5" Width="520" Height="360"
+                 HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                 Margin="0,0,-140,0" IsHitTestVisible="False">
+            <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#7AB79CFF" Offset="0" /><GradientStop Color="#00B79CFF" Offset="1" /></RadialGradientBrush></Ellipse.Fill>
+        </Ellipse>
+        <controls:AtlasOverlay Grid.RowSpan="5" Margin="-32,-24,-32,-24" Opacity="0.2" />
+        <!-- Frost layer: acrylic blur over gradient/glow/motion so
+             the backdrop reads truly blurred, not sharp dots. -->
+        <Border Grid.RowSpan="5" Margin="-32,-24,-32,-24"
+                Background="{ThemeResource HomeFrostBrush}" IsHitTestVisible="False" />
         <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Text="连接首页" FontSize="26" FontWeight="Normal" />
-            <!-- Round11 (Yi): connection status + timer collect
-                 into a top-right capsule; 同步订阅 removed from
-                 home (nodes refresh + settings interval cover it). -->
+            <StackPanel Spacing="2">
+                <TextBlock Text="首页" FontSize="27" FontWeight="SemiBold" />
+                <TextBlock Text="安全、快速、稳定地连接全球网络" FontSize="13"
+                           Foreground="{ThemeResource TextSecondaryBrush}" />
+            </StackPanel>
             <Border Grid.Column="1" CornerRadius="20" Padding="16,8"
+                    Background="{ThemeResource CardPanelBrush}"
                     BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <Border.Background>
-                    <AcrylicBrush TintColor="#FFFFFF" TintOpacity="0.65"
-                                  TintLuminosityOpacity="0.85"
-                                  FallbackColor="#F2F8FF" />
-                </Border.Background>
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                    <Ellipse x:Name="StatusDot" Width="10" Height="10"
-                             Fill="#8993A3" VerticalAlignment="Center" />
-                    <TextBlock x:Name="StatusCapsuleText" Text="未连接" Foreground="#202938"
-                               FontSize="14" FontWeight="Normal"
-                               VerticalAlignment="Center" />
-                    <TextBlock x:Name="StatusTimer" Text="" FontSize="14" Foreground="#5B6B82"
-                               VerticalAlignment="Center" />
+                    <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#8993A3" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusCapsuleText" Text="未连接" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusTimer" Text="" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
                 </StackPanel>
             </Border>
         </Grid>
 
-        <Grid Grid.Row="1">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
-                <!-- Round12 (Yi): central big status + timer removed;
-                     top-right capsule carries both. -->
-                <!-- Round8: Compose power halo - two soft rings
-                     behind the button (white inner ring + pale
-                     blue outer ring), button itself unchanged. -->
-                <Grid HorizontalAlignment="Center" Margin="0,18,0,6"
-                      Width="288" Height="288">
-                    <Ellipse Width="288" Height="288" Stroke="#D6E9FF"
-                             StrokeThickness="2" Opacity="0.55" />
-                    <Ellipse Width="258" Height="258" Stroke="#FFFFFF"
-                             StrokeThickness="10" Opacity="0.75" />
-                    <Ellipse Width="244" Height="244" Stroke="#BFD9FF"
-                             StrokeThickness="2" Opacity="0.8" />
-                <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Style="{StaticResource PowerButtonStyle}" Width="224" Height="224" CornerRadius="112"
-                        HorizontalAlignment="Center" VerticalAlignment="Center" Click="PowerButton_Click"
-                        Foreground="White" BorderThickness="6" BorderBrush="#EAF4FF">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#4DA3FF" Offset="0" />
-                            <GradientStop Color="#155CFF" Offset="1" />
-                        </LinearGradientBrush>
-                    </Button.Background>
-                    <controls:LucideIcon Icon="Power" Width="82" Height="82" Stroke="White" StrokeWidth="1.7" />
-                </Button>
-                </Grid>
-            </StackPanel>
+        <!-- Halo is 240 wide and scales to 1.13; the old 170x158 box clipped it into a square (Yi). Box now fits the halo, negative margins keep the layout height. -->
+        <Grid Grid.Row="1" HorizontalAlignment="Center" Width="300" Height="280" Margin="0,-48,0,-48">
+            <Ellipse x:Name="PowerHalo" Width="240" Height="240" RenderTransformOrigin="0.5,0.5" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Fill="{ThemeResource HomeGlowBrush}" IsHitTestVisible="False" />
+            <Ellipse x:Name="PowerRing" Width="156" Height="156" RenderTransformOrigin="0.5,0.5" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Stroke="#B9D4F5" StrokeThickness="1.5" StrokeDashArray="3 5" Opacity="0.7" />
+            <Ellipse Width="140" Height="140" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Stroke="#FFFFFF" StrokeThickness="7" Opacity="0.8" />
+            <Ellipse Width="132" Height="132" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Stroke="#C9DEFA" StrokeThickness="1.5" Opacity="0.9" />
+            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Style="{StaticResource PowerButtonStyle}" Width="118" Height="118" CornerRadius="59"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Click="PowerButton_Click"
+                    Foreground="White" BorderThickness="5" BorderBrush="#EAF4FF">
+                <Button.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#3D9BFF" Offset="0" />
+                        <GradientStop Color="#155CFF" Offset="1" />
+                    </LinearGradientBrush>
+                </Button.Background>
+                <controls:LucideIcon Icon="Power" Width="52" Height="52" Stroke="White" StrokeWidth="1.7" />
+            </Button>
         </Grid>
 
-        <Border Grid.Row="2" Background="{ThemeResource CardBrush}" CornerRadius="16" Padding="22,16">
-            <Grid ColumnDefinitions="Auto,*,Auto,1.2*,Auto">
-                <controls:FlagChip x:Name="NodeFlag" Width="58" Height="42" />
-                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="18" FontWeight="Normal" />
-                    <TextBlock x:Name="NodeSub" Text="已选择" FontSize="12"
-                               Foreground="{ThemeResource TextSecondaryBrush}" />
+        <Border Grid.Row="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="20,12">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+                <controls:FlagChip x:Name="NodeFlag" IsCircle="True" Width="44" Height="44" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="17" FontWeight="SemiBold" />
+                    <TextBlock x:Name="NodeSub" Text="已选择" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
-                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="2" Content="切换节点 ›" Click="SwitchNode_Click"
-                        Background="Transparent" BorderThickness="0"
-                        Foreground="{StaticResource BrandPrimaryBrush}"
-                        VerticalAlignment="Center" Margin="0,0,22,0" />
-                <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="5">
-                    <TextBlock x:Name="TrafficText" Text="剩余 —" FontSize="15" FontWeight="Normal" />
-<controls:RemainingBar x:Name="TrafficBar" Height="8" />
-                    <TextBlock x:Name="PlanText" Text="" FontSize="12"
-                               Foreground="{ThemeResource TextSecondaryBrush}" />
-                </StackPanel>
-                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="4" Content="管理套餐 ↗" Click="ManagePlan_Click"
-                        Background="Transparent" BorderThickness="0"
-                        Foreground="{StaticResource BrandPrimaryBrush}"
-                        VerticalAlignment="Top" Margin="18,0,0,0" />
+                <Border x:Name="LatencyCapsule" Grid.Column="2" CornerRadius="14" Padding="12,6" Background="{ThemeResource SuccessBgBrush}" VerticalAlignment="Center" Margin="0,0,14,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Bottom" Margin="0,0,0,2">
+                            <Rectangle x:Name="SignalBar1" Width="3" Height="6" RadiusX="1.5" RadiusY="1.5" Fill="#16A779" VerticalAlignment="Bottom" />
+                            <Rectangle x:Name="SignalBar2" Width="3" Height="9" RadiusX="1.5" RadiusY="1.5" Fill="#16A779" VerticalAlignment="Bottom" />
+                            <Rectangle x:Name="SignalBar3" Width="3" Height="12" RadiusX="1.5" RadiusY="1.5" Fill="#16A779" VerticalAlignment="Bottom" />
+                        </StackPanel>
+                        <TextBlock x:Name="LatencyText" Text="— ms" FontSize="14" FontWeight="SemiBold" Foreground="#0B8A5F" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="3" Content="切换节点 ›" Click="SwitchNode_Click" FontWeight="SemiBold"
+                        Background="Transparent" BorderThickness="0" Foreground="{StaticResource BrandPrimaryBrush}" VerticalAlignment="Center" />
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="4" Click="SwitchNode_Click" Width="34" Height="34" CornerRadius="17" Padding="0"
+                        Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
+                        VerticalAlignment="Center" Margin="8,0,0,0" ToolTipService.ToolTip="切换节点">
+                    <controls:LucideIcon Icon="ChevronRight" Width="16" Height="16" Stroke="{ThemeResource TextSecondaryBrush}" StrokeWidth="2.2" />
+                </Button>
             </Grid>
         </Border>
+
+        <Grid Grid.Row="3" ColumnDefinitions="*,*,*" ColumnSpacing="14">
+            <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,10">
+                <StackPanel Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Download" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="下载速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <TextBlock x:Name="DownSpeed" Text="0 KB/s" FontSize="26" FontWeight="SemiBold" />
+                    <controls:SpeedCurve x:Name="DownCurve" Height="34" />
+                    <TextBlock x:Name="DownTotal" Text="总下载 0 B" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,10">
+                <StackPanel Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipPurpleBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Upload" Width="15" Height="15" Stroke="#9B5CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="上传速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <TextBlock x:Name="UpSpeed" Text="0 KB/s" FontSize="26" FontWeight="SemiBold" />
+                    <controls:SpeedCurve x:Name="UpCurve" Height="34" />
+                    <TextBlock x:Name="UpTotal" Text="总上传 0 B" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,10">
+                <StackPanel Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreenBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Shield" Width="15" Height="15" Stroke="#12A150" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="连接信息" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="协议" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="ProtoText" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
+                    <Border Height="1" Background="{ThemeResource DividerBrush}" />
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="延迟" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="LatencyText2" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
+                    <Border Height="1" Background="{ThemeResource DividerBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="剩余" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" /><TextBlock x:Name="TrafficText" Text="—" VerticalAlignment="Center" /></StackPanel>
+                    <ProgressBar x:Name="TrafficBar" Height="8" CornerRadius="4" Minimum="0" Maximum="100" Background="{ThemeResource DividerBrush}"><ProgressBar.Foreground><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#286CF6" Offset="0" /><GradientStop Color="#72A9FF" Offset="1" /></LinearGradientBrush></ProgressBar.Foreground></ProgressBar>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid Grid.Row="4" ColumnDefinitions="*,1.2*,*" ColumnSpacing="14">
+            <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,10">
+                <StackPanel Spacing="3">
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Globe" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="出口 IP" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock x:Name="ExitIpText" Text="未连接" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="1" Click="CopyIp_Click" Width="28" Height="28" CornerRadius="14" Padding="0"
+                                Background="{ThemeResource SubtleBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
+                                ToolTipService.ToolTip="复制出口 IP">
+                            <controls:LucideIcon Icon="Copy" Width="15" Height="15" Stroke="{ThemeResource TextSecondaryBrush}" StrokeWidth="2" />
+                        </Button>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock x:Name="ExitIpSub" Text="连接后显示真实出口" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ExitIpRetry" Grid.Column="1" Content="重试" Click="ExitIpRetry_Click" Visibility="Collapsed"
+                                Background="Transparent" BorderThickness="0" Padding="6,0" FontSize="12" FontWeight="SemiBold"
+                                Foreground="{StaticResource BrandPrimaryBrush}" VerticalAlignment="Center" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,10">
+                <StackPanel Spacing="4" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreyBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Layers" Width="15" Height="15" Stroke="#3A4658" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="分流模式" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <!-- .NET Foundation Community Toolkit Segmented
+                         (official toolkit control, Yi 2026-12-24). -->
+                    <toolkit:Segmented x:Name="ModeSegmented" HorizontalAlignment="Stretch"
+                                       SelectionChanged="ModeSegmented_SelectionChanged">
+                        <toolkit:SegmentedItem Content="全局模式" Tag="global" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
+                        <toolkit:SegmentedItem Content="规则模式" Tag="rule" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
+                        <toolkit:SegmentedItem Content="自动分流" Tag="auto" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
+                    </toolkit:Segmented>
+                    <TextBlock x:Name="ModeSub" Text="" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,10">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Info" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="自动重连" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                        <TextBlock Text="启动后自动连接" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" Margin="34,0,0,0" />
+                        <TextBlock x:Name="AutoReconnectState" Text="" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" Margin="34,0,0,0" />
+                    </StackPanel>
+                    <ToggleSwitch x:Name="AutoReconnectToggle" OnContent="" OffContent="" MinWidth="0" Grid.Column="1" VerticalAlignment="Center" Toggled="AutoReconnect_Toggled">
+                        <ToggleSwitch.Resources>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#155CFF" />
+                            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#2F7CF6" />
+                            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#0F4BD8" />
+                        </ToggleSwitch.Resources>
+                    </ToggleSwitch>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
+    </ScrollViewer>
 </Page>

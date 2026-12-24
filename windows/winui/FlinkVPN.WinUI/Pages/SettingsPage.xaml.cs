@@ -10,11 +10,11 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        Loaded += (_, _) => Controls.DropdownChrome.Attach(this);
         var s = SettingsStore.Current;
         AutoStartToggle.IsOn = s.AutoStart;
         AutoConnectToggle.IsOn = s.AutoConnect;
         KillSwitchToggle.IsOn = s.KillSwitch;
-        SelectByTag(CloseBox, s.CloseBehavior);
         SelectByTag(ThemeBox, s.Theme);
         SelectByTag(FontSizeBox, s.FontSize);
         SelectByTag(LanguageBox, s.Language);
@@ -43,7 +43,6 @@ public sealed partial class SettingsPage : Page
         s.AutoStart = AutoStartToggle.IsOn;
         s.AutoConnect = AutoConnectToggle.IsOn;
         s.KillSwitch = KillSwitchToggle.IsOn;
-        s.CloseBehavior = TagOf(CloseBox);
         s.Theme = TagOf(ThemeBox);
         s.FontSize = TagOf(FontSizeBox);
         s.Language = TagOf(LanguageBox);
@@ -71,9 +70,13 @@ public sealed partial class SettingsPage : Page
             var asset = await UpdateChecker.CheckLatestAsync();
             if (asset == null)
             {
-                MainWindow.ShowToast(InfoBarSeverity.Informational, "已是最新版本，或暂时无法检查更新。");
+                // No newer version: no popup/toast (Yi), the
+                // capsule text is the only feedback.
+                UpdateButton.Content = "已是最新版本";
+                await Task.Delay(2000);
                 return;
             }
+            MainWindow.Instance?.ShowUpdateCard(asset);
             // Capsule: silent service update first (no UAC, no
             // installer window, GUI relaunched by the watchdog);
             // /passive installer only as fallback.

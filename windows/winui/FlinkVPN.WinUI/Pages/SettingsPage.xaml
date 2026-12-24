@@ -76,20 +76,6 @@
                     </ToggleSwitch>
                 </StackPanel>
             </Grid>
-            <Border Height="1" Background="{ThemeResource DividerBrush}" />
-            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
-                <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
-                    <controls:LucideIcon Icon="PanelBottom" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
-                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="关闭窗口时" FontSize="15" FontWeight="Normal" />
-                </StackPanel>
-                <ComboBox x:Name="CloseBox" Grid.Column="2" Width="190"
-                          SelectionChanged="Setting_SelectionChanged">
-                    <ComboBoxItem Content="最小化到托盘" Tag="tray" />
-                    <ComboBoxItem Content="退出应用" Tag="exit" />
-                </ComboBox>
-            </Grid>
 
             <TextBlock Text="连接" FontSize="16" FontWeight="Normal" Margin="0,13,0,3" />
             <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">

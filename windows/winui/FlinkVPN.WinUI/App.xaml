@@ -49,7 +49,7 @@
                  Item margin insets the fill from the panel edge
                  so the rounded corners actually show. -->
             <Style TargetType="ComboBoxItem">
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="10" />
                 <Setter Property="Margin" Value="4,2" />
                 <Setter Property="Padding" Value="12,8" />
                 <Setter Property="FontFamily"
@@ -65,12 +65,12 @@
 <VisualState x:Name="Normal" />
 <VisualState x:Name="PointerOver"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowHoverBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextPrimaryBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
 <VisualState x:Name="Pressed"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowPressedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextPrimaryBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
-<VisualState x:Name="Selected"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowSelectedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
-<VisualState x:Name="SelectedUnfocused"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowSelectedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
-<VisualState x:Name="SelectedPointerOver"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowPressedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
-<VisualState x:Name="SelectedPressed"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowPressedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="Selected"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="CheckMark" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowSelectedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="SelectedUnfocused"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="CheckMark" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowSelectedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="SelectedPointerOver"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="CheckMark" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowPressedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="SelectedPressed"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="CheckMark" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowPressedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
 <VisualState x:Name="Disabled"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextSecondaryBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
-<VisualState x:Name="SelectedDisabled"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextSecondaryBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="SelectedDisabled"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="CheckMark" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextSecondaryBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
                                     </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
                                 <Rectangle x:Name="Pill" Width="3" Height="16"
@@ -79,6 +79,10 @@
                                            VerticalAlignment="Center"
                                            Margin="4,0,0,0"
                                            Fill="{ThemeResource DropdownSelectedFgBrush}" />
+                                <TextBlock x:Name="CheckMark" Text="✓" Opacity="0" FontSize="15" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource DropdownSelectedFgBrush}"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           Margin="0,0,12,0" />
                                 <ContentPresenter x:Name="ContentPresenter"
                                     Content="{TemplateBinding Content}"
                                     ContentTemplate="{TemplateBinding ContentTemplate}"
@@ -129,7 +133,26 @@
                     <SolidColorBrush x:Key="AtlasOverlayBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#EAF2FF" />
                     <SolidColorBrush x:Key="DropdownSelectedFgBrush" Color="#155CFF" />
-                    <SolidColorBrush x:Key="RowPressedBrush" Color="#DCEBFF" />
+                                        <SolidColorBrush x:Key="RowPressedBrush" Color="#DCEBFF" />
+                    <!-- Round17 concept home: translucent cards over a
+                         soft blue-white gradient glow (no dotted map). -->
+                    <!-- WinUI3 AcrylicBrush blurs in-app content behind the card; frost was invisible on Yi real machine because tint/luminosity were near-opaque over a near-white backdrop, hence lower tint + stronger colour pools behind cards. -->
+                    <AcrylicBrush x:Key="CardPanelBrush" TintColor="#FFFFFF" TintOpacity="0.42" TintLuminosityOpacity="0.72" FallbackColor="#F4F9FF" />
+                    <AcrylicBrush x:Key="HomeFrostBrush" TintColor="#FFFFFF" TintOpacity="0.16" TintLuminosityOpacity="0.78" FallbackColor="#F2F8FF" />
+                    <LinearGradientBrush x:Key="HomeBgBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#DDEBFF" Offset="0" />
+                        <GradientStop Color="#C7DCFF" Offset="0.55" />
+                        <GradientStop Color="#E2ECFF" Offset="1" />
+                    </LinearGradientBrush>
+                    <RadialGradientBrush x:Key="HomeGlowBrush">
+                        <GradientStop Color="#997FB8FF" Offset="0" />
+                        <GradientStop Color="#007FB8FF" Offset="1" />
+                    </RadialGradientBrush>
+                    <SolidColorBrush x:Key="SegmentTrackBrush" Color="#EDF1F7" />
+                    <SolidColorBrush x:Key="ChipBlueBgBrush" Color="#E3EEFF" />
+                    <SolidColorBrush x:Key="ChipPurpleBgBrush" Color="#F3E8FF" />
+                    <SolidColorBrush x:Key="ChipGreenBgBrush" Color="#E0F5EC" />
+                    <SolidColorBrush x:Key="ChipGreyBgBrush" Color="#EEF1F6" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="0,1">
@@ -151,7 +174,23 @@
                     <SolidColorBrush x:Key="AtlasOverlayBrush" Color="#D90B1420" />
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#1D3352" />
                     <SolidColorBrush x:Key="DropdownSelectedFgBrush" Color="#7FB2FF" />
-                    <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
+                                        <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
+                    <AcrylicBrush x:Key="CardPanelBrush" TintColor="#1E3049" TintOpacity="0.5" TintLuminosityOpacity="0.75" FallbackColor="#1A283C" />
+                    <AcrylicBrush x:Key="HomeFrostBrush" TintColor="#101B2A" TintOpacity="0.25" TintLuminosityOpacity="0.8" FallbackColor="#101B2A" />
+                    <LinearGradientBrush x:Key="HomeBgBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#101B2A" Offset="0" />
+                        <GradientStop Color="#14263F" Offset="0.55" />
+                        <GradientStop Color="#101B2A" Offset="1" />
+                    </LinearGradientBrush>
+                    <RadialGradientBrush x:Key="HomeGlowBrush">
+                        <GradientStop Color="#335E96E8" Offset="0" />
+                        <GradientStop Color="#005E96E8" Offset="1" />
+                    </RadialGradientBrush>
+                    <SolidColorBrush x:Key="SegmentTrackBrush" Color="#1E3049" />
+                    <SolidColorBrush x:Key="ChipBlueBgBrush" Color="#1D3352" />
+                    <SolidColorBrush x:Key="ChipPurpleBgBrush" Color="#2E2145" />
+                    <SolidColorBrush x:Key="ChipGreenBgBrush" Color="#123528" />
+                    <SolidColorBrush x:Key="ChipGreyBgBrush" Color="#22334A" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

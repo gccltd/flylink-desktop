@@ -61,9 +61,8 @@ public partial class App : Application
             try
             {
                 var asset = await UpdateChecker.CheckLatestAsync();
-                if (asset != null)
-                    MainWindow.ShowToast(InfoBarSeverity.Informational,
-                        $"发现新版本 {asset.Version}，在系统设置点「下载更新」静默安装。");
+                if (asset != null && _window != null)
+                    await _window.OfferUpdateAsync(asset, manual: false);
             }
             catch { }
             await Task.Delay(TimeSpan.FromHours(24));

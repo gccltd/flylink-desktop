@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace FlinkVPN.WinUI;
@@ -117,12 +118,94 @@ public sealed partial class MainWindow : Window
     private WndProc? _wndProc;
     private IntPtr _prevWndProc;
 
+
+    // Round20 (Yi real machine): system caption close hover
+    // rendered as a red block clipped by the rounded window
+    // corner. Own inset rounded caption buttons instead;
+    // system title bar hidden, border/resize kept, drag via
+    // a non-client caption region over the top strip.
+    private void SetupCaptionButtons()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter p)
+            p.SetBorderAndTitleBar(true, false);
+        RootGrid.SizeChanged += (_, _) => UpdateCaptionRegion();
+        AppWindow.Changed += (_, _) => UpdateMaxGlyph();
+        UpdateCaptionRegion();
+        UpdateMaxGlyph();
+    }
+
+    private void UpdateCaptionRegion()
+    {
+        try
+        {
+            var scale = WindowChrome.Scale(this);
+            var w = Math.Max(0, (RootGrid.ActualWidth - 308) * scale);
+            var src = Microsoft.UI.Input.InputNonClientPointerSource
+                .GetForWindowId(AppWindow.Id);
+            src.SetRegionRects(
+                Microsoft.UI.Input.NonClientRegionKind.Caption,
+                new[] { new RectInt32(0, 0, (int)w, (int)(44 * scale)) });
+        }
+        catch { /* drag region is cosmetic; never block startup */ }
+    }
+
+    private void UpdateMaxGlyph()
+    {
+        var max = AppWindow.Presenter is OverlappedPresenter p
+            && p.State == OverlappedPresenterState.Maximized;
+        CaptionMax.Content = max ? "\uE923" : "\uE922";
+        ToolTipService.SetToolTip(CaptionMax, max ? "还原" : "最大化");
+    }
+
+    private void CaptionMin_Click(object sender, RoutedEventArgs e)
+    {
+        if (AppWindow.Presenter is OverlappedPresenter p) p.Minimize();
+    }
+
+    private void CaptionMax_Click(object sender, RoutedEventArgs e)
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter p) return;
+        if (p.State == OverlappedPresenterState.Maximized) p.Restore();
+        else p.Maximize();
+        UpdateMaxGlyph();
+    }
+
+    private void CaptionClose_Click(object sender, RoutedEventArgs e)
+        => Close();
+
+    private void Caption_PointerEntered(object sender,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Button b) return;
+        var dark = RootGrid.ActualTheme == ElementTheme.Dark;
+        if (b == CaptionClose)
+        {
+            b.Background = new SolidColorBrush(
+                Color.FromArgb(255, 232, 17, 35));
+            b.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        }
+        else
+        {
+            b.Background = new SolidColorBrush(dark
+                ? Color.FromArgb(255, 29, 51, 82)
+                : Color.FromArgb(255, 227, 238, 255));
+        }
+    }
+
+    private void Caption_PointerExited(object sender,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Button b) return;
+        b.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        b.ClearValue(Button.ForegroundProperty);
+    }
+
     private void ApplyLanguage()
     {
-        NavHome.Content = SettingsStore.Tr("连接首页", "Home");
-        NavNodes.Content = SettingsStore.Tr("节点选择", "Nodes");
-        NavAccount.Content = SettingsStore.Tr("账户中心", "Account");
-        NavSettings.Content = SettingsStore.Tr("系统设置", "Settings");
+        NavHome.Content = SettingsStore.Tr("首页", "Home");
+        NavNodes.Content = SettingsStore.Tr("节点", "Nodes");
+        NavAccount.Content = SettingsStore.Tr("账户", "Account");
+        NavSettings.Content = SettingsStore.Tr("设置", "Settings");
     }
     public MainWindow()
     {
@@ -139,22 +222,15 @@ public sealed partial class MainWindow : Window
         WindowChrome.ApplyIcon(this);
         // Logical 1120x744 scaled by DPI: a raw physical resize
         // squeezed the window to half size at 200% (Yi 2026-12-24).
-        WindowChrome.ResizeLogicalCentered(this, 1120, 744);
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        WindowChrome.ResizeLogicalCentered(this, 1120, 760);
+        SetupCaptionButtons();
         AppWindow.Closing += (_, e) =>
         {
             if (_exiting) return;
+            // Yi 2026-12-24: closing the main window exits the
+            // app directly, never minimizes to tray.
             e.Cancel = true;
-            if (SettingsStore.Current.CloseBehavior == "exit") ExitApp();
-            else
-            {
-                AppWindow.Hide();
-                // Tray-resident: return resident pages to the OS;
-                // they fault back in on show. Private memory is
-                // already ~46MB; this trims the shared-page set.
-                GC.Collect();
-                EmptyWorkingSet(GetCurrentProcess());
-            }
+            ExitApp();
         };
 
         var capture = Environment.GetEnvironmentVariable("FLINK_CAPTURE");
@@ -398,8 +474,128 @@ public sealed partial class MainWindow : Window
     public void RefreshFooter()
     {
         var s = AppState.Current;
-        FooterEmail.Text = s.Email ?? "未登录";
-        FooterSub.Text = s.Email == null ? "点击登录 · 个人账户" : "个人账户";
+        // Round19 (Yi): no always-on status/version card in the
+        // footer; only the account block (real plan name, never
+        // a fake 免费版) plus the update card when a strictly
+        // newer version exists (ShowUpdateCard).
+        FooterPlan.Text = s.IsSignedIn ? s.PlanName : "未登录";
+        FooterEmail.Text = s.Email ?? "点击登录 · 个人账户";
+        FooterAvatarText.Text = string.IsNullOrEmpty(s.Email)
+            ? "F" : char.ToUpperInvariant(s.Email[0]).ToString();
+        UpgradeButton.Visibility = s.IsSignedIn
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void Upgrade_Click(object sender, RoutedEventArgs e) =>
+        await Windows.System.Launcher.LaunchUriAsync(
+            new Uri("https://web.flinkvpn.com/#portal=marketplace"));
+
+    private UpdateChecker.UpdateAsset? _pendingUpdate;
+
+    /// <summary>Round19 (Yi): the bottom-left card appears only
+    /// for a strictly newer version (CheckLatestAsync already
+    /// enforces that); otherwise it stays collapsed and takes
+    /// no space. Shown even when the auto dialog was dismissed
+    /// with 稍后, so the reminder remains reachable.</summary>
+    public void ShowUpdateCard(UpdateChecker.UpdateAsset asset)
+    {
+        _pendingUpdate = asset;
+        UpdateCardVersion.Text =
+            $"v{asset.Version} 可用（当前 v{UpdateChecker.CurrentVersion}）";
+        UpdateCard.Visibility = Visibility.Visible;
+    }
+
+    private async void UpdateCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate != null)
+            await OfferUpdateAsync(_pendingUpdate, manual: true);
+    }
+
+    private bool _updateDialogOpen;
+    /// <summary>Concept update dialog: frosted rounded card with
+    /// version + release notes, 立即更新 runs the silent chain,
+    /// 稍后 silences this version for auto-checks.</summary>
+    public async Task OfferUpdateAsync(UpdateChecker.UpdateAsset asset,
+        bool manual)
+    {
+        ShowUpdateCard(asset);
+        if (_updateDialogOpen) return;
+        if (!manual && SettingsStore.Current.DismissedUpdateVersion
+                == asset.Version) return;
+        _updateDialogOpen = true;
+        try
+        {
+            var notes = (asset.Notes ?? "").Trim();
+            if (notes.Length > 600) notes = notes[..600] + "…";
+            var body = new StackPanel { Spacing = 8, MaxWidth = 420 };
+            body.Children.Add(new TextBlock
+            {
+                Text = $"新版本 v{asset.Version}（当前 v{UpdateChecker.CurrentVersion}）",
+                FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            if (notes.Length > 0)
+                body.Children.Add(new TextBlock
+                {
+                    Text = notes, FontSize = 13,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = new SolidColorBrush(
+                        Color.FromArgb(255, 0x5B, 0x6B, 0x82)),
+                });
+            var dialog = new ContentDialog
+            {
+                Title = "发现新版本",
+                Content = body,
+                PrimaryButtonText = "立即更新",
+                CloseButtonText = "稍后",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = Content.XamlRoot,
+            };
+            dialog.Resources["ContentDialogBackground"] = new AcrylicBrush
+            {
+                TintColor = Color.FromArgb(255, 255, 255, 255),
+                TintOpacity = 0.72, TintLuminosityOpacity = 0.9,
+                FallbackColor = Color.FromArgb(255, 244, 249, 255),
+            };
+            dialog.Resources["ContentDialogCornerRadius"] =
+                new CornerRadius(18);
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+                await RunUpdateAsync(asset);
+            else
+            {
+                SettingsStore.Current.DismissedUpdateVersion =
+                    asset.Version;
+                SettingsStore.Save();
+            }
+        }
+        finally { _updateDialogOpen = false; }
+    }
+
+    private async Task RunUpdateAsync(UpdateChecker.UpdateAsset asset)
+    {
+        try
+        {
+            var gen = BeginProgressToast("正在下载更新…");
+            void Progress(string stage, int percent) =>
+                DispatcherQueue.TryEnqueue(() => UpdateProgressToast(gen,
+                    percent >= 0 ? $"{stage} {percent}%…" : $"{stage}…"));
+            if (await UpdateChecker.TrySilentUpdateAsync(asset, Progress))
+            {
+                ShowToast(InfoBarSeverity.Success,
+                    $"新版本 {asset.Version} 正在静默安装，完成后自动重启。");
+                return;
+            }
+            await UpdateChecker.DownloadVerifyAndLaunchAsync(asset, Progress);
+            ShowToast(InfoBarSeverity.Success,
+                $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。");
+            await Task.Delay(800);
+            ExitApp();
+        }
+        catch (Exception ex)
+        {
+            ShowToast(InfoBarSeverity.Error, ex.Message);
+        }
     }
 
     private void Nav_SelectionChanged(NavigationView sender,

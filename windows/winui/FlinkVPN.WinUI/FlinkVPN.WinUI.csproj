@@ -5,7 +5,7 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>FlinkVPN.WinUI</RootNamespace>
     <AssemblyName>FlinkVPN</AssemblyName>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>None</WindowsPackageType>
@@ -32,6 +32,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.250606001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
+    <!-- Official Microsoft Win2D (GPU curve) + .NET Foundation
+         Community Toolkit Segmented, replacing hand-drawn
+         dashboard controls (Yi 2026-12-24). -->
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.3.2" />
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.Segmented" Version="8.2.250402" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Assets\**\*">

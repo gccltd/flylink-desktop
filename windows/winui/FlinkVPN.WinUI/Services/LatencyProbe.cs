@@ -141,6 +141,23 @@ public static class LatencyProbe
         return (ok, targets.Count - ok, targets.Count);
     }
 
+    /// <summary>Probe one node (home latency capsule): real
+    /// measured ms into node.Latency, honest failure text
+    /// otherwise, 15s hard cap like ProbeAll.</summary>
+    public static async Task<string> ProbeNodeAsync(
+        AppState.NodeItem node, CancellationToken ct = default)
+    {
+        string result;
+        try
+        {
+            result = await ProbeOneAsync(node, ct)
+                .WaitAsync(TimeSpan.FromSeconds(15), ct);
+        }
+        catch { result = "超时"; }
+        node.Latency = result;
+        return result;
+    }
+
     /// <summary>Blocking probe attempts get dedicated threads so
     /// they cannot starve the thread pool that the async
     /// continuations and DNS harvest depend on.</summary>

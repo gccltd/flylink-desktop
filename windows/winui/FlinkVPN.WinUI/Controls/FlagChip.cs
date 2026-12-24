@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.UI;
 
@@ -28,7 +29,21 @@ public sealed class FlagChip : Grid
         set => SetValue(CodeProperty, value);
     }
 
+    public static readonly DependencyProperty IsCircleProperty =
+        DependencyProperty.Register(nameof(IsCircle), typeof(bool),
+            typeof(FlagChip), new PropertyMetadata(false,
+                (d, _) => ((FlagChip)d).Redraw()));
+
+    /// <summary>Round17 concept: circular flag (home node bar).</summary>
+    public bool IsCircle
+    {
+        get => (bool)GetValue(IsCircleProperty);
+        set => SetValue(IsCircleProperty, value);
+    }
+
     private readonly Canvas _canvas = new();
+    private Border? _bg;
+    private Border? _gloss;
 
     private static readonly HashSet<string> Drawn = new()
     {
@@ -61,7 +76,7 @@ public sealed class FlagChip : Grid
     public FlagChip()
     {
         // Border is sealed in WinUI; compose it inside a Grid.
-        Children.Add(new Border
+        Children.Add(_bg = new Border
         {
             Background = new SolidColorBrush(Microsoft.UI.Colors.White),
             BorderBrush = new SolidColorBrush(Hex(0xD9E4F2)),
@@ -72,7 +87,7 @@ public sealed class FlagChip : Grid
         // Round6 flag finish: soft top gloss + rounded hairline
         // over the square-clipped flag so corners read rounded
         // like the Compose chip instead of poking past the border.
-        Children.Add(new Border
+        Children.Add(_gloss = new Border
         {
             CornerRadius = new CornerRadius(8),
             BorderBrush = new SolidColorBrush(Hex(0xC9D9EE)),
@@ -131,6 +146,22 @@ public sealed class FlagChip : Grid
         var w = ActualWidth;
         var h = ActualHeight;
         if (w <= 4 || h <= 4) return;
+        var corner = new CornerRadius(IsCircle ? Math.Min(w, h) / 2 : 8);
+        // UIElement.Clip is rectangle-only in WinUI; the circular
+        // flag clips through the composition visual instead.
+        var visual = ElementCompositionPreview.GetElementVisual(this);
+        if (IsCircle)
+        {
+            var ellipse = visual.Compositor.CreateEllipseGeometry();
+            ellipse.Center = new System.Numerics.Vector2(
+                (float)(w / 2), (float)(h / 2));
+            ellipse.Radius = new System.Numerics.Vector2(
+                (float)(w / 2), (float)(h / 2));
+            visual.Clip = visual.Compositor.CreateGeometricClip(ellipse);
+        }
+        else visual.Clip = null;
+        if (_bg != null) _bg.CornerRadius = corner;
+        if (_gloss != null) _gloss.CornerRadius = corner;
         var code = Normalize(Code);
         if (code == null)
         {
@@ -161,10 +192,11 @@ public sealed class FlagChip : Grid
             return;
         }
         // Flag inset like Compose (chip padding + rounded clip).
-        var fx = 3.0;
-        var fy = 3.0;
-        var fw = w - 6;
-        var fh = h - 6;
+        var inset = IsCircle ? 1.0 : 3.0;
+        var fx = inset;
+        var fy = inset;
+        var fw = w - inset * 2;
+        var fh = h - inset * 2;
         var flag = new Canvas
         {
             Width = fw,

@@ -5,13 +5,29 @@
     xmlns:controls="using:FlinkVPN.WinUI.Controls"
     Title="FlinkVPN">
     <Grid x:Name="RootGrid" Background="{ThemeResource ShellBrush}">
+        <Grid.Resources>
+            <!-- Round20 (Yi real machine): system close hover was
+                 a red block clipped by the rounded window corner
+                 with a white gap. Own caption buttons, inset from
+                 the corner, rounded hover; close hover red. -->
+            <Style x:Key="CaptionButtonStyle" TargetType="Button">
+                <Setter Property="Width" Value="44" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="FontFamily" Value="Segoe Fluent Icons" />
+                <Setter Property="FontSize" Value="10" />
+                <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+            </Style>
+        </Grid.Resources>
 
-        <!-- Round13 (Yi): unified shell made the full-strength
-             300px wave bleed through the lower half of every
-             page (blue shadow, content unreadable). Keep it a
-             faint bottom accent only. -->
-        <Image Source="ms-appx:///Assets/sky-wave.png" Stretch="UniformToFill"
-               Height="150" Opacity="0.22" VerticalAlignment="Bottom" />
+        <!-- Round20 (Yi real machine): the bottom wave strip
+             showed below the content panel as a blue band
+             clipped by the window's rounded corner. Removed;
+             the home page carries its own gradient/glow inside
+             the panel. -->
         <NavigationView x:Name="Nav" PaneDisplayMode="Left" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
                         OpenPaneLength="208" SelectionChanged="Nav_SelectionChanged">
@@ -29,51 +45,87 @@
                 </Style>
             </NavigationView.Resources>
             <NavigationView.PaneHeader>
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="20,18,0,18">
-                    <controls:BrandMark Width="25" Height="25" VerticalAlignment="Center" />
-                    <TextBlock Text="FlinkVPN" FontSize="21" FontStyle="Italic" FontWeight="SemiBold" CharacterSpacing="-40"
-                               VerticalAlignment="Center">
-                        <TextBlock.Foreground>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                <GradientStop Color="#00A8FF" Offset="0" />
-                                <GradientStop Color="#006EFF" Offset="0.55" />
-                                <GradientStop Color="#6E00FF" Offset="1" />
-                            </LinearGradientBrush>
-                        </TextBlock.Foreground>
-                    </TextBlock>
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="20,16,0,14">
+                    <controls:BrandMark Width="34" Height="34" VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center" Spacing="0">
+                        <TextBlock Text="FlinkVPN" FontSize="20" FontWeight="Bold"
+                                   Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <TextBlock Text="Fast. Secure. Free." FontSize="11"
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+                    </StackPanel>
                 </StackPanel>
             </NavigationView.PaneHeader>
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="NavHome" Content="连接首页" Tag="home" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavHome" Content="首页" Tag="home" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-home.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavNodes" Content="节点选择" Tag="nodes" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavNodes" Content="节点" Tag="nodes" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-nodes.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavAccount" Content="账户中心" Tag="account" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavAccount" Content="账户" Tag="account" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-account.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavSettings" Content="系统设置" Tag="settings" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavSettings" Content="设置" Tag="settings" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-settings.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.PaneFooter>
-                <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="AccountFooter" Click="AccountFooter_Click"
-                        Background="Transparent" BorderThickness="0"
-                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                        Margin="12,0,12,16" Padding="10,8" CornerRadius="12">
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Border Width="36" Height="36" CornerRadius="18" Background="{ThemeResource PanelBrush}">
-                            <TextBlock Text="F" Foreground="#155CFF" FontWeight="Normal"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="FooterEmail" Text="未登录" FontSize="13" FontWeight="Normal" TextTrimming="CharacterEllipsis" MaxWidth="128" />
-                            <TextBlock x:Name="FooterSub" Text="点击登录 · 个人账户" FontSize="12" FontWeight="Normal"
+                <StackPanel Margin="12,0,12,14">
+                    <!-- Round19 (Yi): update card exists ONLY when a
+                         strictly newer version was found; no new
+                         version = collapsed, no placeholder, the
+                         account block moves up. Manual check stays
+                         in Settings. Margin lives on the card so
+                         collapsing leaves no gap. -->
+                    <Border x:Name="UpdateCard" Visibility="Collapsed" Margin="0,0,0,10"
+                            Background="{ThemeResource CardPanelBrush}"
+                            BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
+                            CornerRadius="16" Padding="14,11">
+                        <StackPanel Spacing="3">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Ellipse Width="9" Height="9" Fill="#E5484D" VerticalAlignment="Center" />
+                                <TextBlock Text="发现新版本" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock x:Name="UpdateCardVersion" Text="" FontSize="12"
                                        Foreground="{ThemeResource TextSecondaryBrush}" />
+                            <Button FontFamily="{StaticResource FlinkFontFamily}" Content="立即更新 ›" Click="UpdateCard_Click"
+                                    Background="Transparent" BorderThickness="0" Padding="0,2"
+                                    Foreground="{StaticResource BrandPrimaryBrush}" FontSize="13" FontWeight="SemiBold"
+                                    HorizontalAlignment="Left" />
                         </StackPanel>
-                    </StackPanel>
-                </Button>
+                    </Border>
+                    <!-- Real account: plan name + email, upgrade entry. -->
+                    <Grid>
+                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="AccountFooter" Click="AccountFooter_Click"
+                                Background="Transparent" BorderThickness="0"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Padding="6,4" CornerRadius="14">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Border Width="38" Height="38" CornerRadius="19">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop Color="#3D9BFF" Offset="0" />
+                                            <GradientStop Color="#155CFF" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                    <TextBlock x:Name="FooterAvatarText" Text="F" Foreground="White" FontSize="16" FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="FooterPlan" Text="未登录" FontSize="14" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" MaxWidth="128" />
+                                    <TextBlock x:Name="FooterEmail" Text="点击登录" FontSize="12"
+                                               Foreground="{ThemeResource TextSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis" MaxWidth="128" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="UpgradeButton" Content="升级 Pro ›" Click="Upgrade_Click"
+                            Background="Transparent" BorderThickness="0" Padding="54,0,0,0"
+                            Foreground="{StaticResource BrandPrimaryBrush}" FontSize="13" FontWeight="SemiBold"
+                            HorizontalAlignment="Left" Margin="0,-6,0,0" />
+                </StackPanel>
             </NavigationView.PaneFooter>
             <Grid>
                 <!-- Round14 (Yi): nav + title bar share the shell
@@ -87,7 +139,7 @@
                 </Border>
                 <StackPanel Orientation="Horizontal" Spacing="14"
                             HorizontalAlignment="Right" VerticalAlignment="Top"
-                            Margin="0,10,168,0">
+                            Margin="0,10,156,0">
                     <!-- Round14 (Yi): F mark first = message notifications,
                          red dot when unread > 0, click opens web
                          portal. No backend unread source yet, dot
@@ -119,6 +171,23 @@
         </NavigationView>
 
         <Frame x:Name="LoginFrame" Visibility="Collapsed" />
+
+        <StackPanel Orientation="Horizontal" Spacing="4"
+                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="0,8,8,0">
+            <Button x:Name="CaptionMin" Style="{StaticResource CaptionButtonStyle}"
+                    Content="&#xE921;" Click="CaptionMin_Click"
+                    PointerEntered="Caption_PointerEntered" PointerExited="Caption_PointerExited"
+                    ToolTipService.ToolTip="最小化" />
+            <Button x:Name="CaptionMax" Style="{StaticResource CaptionButtonStyle}"
+                    Content="&#xE922;" Click="CaptionMax_Click"
+                    PointerEntered="Caption_PointerEntered" PointerExited="Caption_PointerExited"
+                    ToolTipService.ToolTip="最大化" />
+            <Button x:Name="CaptionClose" Style="{StaticResource CaptionButtonStyle}"
+                    Content="&#xE8BB;" Click="CaptionClose_Click"
+                    PointerEntered="Caption_PointerEntered" PointerExited="Caption_PointerExited"
+                    ToolTipService.ToolTip="关闭" />
+        </StackPanel>
 
         <!-- Round11 (Yi): all transient notices collect into one
              top-centre white translucent blurred capsule instead

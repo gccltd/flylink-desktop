@@ -31,7 +31,7 @@ public static class UpdateChecker
     };
 
     public sealed record UpdateAsset(string Version, string Name, string Url,
-        string? Sha256, long SizeBytes);
+        string? Sha256, long SizeBytes, string? Notes = null);
 
     public static async Task<UpdateAsset?> CheckLatestAsync(
         CancellationToken ct = default)
@@ -67,7 +67,9 @@ public static class UpdateChecker
                     ? d.GetString()?.Replace("sha256:", "") : null;
                 var size = asset.TryGetProperty("size", out var s)
                     ? s.GetInt64() : 0;
-                return new UpdateAsset(latest, name, url, digest, size);
+                var notes = doc.RootElement.TryGetProperty("body", out var b)
+                    ? b.GetString() : null;
+                return new UpdateAsset(latest, name, url, digest, size, notes);
             }
             return null;
         }

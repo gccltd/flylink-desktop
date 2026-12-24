@@ -8,7 +8,7 @@
 
 飞连 VPN 桌面客户端 · Windows 已发布 · macOS 待发布
 
-### [⬇ 下载 Windows 版 v0.1.4](https://github.com/gccltd/flylink-desktop/releases/download/v0.1.4/FlinkVPN-0.1.4.msi)
+### [⬇ 下载 Windows 版 v0.2.1](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.1/FlinkVPN-0.2.1.msi)
 
 [全部版本](https://github.com/gccltd/flylink-desktop/releases) ·
 [官网](https://flinkvpn.com) ·
@@ -17,7 +17,7 @@
 
 [![Release](https://img.shields.io/github/v/release/gccltd/flylink-desktop)](https://github.com/gccltd/flylink-desktop/releases/latest)
 
-> 项目状态：Windows v0.1.4 已发布下载；正式账号可连接正式节点（生产签发已开通）；
+> 项目状态：Windows v0.2.1 已发布下载；正式账号可连接正式节点（生产签发已开通）；
 > macOS 待发布。项目许可证尚未正式声明，商业分发待许可证审查。
 
 </div>
@@ -33,7 +33,7 @@
 ## 核心功能
 
 ### 连接管理
-一键连接、连接状态、底部节点与流量浮层，Atlas 连接动效。
+一键连接、连接后电源呼吸光晕变绿、节点真实延迟信号、下载/上传真实流量速度曲线、出口 IP、分流模式与自动重连（.NET WinUI 3 原生界面）。
 
 ### 节点管理
 全部节点 / 全局 / 规则 / 自动分流，搜索、分类、排序，真实延迟测速（直连探测，不被 TUN 污染）。
@@ -56,7 +56,7 @@
 
 | 平台 | 状态 | 下载 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | v0.1.4 已发布 | [FlinkVPN-0.1.4.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.1.4/FlinkVPN-0.1.4.msi)（含 `.sha256` 校验文件，见 [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.1.4)） |
+| Windows 10 / 11 x64 | v0.2.1 已发布 | [FlinkVPN-0.2.1.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.1/FlinkVPN-0.2.1.msi)（含 `.sha256` 校验文件，见 [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.1)） |
 | macOS | 待发布（未签名未公证、无 PacketTunnel、entitlement 未获批，暂无 Release 资产） | — |
 
 官网下载区同步提供入口，实际文件由 GitHub Release 提供：<https://flinkvpn.com>
@@ -67,7 +67,7 @@
 
 ### 自动更新
 
-应用每天自动检查更新（可在设置关闭）。有新版时设置底部出现「下载更新」胶囊按钮，下载前验证安装包完整性和签名，验证通过才启动升级，用户数据与登录态保留。
+应用启动与每天自动检查更新。检测到新版本时左下角出现更新提示，静默下载并校验 SHA-256 与签名后自动升级，用户数据与登录态保留；无新版不弹窗。
 
 开发者细节（SHA-256、Authenticode、签名指纹白名单双认、失败删除下载件）见 [docs/RELEASE.md](docs/RELEASE.md)。
 
