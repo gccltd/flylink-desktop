@@ -43,7 +43,7 @@ public sealed partial class HomePage : Page
         TrafficText.Inlines.Clear();
         if (s.TotalGb > 0)
         {
-            TrafficText.Inlines.Add(new Run { Text = "剩余 " });
+            
             TrafficText.Inlines.Add(new Run
             {
                 Text = $"{s.RemainingGb:0.00} GB",
@@ -54,7 +54,7 @@ public sealed partial class HomePage : Page
             });
             TrafficText.Inlines.Add(new Run { Text = $" / {s.TotalGb:0.00} GB" });
         }
-        else TrafficText.Inlines.Add(new Run { Text = "剩余 —" });
+        else TrafficText.Inlines.Add(new Run { Text = "—" });
         TrafficBar.Value = s.TotalGb > 0 ? s.RemainingGb / s.TotalGb * 100 : 0;
         PlanText.Text = s.TotalGb > 0 ? $"{s.PlanName} · {s.Expiry} 到期" : "";
         LatencyText.Text = node?.Latency ?? "— ms";

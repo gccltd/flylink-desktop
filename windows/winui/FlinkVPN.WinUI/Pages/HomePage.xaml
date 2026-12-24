@@ -86,11 +86,11 @@
             </Border>
         </Grid>
 
-        <Grid Grid.Row="1" HorizontalAlignment="Center" Width="196" Height="196">
-            <Ellipse Width="196" Height="196" Stroke="#D6E9FF" StrokeThickness="2" Opacity="0.55" />
-            <Ellipse Width="176" Height="176" Stroke="#FFFFFF" StrokeThickness="8" Opacity="0.75" />
-            <Ellipse Width="166" Height="166" Stroke="#BFD9FF" StrokeThickness="2" Opacity="0.8" />
-            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Style="{StaticResource PowerButtonStyle}" Width="150" Height="150" CornerRadius="75"
+        <Grid Grid.Row="1" HorizontalAlignment="Center" Width="164" Height="164">
+            <Ellipse Width="164" Height="164" Stroke="#D6E9FF" StrokeThickness="2" Opacity="0.55" />
+            <Ellipse Width="148" Height="148" Stroke="#FFFFFF" StrokeThickness="8" Opacity="0.75" />
+            <Ellipse Width="140" Height="140" Stroke="#BFD9FF" StrokeThickness="2" Opacity="0.8" />
+            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Style="{StaticResource PowerButtonStyle}" Width="124" Height="124" CornerRadius="62"
                     HorizontalAlignment="Center" VerticalAlignment="Center" Click="PowerButton_Click"
                     Foreground="White" BorderThickness="6" BorderBrush="#EAF4FF">
                 <Button.Background>
@@ -123,7 +123,7 @@
                 <StackPanel Spacing="6">
                     <TextBlock Text="↓ 下载速度" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" />
                     <TextBlock x:Name="DownSpeed" Text="0 KB/s" FontSize="26" />
-                    <controls:SpeedCurve x:Name="DownCurve" Height="52" />
+                    <controls:SpeedCurve x:Name="DownCurve" Height="38" />
                     <TextBlock x:Name="DownTotal" Text="总下载 0 B" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </Border>
@@ -131,7 +131,7 @@
                 <StackPanel Spacing="6">
                     <TextBlock Text="↑ 上传速度" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" />
                     <TextBlock x:Name="UpSpeed" Text="0 KB/s" FontSize="26" />
-                    <controls:SpeedCurve x:Name="UpCurve" Height="52" />
+                    <controls:SpeedCurve x:Name="UpCurve" Height="38" />
                     <TextBlock x:Name="UpTotal" Text="总上传 0 B" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </Border>
@@ -174,7 +174,7 @@
                         <TextBlock Text="自动重连" FontSize="15" />
                         <TextBlock Text="启动后自动连接" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                     </StackPanel>
-                    <ToggleSwitch x:Name="AutoReconnectToggle" Grid.Column="1" VerticalAlignment="Center" Toggled="AutoReconnect_Toggled" />
+                    <ToggleSwitch x:Name="AutoReconnectToggle" OnContent="" OffContent="" MinWidth="0" Grid.Column="1" VerticalAlignment="Center" Toggled="AutoReconnect_Toggled" />
                 </Grid>
             </Border>
         </Grid>
