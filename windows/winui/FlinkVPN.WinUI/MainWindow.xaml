@@ -6,8 +6,12 @@
     Title="FlinkVPN">
     <Grid x:Name="RootGrid" Background="{ThemeResource ShellBrush}">
 
-        <!-- Round6: deepened wave, white feathered to transparent so it melts into the sky gradient (no pale rectangle) -->
-        <Image Source="ms-appx:///Assets/sky-wave.png" Stretch="UniformToFill" Height="300" VerticalAlignment="Bottom" />
+        <!-- Round13 (Yi): unified shell made the full-strength
+             300px wave bleed through the lower half of every
+             page (blue shadow, content unreadable). Keep it a
+             faint bottom accent only. -->
+        <Image Source="ms-appx:///Assets/sky-wave.png" Stretch="UniformToFill"
+               Height="150" Opacity="0.22" VerticalAlignment="Bottom" />
         <NavigationView x:Name="Nav" PaneDisplayMode="Left" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
                         OpenPaneLength="208" SelectionChanged="Nav_SelectionChanged">
