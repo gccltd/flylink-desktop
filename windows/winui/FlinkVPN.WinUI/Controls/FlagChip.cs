@@ -152,12 +152,12 @@ public sealed class FlagChip : Grid
         var visual = ElementCompositionPreview.GetElementVisual(this);
         if (IsCircle)
         {
-            var clip = visual.Compositor.CreateEllipseClip();
-            clip.Center = new System.Numerics.Vector2(
+            var ellipse = visual.Compositor.CreateEllipseGeometry();
+            ellipse.Center = new System.Numerics.Vector2(
                 (float)(w / 2), (float)(h / 2));
-            clip.Radius = new System.Numerics.Vector2(
+            ellipse.Radius = new System.Numerics.Vector2(
                 (float)(w / 2), (float)(h / 2));
-            visual.Clip = clip;
+            visual.Clip = visual.Compositor.CreateGeometricClip(ellipse);
         }
         else visual.Clip = null;
         if (_bg != null) _bg.CornerRadius = corner;
