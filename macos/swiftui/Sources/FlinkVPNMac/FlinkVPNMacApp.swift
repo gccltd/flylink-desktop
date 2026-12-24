@@ -420,6 +420,12 @@ struct ContentView: View {
             colors: [Color(red: 0.88, green: 0.93, blue: 1.0),
                      Color(red: 0.94, green: 0.97, blue: 1.0)],
             startPoint: .top, endPoint: .bottom))
+        .onReceive(NotificationCenter.default.publisher(
+            for: Notification.Name("FlinkOpenPage"))) { note in
+            if let raw = note.object as? String, let p = Page(rawValue: raw) {
+                page = p
+            }
+        }
         }
     }
     private var sidebar: some View {
@@ -1695,94 +1701,129 @@ struct SettingsView: View {
 }
 
 /// Menu-bar popup: vertical card like Windows tray.
+/// Menu-bar popup, 1:1 with the Windows tray popup
+/// (TrayPopupWindow.xaml, Yi 2026-12-24 "Windows与Mac弹窗一致"):
+/// 360 wide, padding 24/18, header logo+gear+ellipsis, divider,
+/// 104 power with ring, status 24 + duration below, node card,
+/// remaining-traffic row + bar, divider, 打开主窗口 / 退出.
+/// No split-mode segment, exit-IP or speed row here -- Windows
+/// popup has none; those live on the home page.
 struct MenuBarView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var engine: Engine
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 9) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 6) {
                 if let logo = logoImage() {
-                    Image(nsImage: logo).resizable().frame(width: 30, height: 30)
+                    Image(nsImage: logo).resizable().frame(width: 24, height: 24)
                 }
-                Text("FlinkVPN").font(.headline)
+                Text("FlinkVPN").font(.system(size: 18, weight: .semibold).italic())
+                    .foregroundStyle(LinearGradient(
+                        colors: [Color(red: 0, green: 0.66, blue: 1),
+                                 Color(red: 0, green: 0.43, blue: 1),
+                                 Color(red: 0.43, green: 0, blue: 1)],
+                        startPoint: .leading, endPoint: .trailing))
                 Spacer()
-                Button { openURL("https://web.flinkvpn.com") } label: {
-                    Image(systemName: "gearshape").foregroundStyle(.secondary)
+                Button { openMain(page: .settings) } label: {
+                    Image(systemName: "gearshape").font(.system(size: 17))
+                        .foregroundStyle(.secondary).padding(6)
+                }.buttonStyle(PressStyle())
+                Button { openMain(page: nil) } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 17))
+                        .foregroundStyle(.secondary).padding(6)
                 }.buttonStyle(PressStyle())
             }
-            // Big power + status + timer
-            VStack(spacing: 8) {
-                Button {
-                    Task { engine.connected ? await engine.disconnect() : await engine.connect() }
-                } label: {
-                    Image(systemName: "power").font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(.white).frame(width: 76, height: 76)
-                        .background(LinearGradient(colors: engine.connected
-                            ? [.green, Color(red: 0.05, green: 0.65, blue: 0.35)]
-                            : [.blue, Color(red: 0.1, green: 0.45, blue: 1)],
-                            startPoint: .top, endPoint: .bottom), in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.55)))
-                }.buttonStyle(PressStyle()).disabled(engine.connecting)
+            Divider()
+            Button {
+                Task { engine.connected ? await engine.disconnect() : await engine.connect() }
+            } label: {
+                Image(systemName: "power").font(.system(size: 42, weight: .light))
+                    .foregroundStyle(.white).frame(width: 104, height: 104)
+                    .background(engine.connected
+                        ? Color(red: 0.07, green: 0.73, blue: 0.51)   // #12B981
+                        : Color(red: 0.08, green: 0.36, blue: 1),      // #155CFF
+                        in: Circle())
+                    .overlay(Circle().stroke(
+                        Color(red: 0.85, green: 0.96, blue: 0.91), lineWidth: 6))
+            }.buttonStyle(PressStyle()).disabled(engine.connecting)
+                .frame(maxWidth: .infinity)
+            VStack(spacing: 2) {
+                HStack(spacing: 8) {
+                    if engine.connected {
+                        Image(systemName: "checkmark.shield")
+                            .font(.system(size: 20))
+                            .foregroundStyle(Color(red: 0.05, green: 0.62, blue: 0.43))
+                    }
+                    Text(engine.connected ? "已连接"
+                         : engine.connecting ? "连接中…" : "未连接")
+                        .font(.system(size: 24))
+                        .foregroundStyle(engine.connected
+                            ? Color(red: 0.05, green: 0.62, blue: 0.43)
+                            : Color(red: 0.12, green: 0.14, blue: 0.18))
+                }
                 if engine.connected, let since = engine.connectedSince {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text("已连接 \(elapsedText(since))").font(.headline).foregroundStyle(.green)
+                        Text(elapsedText(since)).font(.system(size: 13))
+                            .foregroundStyle(.secondary)
                     }
-                } else {
-                    Text(engine.connecting ? "连接中…" : "未连接").font(.headline)
-                        .foregroundStyle(.secondary)
                 }
             }.frame(maxWidth: .infinity)
-            Divider()
-            if state.isSignedIn {
-                HStack(spacing: 10) {
-                    FlagChip(nodeName: state.selectedNode, size: 34)
+            Button { openMain(page: .nodes) } label: {
+                HStack(spacing: 12) {
+                    FlagChip(nodeName: state.selectedNode, size: 40)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(state.selectedNode.isEmpty ? "未选择节点" : state.selectedNode)
-                            .lineLimit(1)
-                        Text("已选择节点").font(.caption).foregroundStyle(.secondary)
+                        Text(state.selectedNode.isEmpty ? "自动推荐" : state.selectedNode)
+                            .font(.system(size: 15)).lineLimit(1)
+                        Text(engine.connected ? "已连接节点" : "已选择节点")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if let d = state.nodes.first(where: { $0.name == state.selectedNode })?.delayMs {
-                        Text("\(d) ms").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text("›").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.system(size: 16))
+                        .foregroundStyle(.secondary)
                 }
-                if engine.connected {
-                    HStack {
-                        Text("出口 \(engine.exitIP)").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Text("↓ \(state.fmtBytes(engine.downSpeed))/s  ↑ \(state.fmtBytes(engine.upSpeed))/s")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("剩余流量").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Text(state.remainingText.isEmpty ? "—" : state.remainingText)
-                            .font(.caption.bold()).foregroundStyle(.blue)
-                    }
-                    FlinkProgress(fraction: state.usageFraction)
-                }
-                SegControl(options: ["全局", "规则", "自动"],
-                           selection: Binding(get: { engine.mode },
-                                              set: { engine.setMode($0) }))
-            } else {
-                Text("未登录，打开主界面登录后连接。").font(.callout).foregroundStyle(.secondary)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Color.white.opacity(0.85),
+                            in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16)
+                    .stroke(Color.gray.opacity(0.22)))
+            }.buttonStyle(PressStyle())
+            HStack {
+                Text("剩余流量").font(.system(size: 13)).foregroundStyle(.secondary)
+                Spacer()
+                Text(state.trafficText.isEmpty ? "—" : state.trafficText)
+                    .font(.system(size: 13))
             }
+            FlinkProgress(fraction: state.usageFraction)
             Divider()
             HStack {
-                PillButton(title: "打开主窗口") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: "main")
-                }
+                Button { openMain(page: nil) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "display").font(.system(size: 17))
+                        Text("打开主窗口")
+                    }.padding(4)
+                }.buttonStyle(PressStyle())
                 Spacer()
-                PillButton(title: "退出") { NSApplication.shared.terminate(nil) }
+                Button { NSApplication.shared.terminate(nil) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                            .font(.system(size: 17))
+                        Text("退出")
+                    }.padding(4)
+                }.buttonStyle(PressStyle())
             }
         }
-        .padding(16).frame(width: 300)
-        .background(ZStack { GlassBackground() })
+        .padding(.horizontal, 24).padding(.vertical, 18).frame(width: 360)
+        // Windows popup is a plain white panel, not glass.
+        .background(Color.white)
+    }
+    private func openMain(page: Page?) {
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(id: "main")
+        if let page {
+            NotificationCenter.default.post(
+                name: Notification.Name("FlinkOpenPage"), object: page.rawValue)
+        }
     }
     private func elapsedText(_ since: Date) -> String {
         let s = Int(Date().timeIntervalSince(since))
@@ -1840,7 +1881,7 @@ enum Snapshot {
         ]
         state.selectedNode = "日本 · 东京 01"
         state.usageText = "23.29 GB / 93.13 GB"
-        state.remainingText = "69.84 GB"; state.usageFraction = 0.75
+        state.remainingText = "69.84 GB"; state.trafficText = "69.84 GB / 200.00 GB"; state.usageFraction = 0.75
         let pages: [(String, Page, Bool)] = [
             ("mac-login", .home, true), ("mac-login-totp", .home, true),
             ("mac-home", .home, false),

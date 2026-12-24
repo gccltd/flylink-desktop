@@ -21,6 +21,7 @@ final class AppState: ObservableObject {
     @Published var usageText: String = ""
     @Published var usageFraction: Double? = nil  // remaining fraction 0...1
     @Published var remainingText: String = ""
+    @Published var trafficText: String = ""  // "remaining / total", tray popup like Windows
     @Published var syncState: String = "未同步"
     @Published var notice: String? = nil
     @Published var busy: String? = nil
@@ -104,7 +105,7 @@ final class AppState: ObservableObject {
         email = nil; authKind = ""; nodes = []; selectedNode = ""
         accessToken = nil; refreshToken = nil; accountId = nil
         totpRequired = false; totpSession = nil; totpUsername = nil
-        planName = ""; usageText = ""; usageFraction = nil; remainingText = ""; syncState = "未同步"
+        planName = ""; usageText = ""; usageFraction = nil; remainingText = ""; trafficText = ""; syncState = "未同步"
         for k in ["web-refresh", "cognito-refresh", "email", "account-id", "sublink"] {
             keychainSet(k, nil)
         }
@@ -464,6 +465,7 @@ final class AppState: ObservableObject {
            let total = num(["totalBytes", "total_bytes", "total", "quotaBytes"]), total > 0 {
             usageText = "\(fmtBytes(used)) / \(fmtBytes(total))"
             remainingText = fmtBytes(max(0, total - used))
+            trafficText = "\(fmtBytes(max(0, total - used))) / \(fmtBytes(total))"
             usageFraction = min(1, max(0, (total - used) / total))
         }
     }
