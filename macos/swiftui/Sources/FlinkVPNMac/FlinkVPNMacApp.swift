@@ -50,7 +50,24 @@ struct FlinkVPNApp: App {
         MenuBarExtra {
             MenuBarView().environmentObject(state).environmentObject(engine).preferredColorScheme(.light).foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.18))
         } label: {
-            Image(systemName: engine.connected ? "shield.fill" : "shield.lefthalf.filled")
+            // Menu-bar icon: brand F (18pt, menu-bar height) with a
+            // green dot when connected; dimmed when not. Replaces
+            // the generic SF shield, which read as a system icon.
+            ZStack(alignment: .bottomTrailing) {
+                if let logo = logoImage() {
+                    Image(nsImage: logo).resizable()
+                        .frame(width: 18, height: 18)
+                        .opacity(engine.connected ? 1 : 0.55)
+                } else {
+                    Image(systemName: "shield.lefthalf.filled")
+                }
+                if engine.connected {
+                    Circle().fill(Color.green).frame(width: 6, height: 6)
+                        .overlay(Circle().stroke(Color.white, lineWidth: 1))
+                        .offset(x: 2, y: 2)
+                }
+            }
+            .frame(width: 20, height: 20)
         }
         .menuBarExtraStyle(.window)
     }
@@ -226,9 +243,26 @@ struct FlagChip: View {
             ("意大利", "🇮🇹"), ("瑞士", "🇨🇭"), ("瑞典", "🇸🇪"), ("波兰", "🇵🇱"),
         ]
         for (k, v) in map where nodeName.contains(k) { return v }
-        for ch in nodeName.unicodeScalars where (0x1F1E6...0x1F1FF).contains(ch.value) {
-            return String(nodeName.prefix(2))
+        // Flag emoji may sit mid-name ("[3P] HK 1 | 🇭🇰 Hong Kong"):
+        // take the regional-indicator pair wherever it is, not the
+        // first two characters (that rendered "[3" on real nodes).
+        let scalars = Array(nodeName.unicodeScalars)
+        for i in scalars.indices where (0x1F1E6...0x1F1FF).contains(scalars[i].value) {
+            if i + 1 < scalars.count,
+               (0x1F1E6...0x1F1FF).contains(scalars[i + 1].value) {
+                var s = ""; s.unicodeScalars.append(scalars[i])
+                s.unicodeScalars.append(scalars[i + 1]); return s
+            }
         }
+        // English / code names from third-party nodes.
+        let en: [(String, String)] = [
+            ("Hong Kong", "🇭🇰"), ("Korea", "🇰🇷"), ("Malaysia", "🇲🇾"),
+            ("Japan", "🇯🇵"), ("Tokyo", "🇯🇵"), ("Singapore", "🇸🇬"),
+            ("Taiwan", "🇹🇼"), ("United States", "🇺🇸"), ("America", "🇺🇸"),
+            ("US-", "🇺🇸"), ("HK ", "🇭🇰"), ("KR ", "🇰🇷"), ("JP ", "🇯🇵"),
+            ("SG ", "🇸🇬"), ("TW ", "🇹🇼"), ("MY ", "🇲🇾"),
+        ]
+        for (k, v) in en where nodeName.contains(k) { return v }
         return "🌐"
     }
     var body: some View {
@@ -587,7 +621,7 @@ struct LoginView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(minHeight: max(0, geo.size.height - 44 - 26),
                                alignment: .top)
-                        .padding(.horizontal, 63)
+                        .padding(.horizontal, max(24, min(63, (geo.size.width * 1.0 / 2.05 - 420) / 2)))
                         .padding(.top, 10).padding(.bottom, 16)
                 }
                 .background(Color.white.opacity(0.72))
@@ -1083,7 +1117,7 @@ struct NodesView: View {
                         .allowsHitTesting(false))
                 }
                 // Toolbar: 全部节点 | 全局/规则/自动分流 | 排序 | 管理规则
-                HStack(spacing: 28) {
+                HStack(spacing: 18) {
                     VStack(spacing: 6) {
                         Text("全部节点").font(.system(size: 16))
                             .foregroundStyle(.blue)
@@ -1096,7 +1130,7 @@ struct NodesView: View {
                                state.notice = "模式已保存，下次连接生效。" }))
                     Spacer()
                     Button { showSort.toggle() } label: {
-                        HStack(spacing: 24) {
+                        HStack(spacing: 10) {
                             Text(["默认排序", "延迟优先", "名称排序"][sort])
                                 .font(.system(size: 15))
                             Image(systemName: "chevron.down")
@@ -1243,7 +1277,7 @@ struct NodesView: View {
                             .font(.system(size: 16,
                                           weight: selected ? .semibold : .regular))
                             .foregroundStyle(selected ? .blue : .primary)
-                            .lineLimit(1)
+                            .lineLimit(1).truncationMode(.middle)
                         if state.selectedNode == node.name {
                             Text("已保存").font(.system(size: 11))
                                 .foregroundStyle(.blue)
@@ -1422,6 +1456,12 @@ struct NodesView: View {
                    "墨西哥": "墨西哥", "西班牙": "西班牙", "意大利": "意大利",
                    "瑞士": "瑞士", "瑞典": "瑞典", "波兰": "波兰"]
         for (k, v) in map where name.contains(k) { return v }
+        let en = ["Hong Kong": "中国香港", "Korea": "韩国",
+                  "Malaysia": "马来西亚", "Japan": "日本", "Tokyo": "日本",
+                  "Singapore": "新加坡", "Taiwan": "中国台湾",
+                  "United States": "美国", "America": "美国"]
+        for (k, v) in en where name.contains(k) { return v }
+        if name.contains("US-") { return "美国" }
         return "其他"
     }
     private func delayColor(_ d: Int?) -> Color {
@@ -1466,15 +1506,15 @@ struct RectFlag: View {
 }
 
 /// Mode segmented with blue sliding fill (Windows ModeTrack:
-/// three fixed 96pt segments, selected = brand blue, white text).
+/// three fixed 88pt segments (fits 1020pt min window), selected = brand blue, white text).
 struct ModeSegmented: View {
     @Binding var selection: Int
     private let options = ["全局", "规则", "自动分流"]
     var body: some View {
         ZStack(alignment: .leading) {
             Capsule().fill(Color.blue)
-                .frame(width: 96, height: 38)
-                .offset(x: CGFloat(selection) * 98 + 4)
+                .frame(width: 88, height: 38)
+                .offset(x: CGFloat(selection) * 90 + 4)
                 .animation(.spring(response: 0.32, dampingFraction: 0.72),
                            value: selection)
             HStack(spacing: 2) {
@@ -1488,7 +1528,7 @@ struct ModeSegmented: View {
                         Text(options[i])
                             .font(.system(size: 15))
                             .foregroundStyle(selection == i ? .white : .primary)
-                            .frame(width: 96, height: 38)
+                            .frame(width: 88, height: 38)
                             .hoverHighlight(corner: 19)
                     }.buttonStyle(PressStyle())
                 }
@@ -1919,7 +1959,7 @@ enum Snapshot {
         // Menu-bar popup snapshot
         let menu = MenuBarView().environmentObject(state).environmentObject(engine).preferredColorScheme(.light).foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.18)).foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.18))
         let host = NSHostingView(rootView: menu)
-        host.frame = NSRect(x: 0, y: 0, width: 300, height: 520)
+        host.frame = NSRect(x: 0, y: 0, width: 360, height: 560)
         let win = NSWindow(contentRect: host.frame, styleMask: [.titled],
                            backing: .buffered, defer: false)
         win.contentView = host; win.orderFront(nil)

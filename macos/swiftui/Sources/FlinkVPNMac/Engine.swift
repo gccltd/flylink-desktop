@@ -60,6 +60,11 @@ final class Engine: ObservableObject {
     }
 
     /// Build mihomo config: subscription proxies + TUN + DNS + rules.
+    /// fallback-filter.geoip MUST stay false: mihomo defaults it to
+    /// true, which makes startup download MMDB before the controller
+    /// listens; on a slow/blocked network that hangs past the wait
+    /// below and surfaces as 引擎启动超时 (log: MMDB invalid /
+    /// Can't find MMDB, start download; verified 2026-12-24).
     func buildConfig(artifact: String, selectedNode: String) -> String? {
         guard let proxiesRange = artifact.range(of: "\nproxies:") ?? (artifact.hasPrefix("proxies:") ? artifact.startIndex..<artifact.index(artifact.startIndex, offsetBy: 8) : nil)
         else { return nil }
@@ -93,7 +98,6 @@ final class Engine: ObservableObject {
         tun:
           enable: true
           stack: system
-          device: FlinkTun
           auto-route: true
           auto-detect-interface: true
           dns-hijack:
@@ -103,11 +107,16 @@ final class Engine: ObservableObject {
           listen: 127.0.0.1:15353
           enhanced-mode: fake-ip
           fake-ip-range: 198.18.0.1/16
+          default-nameserver:
+            - 1.1.1.1
+            - 8.8.8.8
           nameserver:
             - https://1.1.1.1/dns-query
             - https://8.8.8.8/dns-query
           fallback:
             - https://dns.alidns.com/dns-query
+          fallback-filter:
+            geoip: false
         \(proxiesLines.joined(separator: "\n"))
         proxy-groups:
           - name: PROXY
@@ -142,6 +151,13 @@ final class Engine: ObservableObject {
             state.notice = "引擎配置写入失败。"
             return
         }
+        // Preflight: validate config as the user before asking for
+        // admin, so a bad config fails fast with mihomo's own error
+        // instead of a silent timeout after the password prompt.
+        if let err = await validateConfig(binary: binary, dir: dir, configFile: configFile) {
+            state.notice = "引擎配置校验失败：\(err)"
+            return
+        }
         // Start as root for TUN via administrator authorization prompt.
         let log = dir.appendingPathComponent("engine.log").path
         let pidFile = dir.appendingPathComponent("engine.pid").path
@@ -152,7 +168,7 @@ final class Engine: ObservableObject {
             return
         }
         // Wait for controller.
-        for _ in 0..<30 {
+        for _ in 0..<60 {
             if await controllerAlive() {
                 connected = true
                 connectedSince = Date()
@@ -164,7 +180,11 @@ final class Engine: ObservableObject {
             }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        state.notice = "引擎启动超时，请查看日志后重试。"
+        let tail = (try? String(contentsOfFile: log, encoding: .utf8))?
+            .split(separator: "\n").last.map(String.init) ?? ""
+        state.notice = tail.isEmpty
+            ? "引擎启动超时，请查看日志后重试。"
+            : "引擎启动超时：\(tail.suffix(120))"
         await stopEngine()
     }
 
@@ -175,6 +195,21 @@ final class Engine: ObservableObject {
         downSpeed = 0; upSpeed = 0; exitIP = "未连接"
         pollTask?.cancel(); pollTask = nil
         AppState.shared.notice = "已断开"
+    }
+
+    private func validateConfig(binary: URL, dir: URL, configFile: URL) async -> String? {
+        await Task.detached {
+            let proc = Process()
+            proc.executableURL = binary
+            proc.arguments = ["-t", "-d", dir.path, "-f", configFile.path]
+            let pipe = Pipe(); proc.standardOutput = pipe; proc.standardError = pipe
+            do { try proc.run() } catch { return "无法运行引擎校验" }
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0 { return nil }
+            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(),
+                             encoding: .utf8) ?? ""
+            return String(out.split(separator: "\n").last ?? "未知错误").suffix(120).description
+        }.value
     }
 
     private func stopEngine() async {

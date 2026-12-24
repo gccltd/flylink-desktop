@@ -15,10 +15,12 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/FlinkVPN"
 cp Resources/logo.png "$APP/Contents/Resources/logo.png"
 cp Resources/shield.png "$APP/Contents/Resources/shield.png"
-# Original app icon from logo.png
+# App icon: Resources/AppIcon.png (1024, macOS grid: rounded-rect
+# inset + F at 52% -- full-bleed logo read oversized in the Dock)
+cp Resources/AppIcon.png "$APP/Contents/Resources/AppIcon.png"
 ICONSET="$OUT/AppIcon.iconset"; mkdir -p "$ICONSET"
-for sz in 16 32 64 128 256; do sips -z $sz $sz Resources/logo.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null; done
-for sz in 16 32 64 128; do d=$((sz*2)); sips -z $d $d Resources/logo.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null; done
+for sz in 16 32 64 128 256 512; do sips -z $sz $sz Resources/AppIcon.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null; done
+for sz in 16 32 64 128 256; do d=$((sz*2)); sips -z $d $d Resources/AppIcon.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null; done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 # Bundled Mihomo engine (darwin, same pinned version as Windows v1.19.35)
 MIHOMO_VERSION="v1.19.35"
