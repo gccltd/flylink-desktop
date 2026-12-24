@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.UI;
 
@@ -146,6 +147,19 @@ public sealed class FlagChip : Grid
         var h = ActualHeight;
         if (w <= 4 || h <= 4) return;
         var corner = new CornerRadius(IsCircle ? Math.Min(w, h) / 2 : 8);
+        // UIElement.Clip is rectangle-only in WinUI; the circular
+        // flag clips through the composition visual instead.
+        var visual = ElementCompositionPreview.GetElementVisual(this);
+        if (IsCircle)
+        {
+            var clip = visual.Compositor.CreateEllipseClip();
+            clip.Center = new System.Numerics.Vector2(
+                (float)(w / 2), (float)(h / 2));
+            clip.Radius = new System.Numerics.Vector2(
+                (float)(w / 2), (float)(h / 2));
+            visual.Clip = clip;
+        }
+        else visual.Clip = null;
         if (_bg != null) _bg.CornerRadius = corner;
         if (_gloss != null) _gloss.CornerRadius = corner;
         var code = Normalize(Code);
@@ -187,17 +201,10 @@ public sealed class FlagChip : Grid
         {
             Width = fw,
             Height = fh,
-            Clip = IsCircle
-                ? (Geometry)new EllipseGeometry
-                {
-                    Center = new Windows.Foundation.Point(fw / 2, fh / 2),
-                    RadiusX = fw / 2,
-                    RadiusY = fh / 2,
-                }
-                : (Geometry)new RectangleGeometry
-                {
-                    Rect = new Windows.Foundation.Rect(0, 0, fw, fh),
-                },
+            Clip = new RectangleGeometry
+            {
+                Rect = new Windows.Foundation.Rect(0, 0, fw, fh),
+            },
         };
         Canvas.SetLeft(flag, fx);
         Canvas.SetTop(flag, fy);
