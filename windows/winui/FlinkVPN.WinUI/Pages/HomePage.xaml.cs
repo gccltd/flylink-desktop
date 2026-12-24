@@ -17,10 +17,7 @@ public sealed partial class HomePage : Page
         _tick.Tick += (_, _) =>
         {
             if (_connected)
-            {
-                StatusSub.Text = $"本次连接 {AppState.Current.ConnectedDurationText}";
                 StatusTimer.Text = AppState.Current.ConnectedDurationText;
-            }
         };
         Loaded += async (_, _) =>
         {
@@ -66,8 +63,7 @@ public sealed partial class HomePage : Page
         }
         catch (Exception ex)
         {
-            StatusText.Text = "引擎服务未运行";
-            StatusSub.Text = "请确认 FlinkVPN 服务已安装并运行";
+            StatusCapsuleText.Text = "引擎服务未运行";
             ShowInfo(InfoBarSeverity.Warning, ex.Message);
         }
     }
@@ -75,11 +71,7 @@ public sealed partial class HomePage : Page
     {
         AppState.Current.ObserveEngineState(state);
         _connected = state == "CONNECTED";
-        StatusText.Text = state switch { "CONNECTED" => "已连接", "BUSY" => "连接中…", "DISCONNECTED" => "未连接", _ => "状态未知" };
-        StatusText.Foreground = new SolidColorBrush(_connected
-            ? Windows.UI.Color.FromArgb(255, 0x0E, 0x9F, 0x6E)
-            : SettingsStore.IsDark ? Windows.UI.Color.FromArgb(255, 0xED, 0xF3, 0xFB) : Windows.UI.Color.FromArgb(255, 0x20, 0x29, 0x38));
-        StatusCapsuleText.Text = StatusText.Text;
+        StatusCapsuleText.Text = state switch { "CONNECTED" => "已连接", "BUSY" => "连接中…", "DISCONNECTED" => "未连接", _ => "状态未知" };
         StatusDot.Fill = new SolidColorBrush(_connected
             ? Windows.UI.Color.FromArgb(255, 0x16, 0xA7, 0x79)
             : state == "BUSY"
@@ -87,10 +79,6 @@ public sealed partial class HomePage : Page
                 : Windows.UI.Color.FromArgb(255, 0x89, 0x93, 0xA3));
         StatusTimer.Text = _connected
             ? AppState.Current.ConnectedDurationText : "";
-        var duration = AppState.Current.ConnectedDurationText;
-        StatusSub.Text = _connected
-            ? (duration.Length > 0 ? $"本次连接 {duration}" : "流量已加密")
-            : "点击电源按钮开始连接";
         PowerButton.Background = new LinearGradientBrush
         {
             StartPoint = new Windows.Foundation.Point(0, 0),

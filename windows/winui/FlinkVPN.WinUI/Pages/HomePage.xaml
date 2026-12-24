@@ -103,11 +103,8 @@
 
         <Grid Grid.Row="1">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
-                <TextBlock x:Name="StatusText" Text="未连接" FontSize="30"
-                           FontWeight="Normal" HorizontalAlignment="Center" />
-                <TextBlock x:Name="StatusSub" Text="点击电源按钮开始连接" FontSize="15" FontWeight="Normal"
-                           Foreground="{ThemeResource TextSecondaryBrush}"
-                           HorizontalAlignment="Center" />
+                <!-- Round12 (Yi): central big status + timer removed;
+                     top-right capsule carries both. -->
                 <!-- Round8: Compose power halo - two soft rings
                      behind the button (white inner ring + pale
                      blue outer ring), button itself unchanged. -->

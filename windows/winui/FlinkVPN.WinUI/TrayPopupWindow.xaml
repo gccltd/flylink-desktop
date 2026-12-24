@@ -4,7 +4,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FlinkVPN.WinUI.Controls"
     Title="FlinkVPN">
-    <Window.Resources>
+        <Grid x:Name="RootGrid" Background="{ThemeResource PanelBrush}" Padding="24,18"
+          IsTabStop="True" PreviewKeyDown="Root_PreviewKeyDown">
+        <Grid.Resources>
         <!-- Round12 (Yi): same power-button template as home -
              default template washed hover/press to grey-white. -->
         <Style x:Key="TrayPowerStyle" TargetType="Button">
@@ -55,9 +57,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
-    </Window.Resources>
-    <Grid x:Name="RootGrid" Background="{ThemeResource PanelBrush}" Padding="24,18"
-          IsTabStop="True" PreviewKeyDown="Root_PreviewKeyDown">
+        </Grid.Resources>
         <!-- Scrolls only when the popup height is clamped to a
              short work area (200% DPI); hidden otherwise. -->
         <ScrollViewer VerticalScrollBarVisibility="Auto"
