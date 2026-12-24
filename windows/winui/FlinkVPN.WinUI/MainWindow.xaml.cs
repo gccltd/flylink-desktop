@@ -488,8 +488,8 @@ public sealed partial class MainWindow : Window
                 {
                     Text = notes, FontSize = 13,
                     TextWrapping = TextWrapping.Wrap,
-                    Foreground = (Brush)Application.Current.Resources[
-                        "TextSecondaryBrush"],
+                    Foreground = new SolidColorBrush(
+                        Color.FromArgb(255, 0x5B, 0x6B, 0x82)),
                 });
             var dialog = new ContentDialog
             {
