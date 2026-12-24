@@ -170,8 +170,27 @@ public sealed partial class MainWindow : Window
         UpdateMaxGlyph();
     }
 
+    // Self-drawn caption close (round20) must NOT call Close():
+    // programmatic Close() bypasses AppWindow.Closing, so the
+    // close-to-tray setting never ran and the app exited even
+    // with 最小化到托盘 selected (Yi 2026-12-24). Route the
+    // button through the same handler as the system close.
     private void CaptionClose_Click(object sender, RoutedEventArgs e)
-        => Close();
+        => HandleCloseRequest();
+
+    private void HandleCloseRequest()
+    {
+        if (_exiting) return;
+        if (SettingsStore.Current.CloseBehavior == "exit") ExitApp();
+        else
+        {
+            AppWindow.Hide();
+            // Tray-resident: return resident pages to the OS;
+            // they fault back in on show.
+            GC.Collect();
+            EmptyWorkingSet(GetCurrentProcess());
+        }
+    }
 
     private void Caption_PointerEntered(object sender,
         Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -227,10 +246,8 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += (_, e) =>
         {
             if (_exiting) return;
-            // Yi 2026-12-24: closing the main window exits the
-            // app directly, never minimizes to tray.
             e.Cancel = true;
-            ExitApp();
+            HandleCloseRequest();
         };
 
         var capture = Environment.GetEnvironmentVariable("FLINK_CAPTURE");

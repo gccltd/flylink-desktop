@@ -9,6 +9,7 @@ public sealed class ShellSettings
     public bool AutoStart { get; set; }
     public bool AutoConnect { get; set; }
     public bool KillSwitch { get; set; }
+    public string CloseBehavior { get; set; } = "tray"; // tray|exit
     public string Theme { get; set; } = "system";
     public string FontSize { get; set; } = "standard";
     public string Language { get; set; } = "zh"; // zh|en
@@ -82,6 +83,13 @@ public static class SettingsStore
     private static string NormalizeLanguage(string? language) =>
         language == "en" ? "en" : "zh";
 
+    // Default close behavior is minimize-to-tray; only an
+    // explicit "exit" choice exits. Old/corrupt values (incl.
+    // settings saved by v0.2.1, which dropped the field) read
+    // back as tray.
+    public static string NormalizeCloseBehavior(string? value) =>
+        value == "exit" ? "exit" : "tray";
+
     private static ShellSettings Load()
     {
         try
@@ -91,6 +99,7 @@ public static class SettingsStore
                 var loaded = JsonSerializer.Deserialize<ShellSettings>(
                     File.ReadAllText(FilePath)) ?? new();
                 loaded.Language = NormalizeLanguage(loaded.Language);
+                loaded.CloseBehavior = NormalizeCloseBehavior(loaded.CloseBehavior);
                 loaded.SyncIntervalMinutes = NormalizeSyncInterval(loaded.SyncIntervalMinutes);
                 return loaded;
             }
@@ -102,6 +111,7 @@ public static class SettingsStore
     public static bool Save()
     {
         Current.Language = NormalizeLanguage(Current.Language);
+        Current.CloseBehavior = NormalizeCloseBehavior(Current.CloseBehavior);
         Current.SyncIntervalMinutes = NormalizeSyncInterval(Current.SyncIntervalMinutes);
         var ok = true;
         try
