@@ -4,13 +4,65 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FlinkVPN.WinUI.Controls"
     Title="FlinkVPN">
+    <Window.Resources>
+        <!-- Round12 (Yi): same power-button template as home -
+             default template washed hover/press to grey-white. -->
+        <Style x:Key="TrayPowerStyle" TargetType="Button">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="PowerBg" CornerRadius="52"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="PowerScale" ScaleX="1" ScaleY="1" />
+                                </Border.RenderTransform>
+                                <Grid>
+                                    <Border x:Name="PowerOverlay" CornerRadius="52"
+                                            Background="{ThemeResource PanelBrush}" Opacity="0" />
+                                    <ContentPresenter HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="PowerOverlay.Opacity" Value="0.14" />
+                                            <Setter Target="PowerScale.ScaleX" Value="1.02" />
+                                            <Setter Target="PowerScale.ScaleY" Value="1.02" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="PowerOverlay.Opacity" Value="0.22" />
+                                            <Setter Target="PowerScale.ScaleX" Value="0.97" />
+                                            <Setter Target="PowerScale.ScaleY" Value="0.97" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="PowerBg.Opacity" Value="0.88" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <Grid x:Name="RootGrid" Background="{ThemeResource PanelBrush}" Padding="24,18"
           IsTabStop="True" PreviewKeyDown="Root_PreviewKeyDown">
         <!-- Scrolls only when the popup height is clamped to a
              short work area (200% DPI); hidden otherwise. -->
         <ScrollViewer VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Spacing="14">
+        <StackPanel x:Name="ContentPanel" Spacing="14">
             <Grid ColumnDefinitions="*,Auto,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <controls:BrandMark Width="24" Height="24" VerticalAlignment="Center" />
@@ -35,7 +87,7 @@
                 </Button>
             </Grid>
             <Border Height="1" Background="{ThemeResource DividerBrush}" />
-            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Width="104" Height="104" CornerRadius="52"
+            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Style="{StaticResource TrayPowerStyle}" Width="104" Height="104" CornerRadius="52"
                     HorizontalAlignment="Center" Click="Power_Click"
                     Background="#12B981" Foreground="White" BorderThickness="6"
                     BorderBrush="#D8F5E9">

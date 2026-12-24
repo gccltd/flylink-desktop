@@ -18,7 +18,10 @@ public sealed partial class TrayPopupWindow : Window
     public event Action? ExitRequested;
 
     private const double LogicalWidth = 360;
-    private const double LogicalHeight = 560;
+    // Round12 (Yi): height fits content, no big blank block at
+    // the bottom. Measured per show (duration line appears when
+    // connected); 560 was the old fixed height.
+    private double LogicalHeight = 470;
     private const double MarginDip = 12;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -119,6 +122,14 @@ public sealed partial class TrayPopupWindow : Window
         TrafficBar.Value = s.TotalGb > 0 ? s.RemainingGb / s.TotalGb * 100 : 0;
     }
 
+    private void FitHeightToContent()
+    {
+        ContentPanel.Measure(new Windows.Foundation.Size(
+            LogicalWidth - 48, double.PositiveInfinity));
+        var desired = ContentPanel.DesiredSize.Height + 36; // padding
+        if (desired > 200) LogicalHeight = Math.Ceiling(desired);
+    }
+
     public void HidePopup()
     {
         UnhookOutsideClick();
@@ -140,6 +151,7 @@ public sealed partial class TrayPopupWindow : Window
         // the toggle looks broken.
         if (DateTimeOffset.Now - _hiddenAt < TimeSpan.FromMilliseconds(300)) return;
         Refresh();
+        FitHeightToContent();
 
         var center = new PointInt32(
             anchor.X + anchor.Width / 2, anchor.Y + anchor.Height / 2);
@@ -149,7 +161,7 @@ public sealed partial class TrayPopupWindow : Window
         var scale = ScaleForPoint(center);
         var margin = (int)Math.Round(MarginDip * scale);
         // Clamp to the work area: at 200% on a short display the
-        // unclamped 560 DIP height exceeds the work area, and the
+        // unclamped content height exceeds the work area, and the
         // OS then shoves the window down over the taskbar to keep
         // its top on screen. Content scrolls when clamped.
         var w = Math.Min((int)Math.Round(LogicalWidth * scale),
