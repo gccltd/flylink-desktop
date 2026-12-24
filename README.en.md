@@ -8,7 +8,7 @@
 
 Desktop client for FlinkVPN · Windows released · macOS pending
 
-### [⬇ Download for Windows v0.1.4](https://github.com/gccltd/flylink-desktop/releases/download/v0.1.4/FlinkVPN-0.1.4.msi)
+### [⬇ Download for Windows v0.2.1](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.1/FlinkVPN-0.2.1.msi)
 
 [All releases](https://github.com/gccltd/flylink-desktop/releases) ·
 [Website](https://flinkvpn.com) ·
@@ -17,7 +17,7 @@ Desktop client for FlinkVPN · Windows released · macOS pending
 
 [![Release](https://img.shields.io/github/v/release/gccltd/flylink-desktop)](https://github.com/gccltd/flylink-desktop/releases/latest)
 
-> Status: Windows v0.1.4 is available for download; a production
+> Status: Windows v0.2.1 is available for download; a production
 > account can connect to production nodes (production grant is
 > open); macOS is pending. Project license not yet declared;
 > commercial distribution is pending license review.
@@ -35,7 +35,7 @@ Desktop client for FlinkVPN · Windows released · macOS pending
 ## Features
 
 ### Connection
-One-tap connect, connection status, node and traffic overlay, Atlas connection animation.
+One-tap connect with a breathing power halo that turns green when connected, real node latency, live download/upload traffic charts, exit IP, split routing and auto-reconnect (.NET WinUI 3 native UI).
 
 ### Nodes
 All nodes / global / rule / auto split routing, search, categories, sorting, and real latency testing (direct probes, unaffected by TUN).
@@ -58,19 +58,18 @@ Launch at login, Kill Switch, system/light/dark themes, standard/large font size
 
 | Platform | Status | Download |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | v0.1.4 released | [FlinkVPN-0.1.4.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.1.4/FlinkVPN-0.1.4.msi) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.1.4)) |
+| Windows 10 / 11 x64 | v0.2.1 released | [FlinkVPN-0.2.1.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.1/FlinkVPN-0.2.1.msi) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.1)) |
 | macOS | Pending (unsigned, not notarized, no PacketTunnel, entitlement not yet granted, no release asset) | — |
 
 The website download section links here; files are served by GitHub Releases: <https://flinkvpn.com>
 
 > The current Windows build is self-signed, so SmartScreen may warn
 > about an unknown publisher; a formal OV code-signing certificate
-> is in progress. Production connection awaits grant enablement;
-> sign-in, node browsing, and latency testing work meanwhile.
+> is in progress. Formal accounts can connect to formal nodes (production issuance enabled).
 
 ### Auto-update
 
-The app checks for updates daily (toggle in Settings). A "Download update" capsule appears when a new version is available; package integrity and signature are verified before install, and user data is preserved.
+The app checks on launch and daily. An update prompt appears only when a newer version exists; it downloads silently, verifies SHA-256 and signature, then upgrades automatically, preserving user data.
 
 Developer details (SHA-256, Authenticode, signer-fingerprint allowlist, failure cleanup) live in [docs/RELEASE.md](docs/RELEASE.md).
 
