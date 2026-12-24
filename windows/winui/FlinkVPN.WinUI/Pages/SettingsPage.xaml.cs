@@ -22,6 +22,11 @@ public sealed partial class SettingsPage : Page
         VersionText.Text = $"版本 {UpdateChecker.CurrentVersion}";
         RefreshToggleLabels();
         _loading = false;
+        // Capture fixture (round15 dropdown review): open the
+        // sync-interval list so CI renders the real popup.
+        if (Environment.GetEnvironmentVariable("FLINK_CAPTURE_PAGE") == "dropdown"
+            && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
+            Loaded += (_, _) => SyncIntervalBox.IsDropDownOpen = true;
     }
     private static void SelectByTag(ComboBox box, string tag)
     {

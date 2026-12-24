@@ -45,14 +45,14 @@ jobs:
           $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
             Select-Object -First 1
           New-Item -ItemType Directory -Force shots | Out-Null
-          foreach ($page in @("login","home","nodes","account","settings","tray","flags")) {
+          foreach ($page in @("login","home","nodes","account","settings","tray","flags","dropdown")) {
             $env:FLINK_CAPTURE = "$PWD/shots/winui-$page.png"
             $env:FLINK_CAPTURE_PAGE = $page
             $p = Start-Process $exe.FullName -PassThru
             $p.WaitForExit(30000) | Out-Null
             if (-not $p.HasExited) { $p.Kill() }
           }
-          foreach ($page in @("login","home","nodes","account","settings","tray")) {
+          foreach ($page in @("login","home","nodes","account","settings","tray","dropdown")) {
             $env:FLINK_CAPTURE = "$PWD/shots/winui-dark-$page.png"
             $env:FLINK_CAPTURE_PAGE = $page
             $env:FLINK_CAPTURE_THEME = "dark"

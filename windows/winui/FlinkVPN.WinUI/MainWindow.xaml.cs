@@ -181,13 +181,14 @@ public sealed partial class MainWindow : Window
         {
             Nav.SelectedItem = Nav.MenuItems[capturePage switch
             {
-                "nodes" => 1, "account" => 2, "settings" => 3, _ => 0,
+                "nodes" => 1, "account" => 2,
+                "settings" or "dropdown" => 3, _ => 0,
             }];
             ContentFrame.Navigate(capturePage switch
             {
                 "nodes" => typeof(NodesPage),
                 "account" => typeof(AccountPage),
-                "settings" => typeof(SettingsPage),
+                "settings" or "dropdown" => typeof(SettingsPage),
                 _ => typeof(HomePage),
             });
         }
@@ -255,9 +256,27 @@ public sealed partial class MainWindow : Window
         return grid;
     }
 
+    private static UIElement? FindPopupChild(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is Microsoft.UI.Xaml.Controls.Primitives.Popup { IsOpen: true, Child: { } c })
+                return c;
+            if (FindPopupChild(child) is { } found) return found;
+        }
+        return null;
+    }
+
     private async Task CaptureAsync(string path, UIElement element)
     {
         await Task.Delay(1800);
+        // Round15 dropdown review: the ComboBox popup lives
+        // outside the content tree, so render the popup child
+        // itself (real template, real brushes).
+        if (Environment.GetEnvironmentVariable("FLINK_CAPTURE_PAGE") == "dropdown"
+            && FindPopupChild(Content) is { } popupChild)
+            element = popupChild;
         try
         {
             var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
