@@ -115,6 +115,24 @@
                 </StackPanel>
             </Grid>
 
+            <Border Height="1" Background="{StaticResource DividerBrush}" />
+            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
+                <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
+                    <controls:LucideIcon Icon="RefreshCw" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="订阅自动同步" FontSize="15" FontWeight="Normal" />
+                    <TextBlock Text="按间隔自动同步订阅与套餐；节点页可随时手动刷新。"
+                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="SyncIntervalBox" Grid.Column="2" Width="190"
+                          SelectionChanged="Setting_SelectionChanged">
+                    <ComboBoxItem Content="每 30 分钟" Tag="30" />
+                    <ComboBoxItem Content="每 6 小时" Tag="360" />
+                    <ComboBoxItem Content="每 24 小时" Tag="1440" />
+                </ComboBox>
+            </Grid>
+
             <TextBlock Text="外观与语言" FontSize="16" FontWeight="Normal" Margin="0,13,0,3" />
             <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="#EAF2FF">
@@ -170,7 +188,6 @@
                            Foreground="{StaticResource TextSecondaryBrush}"
                            VerticalAlignment="Center" Margin="18,0,0,0" />
             </Grid>
-            <InfoBar x:Name="SettingsInfo" IsOpen="False" IsClosable="True" Margin="0,16,0,0" />
         </StackPanel>
     </ScrollViewer>
 </Page>

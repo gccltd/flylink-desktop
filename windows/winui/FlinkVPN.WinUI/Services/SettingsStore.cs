@@ -14,6 +14,9 @@ public sealed class ShellSettings
     public string FontSize { get; set; } = "standard";
     public string Language { get; set; } = "zh"; // zh|en
     public string Mode { get; set; } = "auto";
+    /// <summary>Auto subscription sync interval (Yi round11):
+    /// 30 minutes (default) / 6 hours / 24 hours.</summary>
+    public int SyncIntervalMinutes { get; set; } = 30;
     public string SelectedNodeId { get; set; } = "";
     /// <summary>Editable split rules (rule drawer). Null in an old
     /// settings file reads as the Compose default list.</summary>
@@ -60,6 +63,9 @@ public static class SettingsStore
         return Save();
     }
 
+    public static int NormalizeSyncInterval(int minutes) =>
+        minutes is 360 or 1440 ? minutes : 30;
+
     private static string NormalizeLanguage(string? language) =>
         language == "en" ? "en" : "zh";
 
@@ -72,6 +78,7 @@ public static class SettingsStore
                 var loaded = JsonSerializer.Deserialize<ShellSettings>(
                     File.ReadAllText(FilePath)) ?? new();
                 loaded.Language = NormalizeLanguage(loaded.Language);
+                loaded.SyncIntervalMinutes = NormalizeSyncInterval(loaded.SyncIntervalMinutes);
                 return loaded;
             }
         }
@@ -82,6 +89,7 @@ public static class SettingsStore
     public static bool Save()
     {
         Current.Language = NormalizeLanguage(Current.Language);
+        Current.SyncIntervalMinutes = NormalizeSyncInterval(Current.SyncIntervalMinutes);
         var ok = true;
         try
         {

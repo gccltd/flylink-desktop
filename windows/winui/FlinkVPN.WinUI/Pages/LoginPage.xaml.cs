@@ -142,22 +142,17 @@ public sealed partial class LoginPage : Page
 
     private void ShowError(string message)
     {
-        LoginInfo.Severity = InfoBarSeverity.Error;
-        LoginInfo.Message = message;
-        LoginInfo.IsOpen = true;
+        MainWindow.ShowToast(InfoBarSeverity.Error, message);
     }
 
     private void ShowNotice(string message)
     {
-        LoginInfo.Severity = InfoBarSeverity.Informational;
-        LoginInfo.Message = message;
-        LoginInfo.IsOpen = true;
+        MainWindow.ShowToast(InfoBarSeverity.Informational, message);
     }
 
     private async void LoginButton_Click(object sender, RoutedEventArgs e)
     {
         if (_webWaiting) return;
-        LoginInfo.IsOpen = false;
         LoginButton.IsEnabled = false;
         try
         {
@@ -235,7 +230,6 @@ public sealed partial class LoginPage : Page
     {
         if (_webWaiting) return;
         _webWaiting = true;
-        LoginInfo.IsOpen = false;
         WebLoginButton.IsEnabled = false;
         LoginButton.IsEnabled = false;
         RestoreLoginButton.IsEnabled = false;
@@ -251,8 +245,7 @@ public sealed partial class LoginPage : Page
             await AccountSync.LoginWithWebAsync(
                 async url => await Launcher.LaunchUriAsync(new Uri(url)));
             await AccountSync.SyncAsync();
-            LoginInfo.IsOpen = false;
-            SignedIn?.Invoke();
+                SignedIn?.Invoke();
         }
         catch (Exception ex)
         {

@@ -102,5 +102,29 @@
         </NavigationView>
 
         <Frame x:Name="LoginFrame" Visibility="Collapsed" />
+
+        <!-- Round11 (Yi): all transient notices collect into one
+             top-centre white translucent blurred capsule instead
+             of bottom InfoBars covering content. -->
+        <Border x:Name="ToastCapsule" Visibility="Collapsed" Opacity="0"
+                HorizontalAlignment="Center" VerticalAlignment="Top"
+                Margin="0,54,0,0" CornerRadius="22" Padding="18,10,10,10"
+                BorderBrush="#C7DDF7" BorderThickness="1" MaxWidth="680">
+            <Border.Background>
+                <AcrylicBrush TintColor="#FFFFFF" TintOpacity="0.72"
+                              TintLuminosityOpacity="0.85"
+                              FallbackColor="#F2F8FF" />
+            </Border.Background>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <Ellipse x:Name="ToastDot" Width="10" Height="10"
+                         Fill="#16A779" VerticalAlignment="Center" />
+                <TextBlock x:Name="ToastText" FontSize="14" MaxWidth="560"
+                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Content="✕"
+                        Click="ToastClose_Click" Background="Transparent"
+                        BorderThickness="0" Padding="6,2" FontSize="12"
+                        Foreground="{StaticResource TextSecondaryBrush}" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

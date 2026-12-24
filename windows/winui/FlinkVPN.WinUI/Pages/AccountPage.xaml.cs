@@ -49,16 +49,14 @@ public sealed partial class AccountPage : Page
         try
         {
             await AccountSync.SyncAsync();
-            AccountInfo.Severity = InfoBarSeverity.Success;
-            AccountInfo.Message = "同步完成。";
+            MainWindow.ShowToast(InfoBarSeverity.Success, "同步完成。");
         }
         catch (Exception ex)
         {
             AppState.Current.SyncState = "同步失败";
-            AccountInfo.Severity = InfoBarSeverity.Error;
-            AccountInfo.Message = ex.Message;
+            MainWindow.ShowToast(InfoBarSeverity.Error, ex.Message);
         }
-        finally { SyncButton.IsEnabled = true; Apply(); AccountInfo.IsOpen = true; }
+        finally { SyncButton.IsEnabled = true; Apply(); }
     }
     private async void WebEntry_Click(object sender, RoutedEventArgs e)
     {

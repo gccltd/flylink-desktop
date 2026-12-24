@@ -17,7 +17,14 @@ public sealed partial class NodesPage : Page
     public NodesPage()
     {
         InitializeComponent();
-        Loaded += (_, _) => { ApplyMode(); Bind(); };
+        Loaded += (_, _) =>
+        {
+            ApplyMode(); Bind();
+            // Capture fixture: drawer open for parity review.
+            if (!string.IsNullOrEmpty(
+                    Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
+                Rules_Click(this, new RoutedEventArgs());
+        };
         KeyDown += NodesPage_KeyDown;
     }
     private void Bind()
@@ -126,7 +133,6 @@ public sealed partial class NodesPage : Page
             ShowInfo("暂无可测节点，请先登录或导入订阅链接，再测延迟。");
             return;
         }
-        NodesInfo.IsOpen = false;
         SetBusy(true, $"延迟测试中 0/{targets}…");
         try
         {
@@ -152,7 +158,6 @@ public sealed partial class NodesPage : Page
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        NodesInfo.IsOpen = false;
         SetBusy(true, "正在刷新节点…");
         try
         {
@@ -427,8 +432,6 @@ public sealed partial class NodesPage : Page
     private void ShowInfo(string msg,
         InfoBarSeverity severity = InfoBarSeverity.Warning)
     {
-        NodesInfo.Severity = severity;
-        NodesInfo.Message = msg;
-        NodesInfo.IsOpen = true;
+        MainWindow.ShowToast(severity, msg);
     }
 }

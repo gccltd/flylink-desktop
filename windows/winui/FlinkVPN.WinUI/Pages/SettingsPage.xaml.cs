@@ -18,6 +18,7 @@ public sealed partial class SettingsPage : Page
         SelectByTag(ThemeBox, s.Theme);
         SelectByTag(FontSizeBox, s.FontSize);
         SelectByTag(LanguageBox, s.Language);
+        SelectByTag(SyncIntervalBox, s.SyncIntervalMinutes.ToString());
         VersionText.Text = $"版本 {UpdateChecker.CurrentVersion}";
         RefreshToggleLabels();
         _loading = false;
@@ -41,6 +42,7 @@ public sealed partial class SettingsPage : Page
         s.Theme = TagOf(ThemeBox);
         s.FontSize = TagOf(FontSizeBox);
         s.Language = TagOf(LanguageBox);
+        s.SyncIntervalMinutes = int.TryParse(TagOf(SyncIntervalBox), out var mins) ? mins : 30;
         SaveBadge.Text = SettingsStore.Save()
             ? "●  已保存到本机" : "●  保存失败，请重试";
         if (Application.Current is App app) app.ApplyTheme(s.Theme);
@@ -64,9 +66,7 @@ public sealed partial class SettingsPage : Page
             var asset = await UpdateChecker.CheckLatestAsync();
             if (asset == null)
             {
-                SettingsInfo.Severity = InfoBarSeverity.Informational;
-                SettingsInfo.Message = "已是最新版本，或暂时无法检查更新。";
-                SettingsInfo.IsOpen = true;
+                MainWindow.ShowToast(InfoBarSeverity.Informational, "已是最新版本，或暂时无法检查更新。");
                 return;
             }
             // Capsule: download -> SHA-256 -> signature -> msiexec,
@@ -75,17 +75,13 @@ public sealed partial class SettingsPage : Page
                 (stage, percent) => DispatcherQueue.TryEnqueue(() =>
                     UpdateButton.Content = percent >= 0
                         ? $"{stage} {percent}%" : $"{stage}…"));
-            SettingsInfo.Severity = InfoBarSeverity.Success;
-            SettingsInfo.Message = $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。";
-            SettingsInfo.IsOpen = true;
+            MainWindow.ShowToast(InfoBarSeverity.Success, $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。");
             await Task.Delay(800);
             MainWindow.Instance?.ExitApp();
         }
         catch (Exception ex)
         {
-            SettingsInfo.Severity = InfoBarSeverity.Error;
-            SettingsInfo.Message = ex.Message;
-            SettingsInfo.IsOpen = true;
+            MainWindow.ShowToast(InfoBarSeverity.Error, ex.Message);
         }
         finally
         {

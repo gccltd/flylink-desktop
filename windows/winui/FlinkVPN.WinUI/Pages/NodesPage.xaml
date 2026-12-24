@@ -219,8 +219,6 @@
                             FontWeight="Normal" />
                 </Grid>
             </Border>
-            <InfoBar x:Name="NodesInfo" Grid.Row="4" IsOpen="False" IsClosable="True"
-                     VerticalAlignment="Top" Margin="0,-8,0,0" />
         </Grid>
 
         <!-- Rule editor drawer (Compose SplitRuleDrawer parity):
@@ -229,17 +227,18 @@
              discard (confirm when dirty). Never squeezes the
              node list layout. -->
         <Grid x:Name="DrawerOverlay" Visibility="Collapsed">
-            <Border x:Name="DrawerScrim" Background="#33000000" Opacity="0"
+            <Border x:Name="DrawerScrim" Background="#5C0F2A4A" Opacity="0"
                     Tapped="DrawerScrim_Tapped" />
             <Border x:Name="DrawerPanel" Width="440" Margin="12"
                     HorizontalAlignment="Right" CornerRadius="20"
                     BorderBrush="#BFFFFFFF" BorderThickness="1"
                     Tapped="DrawerPanel_Tapped">
+                <!-- Round11: near-opaque acrylic so node rows and
+                     the bottom bar no longer ghost through. -->
                 <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#F2FFFFFF" Offset="0" />
-                        <GradientStop Color="#E0EAF3FE" Offset="1" />
-                    </LinearGradientBrush>
+                    <AcrylicBrush TintColor="#F4F9FF" TintOpacity="0.92"
+                                  TintLuminosityOpacity="0.95"
+                                  FallbackColor="#F4F9FF" />
                 </Border.Background>
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="DrawerShift" X="470" />

@@ -156,7 +156,6 @@
                             Background="Transparent" BorderThickness="0"
                             Foreground="{StaticResource BrandPrimaryBrush}" Padding="2" />
                 </StackPanel>
-                <InfoBar x:Name="LoginInfo" IsOpen="False" IsClosable="True" />
                 <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center"
                             Margin="0,6,0,0">
                     <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Help_Click" Background="Transparent"

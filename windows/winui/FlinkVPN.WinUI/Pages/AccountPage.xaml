@@ -257,7 +257,6 @@
                     </Border>
                 </Grid>
             </Grid>
-            <InfoBar x:Name="AccountInfo" IsOpen="False" IsClosable="True" Margin="0,16,0,0" />
         </StackPanel>
     </ScrollViewer>
 </Page>

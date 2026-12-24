@@ -17,7 +17,10 @@ public sealed partial class HomePage : Page
         _tick.Tick += (_, _) =>
         {
             if (_connected)
+            {
                 StatusSub.Text = $"本次连接 {AppState.Current.ConnectedDurationText}";
+                StatusTimer.Text = AppState.Current.ConnectedDurationText;
+            }
         };
         Loaded += async (_, _) =>
         {
@@ -76,6 +79,15 @@ public sealed partial class HomePage : Page
         StatusText.Foreground = new SolidColorBrush(_connected
             ? Windows.UI.Color.FromArgb(255, 0x0E, 0x9F, 0x6E)
             : Windows.UI.Color.FromArgb(255, 0x20, 0x29, 0x38));
+        StatusCapsuleText.Text = StatusText.Text;
+        StatusCapsuleText.Foreground = StatusText.Foreground;
+        StatusDot.Fill = new SolidColorBrush(_connected
+            ? Windows.UI.Color.FromArgb(255, 0x16, 0xA7, 0x79)
+            : state == "BUSY"
+                ? Windows.UI.Color.FromArgb(255, 0xD9, 0x7A, 0x06)
+                : Windows.UI.Color.FromArgb(255, 0x89, 0x93, 0xA3));
+        StatusTimer.Text = _connected
+            ? AppState.Current.ConnectedDurationText : "";
         var duration = AppState.Current.ConnectedDurationText;
         StatusSub.Text = _connected
             ? (duration.Length > 0 ? $"本次连接 {duration}" : "流量已加密")
@@ -123,16 +135,9 @@ public sealed partial class HomePage : Page
         catch (Exception ex) { ShowInfo(InfoBarSeverity.Error, ex.Message); }
         finally { PowerButton.IsEnabled = true; ApplyAccount(); }
     }
-    private async void SyncButton_Click(object sender, RoutedEventArgs e)
-    {
-        SyncButton.IsEnabled = false;
-        try { await AccountSync.SyncAsync(); ApplyAccount(); ShowInfo(InfoBarSeverity.Success, "订阅已同步。"); }
-        catch (Exception ex) { ShowInfo(InfoBarSeverity.Error, ex.Message); }
-        finally { SyncButton.IsEnabled = true; }
-    }
     private void SwitchNode_Click(object sender, RoutedEventArgs e) => MainWindow.Instance?.Navigate("nodes");
     private async void ManagePlan_Click(object sender, RoutedEventArgs e) =>
         await Windows.System.Launcher.LaunchUriAsync(new Uri("https://web.flinkvpn.com/#portal=dashboard"));
-    private void ShowInfo(InfoBarSeverity sev, string msg)
-    { HomeInfo.Severity = sev; HomeInfo.Message = msg; HomeInfo.IsOpen = true; }
+    private void ShowInfo(InfoBarSeverity sev, string msg) =>
+        MainWindow.ShowToast(sev, msg);
 }

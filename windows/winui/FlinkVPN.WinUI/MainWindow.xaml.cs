@@ -18,6 +18,35 @@ public sealed partial class MainWindow : Window
     private TrayIcon? _tray;
     private TrayPopupWindow? _trayPopup;
     private bool _exiting;
+    private readonly DispatcherTimer _toastTimer = new()
+        { Interval = TimeSpan.FromSeconds(4) };
+
+    /// <summary>Round11 top capsule notice (replaces bottom
+    /// InfoBars). Latest message wins; auto-hides.</summary>
+    public static void ShowToast(InfoBarSeverity severity, string message) =>
+        Instance?.ShowToastCore(severity, message);
+
+    private void ShowToastCore(InfoBarSeverity severity, string message)
+    {
+        ToastText.Text = message;
+        ToastDot.Fill = new SolidColorBrush(severity switch
+        {
+            InfoBarSeverity.Success => Windows.UI.Color.FromArgb(255, 0x16, 0xA7, 0x79),
+            InfoBarSeverity.Warning => Windows.UI.Color.FromArgb(255, 0xD9, 0x7A, 0x06),
+            InfoBarSeverity.Error => Windows.UI.Color.FromArgb(255, 0xD9, 0x2D, 0x20),
+            _ => Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF),
+        });
+        ToastCapsule.Visibility = Visibility.Visible;
+        ToastCapsule.Opacity = 1;
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    private void ToastClose_Click(object sender, RoutedEventArgs e)
+    {
+        _toastTimer.Stop();
+        ToastCapsule.Visibility = Visibility.Collapsed;
+    }
 
     [DllImport("psapi.dll")]
     private static extern bool EmptyWorkingSet(IntPtr hProcess);
@@ -45,6 +74,11 @@ public sealed partial class MainWindow : Window
     {
         Instance = this;
         InitializeComponent();
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            ToastCapsule.Visibility = Visibility.Collapsed;
+        };
         // No Mica/Acrylic backdrop: composition surfaces cost
         // working set; the sky gradient + wave strip carry the look.
         ExtendsContentIntoTitleBar = true;
@@ -112,6 +146,9 @@ public sealed partial class MainWindow : Window
             SetupTray();
         }
 
+        if (!string.IsNullOrEmpty(capture) && capturePage is "home" or "nodes")
+            ShowToastCore(InfoBarSeverity.Success,
+                capturePage == "home" ? "同步完成。" : "延迟测试完成：节点全部正常。");
         if (!string.IsNullOrEmpty(capture))
             _ = CaptureAsync(capture, capturePage == "tray" ? _trayPopup!.Content : Content);
     }

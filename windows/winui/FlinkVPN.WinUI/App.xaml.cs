@@ -6,6 +6,9 @@ namespace FlinkVPN.WinUI;
 public partial class App : Application
 {
     private MainWindow? _window;
+    private readonly DispatcherTimer _syncTimer = new()
+        { Interval = TimeSpan.FromMinutes(1) };
+    private bool _syncing;
 
     public App()
     {
@@ -24,6 +27,23 @@ public partial class App : Application
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE"))
             && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_KEEP_HOME")))
             _ = RestoreSessionAsync();
+        // Round11: subscription auto-sync on the settings
+        // interval (30m default / 6h / 24h); checked each
+        // minute against LastSync, silent on failure.
+        _syncTimer.Tick += async (_, _) =>
+        {
+            if (_syncing || !AppState.Current.IsSignedIn) return;
+            var last = AppState.Current.LastSync;
+            if (last != null && DateTimeOffset.Now - last.Value <
+                TimeSpan.FromMinutes(SettingsStore.Current.SyncIntervalMinutes))
+                return;
+            _syncing = true;
+            try { await AccountSync.SyncAsync(); _window?.RefreshFooter(); }
+            catch { /* next minute retries; manual refresh stays on nodes/account */ }
+            finally { _syncing = false; }
+        };
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
+            _syncTimer.Start();
     }
 
     private async Task RestoreSessionAsync()
