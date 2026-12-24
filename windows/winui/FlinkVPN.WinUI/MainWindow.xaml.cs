@@ -34,6 +34,13 @@ public sealed partial class MainWindow : Window
     private WndProc? _wndProc;
     private IntPtr _prevWndProc;
 
+    private void ApplyLanguage()
+    {
+        NavHome.Content = SettingsStore.Tr("连接首页", "Home");
+        NavNodes.Content = SettingsStore.Tr("节点选择", "Nodes");
+        NavAccount.Content = SettingsStore.Tr("账户中心", "Account");
+        NavSettings.Content = SettingsStore.Tr("系统设置", "Settings");
+    }
     public MainWindow()
     {
         Instance = this;
@@ -66,6 +73,8 @@ public sealed partial class MainWindow : Window
         var capturePage = Environment.GetEnvironmentVariable("FLINK_CAPTURE_PAGE") ?? "home";
         if (!string.IsNullOrEmpty(capture)) AppState.ApplyCaptureFixture();
 
+        ApplyLanguage();
+        SettingsStore.LanguageChanged += ApplyLanguage;
         RefreshFooter();
         if (capturePage == "flags" && !string.IsNullOrEmpty(capture))
         {
@@ -184,24 +193,20 @@ public sealed partial class MainWindow : Window
                 Marshal.GetFunctionPointerForDelegate(_wndProc));
             var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "flinkvpn.ico");
             _tray = new TrayIcon(hwnd, icon);
+            // Yi round 10: left click opens the main window,
+            // right click toggles the mini popup above the tray.
+            // (Power/settings/exit all live in the popup, so the
+            // old native right-click menu is gone.)
             _tray.LeftClick += () =>
             {
-                _trayPopup ??= CreateTrayPopup();
-                _trayPopup.ToggleNearTray();
+                _trayPopup?.HidePopup();
+                ShowWindow();
             };
             _tray.RightClick += () =>
             {
-                var connected = AppState.Current.EngineState == "CONNECTED";
-                var id = TrayIcon.ShowContextMenu(hwnd, connected);
-                switch (id)
-                {
-                    case TrayIcon.MenuOpen: ShowWindow(); break;
-                    case TrayIcon.MenuTogglePower:
-                        _ = TogglePowerFromTrayAsync(); break;
-                    case TrayIcon.MenuSettings:
-                        ShowWindow(); Navigate("settings"); break;
-                    case TrayIcon.MenuExit: ExitApp(); break;
-                }
+                _trayPopup ??= CreateTrayPopup();
+                _tray!.TryGetAnchorRect(out var anchor);
+                _trayPopup.ToggleNearTray(anchor);
             };
             _tray.Show();
         }
@@ -314,6 +319,7 @@ public sealed partial class MainWindow : Window
     public void ExitApp()
     {
         _exiting = true;
+        _trayPopup?.HidePopup();
         _tray?.Dispose();
         Application.Current.Exit();
     }

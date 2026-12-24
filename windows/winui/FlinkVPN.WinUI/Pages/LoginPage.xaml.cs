@@ -1,6 +1,7 @@
 using FlinkVPN.WinUI.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
 
@@ -11,13 +12,110 @@ public sealed partial class LoginPage : Page
     private string? _totpSession;
     private string? _totpUser;
     private bool _accountTab = true;
+    private bool _webWaiting;
+    private bool _languageSubscribed;
 
     public LoginPage()
     {
         InitializeComponent();
+        ApplyLanguage();
+        Loaded += (_, _) =>
+        {
+            if (_languageSubscribed) return;
+            _languageSubscribed = true;
+            SettingsStore.LanguageChanged += ApplyLanguage;
+            ApplyLanguage();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (!_languageSubscribed) return;
+            _languageSubscribed = false;
+            SettingsStore.LanguageChanged -= ApplyLanguage;
+        };
     }
 
     public event Action? SignedIn;
+
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
+
+    /// <summary>Re-apply every visible string in the current UI
+    /// language (login page fully bilingual; the choice persists
+    /// in SettingsStore and is restored on next launch).</summary>
+    private void ApplyLanguage()
+    {
+        HeroLead.Text = Tr("安全连接，", "Secure connection, ");
+        HeroAccent.Text = Tr("隐私优先。", "privacy first.");
+        HeroSub.Text = Tr("登录后即可查看套餐、选择节点。",
+            "Sign in to see your plan and pick a node.");
+        ToolTipService.SetToolTip(SiteButton, Tr("官网", "Website"));
+        LangText.Text = SettingsStore.IsEnglish ? "中文" : "EN";
+        TabAccount.Content = Tr("账号登录", "Account");
+        TabSub.Content = Tr("订阅链接", "Subscription link");
+        WelcomeTitle.Text = Tr("欢迎回来", "Welcome back");
+        EmailLabel.Text = Tr("电子邮箱", "Email");
+        EmailBox.PlaceholderText = Tr("邮箱", "Email");
+        PasswordLabel.Text = Tr("密码", "Password");
+        PasswordBox.PlaceholderText = Tr("请输入密码", "Enter password");
+        RememberBox.Content = Tr("记住我", "Remember me");
+        ForgotButton.Content = Tr("忘记密码？", "Forgot password?");
+        TotpLabel.Text = Tr("双重验证", "Two-factor code");
+        TotpBox.PlaceholderText = Tr("6 位验证码", "6-digit code");
+        SubLabel.Text = Tr("订阅链接", "Subscription link");
+        SubLinkBox.PlaceholderText = Tr("粘贴订阅链接",
+            "Paste your subscription link");
+        SubNote.Text = Tr("链接仅保存在本机（DPAPI 加密）。",
+            "Link stays on this device (DPAPI encrypted).");
+        RestoreLoginButton.Content = Tr("恢复登录", "Restore sign-in");
+        CancelWebLoginButton.Content = CancelWebLoginButton.IsEnabled
+            ? Tr("取消网页登录", "Cancel web sign-in")
+            : Tr("正在取消…", "Cancelling…");
+        NoAccountText.Text = Tr("还没有账户？", "No account yet?");
+        RegisterButton.Content = Tr("立即注册", "Register now");
+        HelpText.Text = Tr("帮助中心", "Help center");
+        TermsButton.Content = Tr("服务条款", "Terms of Service");
+        PrivacyButton.Content = Tr("隐私政策", "Privacy Policy");
+        RefreshTabText();
+        RefreshWebLoginText();
+    }
+
+    private void RefreshTabText()
+    {
+        LoginSub.Text = _accountTab
+            ? Tr("使用邮箱和密码登录 FlinkVPN",
+                "Sign in to FlinkVPN with email and password")
+            : Tr("粘贴订阅链接即可使用",
+                "Paste a subscription link to get started");
+        LoginButton.Content = _totpSession != null
+            ? Tr("验证并登录  →", "Verify and sign in  →")
+            : _accountTab
+                ? Tr("登录  →", "Sign in  →")
+                : Tr("使用订阅链接  →", "Use subscription link  →");
+    }
+
+    private void RefreshWebLoginText()
+    {
+        WebLoginText.Inlines.Clear();
+        if (_webWaiting)
+        {
+            WebLoginText.Inlines.Add(new Run
+            {
+                Text = Tr("等待浏览器确认…请在用户中心点确认",
+                    "Waiting for browser confirmation…"),
+            });
+            return;
+        }
+        WebLoginText.Inlines.Add(new Run
+            { Text = Tr("通过 ", "Sign in with ") });
+        WebLoginText.Inlines.Add(new Run
+        {
+            Text = "FlinkVPN",
+            FontStyle = Windows.UI.Text.FontStyle.Italic,
+            Foreground = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(255, 0x00, 0x6E, 0xFF)),
+        });
+        WebLoginText.Inlines.Add(new Run
+            { Text = Tr(" 登录", "") });
+    }
 
     private void ShowTab(bool account)
     {
@@ -28,15 +126,19 @@ public sealed partial class LoginPage : Page
             ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Transparent);
         TabSub.Background = new SolidColorBrush(account
             ? Microsoft.UI.Colors.Transparent : Microsoft.UI.Colors.White);
-        LoginSub.Text = account
-            ? "使用邮箱和密码登录 FlinkVPN" : "粘贴订阅链接即可使用";
-        LoginButton.Content = account ? "登录  →" : "使用订阅链接  →";
+        RefreshTabText();
     }
 
     private void TabAccount_Click(object sender, RoutedEventArgs e) => ShowTab(true);
     private void TabSub_Click(object sender, RoutedEventArgs e) => ShowTab(false);
-    private void Lang_Click(object sender, RoutedEventArgs e) =>
-        ShowError("英文界面暂未开放。");
+
+    private void Lang_Click(object sender, RoutedEventArgs e)
+    {
+        // Persisted immediately; LanguageChanged re-applies this
+        // page (and any other subscriber) in the new language.
+        SettingsStore.SetLanguage(SettingsStore.IsEnglish ? "zh" : "en");
+        ApplyLanguage();
+    }
 
     private void ShowError(string message)
     {
@@ -45,8 +147,16 @@ public sealed partial class LoginPage : Page
         LoginInfo.IsOpen = true;
     }
 
+    private void ShowNotice(string message)
+    {
+        LoginInfo.Severity = InfoBarSeverity.Informational;
+        LoginInfo.Message = message;
+        LoginInfo.IsOpen = true;
+    }
+
     private async void LoginButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_webWaiting) return;
         LoginInfo.IsOpen = false;
         LoginButton.IsEnabled = false;
         try
@@ -69,7 +179,8 @@ public sealed partial class LoginPage : Page
             var password = PasswordBox.Password;
             if (email.Length == 0 || password.Length == 0)
             {
-                ShowError("请填写邮箱和密码。");
+                ShowError(Tr("请填写邮箱和密码。",
+                    "Enter your email and password."));
                 return;
             }
             var result = await AccountSync.LoginAsync(
@@ -79,18 +190,19 @@ public sealed partial class LoginPage : Page
                 _totpSession = result.Session;
                 _totpUser = result.Username ?? email;
                 TotpPanel.Visibility = Visibility.Visible;
-                LoginButton.Content = "验证并登录  →";
+                RefreshTabText();
                 return;
             }
             await AccountSync.SyncAsync();
             SignedIn?.Invoke();
         }
         catch (Exception ex) { ShowError(ex.Message); }
-        finally { LoginButton.IsEnabled = true; }
+        finally { LoginButton.IsEnabled = !_webWaiting; }
     }
 
     private async void RestoreLogin_Click(object sender, RoutedEventArgs e)
     {
+        if (_webWaiting) return;
         // Compose parity: restore a saved session without re-typing.
         try
         {
@@ -99,10 +211,12 @@ public sealed partial class LoginPage : Page
                 await AccountSync.SyncAsync();
                 SignedIn?.Invoke();
             }
-            else ShowError("没有可恢复的登录，请重新登录。");
+            else ShowError(Tr("没有可恢复的登录，请重新登录。",
+                "There is no saved sign-in to restore. Please sign in again."));
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
+
     private async void Social_Click(object sender, RoutedEventArgs e)
     {
         var url = (sender as Button)?.Tag as string switch
@@ -113,8 +227,60 @@ public sealed partial class LoginPage : Page
         };
         await Launcher.LaunchUriAsync(new Uri(url));
     }
-    private async void WebLogin_Click(object sender, RoutedEventArgs e) =>
-        await Launcher.LaunchUriAsync(new Uri("https://web.flinkvpn.com/"));
+
+    /// <summary>"通过 FlinkVPN 登录": PKCE + loopback callback in
+    /// AccountSync; the browser confirms at the Portal and this
+    /// page waits (cancellable) for the sign-in to land here.</summary>
+    private async void WebLogin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_webWaiting) return;
+        _webWaiting = true;
+        LoginInfo.IsOpen = false;
+        WebLoginButton.IsEnabled = false;
+        LoginButton.IsEnabled = false;
+        RestoreLoginButton.IsEnabled = false;
+        CancelWebLoginButton.Visibility = Visibility.Visible;
+        CancelWebLoginButton.IsEnabled = true;
+        RefreshWebLoginText();
+        ApplyLanguage();
+        ShowNotice(Tr(
+            "请在浏览器打开的用户中心确认登录，确认后自动回到这里（5 分钟内有效）。",
+            "Confirm the sign-in in the user center opened in your browser; you will return here automatically (valid for 5 minutes)."));
+        try
+        {
+            await AccountSync.LoginWithWebAsync(
+                async url => await Launcher.LaunchUriAsync(new Uri(url)));
+            await AccountSync.SyncAsync();
+            LoginInfo.IsOpen = false;
+            SignedIn?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            if (ex.Message is "已取消网页登录。" or "Web sign-in cancelled.")
+                ShowNotice(ex.Message);
+            else
+                ShowError(ex.Message);
+        }
+        finally
+        {
+            _webWaiting = false;
+            WebLoginButton.IsEnabled = true;
+            LoginButton.IsEnabled = true;
+            RestoreLoginButton.IsEnabled = true;
+            CancelWebLoginButton.Visibility = Visibility.Collapsed;
+            CancelWebLoginButton.IsEnabled = true;
+            RefreshWebLoginText();
+            ApplyLanguage();
+        }
+    }
+
+    private void CancelWebLogin_Click(object sender, RoutedEventArgs e)
+    {
+        CancelWebLoginButton.IsEnabled = false;
+        CancelWebLoginButton.Content = Tr("正在取消…", "Cancelling…");
+        AccountSync.CancelWebLogin();
+    }
+
     private async void Register_Click(object sender, RoutedEventArgs e) =>
         await Launcher.LaunchUriAsync(new Uri("https://web.flinkvpn.com/web/register/"));
     private async void Forgot_Click(object sender, RoutedEventArgs e) =>

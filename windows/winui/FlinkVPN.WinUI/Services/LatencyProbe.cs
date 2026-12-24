@@ -90,51 +90,96 @@ public static class LatencyProbe
         };
     }
 
-    public static async Task ProbeAllAsync(IEnumerable<AppState.NodeItem> nodes,
+    /// <summary>
+    /// Probe every selectable node, filling each row live:
+    /// 测试中 while its probe runs, then the measured ms or the
+    /// honest failure （超时/拒绝/DNS失败/不可达/无地址）.
+    /// <paramref name="onProgress"/> reports (done, total) after
+    /// each node so the page can show 进行中反馈 instead of a
+    /// silent disabled button. Concurrency is capped at 4 and
+    /// every blocking attempt runs on a dedicated LongRunning
+    /// thread: the previous shape (8 nodes x ~14 attempts, all
+    /// blocking pool threads in GetResult) starved the thread
+    /// pool, so results could take minutes to appear and the
+    /// page looked dead. A hard per-node cap guarantees the
+    /// whole run finishes even if one path hangs.
+    /// </summary>
+    public static async Task<(int Ok, int Failed, int Total)> ProbeAllAsync(
+        IEnumerable<AppState.NodeItem> nodes,
+        Action<int, int>? onProgress = null,
         CancellationToken ct = default)
     {
-        using var sem = new SemaphoreSlim(8);
-        var tasks = nodes.Select(async node =>
+        var targets = nodes.Where(n => !n.Info).ToList();
+        var done = 0;
+        var ok = 0;
+        using var sem = new SemaphoreSlim(4);
+        var tasks = targets.Select(async node =>
         {
             await sem.WaitAsync(ct);
-            try { node.Latency = await ProbeOneAsync(node, ct); }
-            catch { node.Latency = "超时"; }
-            finally { sem.Release(); }
+            try
+            {
+                node.Latency = "测试中";
+                string result;
+                try
+                {
+                    result = await ProbeOneAsync(node, ct)
+                        .WaitAsync(TimeSpan.FromSeconds(15), ct);
+                }
+                catch (TimeoutException) { result = "超时"; }
+                catch { result = "超时"; }
+                node.Latency = result;
+                if (result.EndsWith(" ms")) Interlocked.Increment(ref ok);
+            }
+            finally
+            {
+                sem.Release();
+                onProgress?.Invoke(Interlocked.Increment(ref done),
+                    targets.Count);
+            }
         });
         await Task.WhenAll(tasks);
+        return (ok, targets.Count - ok, targets.Count);
     }
+
+    /// <summary>Blocking probe attempts get dedicated threads so
+    /// they cannot starve the thread pool that the async
+    /// continuations and DNS harvest depend on.</summary>
+    private static Task<T> RunBlocking<T>(Func<T> work) =>
+        Task.Factory.StartNew(work, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     private static async Task<string> ProbeOneAsync(AppState.NodeItem node,
         CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(node.Host) || node.Port <= 0) return "—";
+        if (string.IsNullOrEmpty(node.Host) || node.Port <= 0) return "无地址";
         if (IsNonPublicLiteral(node.Host)) return "不可达";
         var tunnelActive = TunnelActive();
         var addresses = (await ResolveMergedAsync(node.Host, ct))
             .Where(IsPublicUnicast)
             .OrderBy(a => a.AddressFamily == AddressFamily.InterNetworkV6)
-            .Take(6).ToList();
+            .Take(4).ToList();
         var udp = UdpProtocols.Contains(node.Protocol ?? "");
         var attempts = new List<Task<Result>>();
         foreach (var address in addresses)
         {
             var addr = address;
-            attempts.Add(Task.Run(() => udp
+            attempts.Add(RunBlocking(() => udp
                 ? BoundQuic(addr, node.Port)
-                : BoundTcp(addr, node.Port), ct));
-            attempts.Add(Task.Run(() => RejectLocalAnswer(
+                : BoundTcp(addr, node.Port)));
+            attempts.Add(RunBlocking(() => RejectLocalAnswer(
                 udp ? QuicTo(addr, node.Port) : TcpTo(addr, node.Port),
-                tunnelActive), ct));
+                tunnelActive)));
         }
         if (udp)
         {
-            attempts.Add(Task.Run(() => RejectLocalAnswer(
-                QuicHost(node.Host, node.Port), tunnelActive), ct));
+            attempts.Add(RunBlocking(() => RejectLocalAnswer(
+                QuicHost(node.Host, node.Port), tunnelActive)));
         }
         else
         {
-            attempts.Add(Task.Run(() => TcpHost(node.Host, node.Port), ct));
-            attempts.Add(Task.Run(() => TcpViaSystemProxy(node.Host, node.Port), ct));
+            attempts.Add(RunBlocking(() => TcpHost(node.Host, node.Port)));
+            attempts.Add(RunBlocking(() =>
+                TcpViaSystemProxy(node.Host, node.Port)));
         }
         var result = await RaceAsync(attempts, ct);
         return result.Ms is { } ms ? $"{ms} ms" : result.Fail switch
@@ -287,7 +332,7 @@ public static class LatencyProbe
     {
         var physicals = PhysicalInterfaces();
         if (physicals.Count == 0) return Result.Bad(Fail.NoDirectPath);
-        var tasks = physicals.Select(p => Task.Run(() =>
+        var tasks = physicals.Select(p => RunBlocking(() =>
         {
             var sw = Stopwatch.StartNew();
             try
@@ -316,7 +361,7 @@ public static class LatencyProbe
     {
         var physicals = PhysicalInterfaces();
         if (physicals.Count == 0) return Result.Bad(Fail.NoDirectPath);
-        var tasks = physicals.Select(p => Task.Run(() =>
+        var tasks = physicals.Select(p => RunBlocking(() =>
         {
             var sw = Stopwatch.StartNew();
             try
@@ -626,9 +671,9 @@ public static class LatencyProbe
         if (DnsCache.TryGetValue(host, out var cached) &&
             cached.Expires > DateTimeOffset.UtcNow)
             return cached.Addrs;
-        var direct = Task.Run(() => ResolveDirectUdp(host), ct);
+        var direct = RunBlocking(() => ResolveDirectUdp(host));
         var doh = DohProviders.Select(p =>
-            Task.Run(() => ResolveViaDoh(host, p), ct)).ToList();
+            RunBlocking(() => ResolveViaDoh(host, p))).ToList();
         var sw = Stopwatch.StartNew();
         var dohFound = new List<IPAddress>();
         var directFound = new List<IPAddress>();
@@ -706,7 +751,7 @@ public static class LatencyProbe
         {
             var p = physical;
             var server = IPAddress.Parse(serverText);
-            tasks.Add(Task.Run(() =>
+            tasks.Add(RunBlocking(() =>
             {
                 try
                 {

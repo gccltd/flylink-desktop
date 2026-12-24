@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 
 namespace FlinkVPN.WinUI.Services;
@@ -11,9 +12,18 @@ public sealed class ShellSettings
     public string CloseBehavior { get; set; } = "tray"; // tray|exit
     public string Theme { get; set; } = "system";
     public string FontSize { get; set; } = "standard";
-    public string Language { get; set; } = "zh";
+    public string Language { get; set; } = "zh"; // zh|en
     public string Mode { get; set; } = "auto";
     public string SelectedNodeId { get; set; } = "";
+    /// <summary>Editable split rules (rule drawer). Null in an old
+    /// settings file reads as the Compose default list.</summary>
+    public List<SplitRule>? Rules { get; set; }
+    /// <summary>其余流量（兜底）: proxy|direct.</summary>
+    public string FallbackAction { get; set; } = "proxy";
+
+    [JsonIgnore]
+    public List<SplitRule> EffectiveRules =>
+        Rules is { Count: > 0 } ? Rules : SplitRules.DefaultRules();
 }
 
 public static class SettingsStore
@@ -24,12 +34,46 @@ public static class SettingsStore
     private static string FilePath => Path.Combine(Dir, "settings.json");
     public static ShellSettings Current { get; private set; } = Load();
 
+    // Last language subscribers were told about; Save() compares
+    // against it so a language change made through any path
+    // (login-page toggle, settings selector) raises the event
+    // exactly once.
+    private static string _announcedLanguage = Current.Language;
+
+    /// <summary>Raised after the UI language changes (already
+    /// applied to <see cref="Current"/> and persisted best-effort).
+    /// Pages re-apply their strings from <see cref="Tr"/>.</summary>
+    public static event Action? LanguageChanged;
+
+    public static bool IsEnglish => Current.Language == "en";
+
+    /// <summary>Pick the string for the current UI language
+    /// (Compose I18n.tr parity).</summary>
+    public static string Tr(string zh, string en) => IsEnglish ? en : zh;
+
+    /// <summary>Switch UI language, persist it, and notify
+    /// subscribers. Returns false only when persisting failed;
+    /// the in-memory switch still applies for this run.</summary>
+    public static bool SetLanguage(string language)
+    {
+        Current.Language = NormalizeLanguage(language);
+        return Save();
+    }
+
+    private static string NormalizeLanguage(string? language) =>
+        language == "en" ? "en" : "zh";
+
     private static ShellSettings Load()
     {
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<ShellSettings>(File.ReadAllText(FilePath)) ?? new();
+            {
+                var loaded = JsonSerializer.Deserialize<ShellSettings>(
+                    File.ReadAllText(FilePath)) ?? new();
+                loaded.Language = NormalizeLanguage(loaded.Language);
+                return loaded;
+            }
         }
         catch { /* corrupted settings fall back to defaults */ }
         return new();
@@ -37,14 +81,21 @@ public static class SettingsStore
 
     public static bool Save()
     {
+        Current.Language = NormalizeLanguage(Current.Language);
+        var ok = true;
         try
         {
             Directory.CreateDirectory(Dir);
             File.WriteAllText(FilePath, JsonSerializer.Serialize(Current));
             ApplyAutoStart(Current.AutoStart);
-            return true;
         }
-        catch { return false; }
+        catch { ok = false; }
+        if (_announcedLanguage != Current.Language)
+        {
+            _announcedLanguage = Current.Language;
+            LanguageChanged?.Invoke();
+        }
+        return ok;
     }
 
     private static void ApplyAutoStart(bool enabled)

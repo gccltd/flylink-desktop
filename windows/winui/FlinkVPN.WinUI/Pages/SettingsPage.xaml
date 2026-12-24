@@ -136,7 +136,7 @@
                 </Border>
                 <TextBlock Grid.Column="1" Text="字体管理" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
-                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="FontSizeBox" Grid.Column="2" Width="190" IsEnabled="False" ToolTipService.ToolTip="暂未开放"
+                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="FontSizeBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="标准" Tag="standard" />
                     <ComboBoxItem Content="大字" Tag="large" />
@@ -149,7 +149,7 @@
                 </Border>
                 <TextBlock Grid.Column="1" Text="界面语言" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
-                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="LanguageBox" Grid.Column="2" Width="190" IsEnabled="False" ToolTipService.ToolTip="暂未开放"
+                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="LanguageBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="简体中文" Tag="zh" />
                     <ComboBoxItem Content="English" Tag="en" />

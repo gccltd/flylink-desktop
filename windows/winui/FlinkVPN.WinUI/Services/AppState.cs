@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 
@@ -49,8 +50,9 @@ public sealed class AppState
     public List<NodeItem> Nodes { get; } = new();
     public bool IsSignedIn => !string.IsNullOrEmpty(AccessToken) || AuthKind == "sublink" && Email != null;
 
-    public sealed class NodeItem
+    public sealed class NodeItem : INotifyPropertyChanged
     {
+        public event PropertyChangedEventHandler? PropertyChanged;
         public string Id { get; set; } = "";
         public string GrantNodeId { get; set; } = "";
         public string Region { get; set; } = "";
@@ -58,7 +60,35 @@ public sealed class AppState
         public string Protocol { get; set; } = "";
         public string Host { get; set; } = "";
         public int Port { get; set; }
-        public string Latency { get; set; } = "—";
+        private string _latency = "—";
+        /// <summary>Measured latency text; notifies so probe
+        /// results fill the row live instead of waiting for a
+        /// full list rebind at the end of the whole probe.</summary>
+        public string Latency
+        {
+            get => _latency;
+            set
+            {
+                if (_latency == value) return;
+                _latency = value;
+                PropertyChanged?.Invoke(this,
+                    new PropertyChangedEventArgs(nameof(Latency)));
+                PropertyChanged?.Invoke(this,
+                    new PropertyChangedEventArgs(nameof(LatencyBrush)));
+            }
+        }
+        /// <summary>Compose latency colours: &lt;200ms green,
+        /// &lt;400ms amber, slower/failed red, testing brand.</summary>
+        public Brush LatencyBrush => new SolidColorBrush(
+            int.TryParse(_latency.Replace("ms", "").Trim(), out var ms)
+                ? ms < 200 ? Windows.UI.Color.FromArgb(255, 0x00, 0x87, 0x5D)
+                : ms < 400 ? Windows.UI.Color.FromArgb(255, 0xB2, 0x6A, 0x00)
+                : Windows.UI.Color.FromArgb(255, 0xCA, 0x45, 0x3F)
+            : _latency == "测试中"
+                ? Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF)
+            : _latency == "—"
+                ? Windows.UI.Color.FromArgb(255, 0x89, 0x93, 0xA3)
+                : Windows.UI.Color.FromArgb(255, 0xCA, 0x45, 0x3F));
         public string Flag { get; set; } = "🌐";
         public string DisplayName => string.IsNullOrEmpty(Region) ? Name : $"{Region} · {Name}";
         public bool Info { get; set; }

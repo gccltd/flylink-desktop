@@ -174,15 +174,17 @@ public static class SubLinkLocal
             if (!displayIds.Contains(entry.Id) &&
                 extra.All(n => n.Id != entry.Id))
             {
+                var (region, flag, display) =
+                    AccountSync.RegionOf(entry.Name);
                 extra.Add(new AppState.NodeItem
                 {
                     Id = entry.Id,
                     // Subscription nodes never carry a Grant node id;
                     // the local channel is their only connect path.
                     GrantNodeId = "",
-                    Region = "未知地区",
-                    Flag = "🌐",
-                    Name = entry.Name,
+                    Region = region,
+                    Flag = flag,
+                    Name = display,
                     Protocol = entry.Raw.Protocol.ToUpperInvariant(),
                     Host = entry.Raw.Server,
                     Port = entry.Raw.Port,
@@ -1397,54 +1399,17 @@ public static class SubLinkLocal
         }
     }
 
-    // Split-routing rule sets: shared-core SplitSettings.default()
-    // (the WinUI shell has mode selection only; the rule editor is
-    // not ported yet, so the concept default list applies exactly
-    // as in Compose with untouched rules). Mode semantics:
-    // global = MATCH,PROXY only; rule = default list in order;
-    // auto = LAN direct first, then the default list (LAN entries
-    // de-duplicated), domestic-direct built-ins already covered by
-    // the default list. Fallback is always MATCH,PROXY.
-    private static readonly string[] DomesticSuffixes =
-    {
-        "cn", "qq.com", "tencent.com", "alipay.com", "aliyun.com",
-        "taobao.com", "tmall.com", "jd.com", "baidu.com",
-        "bilibili.com", "douyin.com", "kuaishou.com", "weibo.com",
-        "zhihu.com", "netease.com", "163.com", "sina.com",
-        "xiaomi.com", "huawei.com", "pinduoduo.com", "meituan.com",
-        "ctrip.com", "iqiyi.com", "youku.com",
-    };
-
-    private static readonly string[] ProxySuffixes =
-    {
-        "google.com", "youtube.com", "chatgpt.com", "openai.com",
-    };
-
-    private static readonly string[] LanCidrs =
-    {
-        "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-        "169.254.0.0/16", "100.64.0.0/10", "224.0.0.0/4",
-        "::1/128", "fc00::/7", "fe80::/10", "ff00::/8",
-    };
-
-    private static List<string> SplitRules(string mode)
-    {
-        static string Suffix(string suffix, string target) =>
-            $"DOMAIN-SUFFIX,{suffix},{target}";
-        static string Cidr(string cidr) =>
-            $"{(cidr.Contains(':') ? "IP-CIDR6" : "IP-CIDR")},{cidr},DIRECT,no-resolve";
-        var domestic = DomesticSuffixes.Select(s => Suffix(s, "DIRECT"));
-        var proxy = ProxySuffixes.Select(s => Suffix(s, "PROXY"));
-        var lan = LanCidrs.Select(Cidr);
-        var rules = mode switch
-        {
-            "global" => new List<string>(),
-            "rule" => domestic.Concat(proxy).Concat(lan).ToList(),
-            _ => lan.Concat(domestic).Concat(proxy).ToList(), // auto
-        };
-        rules.Add("MATCH,PROXY");
-        return rules;
-    }
+    // Split-routing rules come from the user's persisted rule
+    // list (rule drawer -> SettingsStore), composed per mode by
+    // SplitRules.ComposeLines (shared-core MihomoProjection
+    // parity). Untouched settings reproduce the concept default
+    // list exactly: global = MATCH,PROXY only; rule = enabled
+    // list in order; auto = LAN direct, enabled overrides, then
+    // domestic-direct built-ins; fallback MATCH last.
+    private static List<string> SplitRules(string mode) =>
+        Services.SplitRules.ComposeLines(mode,
+            SettingsStore.Current.EffectiveRules,
+            SettingsStore.Current.FallbackAction);
 
     /// <summary>
     /// Build the helper Projection JSON for one subscription node.

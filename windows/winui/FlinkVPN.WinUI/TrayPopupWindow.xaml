@@ -4,7 +4,12 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FlinkVPN.WinUI.Controls"
     Title="FlinkVPN">
-    <Grid Background="White" Padding="24,18">
+    <Grid x:Name="RootGrid" Background="White" Padding="24,18"
+          IsTabStop="True" PreviewKeyDown="Root_PreviewKeyDown">
+        <!-- Scrolls only when the popup height is clamped to a
+             short work area (200% DPI); hidden otherwise. -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
         <StackPanel Spacing="14">
             <Grid ColumnDefinitions="*,Auto,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -89,5 +94,6 @@
                 </Button>
             </Grid>
         </StackPanel>
+        </ScrollViewer>
     </Grid>
 </Window>

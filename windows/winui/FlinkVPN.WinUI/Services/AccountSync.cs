@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -16,12 +18,15 @@ namespace FlinkVPN.WinUI.Services;
 public static class AccountSync
 {
     private const string ApiOrigin = "https://portal.gccwebos.com";
+    private const string PortalWebOrigin = "https://web.flinkvpn.com";
     private const string CognitoEndpoint = "https://cognito-idp.ap-northeast-1.amazonaws.com/";
     private const string PoolName = "k52Oj4Qhc";
     private const string MainClientId = "bdajqt4ifjkb5cfmlsn9emtv4";
     private const string BootstrapClientId = "2tpmd7u9phuh5bgddibtumeaps";
     private static readonly string[] SubscriptionOrigins =
         { "https://sub.flinkvpn.com", "https://sub.gccwebos.com" };
+
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
 
     private static readonly HttpClient HttpProxy = new(new SocketsHttpHandler
     { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(15) });
@@ -77,7 +82,545 @@ public static class AccountSync
         }, ct);
         var result = await OutcomeAsync(response, username, remember, ct);
         if (result.TotpRequired)
-            throw new InvalidOperationException("动态验证码不正确，请核对后重试。");
+            throw new InvalidOperationException(Tr("动态验证码不正确，请核对后重试。",
+                "That two-factor code is not correct. Check it and try again."));
+    }
+
+    // ---------- web login (DesktopWebLogin.kt port) ----------
+    // Contract 2026-12-22 ("通过 FlinkVPN 登录"): the browser
+    // confirms at the Portal, the Portal redirects a one-time code
+    // to a loopback listener on this machine, and code + PKCE
+    // verifier redeem for the backend's own revocable desktop
+    // session (fldt_ access 15min / fldtr_ refresh 30d rotating).
+    // No Cognito token crosses on this path; code, state, verifier
+    // and tokens live only in memory and are never logged. The
+    // backend flag (DESKTOP_WEB_LOGIN_ENABLED) off answers 503 on
+    // redeem and the UI says so plainly. The WinUI shell has no
+    // isolated-backend mode, so there is no isolation gate to
+    // port; if one is added, web login must be blocked there and
+    // never pointed at the production Portal.
+    private static readonly object WebLoginGate = new();
+    private static CancellationTokenSource? _webLoginCts;
+    private static TcpListener? _webLoginListener;
+    private static readonly Regex WebAccessPattern =
+        new("^fldt_[A-Za-z0-9_-]{43}$");
+    private static readonly Regex WebRefreshPattern =
+        new("^fldtr_[A-Za-z0-9_-]{43}$");
+
+    private sealed record WebSession(string AccessToken, string RefreshToken,
+        string AccountId, string Email);
+
+    /// <summary>Open the Portal confirm page via
+    /// <paramref name="openUrl"/> and wait for the loopback
+    /// callback (5 minutes, cancellable via
+    /// <see cref="CancelWebLogin"/>), then redeem and sign in
+    /// with authKind=web, remembered by default like the web
+    /// sign-in. Throws InvalidOperationException with a
+    /// plain-language message on every failure path.</summary>
+    public static async Task LoginWithWebAsync(
+        Func<string, Task<bool>> openUrl, CancellationToken ct = default)
+    {
+        CancellationTokenSource attempt;
+        lock (WebLoginGate)
+        {
+            if (_webLoginCts != null)
+                throw new InvalidOperationException(Tr(
+                    "正在等待网页登录确认，请先在浏览器完成或取消。",
+                    "A web sign-in is already waiting. Finish it in the browser or cancel it first."));
+            attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _webLoginCts = attempt;
+        }
+        try
+        {
+            // Switching identity: revoke any previous web session
+            // and drop the in-memory identity before waiting
+            // (Compose loginWithWeb). The stored session file is
+            // untouched until the new sign-in succeeds, so a
+            // failed or cancelled attempt can still restore.
+            var previousKind = AppState.Current.AuthKind;
+            var previousRefresh = AppState.Current.RefreshToken;
+            ClearMemoryIdentity();
+            if (previousKind == "web" && !string.IsNullOrEmpty(previousRefresh))
+                _ = RevokeWebSessionQuietAsync(previousRefresh);
+
+            // 32 random bytes each: state and verifier are both
+            // 43-char base64url, inside the PKCE length window.
+            var state = B64Url(RandomNumberGenerator.GetBytes(32));
+            var verifier = B64Url(RandomNumberGenerator.GetBytes(32));
+            var challenge = B64Url(SHA256.HashData(
+                Encoding.ASCII.GetBytes(verifier)));
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            lock (WebLoginGate) _webLoginListener = listener;
+            try
+            {
+                try { listener.Start(); }
+                catch
+                {
+                    throw new InvalidOperationException(Tr(
+                        "本机登录回调监听失败，请重试。",
+                        "The local sign-in callback listener failed. Please try again."));
+                }
+                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                // State/challenge travel in the hash fragment
+                // (never sent to a server; the Portal clears it
+                // from the address bar on load).
+                var url = $"{PortalWebOrigin}/#portal=desktop-login" +
+                    $"&state={state}&challenge={challenge}&port={port}";
+                bool opened;
+                try { opened = await openUrl(url); }
+                catch { opened = false; }
+                if (!opened)
+                    throw new InvalidOperationException(Tr(
+                        "无法打开浏览器，请检查默认浏览器后重试。",
+                        "Could not open the browser. Check your default browser and try again."));
+                var code = await AwaitWebCallbackAsync(
+                    listener, state, attempt.Token);
+                // Callback consumed: close the listener before
+                // redeeming (Kotlin awaitCode finally).
+                try { listener.Stop(); } catch { }
+                // Redeem and the /me check deliberately do not take
+                // the attempt token (Compose generation check): a
+                // cancel landing mid-redeem must still learn the
+                // refresh token so the unowned session can be
+                // revoked instead of lingering server-side.
+                var session = await RedeemWebCodeAsync(
+                    code, verifier, state, CancellationToken.None);
+                if (attempt.IsCancellationRequested)
+                {
+                    await RevokeWebSessionQuietAsync(session.RefreshToken);
+                    throw WebLoginCancelled();
+                }
+                var current = AppState.Current;
+                current.Email = session.Email;
+                current.AccessToken = session.AccessToken;
+                current.RefreshToken = session.RefreshToken;
+                current.AuthKind = "web";
+                string accountId;
+                try
+                {
+                    accountId = await AccountIdAsync(
+                        session.AccessToken, CancellationToken.None);
+                }
+                catch
+                {
+                    await RevokeWebSessionQuietAsync(session.RefreshToken);
+                    ClearMemoryIdentity();
+                    throw;
+                }
+                if (accountId != session.AccountId ||
+                    attempt.IsCancellationRequested)
+                {
+                    await RevokeWebSessionQuietAsync(session.RefreshToken);
+                    ClearMemoryIdentity();
+                    throw attempt.IsCancellationRequested
+                        ? WebLoginCancelled() : Protocol();
+                }
+                current.AccountId = accountId;
+                SaveSession(session.Email, accountId,
+                    session.RefreshToken, "web");
+                SetSubLinkActive(false);
+                SubLinkLocal.Clear();
+            }
+            finally
+            {
+                try { listener.Stop(); } catch { }
+                lock (WebLoginGate)
+                {
+                    if (_webLoginListener == listener)
+                        _webLoginListener = null;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+            when (attempt.IsCancellationRequested)
+        {
+            throw WebLoginCancelled();
+        }
+        finally
+        {
+            lock (WebLoginGate)
+            {
+                if (_webLoginCts == attempt) _webLoginCts = null;
+            }
+            attempt.Dispose();
+        }
+    }
+
+    /// <summary>Cancel a waiting web-login attempt; the loopback
+    /// listener closes and the wait unblocks.</summary>
+    public static void CancelWebLogin()
+    {
+        CancellationTokenSource? cts;
+        TcpListener? listener;
+        lock (WebLoginGate)
+        {
+            cts = _webLoginCts;
+            listener = _webLoginListener;
+        }
+        try { listener?.Stop(); } catch { }
+        try { cts?.Cancel(); } catch { }
+    }
+
+    private static InvalidOperationException WebLoginCancelled() =>
+        new(Tr("已取消网页登录。", "Web sign-in cancelled."));
+
+    private static InvalidOperationException WebLoginTimeout() =>
+        new(Tr("网页登录等待超时（5 分钟），请重新点“通过 FlinkVPN 登录”。",
+            "Web sign-in timed out (5 minutes). Tap \"Sign in with FlinkVPN\" again."));
+
+    private static void ClearMemoryIdentity()
+    {
+        var s = AppState.Current;
+        s.Email = null;
+        s.AccessToken = null;
+        s.RefreshToken = null;
+        s.AccountId = null;
+        SubLinkLocal.Clear();
+        s.Nodes.Clear();
+        s.SelectedNodeId = "";
+        s.SelectedNodeName = "自动推荐";
+        s.SelectedProtocol = "";
+    }
+
+    private static string B64Url(byte[] bytes) =>
+        Convert.ToBase64String(bytes).TrimEnd('=')
+            .Replace('+', '-').Replace('/', '_');
+
+    /// <summary>Single-use loopback callback: serves only
+    /// GET /callback?code=..&amp;state=.., verifies state in
+    /// constant time, answers one static page (no script, no
+    /// external reference, parameters never echoed), then the
+    /// caller closes the listener. Wrong state or a missing code
+    /// fails immediately; other paths get a plain 404 and the
+    /// wait continues (a favicon probe must not kill a login),
+    /// bounded by the stray cap and the 5-minute timeout.</summary>
+    private static async Task<string> AwaitWebCallbackAsync(
+        TcpListener listener, string expectedState, CancellationToken ct)
+    {
+        using var timeout =
+            CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        var stray = 0;
+        while (true)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+                when (ct.IsCancellationRequested)
+            { throw WebLoginCancelled(); }
+            catch (OperationCanceledException)
+            { throw WebLoginTimeout(); }
+            catch (Exception) when (ct.IsCancellationRequested)
+            { throw WebLoginCancelled(); }
+            catch
+            {
+                throw new InvalidOperationException(Tr(
+                    "本机登录回调监听失败，请重试。",
+                    "The local sign-in callback listener failed. Please try again."));
+            }
+            using (client)
+            {
+                (string Path, Dictionary<string, string> Params)? target;
+                try
+                {
+                    target = await ReadCallbackTargetAsync(
+                        client, timeout.Token);
+                }
+                catch (OperationCanceledException)
+                    when (ct.IsCancellationRequested)
+                { throw WebLoginCancelled(); }
+                catch (OperationCanceledException)
+                { throw WebLoginTimeout(); }
+                if (target == null || target.Value.Path != "/callback")
+                {
+                    stray++;
+                    await RespondCallbackAsync(client, 404,
+                        WebLoginPage(success: false));
+                    if (stray > 8)
+                        throw new InvalidOperationException(Tr(
+                            "网页登录回调异常，请重新点“通过 FlinkVPN 登录”。",
+                            "The web sign-in callback was abnormal. Tap \"Sign in with FlinkVPN\" again."));
+                    continue;
+                }
+                var parms = target.Value.Params;
+                var stateOk = parms.TryGetValue("state", out var gotState) &&
+                    CryptographicOperations.FixedTimeEquals(
+                        Encoding.UTF8.GetBytes(gotState),
+                        Encoding.UTF8.GetBytes(expectedState));
+                parms.TryGetValue("code", out var code);
+                if (!stateOk || string.IsNullOrWhiteSpace(code) ||
+                    code.Length > 512)
+                {
+                    await RespondCallbackAsync(client, 400,
+                        WebLoginPage(success: false));
+                    throw new InvalidOperationException(Tr(
+                        "网页登录回调校验失败，请重新点“通过 FlinkVPN 登录”。",
+                        "The web sign-in callback failed verification. Tap \"Sign in with FlinkVPN\" again."));
+                }
+                await RespondCallbackAsync(client, 200,
+                    WebLoginPage(success: true));
+                return code;
+            }
+        }
+    }
+
+    private static async Task<(string Path, Dictionary<string, string> Params)?>
+        ReadCallbackTargetAsync(TcpClient client, CancellationToken ct)
+    {
+        try
+        {
+            using var readTimeout =
+                CancellationTokenSource.CreateLinkedTokenSource(ct);
+            readTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var stream = client.GetStream();
+            var buffer = new byte[8192];
+            var length = 0;
+            var newline = -1;
+            while (length < buffer.Length && newline < 0)
+            {
+                var read = await stream.ReadAsync(
+                    buffer.AsMemory(length, buffer.Length - length),
+                    readTimeout.Token);
+                if (read == 0) break;
+                newline = Array.IndexOf(buffer, (byte)'\n', length, read);
+                length += read;
+            }
+            // Request line only, length-capped; headers/body are
+            // never read (the callback carries all in the query).
+            if (newline < 0) return null;
+            var line = Encoding.ASCII.GetString(buffer, 0, newline)
+                .TrimEnd('\r');
+            return ParseCallbackTarget(line);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        { throw; }
+        catch
+        {
+            // A stray/slow client is a 404, not a failed login;
+            // the overall timeout token still bounds the wait
+            // because AcceptTcpClientAsync observes it next round.
+            return null;
+        }
+    }
+
+    /// <summary>"GET /callback?code=..&amp;state=.. HTTP/1.1"
+    /// to path + decoded query params; null on anything else.</summary>
+    private static (string Path, Dictionary<string, string> Params)?
+        ParseCallbackTarget(string? line)
+    {
+        if (string.IsNullOrEmpty(line)) return null;
+        var parts = line.Split(' ');
+        if (parts.Length < 2 || parts[0] != "GET") return null;
+        var target = parts[1];
+        var queryAt = target.IndexOf('?');
+        var path = queryAt >= 0 ? target[..queryAt] : target;
+        var query = queryAt >= 0 ? target[(queryAt + 1)..] : "";
+        var parms = new Dictionary<string, string>();
+        foreach (var pair in query.Split('&'))
+        {
+            if (pair.Length == 0) continue;
+            var eq = pair.IndexOf('=');
+            var key = eq >= 0 ? pair[..eq] : pair;
+            var value = eq >= 0 ? pair[(eq + 1)..] : "";
+            try { parms[key] = WebUtility.UrlDecode(value); }
+            catch { return null; }
+        }
+        return (path, parms);
+    }
+
+    private static async Task RespondCallbackAsync(
+        TcpClient client, int status, string page)
+    {
+        try
+        {
+            var body = Encoding.UTF8.GetBytes(page);
+            var reason = status switch
+            {
+                200 => "OK",
+                400 => "Bad Request",
+                _ => "Not Found",
+            };
+            var head = Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 {status} {reason}\r\n" +
+                "Content-Type: text/html; charset=utf-8\r\n" +
+                $"Content-Length: {body.Length}\r\n" +
+                "Cache-Control: no-store\r\n" +
+                "Content-Security-Policy: default-src 'none'\r\n" +
+                "X-Content-Type-Options: nosniff\r\n" +
+                "Referrer-Policy: no-referrer\r\n" +
+                "Connection: close\r\n\r\n");
+            var stream = client.GetStream();
+            await stream.WriteAsync(head);
+            await stream.WriteAsync(body);
+            await stream.FlushAsync();
+        }
+        catch { /* browser already gone; login outcome stands */ }
+    }
+
+    // Static page: no script, no external reference, and the
+    // callback parameters are never echoed back.
+    private static string WebLoginPage(bool success) =>
+        "<!doctype html><html lang=\"" + Tr("zh-CN", "en") +
+        "\"><head><meta charset=\"utf-8\"><title>FlinkVPN</title>" +
+        "</head><body><h1>" +
+        (success
+            ? Tr("登录成功", "Signed in")
+            : Tr("登录未完成", "Sign-in not completed")) +
+        "</h1><p>" +
+        (success
+            ? Tr("请回到 FlinkVPN 桌面客户端继续，这个页面可以关掉了。",
+                "Return to the FlinkVPN desktop app to continue. You can close this page.")
+            : Tr("请回到 FlinkVPN 桌面客户端，重新点“通过 FlinkVPN 登录”。",
+                "Return to the FlinkVPN desktop app and tap \"Sign in with FlinkVPN\" again.")) +
+        "</p></body></html>";
+
+    private static async Task<WebSession> RedeemWebCodeAsync(
+        string code, string verifier, string state, CancellationToken ct)
+    {
+        var root = await DesktopLoginPostAsync("/desktop-login/redeem",
+            new { code, codeVerifier = verifier, state },
+            Tr("网页登录已失效，请重新点“通过 FlinkVPN 登录”。",
+                "This web sign-in has expired. Tap \"Sign in with FlinkVPN\" again."),
+            ct);
+        var accountId = GetStr(root, "accountId") ?? throw Protocol();
+        var email = GetStr(root, "email");
+        if (email == null || !email.Contains('@')) throw Protocol();
+        var (access, refresh) = ParseWebTokens(root);
+        return new WebSession(access, refresh, accountId, email);
+    }
+
+    private static (string, string) ParseWebTokens(JsonElement root)
+    {
+        var access = GetStr(root, "accessToken");
+        var refresh = GetStr(root, "refreshToken");
+        var expires = GetLong(root, "expiresInSeconds") ?? 0;
+        // Contract shapes: fldt_<43 b64url> / fldtr_<43 b64url>,
+        // access 15min (+ clock-skew allowance). Anything else is
+        // not a desktop session this client will store or present.
+        if (access == null || !WebAccessPattern.IsMatch(access) ||
+            refresh == null || !WebRefreshPattern.IsMatch(refresh) ||
+            expires <= 0 || expires > 20 * 60)
+            throw Protocol();
+        return (access, refresh);
+    }
+
+    /// <summary>Best-effort server revoke of a web session; never
+    /// blocks or fails local sign-out.</summary>
+    private static async Task RevokeWebSessionQuietAsync(string refreshToken)
+    {
+        try
+        {
+            await DesktopLoginPostAsync("/desktop-login/revoke",
+                new { refreshToken },
+                Tr("登录已过期，请重新登录。",
+                    "Your sign-in has expired. Please sign in again."),
+                CancellationToken.None, invalidIsSessionExpired: true);
+        }
+        catch { /* best-effort only */ }
+    }
+
+    /// <summary>POST /api/write/v1/desktop-login/* with no
+    /// Authorization header and no cookie: the one-time code /
+    /// refresh token in the body is the credential.</summary>
+    private static async Task<JsonElement> DesktopLoginPostAsync(
+        string suffix, object body, string invalidMessage,
+        CancellationToken ct, bool invalidIsSessionExpired = false)
+    {
+        async Task<HttpResponseMessage> Send(HttpClient client)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post,
+                ApiOrigin + "/api/write/v1" + suffix);
+            req.Headers.Accept.Add(
+                new MediaTypeWithQualityHeaderValue("application/json"));
+            req.Headers.CacheControl =
+                new CacheControlHeaderValue { NoStore = true };
+            req.Content = new StringContent(
+                JsonSerializer.Serialize(body),
+                Encoding.UTF8, "application/json");
+            using var timeout =
+                CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            return await client.SendAsync(req, timeout.Token);
+        }
+        HttpResponseMessage resp;
+        try { resp = await Send(HttpProxy); }
+        catch (Exception ex) when (IsConnectFailure(ex))
+        {
+            // Connection never established (dead system proxy), so
+            // the request cannot have reached the server and one
+            // direct retry cannot double-submit the one-time code
+            // or rotate the refresh token twice (Kotlin
+            // sendWithDirectFallback, connect failures only).
+            try { resp = await Send(HttpDirect); }
+            catch { throw NetworkFailure(); }
+        }
+        catch (OperationCanceledException)
+            when (ct.IsCancellationRequested)
+        { throw; }
+        catch { throw NetworkFailure(); }
+        using (resp)
+        {
+            var text = await resp.Content.ReadAsStringAsync(ct);
+            if (text.Length > 65_536) throw Protocol();
+            var status = (int)resp.StatusCode;
+            if (status is >= 200 and < 300)
+            {
+                try
+                {
+                    return JsonDocument.Parse(text).RootElement.Clone();
+                }
+                catch
+                {
+                    return JsonDocument.Parse("{}").RootElement.Clone();
+                }
+            }
+            // The backend deliberately does not distinguish why a
+            // code/refresh was rejected; neither do we.
+            if (status is 400 or 401)
+            {
+                if (invalidIsSessionExpired)
+                    throw new SessionExpiredException();
+                throw new InvalidOperationException(invalidMessage);
+            }
+            if (status == 429)
+                throw new InvalidOperationException(Tr(
+                    "操作太频繁，请稍后再试。",
+                    "Too many attempts. Please try again later."));
+            // Flag off (desktop_login_unavailable) or backend
+            // down: say the feature is not available yet, plainly.
+            if (status == 503)
+                throw new InvalidOperationException(Tr(
+                    "网页登录暂未开启，请先用邮箱和密码登录。",
+                    "Web sign-in is not available yet. Please sign in with email and password."));
+            if (status >= 500)
+                throw new InvalidOperationException(Tr(
+                    "服务暂时不可用，请稍后重试。",
+                    "The service is temporarily unavailable. Try again later."));
+            throw Protocol();
+        }
+    }
+
+    private static InvalidOperationException NetworkFailure() =>
+        new(Tr("网络连接失败，请检查网络后重试。",
+            "Network connection failed. Check your connection and try again."));
+
+    private static bool IsConnectFailure(Exception ex)
+    {
+        for (var e = ex; e != null; e = e.InnerException)
+        {
+            if (e is SocketException socket &&
+                socket.SocketErrorCode is
+                    SocketError.ConnectionRefused or
+                    SocketError.HostNotFound or
+                    SocketError.HostUnreachable or
+                    SocketError.NetworkUnreachable or
+                    SocketError.TimedOut)
+                return true;
+        }
+        return false;
     }
 
     private static async Task<LoginResult> OutcomeAsync(JsonElement response,
@@ -87,6 +630,8 @@ public static class AccountSync
         {
             var access = GetStr(auth, "AccessToken") ?? throw Protocol();
             var refresh = GetStr(auth, "RefreshToken");
+            var previousKind = AppState.Current.AuthKind;
+            var previousRefresh = AppState.Current.RefreshToken;
             AppState.Current.Email = email;
             AppState.Current.AccessToken = access;
             AppState.Current.RefreshToken = refresh;
@@ -105,6 +650,10 @@ public static class AccountSync
             AppState.Current.SelectedNodeId = "";
             AppState.Current.SelectedNodeName = "自动推荐";
             AppState.Current.SelectedProtocol = "";
+            if (previousKind == "web" &&
+                !string.IsNullOrEmpty(previousRefresh) &&
+                previousRefresh != refresh)
+                _ = RevokeWebSessionQuietAsync(previousRefresh);
             return new LoginResult(false, null, null);
         }
         if (GetStr(response, "ChallengeName") == "SOFTWARE_TOKEN_MFA")
@@ -147,7 +696,8 @@ public static class AccountSync
         HttpResponseMessage resp;
         try { resp = await Send(HttpProxy); }
         catch { try { resp = await Send(HttpDirect); }
-                catch { throw new InvalidOperationException("网络连接失败，请检查网络后重试。"); } }
+                catch { throw new InvalidOperationException(Tr("网络连接失败，请检查网络后重试。",
+                    "Network connection failed. Check your connection and try again.")); } }
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
@@ -161,7 +711,8 @@ public static class AccountSync
     }
 
     private static InvalidOperationException Protocol() =>
-        new("服务器返回了无法识别的数据，请稍后重试。");
+        new(Tr("服务器返回了无法识别的数据，请稍后重试。",
+            "The server returned data we could not read. Try again later."));
 
     private static InvalidOperationException LoginFailure(JsonElement root,
         bool sessionContext = false)
@@ -169,17 +720,23 @@ public static class AccountSync
         var type = GetStr(root, "__type") ?? "";
         if (type.Contains("TooManyRequests") || type.Contains("LimitExceeded") ||
             type.Contains("TooManyFailedAttempts"))
-            return new InvalidOperationException("操作太频繁，请稍后再试。");
+            return new InvalidOperationException(Tr("操作太频繁，请稍后再试。",
+                "Too many attempts. Please try again later."));
         if (type.Contains("UserNotConfirmed"))
-            return new InvalidOperationException("邮箱尚未验证，请先在用户中心完成注册验证。");
+            return new InvalidOperationException(Tr("邮箱尚未验证，请先在用户中心完成注册验证。",
+                "This email is not verified yet. Finish registration in the user center first."));
         if (type.Contains("CodeMismatch") || type.Contains("ExpiredCode"))
-            return new InvalidOperationException("动态验证码不正确或已过期，请重试。");
+            return new InvalidOperationException(Tr("动态验证码不正确或已过期，请重试。",
+                "That two-factor code is wrong or expired. Try again."));
         if (sessionContext && (type.Contains("NotAuthorized") || type.Contains("UserNotFound")))
-            return new InvalidOperationException("登录已过期，请重新登录。");
+            return new InvalidOperationException(Tr("登录已过期，请重新登录。",
+                "Your sign-in has expired. Please sign in again."));
         if (type.Contains("NotAuthorized") || type.Contains("UserNotFound"))
-            return new InvalidOperationException("邮箱或密码不正确，请核对后重试。");
-        return new InvalidOperationException(
-            $"登录失败（{type.Split('#').LastOrDefault() ?? "未知错误"}），请稍后重试。");
+            return new InvalidOperationException(Tr("邮箱或密码不正确，请核对后重试。",
+                "Email or password is not correct. Check them and try again."));
+        return new InvalidOperationException(Tr(
+            $"登录失败（{type.Split('#').LastOrDefault() ?? "未知错误"}），请稍后重试。",
+            $"Sign-in failed ({type.Split('#').LastOrDefault() ?? "unknown error"}). Try again later."));
     }
 
     // ---------- SRP ----------
@@ -278,7 +835,35 @@ public static class AccountSync
         K.ToString("x").TrimStart('0') ==
             "538282c4354742d7cbbde2359fcf67f9f5b3a6b08791e5011b43b8a5b66d9ee6"
         && PadHex("007f") == "007f"
-        && PadHex("ff") == "00ff";
+        && PadHex("ff") == "00ff"
+        && WebLoginSelfTest();
+
+    /// <summary>Offline known-answer check for the web-login
+    /// port: RFC 7636 S256 vector, base64url length, token
+    /// shapes, callback request-line parsing. No network.</summary>
+    private static bool WebLoginSelfTest()
+    {
+        var challenge = B64Url(SHA256.HashData(Encoding.ASCII.GetBytes(
+            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")));
+        if (challenge != "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+            return false;
+        if (B64Url(new byte[32]).Length != 43) return false;
+        if (!WebAccessPattern.IsMatch("fldt_" + new string('a', 43)))
+            return false;
+        if (WebAccessPattern.IsMatch("fldt_" + new string('a', 42)))
+            return false;
+        if (!WebRefreshPattern.IsMatch("fldtr_" + new string('-', 43)))
+            return false;
+        var target = ParseCallbackTarget(
+            "GET /callback?code=abc&state=xyz HTTP/1.1");
+        return target != null && target.Value.Path == "/callback" &&
+            target.Value.Params["code"] == "abc" &&
+            target.Value.Params["state"] == "xyz" &&
+            ParseCallbackTarget("GET /favicon.ico HTTP/1.1")?.Path ==
+                "/favicon.ico" &&
+            ParseCallbackTarget("POST /callback HTTP/1.1") == null &&
+            ParseCallbackTarget(null) == null;
+    }
 
     // ---------- Portal sync ----------
     public static async Task SyncAsync(CancellationToken ct = default)
@@ -286,7 +871,8 @@ public static class AccountSync
         var state = AppState.Current;
         if (state.AuthKind == "sublink")
         {
-            var link = LoadSubLink() ?? throw new InvalidOperationException("订阅链接不存在，请重新登录。");
+            var link = LoadSubLink() ?? throw new InvalidOperationException(Tr("订阅链接不存在，请重新登录。",
+                "No subscription link is saved. Please sign in again."));
             var artifact = await DownloadArtifactAsync(link, ct,
                 allowAnyOrigin: true);
             ApplySubLinkArtifact(artifact);
@@ -295,7 +881,7 @@ public static class AccountSync
             return;
         }
         if (string.IsNullOrEmpty(state.AccessToken))
-            throw new InvalidOperationException("请先登录。");
+            throw new InvalidOperationException(Tr("请先登录。", "Please sign in first."));
         try { await SyncPortalAsync(ct); }
         catch (SessionExpiredException)
         {
@@ -308,7 +894,8 @@ public static class AccountSync
     }
 
     private sealed class SessionExpiredException : Exception
-    { public SessionExpiredException() : base("登录已过期，请重新登录。") { } }
+    { public SessionExpiredException() : base(Tr("登录已过期，请重新登录。",
+        "Your sign-in has expired. Please sign in again.")) { } }
 
     private static async Task SyncPortalAsync(CancellationToken ct)
     {
@@ -348,6 +935,21 @@ public static class AccountSync
     private static async Task RefreshAsync(CancellationToken ct)
     {
         var state = AppState.Current;
+        if (state.AuthKind == "web")
+        {
+            var root = await DesktopLoginPostAsync(
+                "/desktop-login/refresh",
+                new { refreshToken = state.RefreshToken! },
+                Tr("登录已过期，请重新登录。",
+                    "Your sign-in has expired. Please sign in again."),
+                ct, invalidIsSessionExpired: true);
+            var (webAccess, webRefresh) = ParseWebTokens(root);
+            state.AccessToken = webAccess;
+            state.RefreshToken = webRefresh;
+            if (state.Email != null && state.AccountId != null)
+                SaveSession(state.Email, state.AccountId, webRefresh, "web");
+            return;
+        }
         var response = await CognitoCallAsync("InitiateAuth", new
         {
             AuthFlow = "REFRESH_TOKEN_AUTH", ClientId = MainClientId,
@@ -377,7 +979,8 @@ public static class AccountSync
         HttpResponseMessage resp;
         try { resp = await Send(HttpProxy); }
         catch { try { resp = await Send(HttpDirect); }
-                catch { throw new InvalidOperationException("网络连接失败，请检查网络后重试。"); } }
+                catch { throw new InvalidOperationException(Tr("网络连接失败，请检查网络后重试。",
+                    "Network connection failed. Check your connection and try again.")); } }
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
@@ -390,10 +993,12 @@ public static class AccountSync
     {
         if ((int)resp.StatusCode == 401) throw new SessionExpiredException();
         if ((int)resp.StatusCode == 429)
-            throw new InvalidOperationException("操作太频繁，请稍后再试。");
+            throw new InvalidOperationException(Tr("操作太频繁，请稍后再试。",
+                "Too many attempts. Please try again later."));
         if (resp.IsSuccessStatusCode) return text;
         if ((int)resp.StatusCode >= 500)
-            throw new InvalidOperationException("服务暂时不可用，请稍后重试。");
+            throw new InvalidOperationException(Tr("服务暂时不可用，请稍后重试。",
+                "The service is temporarily unavailable. Try again later."));
         throw Protocol();
     }
 
@@ -438,7 +1043,8 @@ public static class AccountSync
         // any origin (allowAnyOrigin, set only on the sublink path
         // so a failed import cannot flip AuthKind early).
         if (!SubscriptionOrigins.Contains(origin) && !allowAnyOrigin)
-            throw new InvalidOperationException("订阅地址不在允许范围内，已拒绝下载。");
+            throw new InvalidOperationException(Tr("订阅地址不在允许范围内，已拒绝下载。",
+                "That subscription address is not allowed, so the download was refused."));
         async Task<HttpResponseMessage> Send(HttpClient client)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
@@ -451,15 +1057,18 @@ public static class AccountSync
         HttpResponseMessage resp;
         try { resp = await Send(HttpProxy); }
         catch { try { resp = await Send(HttpDirect); }
-                catch { throw new InvalidOperationException("网络连接失败，请检查网络后重试。"); } }
+                catch { throw new InvalidOperationException(Tr("网络连接失败，请检查网络后重试。",
+                    "Network connection failed. Check your connection and try again.")); } }
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
             if (text.Length > 2_097_152) throw Protocol();
             if ((int)resp.StatusCode is 401 or 403)
-                throw new InvalidOperationException("订阅链接已失效，请手动同步重试或到用户中心处理。");
+                throw new InvalidOperationException(Tr("订阅链接已失效，请手动同步重试或到用户中心处理。",
+                    "This subscription link no longer works. Sync again or check the user center."));
             if (!resp.IsSuccessStatusCode)
-                throw new InvalidOperationException("服务暂时不可用，请稍后重试。");
+                throw new InvalidOperationException(Tr("服务暂时不可用，请稍后重试。",
+                    "The service is temporarily unavailable. Try again later."));
             return text;
         }
     }
@@ -814,38 +1423,180 @@ public static class AccountSync
         return "node-" + hash.ToString("x16");
     }
 
-    private static (string, string, string) RegionOf(string name)
+    // Region table ported from shared-core AccountModels
+    // NODE_REGIONS / NODE_REGION_WORDS. The previous 11-entry
+    // substring map never matched MY/Malaysia （马来西亚 nodes
+    // showed 未知地区） and ignored the flag emoji / code token
+    // the names actually carry.
+    private static readonly (string Code, string Zh, string En)[] Regions =
     {
-        var map = new (string[] Keys, string Region, string Flag)[]
+        ("HK", "中国香港", "Hong Kong"), ("TW", "台湾", "Taiwan"),
+        ("JP", "日本", "Japan"), ("SG", "新加坡", "Singapore"),
+        ("KR", "韩国", "South Korea"), ("US", "美国", "United States"),
+        ("GB", "英国", "United Kingdom"), ("DE", "德国", "Germany"),
+        ("FR", "法国", "France"), ("NL", "荷兰", "Netherlands"),
+        ("CA", "加拿大", "Canada"), ("AU", "澳大利亚", "Australia"),
+        ("CN", "中国", "China"), ("IN", "印度", "India"),
+        ("TH", "泰国", "Thailand"), ("VN", "越南", "Vietnam"),
+        ("MY", "马来西亚", "Malaysia"), ("PH", "菲律宾", "Philippines"),
+        ("ID", "印度尼西亚", "Indonesia"), ("RU", "俄罗斯", "Russia"),
+        ("TR", "土耳其", "Turkey"), ("AE", "阿联酋", "UAE"),
+        ("IT", "意大利", "Italy"), ("ES", "西班牙", "Spain"),
+        ("CH", "瑞士", "Switzerland"), ("SE", "瑞典", "Sweden"),
+        ("PL", "波兰", "Poland"), ("BR", "巴西", "Brazil"),
+        ("MX", "墨西哥", "Mexico"), ("NZ", "新西兰", "New Zealand"),
+        ("IE", "爱尔兰", "Ireland"), ("FI", "芬兰", "Finland"),
+        ("NO", "挪威", "Norway"), ("DK", "丹麦", "Denmark"),
+        ("AT", "奥地利", "Austria"), ("PT", "葡萄牙", "Portugal"),
+        ("GR", "希腊", "Greece"), ("IL", "以色列", "Israel"),
+        ("AR", "阿根廷", "Argentina"), ("ZA", "南非", "South Africa"),
+        ("MO", "澳门", "Macau"),
+    };
+
+    private static readonly (string Word, string Code)[] RegionWords =
+    {
+        ("中国香港", "HK"), ("香港", "HK"), ("Hong Kong", "HK"),
+        ("台湾", "TW"), ("台北", "TW"), ("Taipei", "TW"),
+        ("日本", "JP"), ("东京", "JP"), ("大阪", "JP"),
+        ("Tokyo", "JP"), ("Osaka", "JP"),
+        ("新加坡", "SG"), ("Singapore", "SG"),
+        ("韩国", "KR"), ("首尔", "KR"), ("Seoul", "KR"), ("Korea", "KR"),
+        ("美国", "US"), ("洛杉矶", "US"), ("纽约", "US"),
+        ("Los Angeles", "US"), ("United States", "US"), ("USA", "US"),
+        ("英国", "GB"), ("伦敦", "GB"), ("London", "GB"),
+        ("德国", "DE"), ("法兰克福", "DE"), ("Germany", "DE"),
+        ("法国", "FR"), ("巴黎", "FR"), ("France", "FR"),
+        ("荷兰", "NL"), ("Netherlands", "NL"),
+        ("加拿大", "CA"), ("Canada", "CA"),
+        ("澳大利亚", "AU"), ("澳洲", "AU"), ("悉尼", "AU"),
+        ("Sydney", "AU"), ("Australia", "AU"),
+        ("印度", "IN"), ("India", "IN"),
+        ("泰国", "TH"), ("曼谷", "TH"), ("Thailand", "TH"),
+        ("越南", "VN"), ("Vietnam", "VN"),
+        ("马来西亚", "MY"), ("Malaysia", "MY"), ("吉隆坡", "MY"),
+        ("菲律宾", "PH"), ("Philippines", "PH"),
+        ("印度尼西亚", "ID"), ("印尼", "ID"), ("Indonesia", "ID"),
+        ("俄罗斯", "RU"), ("Russia", "RU"),
+        ("土耳其", "TR"), ("Turkey", "TR"),
+        ("阿联酋", "AE"), ("迪拜", "AE"), ("Dubai", "AE"),
+        ("意大利", "IT"), ("Italy", "IT"),
+        ("西班牙", "ES"), ("Spain", "ES"),
+        ("瑞士", "CH"), ("Switzerland", "CH"),
+        ("瑞典", "SE"), ("Sweden", "SE"),
+        ("波兰", "PL"), ("Poland", "PL"),
+        ("巴西", "BR"), ("Brazil", "BR"),
+        ("墨西哥", "MX"), ("Mexico", "MX"),
+        ("新西兰", "NZ"), ("New Zealand", "NZ"),
+        ("爱尔兰", "IE"), ("Ireland", "IE"),
+        ("芬兰", "FI"), ("Finland", "FI"),
+        ("挪威", "NO"), ("Norway", "NO"),
+        ("丹麦", "DK"), ("Denmark", "DK"),
+        ("奥地利", "AT"), ("Austria", "AT"),
+        ("葡萄牙", "PT"), ("Portugal", "PT"),
+        ("希腊", "GR"), ("Greece", "GR"),
+        ("以色列", "IL"), ("Israel", "IL"),
+        ("阿根廷", "AR"), ("Argentina", "AR"),
+        ("南非", "ZA"), ("South Africa", "ZA"),
+        ("澳门", "MO"), ("Macau", "MO"), ("Macao", "MO"),
+        ("中国", "CN"), ("China", "CN"),
+    };
+
+    private static string FlagEmoji(string code) =>
+        string.Concat(code.Select(c =>
+            char.ConvertFromUtf32(0x1F1E6 + (c - 'A'))));
+
+    /// <summary>Region from explicit metadata in the real name
+    /// only (Compose nodeRegion parity): flag emoji first, then a
+    /// standalone uppercase code token (small-cap ᴍʏ folded), then
+    /// a region word. Display keeps the name, minus the flag
+    /// emoji and a leading prefix that only repeats the region.</summary>
+    internal static (string, string, string) RegionOf(string name)
+    {
+        string? code = null;
+        for (var i = 0; i + 3 < name.Length; i++)
         {
-            (new[]{"日本","东京","大阪","JP","Japan","Tokyo"}, "日本", "🇯🇵"),
-            (new[]{"新加坡","SG","Singapore"}, "新加坡", "🇸🇬"),
-            (new[]{"香港","HK","Hong Kong"}, "中国香港", "🇭🇰"),
-            (new[]{"台湾","台北","TW","Taiwan","Taipei"}, "台湾", "🇹🇼"),
-            (new[]{"韩国","首尔","KR","Korea","Seoul"}, "韩国", "🇰🇷"),
-            (new[]{"美国","洛杉矶","US","USA","America","Los Angeles"}, "美国", "🇺🇸"),
-            (new[]{"澳门","MO","Macau","Macao"}, "澳门", "🇲🇴"),
-            (new[]{"英国","伦敦","UK","London"}, "英国", "🇬🇧"),
-            (new[]{"德国","法兰克福","DE","Germany"}, "德国", "🇩🇪"),
-            (new[]{"加拿大","CA","Canada"}, "加拿大", "🇨🇦"),
-            (new[]{"澳大利亚","澳洲","AU","Australia","Sydney"}, "澳大利亚", "🇦🇺"),
-        };
-        foreach (var (keys, region, flag) in map)
-            if (keys.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase)))
+            if (name[i] == '\uD83C' && name[i + 2] == '\uD83C' &&
+                name[i + 1] is >= '\uDDE6' and <= '\uDDFF' &&
+                name[i + 3] is >= '\uDDE6' and <= '\uDDFF')
             {
-                var display = name;
-                foreach (var k in keys)
-                    display = Regex.Replace(display, Regex.Escape(k), "",
-                        RegexOptions.IgnoreCase);
-                display = Regex.Replace(display, @"^[\s\-·|/]+|[\s\-·|/]+$", "").Trim();
-                return (region, flag, display.Length > 0 ? display : name);
+                code = $"{(char)('A' + (name[i + 1] - '\uDDE6'))}" +
+                       $"{(char)('A' + (name[i + 3] - '\uDDE6'))}";
+                break;
             }
-        return ("未知地区", "🌐", name);
+        }
+        if (code == null)
+        {
+            // Fold small-cap letters (ᴍʏ, ᴋʀ) so code tokens in
+            // provider names still match; display stays untouched.
+            var folded = new string(name.Select(c => c switch
+            {
+                'ᴀ' => 'A', 'ʙ' => 'B', 'ᴄ' => 'C', 'ᴅ' => 'D',
+                'ᴇ' => 'E', 'ꜰ' => 'F', 'ɢ' => 'G', 'ʜ' => 'H',
+                'ɪ' => 'I', 'ᴊ' => 'J', 'ᴋ' => 'K', 'ʟ' => 'L',
+                'ᴍ' => 'M', 'ɴ' => 'N', 'ᴏ' => 'O', 'ᴘ' => 'P',
+                'ǫ' => 'Q', 'ʀ' => 'R', 'ꜱ' => 'S', 'ᴛ' => 'T',
+                'ᴜ' => 'U', 'ᴠ' => 'V', 'ᴡ' => 'W', 'ʏ' => 'Y',
+                'ᴢ' => 'Z', _ => c,
+            }).ToArray());
+            foreach (var token in Regex.Split(folded, "[^A-Za-z]+"))
+            {
+                if (token.Length != 2 || token.Any(c => c is < 'A' or > 'Z'))
+                    continue;
+                var hit = token == "UK" ? "GB" : token;
+                if (Regions.Any(r => r.Code == hit)) { code = hit; break; }
+            }
+        }
+        if (code == null)
+            foreach (var (word, wordCode) in RegionWords)
+                if (name.Contains(word, StringComparison.OrdinalIgnoreCase))
+                { code = wordCode; break; }
+        if (code == null) return ("未知地区", "🌐", name);
+
+        var region = Regions.FirstOrDefault(r => r.Code == code);
+        var zh = region.Code != null ? region.Zh : code;
+        // Strip flag emoji / variation selectors by hand (surrogate
+        // halves never match a regex character class).
+        var stripped = new System.Text.StringBuilder();
+        for (var i = 0; i < name.Length; i++)
+        {
+            if (i + 1 < name.Length && name[i] == '\uD83C' &&
+                name[i + 1] is >= '\uDDE6' and <= '\uDDFF') i++;
+            else if (name[i] != '\uFE0F') stripped.Append(name[i]);
+        }
+        var display = stripped.ToString().Trim()
+            .Trim('-', '·', '|', ' ', '_');
+        // Drop a leading prefix that only repeats the region
+        // ("美国 ᴜs -…" keeps the provider's own "ᴜs -…" tail).
+        foreach (var prefix in new[]
+                 { zh, region.En ?? "", "香港", code })
+        {
+            if (prefix.Length == 0) continue;
+            var m = Regex.Match(display,
+                "^" + Regex.Escape(prefix) + @"(?=[\s\-·|_])",
+                RegexOptions.IgnoreCase);
+            if (m.Success)
+            {
+                display = display[m.Length..]
+                    .Trim('-', '·', '|', ' ', '_');
+                break;
+            }
+        }
+        return (zh, FlagEmoji(code),
+            display.Length > 0 ? display : name);
     }
 
     private static void ApplyNodes(List<AppState.NodeItem> nodes)
     {
         var state = AppState.Current;
+        // Refresh must not wipe measured latency back to —:
+        // carry results over by node id (same node, new item).
+        var measured = state.Nodes
+            .Where(n => n.Latency is not ("—" or "测试中"))
+            .GroupBy(n => n.Id)
+            .ToDictionary(g => g.Key, g => g.First().Latency);
+        foreach (var node in nodes)
+            if (measured.TryGetValue(node.Id, out var latency))
+                node.Latency = latency;
         state.Nodes.Clear();
         state.Nodes.AddRange(nodes);
         var selected = nodes.FirstOrDefault(n =>
@@ -880,11 +1631,13 @@ public static class AccountSync
         var nodes = ParseNodes(decoded, subLink: true);
         var (connectable, extra) = SubLinkLocal.TryRetain(decoded, nodes);
         if (nodes.Count == 0 && extra.Count == 0)
-            throw new InvalidOperationException(
-                "这个链接里没有解析出节点，请确认是 Clash 或通用订阅链接。");
+            throw new InvalidOperationException(Tr(
+                "这个链接里没有解析出节点，请确认是 Clash 或通用订阅链接。",
+                "No nodes were found in that link. Check it is a Clash or standard subscription link."));
         if (connectable == 0)
-            throw new InvalidOperationException(
-                "订阅里的节点协议暂不支持，暂时不能连接。");
+            throw new InvalidOperationException(Tr(
+                "订阅里的节点协议暂不支持，暂时不能连接。",
+                "The node protocols in this subscription are not supported yet."));
         nodes.AddRange(extra);
         ApplyNodes(nodes);
     }
@@ -901,7 +1654,8 @@ public static class AccountSync
         if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ||
             !(uri.Scheme == "https" ||
               uri.Scheme == "http" && uri.IsLoopback))
-            throw new InvalidOperationException("订阅链接格式不正确。");
+            throw new InvalidOperationException(Tr("订阅链接格式不正确。",
+                "That subscription link is not in a valid format."));
         var artifact = await DownloadArtifactAsync(url.Trim(), ct,
             allowAnyOrigin: true);
         ApplySubLinkArtifact(artifact);
@@ -939,9 +1693,8 @@ public static class AccountSync
         AppState.Current.AccountId = session.AccountId;
         AppState.Current.RefreshToken = session.RefreshToken;
         AppState.Current.AuthKind = session.AuthKind;
-        // Web-kind refresh tokens belong to the desktop-login endpoint,
-        // never Cognito; until that flow is ported, ask for re-login.
-        if (session.AuthKind != "cognito") return false;
+        // Refresh dispatches by authKind: a web refresh token
+        // goes only to the desktop-login endpoint, never Cognito.
         try
         {
             await RefreshAsync(ct);
@@ -953,6 +1706,8 @@ public static class AccountSync
 
     public static void SignOut()
     {
+        var kind = AppState.Current.AuthKind;
+        var refresh = AppState.Current.RefreshToken;
         try { File.WriteAllText(MarkerFile, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString()); }
         catch { }
         DeleteQuiet(SessionFile);
@@ -964,6 +1719,10 @@ public static class AccountSync
         s.SelectedNodeId = ""; s.SelectedNodeName = "自动推荐";
         s.SelectedProtocol = "";
         s.PlanName = "暂无套餐"; s.PlanState = "—"; s.TotalGb = 0; s.RemainingGb = 0;
+        // Local sign-out is already done; revoke is best-effort
+        // and must not block it (Compose logout).
+        if (kind == "web" && !string.IsNullOrEmpty(refresh))
+            _ = RevokeWebSessionQuietAsync(refresh);
     }
 
     // ---------- DPAPI store (same dir/entropy/files as Compose) ----------
@@ -1104,7 +1863,8 @@ public static class AccountSync
                     IntPtr.Zero, IntPtr.Zero, 0x1, ref outBlob)
                 : CryptUnprotectData(ref inBlob, IntPtr.Zero, ref entropyBlob,
                     IntPtr.Zero, IntPtr.Zero, 0x1, ref outBlob);
-            if (!ok) throw new InvalidOperationException("安全存储不可用。");
+            if (!ok) throw new InvalidOperationException(Tr("安全存储不可用。",
+                    "Secure storage is unavailable."));
             try
             {
                 var result = new byte[outBlob.cbData];

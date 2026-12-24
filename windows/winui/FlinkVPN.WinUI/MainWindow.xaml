@@ -43,16 +43,16 @@
                 </StackPanel>
             </NavigationView.PaneHeader>
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="连接首页" Tag="home" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavHome" Content="连接首页" Tag="home" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-home.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="节点选择" Tag="nodes" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavNodes" Content="节点选择" Tag="nodes" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-nodes.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="账户中心" Tag="account" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavAccount" Content="账户中心" Tag="account" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-account.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="系统设置" Tag="settings" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavSettings" Content="系统设置" Tag="settings" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-settings.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>

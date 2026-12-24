@@ -66,6 +66,15 @@ public static class GrantConnect
         var mode = SettingsStore.Current.Mode;
         if (mode is not ("auto" or "global" or "rule"))
             throw new InvalidOperationException("连接失败：分流模式不识别。(SPLIT_MODE_UNKNOWN)");
+        // Fail-closed split check before the Grant chain (Compose
+        // validateSplitIntent): edited rules must project cleanly,
+        // e.g. an enabled GeoIP rule without staged geo data stops
+        // here with a plain message. The backend builds the account
+        // projection from the mode; rules themselves stay local,
+        // same contract as Compose.
+        SplitRules.ValidateForConnect(mode,
+            SettingsStore.Current.EffectiveRules,
+            SettingsStore.Current.FallbackAction);
 
         var key = EnsureKey();
         var deviceId = LoadDeviceId(key.Fingerprint);
