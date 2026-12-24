@@ -73,6 +73,18 @@
                  HorizontalAlignment="Left" VerticalAlignment="Bottom"
                  Margin="-220,0,0,-260" Fill="{ThemeResource HomeGlowBrush}"
                  IsHitTestVisible="False" />
+        <!-- Colour pools behind the cards so the acrylic frost
+             has something visible to blur (Yi: frost absent). -->
+        <Ellipse Grid.RowSpan="5" Width="520" Height="360"
+                 HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                 Margin="-160,0,0,-120" IsHitTestVisible="False">
+            <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#8A7FB8FF" Offset="0" /><GradientStop Color="#007FB8FF" Offset="1" /></RadialGradientBrush></Ellipse.Fill>
+        </Ellipse>
+        <Ellipse Grid.RowSpan="5" Width="520" Height="360"
+                 HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                 Margin="0,0,-140,-100" IsHitTestVisible="False">
+            <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#7AB79CFF" Offset="0" /><GradientStop Color="#00B79CFF" Offset="1" /></RadialGradientBrush></Ellipse.Fill>
+        </Ellipse>
         <controls:AtlasOverlay Grid.RowSpan="5" Margin="-32,-20,-32,-18" Opacity="0.2" />
         <!-- Frost layer: acrylic blur over gradient/glow/motion so
              the backdrop reads truly blurred, not sharp dots. -->
@@ -96,7 +108,8 @@
             </Border>
         </Grid>
 
-        <Grid Grid.Row="1" HorizontalAlignment="Center" Width="170" Height="158">
+        <!-- Halo is 240 wide and scales to 1.13; the old 170x158 box clipped it into a square (Yi). Box now fits the halo, negative margins keep the layout height. -->
+        <Grid Grid.Row="1" HorizontalAlignment="Center" Width="300" Height="280" Margin="0,-56,0,-56">
             <Ellipse x:Name="PowerHalo" Width="240" Height="240" RenderTransformOrigin="0.5,0.5" HorizontalAlignment="Center" VerticalAlignment="Center"
                      Fill="{ThemeResource HomeGlowBrush}" IsHitTestVisible="False" />
             <Ellipse x:Name="PowerRing" Width="156" Height="156" RenderTransformOrigin="0.5,0.5" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -118,7 +131,7 @@
             </Button>
         </Grid>
 
-        <Border Grid.Row="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="20,12" Translation="0,0,12"><Border.Shadow><ThemeShadow /></Border.Shadow>
+        <Border Grid.Row="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="20,12">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
                 <controls:FlagChip x:Name="NodeFlag" IsCircle="True" Width="44" Height="44" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
@@ -146,7 +159,7 @@
         </Border>
 
         <Grid Grid.Row="3" ColumnDefinitions="*,*,*" ColumnSpacing="14">
-            <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12" Translation="0,0,12"><Border.Shadow><ThemeShadow /></Border.Shadow>
+            <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12">
                 <StackPanel Spacing="5">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Download" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="下载速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <TextBlock x:Name="DownSpeed" Text="0 KB/s" FontSize="26" FontWeight="SemiBold" />
@@ -154,7 +167,7 @@
                     <TextBlock x:Name="DownTotal" Text="总下载 0 B" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </Border>
-            <Border Grid.Column="1" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12" Translation="0,0,12"><Border.Shadow><ThemeShadow /></Border.Shadow>
+            <Border Grid.Column="1" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12">
                 <StackPanel Spacing="5">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipPurpleBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Upload" Width="15" Height="15" Stroke="#9B5CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="上传速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <TextBlock x:Name="UpSpeed" Text="0 KB/s" FontSize="26" FontWeight="SemiBold" />
@@ -162,7 +175,7 @@
                     <TextBlock x:Name="UpTotal" Text="总上传 0 B" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </Border>
-            <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12" Translation="0,0,12"><Border.Shadow><ThemeShadow /></Border.Shadow>
+            <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12">
                 <StackPanel Spacing="6">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreenBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Shield" Width="15" Height="15" Stroke="#12A150" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="连接信息" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <Grid ColumnDefinitions="*,Auto"><TextBlock Text="协议" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="ProtoText" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
@@ -178,7 +191,7 @@
         </Grid>
 
         <Grid Grid.Row="4" ColumnDefinitions="*,1.2*,*" ColumnSpacing="14">
-            <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12" Translation="0,0,12"><Border.Shadow><ThemeShadow /></Border.Shadow>
+            <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12">
                 <StackPanel Spacing="4">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Globe" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="出口 IP" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <Grid ColumnDefinitions="*,Auto">
@@ -192,7 +205,7 @@
                     <TextBlock x:Name="ExitIpSub" Text="连接后显示真实出口" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </Border>
-            <Border Grid.Column="1" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12" Translation="0,0,12"><Border.Shadow><ThemeShadow /></Border.Shadow>
+            <Border Grid.Column="1" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12">
                 <StackPanel Spacing="8">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreyBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Layers" Width="15" Height="15" Stroke="#3A4658" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="分流模式" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <Border Background="{ThemeResource SegmentTrackBrush}" CornerRadius="12" Padding="4">
@@ -204,7 +217,7 @@
                     </Border>
                 </StackPanel>
             </Border>
-            <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12" Translation="0,0,12"><Border.Shadow><ThemeShadow /></Border.Shadow>
+            <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12">
                 <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Spacing="4" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Info" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="自动重连" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>

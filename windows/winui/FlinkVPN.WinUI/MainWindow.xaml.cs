@@ -451,13 +451,19 @@ public sealed partial class MainWindow : Window
 
     private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
     {
+        // Yi 2026-12-24: update notification only when a newer
+        // version is actually found; no new version = no popup
+        // and no toast (manual check just flips the link text).
+        CheckUpdateButton.Content = "正在检查更新…";
         var asset = await UpdateChecker.CheckLatestAsync();
         if (asset == null)
         {
-            ShowToast(InfoBarSeverity.Informational,
-                "已是最新版本，或暂时无法检查更新。");
+            CheckUpdateButton.Content = "已是最新版本";
+            await Task.Delay(2000);
+            CheckUpdateButton.Content = "检查更新 ›";
             return;
         }
+        CheckUpdateButton.Content = "检查更新 ›";
         await OfferUpdateAsync(asset, manual: true);
     }
 
@@ -502,6 +508,7 @@ public sealed partial class MainWindow : Window
             };
             dialog.Resources["ContentDialogBackground"] = new AcrylicBrush
             {
+                BackgroundSource = AcrylicBackgroundSource.Backdrop,
                 TintColor = Color.FromArgb(255, 255, 255, 255),
                 TintOpacity = 0.72, TintLuminosityOpacity = 0.9,
                 FallbackColor = Color.FromArgb(255, 244, 249, 255),

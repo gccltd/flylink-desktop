@@ -105,33 +105,48 @@ public sealed partial class HomePage : Page
                 : Windows.UI.Color.FromArgb(255, 0x89, 0x93, 0xA3));
         StatusTimer.Text = _connected
             ? AppState.Current.ConnectedDurationText : "";
-        // Round17 concept: power stays blue gradient in every
-        // state; connected is signalled by the green status dot
-        // in the capsule, not by turning the button green.
+        // Yi 2026-12-24: blue while disconnected/connecting,
+        // green once connected (halo + ring follow).
+        var (top, bottom, halo) = _connected
+            ? (Windows.UI.Color.FromArgb(255, 0x2E, 0xD3, 0xA3),
+               Windows.UI.Color.FromArgb(255, 0x0E, 0x9F, 0x6E),
+               Windows.UI.Color.FromArgb(0x99, 0x2E, 0xD3, 0xA3))
+            : (Windows.UI.Color.FromArgb(255, 0x3D, 0x9B, 0xFF),
+               Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF),
+               Windows.UI.Color.FromArgb(0x99, 0x7F, 0xB8, 0xFF));
         PowerButton.Background = new LinearGradientBrush
         {
             StartPoint = new Windows.Foundation.Point(0, 0),
             EndPoint = new Windows.Foundation.Point(0, 1),
             GradientStops =
             {
+                new GradientStop { Color = top, Offset = 0 },
+                new GradientStop { Color = bottom, Offset = 1 },
+            },
+        };
+        PowerHalo.Fill = new RadialGradientBrush
+        {
+            GradientStops =
+            {
+                new GradientStop { Color = halo, Offset = 0 },
                 new GradientStop
                 {
-                    Color = Windows.UI.Color.FromArgb(255, 0x3D, 0x9B, 0xFF),
-                    Offset = 0,
-                },
-                new GradientStop
-                {
-                    Color = Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF),
+                    Color = Windows.UI.Color.FromArgb(0,
+                        halo.R, halo.G, halo.B),
                     Offset = 1,
                 },
             },
         };
+        PowerRing.Stroke = new SolidColorBrush(_connected
+            ? Windows.UI.Color.FromArgb(255, 0x9F, 0xE3, 0xC8)
+            : Windows.UI.Color.FromArgb(255, 0xB9, 0xD4, 0xF5));
         StartBreathing(_connected);
         MainWindow.Instance?.RefreshFooter();
         if (_connected) _ = RefreshExitIpAsync();
         else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); SetSpeed(DownSpeed, 0); SetSpeed(UpSpeed, 0); }
-        PowerButton.BorderBrush = new SolidColorBrush(
-            Windows.UI.Color.FromArgb(255, 0xEA, 0xF4, 0xFF));
+        PowerButton.BorderBrush = new SolidColorBrush(_connected
+            ? Windows.UI.Color.FromArgb(255, 0xD9, 0xF7, 0xEA)
+            : Windows.UI.Color.FromArgb(255, 0xEA, 0xF4, 0xFF));
     }
 
     // Power halo breathing: ~2.8s soft cycle (opacity + scale,
