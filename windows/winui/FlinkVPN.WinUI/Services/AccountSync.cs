@@ -33,6 +33,39 @@ public static class AccountSync
     private static readonly HttpClient HttpDirect = new(new SocketsHttpHandler
     { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(15), UseProxy = false });
 
+    // Yi 2026-12-23 web-login speedup: a dead system proxy is
+    // remembered for 10 minutes so later calls go direct at
+    // once instead of paying the proxy timeout every time; the
+    // proxy leg itself is capped at 3s (was 20s).
+    private static DateTimeOffset _proxyDeadUntil;
+    private static bool ProxyRememberedDead =>
+        DateTimeOffset.Now < _proxyDeadUntil;
+
+    private static async Task<HttpResponseMessage> SendWithFallbackAsync(
+        Func<HttpClient, TimeSpan, Task<HttpResponseMessage>> send,
+        CancellationToken ct, bool connectFailureOnly = false,
+        int directSeconds = 20)
+    {
+        if (!ProxyRememberedDead)
+        {
+            try { return await send(HttpProxy, TimeSpan.FromSeconds(3)); }
+            catch (OperationCanceledException)
+                when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                if (connectFailureOnly && !IsConnectFailure(ex)
+                    && ex is not OperationCanceledException
+                    && ex is not TimeoutException)
+                    throw NetworkFailure();
+                _proxyDeadUntil = DateTimeOffset.Now.AddMinutes(10);
+            }
+        }
+        try { return await send(HttpDirect, TimeSpan.FromSeconds(directSeconds)); }
+        catch (OperationCanceledException)
+            when (ct.IsCancellationRequested) { throw; }
+        catch { throw NetworkFailure(); }
+    }
+
     public sealed record LoginResult(bool TotpRequired, string? Session, string? Username);
 
     // ---------- login ----------
@@ -529,7 +562,7 @@ public static class AccountSync
         string suffix, object body, string invalidMessage,
         CancellationToken ct, bool invalidIsSessionExpired = false)
     {
-        async Task<HttpResponseMessage> Send(HttpClient client)
+        async Task<HttpResponseMessage> Send(HttpClient client, TimeSpan budget)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post,
                 ApiOrigin + "/api/write/v1" + suffix);
@@ -542,25 +575,14 @@ public static class AccountSync
                 Encoding.UTF8, "application/json");
             using var timeout =
                 CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            timeout.CancelAfter(budget);
             return await client.SendAsync(req, timeout.Token);
         }
-        HttpResponseMessage resp;
-        try { resp = await Send(HttpProxy); }
-        catch (Exception ex) when (IsConnectFailure(ex))
-        {
-            // Connection never established (dead system proxy), so
-            // the request cannot have reached the server and one
-            // direct retry cannot double-submit the one-time code
-            // or rotate the refresh token twice (Kotlin
-            // sendWithDirectFallback, connect failures only).
-            try { resp = await Send(HttpDirect); }
-            catch { throw NetworkFailure(); }
-        }
-        catch (OperationCanceledException)
-            when (ct.IsCancellationRequested)
-        { throw; }
-        catch { throw NetworkFailure(); }
+        // Connect-failure-only direct retry: a dead proxy never
+        // reached the server, so the one-time code / refresh
+        // token cannot double-submit.
+        var resp = await SendWithFallbackAsync(Send, ct,
+            connectFailureOnly: true);
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
@@ -682,7 +704,7 @@ public static class AccountSync
     private static async Task<JsonElement> CognitoCallAsync(string action, object body,
         CancellationToken ct, bool sessionContext = false)
     {
-        async Task<HttpResponseMessage> Send(HttpClient client)
+        async Task<HttpResponseMessage> Send(HttpClient client, TimeSpan budget)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, CognitoEndpoint);
             req.Headers.Add("X-Amz-Target", $"AWSCognitoIdentityProviderService.{action}");
@@ -690,14 +712,10 @@ public static class AccountSync
             req.Content = new StringContent(JsonSerializer.Serialize(body),
                 Encoding.UTF8, "application/x-amz-json-1.1");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            timeout.CancelAfter(budget);
             return await client.SendAsync(req, timeout.Token);
         }
-        HttpResponseMessage resp;
-        try { resp = await Send(HttpProxy); }
-        catch { try { resp = await Send(HttpDirect); }
-                catch { throw new InvalidOperationException(Tr("网络连接失败，请检查网络后重试。",
-                    "Network connection failed. Check your connection and try again.")); } }
+        var resp = await SendWithFallbackAsync(Send, ct);
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
@@ -901,15 +919,22 @@ public static class AccountSync
     {
         var state = AppState.Current;
         var token = state.AccessToken!;
-        state.AccountId ??= await AccountIdAsync(token, ct);
-        var entitlements = await GetAsync("/api/read/v1/me/entitlements", token, ct);
+        // Parallel first sync (Yi speedup): independent reads
+        // race together instead of queueing behind each other.
+        var accountTask = state.AccountId == null
+            ? AccountIdAsync(token, ct) : Task.FromResult(state.AccountId);
+        var entitlementsTask = GetAsync("/api/read/v1/me/entitlements", token, ct);
+        var usageTask = GetAsync("/api/read/v1/me/usage", token, ct);
+        var requestsTask = GetAsync("/api/read/v1/me/subscription/requests", token, ct);
+        state.AccountId = await accountTask;
+        var entitlements = await entitlementsTask;
         string? usage = null;
-        try { usage = await GetAsync("/api/read/v1/me/usage", token, ct); }
+        try { usage = await usageTask; }
         catch (SessionExpiredException) { throw; }
         catch { /* plan still renders with honest usage */ }
         ApplySubscription(entitlements, usage);
 
-        var requests = await GetAsync("/api/read/v1/me/subscription/requests", token, ct);
+        var requests = await requestsTask;
         var (url, planId) = ParseDelivery(requests);
         if (url == null)
         {
@@ -966,21 +991,17 @@ public static class AccountSync
 
     private static async Task<string> GetAsync(string path, string token, CancellationToken ct)
     {
-        async Task<HttpResponseMessage> Send(HttpClient client)
+        async Task<HttpResponseMessage> Send(HttpClient client, TimeSpan budget)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, ApiOrigin + path);
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             req.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            timeout.CancelAfter(budget);
             return await client.SendAsync(req, timeout.Token);
         }
-        HttpResponseMessage resp;
-        try { resp = await Send(HttpProxy); }
-        catch { try { resp = await Send(HttpDirect); }
-                catch { throw new InvalidOperationException(Tr("网络连接失败，请检查网络后重试。",
-                    "Network connection failed. Check your connection and try again.")); } }
+        var resp = await SendWithFallbackAsync(Send, ct);
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
@@ -1005,7 +1026,7 @@ public static class AccountSync
     private static async Task<string?> GenerateSubscriptionUrlAsync(
         string token, string planId, CancellationToken ct)
     {
-        async Task<HttpResponseMessage> Send(HttpClient client)
+        async Task<HttpResponseMessage> Send(HttpClient client, TimeSpan budget)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post,
                 ApiOrigin + "/api/write/v1/me/subscription/generate");
@@ -1017,12 +1038,10 @@ public static class AccountSync
                 JsonSerializer.Serialize(new { planId, clientTarget = "clash" }),
                 Encoding.UTF8, "application/json");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            timeout.CancelAfter(budget);
             return await client.SendAsync(req, timeout.Token);
         }
-        HttpResponseMessage resp;
-        try { resp = await Send(HttpProxy); }
-        catch { resp = await Send(HttpDirect); }
+        var resp = await SendWithFallbackAsync(Send, ct);
         using (resp)
         {
             var text = Checked(resp, await resp.Content.ReadAsStringAsync(ct));
@@ -1045,20 +1064,17 @@ public static class AccountSync
         if (!SubscriptionOrigins.Contains(origin) && !allowAnyOrigin)
             throw new InvalidOperationException(Tr("订阅地址不在允许范围内，已拒绝下载。",
                 "That subscription address is not allowed, so the download was refused."));
-        async Task<HttpResponseMessage> Send(HttpClient client)
+        async Task<HttpResponseMessage> Send(HttpClient client, TimeSpan budget)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/yaml"));
             req.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            timeout.CancelAfter(budget);
             return await client.SendAsync(req, timeout.Token);
         }
-        HttpResponseMessage resp;
-        try { resp = await Send(HttpProxy); }
-        catch { try { resp = await Send(HttpDirect); }
-                catch { throw new InvalidOperationException(Tr("网络连接失败，请检查网络后重试。",
-                    "Network connection failed. Check your connection and try again.")); } }
+        var resp = await SendWithFallbackAsync(Send, ct,
+            directSeconds: 30);
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);

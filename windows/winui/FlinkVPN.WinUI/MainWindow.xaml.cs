@@ -387,6 +387,14 @@ public sealed partial class MainWindow : Window
         LoginFrame.Content = page;
     }
 
+    /// <summary>Re-create the visible page so background sync
+    /// results (nodes/plan) render without a manual revisit.</summary>
+    public void RefreshCurrentPage()
+    {
+        if (ContentFrame.CurrentSourcePageType is { } page)
+            ContentFrame.Navigate(page);
+    }
+
     public void RefreshFooter()
     {
         var s = AppState.Current;

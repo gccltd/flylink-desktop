@@ -49,6 +49,74 @@ public static class GrantConnect
             return "CONNECTED";
         }
 
+        // Yi 2026-12-23 first-connect: no saved node -> probe
+        // availability and pick the fastest; any connect
+        // failure switches to the next candidate, up to 3
+        // switches, instead of leaving the user disconnected.
+        var candidates = await CandidatesAsync(ct);
+        if (candidates.Count == 0)
+            return await ConnectOnceAsync(ipc, ct);
+        var originalSelected = state.SelectedNodeId;
+        Exception? last = null;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            state.SelectedNodeId = candidates[i].Id;
+            try { return await ConnectOnceAsync(ipc, ct); }
+            catch (Exception ex) when (i < candidates.Count - 1
+                && IsSwitchable(ex))
+            {
+                last = ex;
+                try { await ipc.StopEngineAsync(ct); } catch { }
+                state.ObserveEngineState("DISCONNECTED");
+            }
+            catch
+            {
+                state.SelectedNodeId = originalSelected;
+                throw;
+            }
+        }
+        state.SelectedNodeId = originalSelected;
+        throw last ?? new InvalidOperationException("连接失败，请重试。");
+    }
+
+    private static bool IsSwitchable(Exception ex)
+    {
+        var m = ex.Message;
+        return !(m.Contains("NOT_SIGNED_IN") || m.Contains("SPLIT_MODE")
+            || m.Contains("KILL_SWITCH") || m.Contains("OTHER_TUN")
+            || m.Contains("ENGINE_BINARY") || m.Contains("NO_NODE")
+            || m.Contains("LOCAL_NODE_VANISHED"));
+    }
+
+    private static int LatencyMs(AppState.NodeItem n) =>
+        int.TryParse(n.Latency.Replace("ms", "").Trim(), out var ms)
+            ? ms : int.MaxValue;
+
+    private static async Task<List<AppState.NodeItem>> CandidatesAsync(
+        CancellationToken ct)
+    {
+        var state = AppState.Current;
+        var nodes = state.Nodes.Where(n => !n.Info).ToList();
+        if (nodes.Count <= 1) return nodes;
+        var selected = nodes.FirstOrDefault(
+            n => n.Id == state.SelectedNodeId);
+        if (selected == null)
+        {
+            // First connect: check availability, fastest first.
+            MainWindow.ShowProgressToast("正在检查可用节点…");
+            try { await LatencyProbe.ProbeAllAsync(nodes, null, ct); }
+            catch { /* fall through with whatever measured */ }
+            return nodes.OrderBy(LatencyMs).Take(4).ToList();
+        }
+        return new[] { selected }
+            .Concat(nodes.Where(n => n != selected)
+                .OrderBy(LatencyMs).Take(3)).ToList();
+    }
+
+    private static async Task<string> ConnectOnceAsync(
+        EngineIpcClient ipc, CancellationToken ct)
+    {
+        var state = AppState.Current;
         // Subscription-link identity connects locally; it has no
         // access token and must never fall into the Grant chain.
         if (state.AuthKind == "sublink")

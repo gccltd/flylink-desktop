@@ -150,6 +150,35 @@ public sealed partial class LoginPage : Page
         MainWindow.ShowToast(InfoBarSeverity.Informational, message);
     }
 
+    /// <summary>Yi speedup: enter home first, sync in the
+    /// background; the capsule reports completion/failure and
+    /// pages refresh from AppState when data lands.</summary>
+    private void EnterHomeSyncBackground()
+    {
+        SignedIn?.Invoke();
+        MainWindow.ShowProgressToast(Tr("同步中…", "Syncing…"));
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await AccountSync.SyncAsync();
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    MainWindow.ShowToast(InfoBarSeverity.Success,
+                        Tr("同步完成。", "Sync complete."));
+                    MainWindow.Instance?.RefreshFooter();
+                    MainWindow.Instance?.RefreshCurrentPage();
+                });
+            }
+            catch (Exception ex)
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                    MainWindow.ShowToast(InfoBarSeverity.Error,
+                        Tr("同步失败：", "Sync failed: ") + ex.Message));
+            }
+        });
+    }
+
     private async void LoginButton_Click(object sender, RoutedEventArgs e)
     {
         if (_webWaiting) return;
@@ -166,8 +195,7 @@ public sealed partial class LoginPage : Page
             {
                 await AccountSync.TotpAsync(_totpSession, _totpUser,
                     TotpBox.Text.Trim(), RememberBox.IsChecked == true);
-                await AccountSync.SyncAsync();
-                SignedIn?.Invoke();
+                EnterHomeSyncBackground();
                 return;
             }
             var email = EmailBox.Text.Trim();
@@ -188,8 +216,7 @@ public sealed partial class LoginPage : Page
                 RefreshTabText();
                 return;
             }
-            await AccountSync.SyncAsync();
-            SignedIn?.Invoke();
+            EnterHomeSyncBackground();
         }
         catch (Exception ex) { ShowError(ex.Message); }
         finally { LoginButton.IsEnabled = !_webWaiting; }
@@ -203,8 +230,7 @@ public sealed partial class LoginPage : Page
         {
             if (await AccountSync.RestoreAsync())
             {
-                await AccountSync.SyncAsync();
-                SignedIn?.Invoke();
+                EnterHomeSyncBackground();
             }
             else ShowError(Tr("没有可恢复的登录，请重新登录。",
                 "There is no saved sign-in to restore. Please sign in again."));
@@ -244,8 +270,7 @@ public sealed partial class LoginPage : Page
         {
             await AccountSync.LoginWithWebAsync(
                 async url => await Launcher.LaunchUriAsync(new Uri(url)));
-            await AccountSync.SyncAsync();
-                SignedIn?.Invoke();
+            EnterHomeSyncBackground();
         }
         catch (Exception ex)
         {
