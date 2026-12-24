@@ -39,6 +39,13 @@ public sealed partial class MainWindow : Window
         bool progress = false)
     {
         ToastText.Text = message;
+        // Centre on the content page, not the whole window:
+        // the 208-wide nav pane otherwise pulls the capsule
+        // left of the page centre (Yi round12). A left margin
+        // equal to the pane shifts a centred element right by
+        // half the pane; login (no nav) centres on the window.
+        ToastCapsule.Margin = new Thickness(
+            Nav.Visibility == Visibility.Visible ? 208 : 0, 54, 0, 0);
         ToastClose.Visibility = progress
             ? Visibility.Collapsed : Visibility.Visible;
         ToastDot.Fill = new SolidColorBrush(severity switch
