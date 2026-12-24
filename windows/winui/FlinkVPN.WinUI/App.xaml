@@ -136,14 +136,15 @@
                                         <SolidColorBrush x:Key="RowPressedBrush" Color="#DCEBFF" />
                     <!-- Round17 concept home: translucent cards over a
                          soft blue-white gradient glow (no dotted map). -->
-                    <SolidColorBrush x:Key="CardPanelBrush" Color="#D9FFFFFF" />
+                    <AcrylicBrush x:Key="CardPanelBrush" TintColor="#FFFFFF" TintOpacity="0.55" TintLuminosityOpacity="0.9" FallbackColor="#F4F9FF" />
+                    <AcrylicBrush x:Key="HomeFrostBrush" TintColor="#FFFFFF" TintOpacity="0.28" TintLuminosityOpacity="0.92" FallbackColor="#F2F8FF" />
                     <LinearGradientBrush x:Key="HomeBgBrush" StartPoint="0,0" EndPoint="1,1">
                         <GradientStop Color="#F6FAFF" Offset="0" />
                         <GradientStop Color="#E9F1FE" Offset="0.55" />
                         <GradientStop Color="#F4F8FF" Offset="1" />
                     </LinearGradientBrush>
                     <RadialGradientBrush x:Key="HomeGlowBrush">
-                        <GradientStop Color="#4D7FB8FF" Offset="0" />
+                        <GradientStop Color="#667FB8FF" Offset="0" />
                         <GradientStop Color="#007FB8FF" Offset="1" />
                     </RadialGradientBrush>
                     <SolidColorBrush x:Key="SegmentTrackBrush" Color="#EDF1F7" />
@@ -173,7 +174,8 @@
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#1D3352" />
                     <SolidColorBrush x:Key="DropdownSelectedFgBrush" Color="#7FB2FF" />
                                         <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
-                    <SolidColorBrush x:Key="CardPanelBrush" Color="#D61A283C" />
+                    <AcrylicBrush x:Key="CardPanelBrush" TintColor="#1E3049" TintOpacity="0.6" TintLuminosityOpacity="0.85" FallbackColor="#1A283C" />
+                    <AcrylicBrush x:Key="HomeFrostBrush" TintColor="#101B2A" TintOpacity="0.35" TintLuminosityOpacity="0.85" FallbackColor="#101B2A" />
                     <LinearGradientBrush x:Key="HomeBgBrush" StartPoint="0,0" EndPoint="1,1">
                         <GradientStop Color="#101B2A" Offset="0" />
                         <GradientStop Color="#14263F" Offset="0.55" />

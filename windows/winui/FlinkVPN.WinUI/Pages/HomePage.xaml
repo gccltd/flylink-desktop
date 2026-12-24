@@ -73,7 +73,11 @@
                  HorizontalAlignment="Left" VerticalAlignment="Bottom"
                  Margin="-220,0,0,-260" Fill="{ThemeResource HomeGlowBrush}"
                  IsHitTestVisible="False" />
-        <controls:AtlasOverlay Grid.RowSpan="5" Margin="-32,-20,-32,-18" Opacity="0.14" />
+        <controls:AtlasOverlay Grid.RowSpan="5" Margin="-32,-20,-32,-18" Opacity="0.2" />
+        <!-- Frost layer: acrylic blur over gradient/glow/motion so
+             the backdrop reads truly blurred, not sharp dots. -->
+        <Border Grid.RowSpan="5" Margin="-32,-20,-32,-18"
+                Background="{ThemeResource HomeFrostBrush}" IsHitTestVisible="False" />
         <Grid ColumnDefinitions="*,Auto">
             <StackPanel Spacing="2">
                 <TextBlock Text="首页" FontSize="27" FontWeight="SemiBold" />
@@ -121,12 +125,12 @@
                     <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="17" FontWeight="SemiBold" />
                     <TextBlock x:Name="NodeSub" Text="已选择" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
-                <Border Grid.Column="2" CornerRadius="14" Padding="12,6" Background="{ThemeResource SuccessBgBrush}" VerticalAlignment="Center" Margin="0,0,14,0">
+                <Border x:Name="LatencyCapsule" Grid.Column="2" CornerRadius="14" Padding="12,6" Background="{ThemeResource SuccessBgBrush}" VerticalAlignment="Center" Margin="0,0,14,0">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Bottom" Margin="0,0,0,2">
-                            <Rectangle Width="3" Height="6" RadiusX="1.5" RadiusY="1.5" Fill="#16A779" VerticalAlignment="Bottom" />
-                            <Rectangle Width="3" Height="9" RadiusX="1.5" RadiusY="1.5" Fill="#16A779" VerticalAlignment="Bottom" />
-                            <Rectangle Width="3" Height="12" RadiusX="1.5" RadiusY="1.5" Fill="#16A779" VerticalAlignment="Bottom" />
+                            <Rectangle x:Name="SignalBar1" Width="3" Height="6" RadiusX="1.5" RadiusY="1.5" Fill="#16A779" VerticalAlignment="Bottom" />
+                            <Rectangle x:Name="SignalBar2" Width="3" Height="9" RadiusX="1.5" RadiusY="1.5" Fill="#16A779" VerticalAlignment="Bottom" />
+                            <Rectangle x:Name="SignalBar3" Width="3" Height="12" RadiusX="1.5" RadiusY="1.5" Fill="#16A779" VerticalAlignment="Bottom" />
                         </StackPanel>
                         <TextBlock x:Name="LatencyText" Text="— ms" FontSize="14" FontWeight="SemiBold" Foreground="#0B8A5F" VerticalAlignment="Center" />
                     </StackPanel>
@@ -161,11 +165,12 @@
             <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="18,12" Translation="0,0,12"><Border.Shadow><ThemeShadow /></Border.Shadow>
                 <StackPanel Spacing="6">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreenBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Shield" Width="15" Height="15" Stroke="#12A150" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="连接信息" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
-                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="协议" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="ProtoText" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="协议" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="ProtoText" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
                     <Border Height="1" Background="{ThemeResource DividerBrush}" />
-                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="延迟" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="LatencyText2" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="延迟" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="LatencyText2" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
                     <Border Height="1" Background="{ThemeResource DividerBrush}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="剩余" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" /><TextBlock x:Name="TrafficText" Text="—" VerticalAlignment="Center" /></StackPanel>
+                    <Border Height="1" Background="{ThemeResource DividerBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="剩余" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" /><TextBlock x:Name="TrafficText" Text="—" VerticalAlignment="Center" /></StackPanel>
                     <controls:RemainingBar x:Name="TrafficBar" Height="8" />
                     <TextBlock x:Name="PlanText" Text="" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>

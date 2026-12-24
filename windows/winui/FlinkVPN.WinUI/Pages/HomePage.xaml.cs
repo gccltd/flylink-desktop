@@ -58,7 +58,7 @@ public sealed partial class HomePage : Page
             {
                 Text = $"{s.RemainingGb:0.00} GB",
                 FontSize = 18,
-                FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(
                     Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF)),
             });
@@ -68,6 +68,7 @@ public sealed partial class HomePage : Page
         TrafficBar.Value = s.TotalGb > 0 ? s.RemainingGb / s.TotalGb * 100 : 0;
         PlanText.Text = s.TotalGb > 0 ? $"{s.PlanName} · {s.Expiry} 到期" : "";
         LatencyText.Text = node?.Latency ?? "— ms";
+        PaintLatency(node?.Latency);
         LatencyText2.Text = node?.Latency ?? "—";
         ProtoText.Text = string.IsNullOrEmpty(s.SelectedProtocol) ? "—" : s.SelectedProtocol.ToUpperInvariant();
         AutoReconnectToggle.IsOn = SettingsStore.Current.AutoConnect;
@@ -124,7 +125,7 @@ public sealed partial class HomePage : Page
             },
         };
         if (_connected) _ = RefreshExitIpAsync();
-        else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); DownSpeed.Text = "0 KB/s"; UpSpeed.Text = "0 KB/s"; }
+        else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); SetSpeed(DownSpeed, 0); SetSpeed(UpSpeed, 0); }
         PowerButton.BorderBrush = new SolidColorBrush(
             Windows.UI.Color.FromArgb(255, 0xEA, 0xF4, 0xFF));
     }
@@ -154,7 +155,7 @@ public sealed partial class HomePage : Page
             if (_hasSample && rx >= _lastRx && tx >= _lastTx)
             {
                 var down = rx - _lastRx; var up = tx - _lastTx;
-                DownSpeed.Text = FmtSpeed(down); UpSpeed.Text = FmtSpeed(up);
+                SetSpeed(DownSpeed, down); SetSpeed(UpSpeed, up);
                 DownCurve.Push(down); UpCurve.Push(up);
             }
             _lastRx = rx; _lastTx = tx; _hasSample = true;
@@ -163,12 +164,54 @@ public sealed partial class HomePage : Page
         }
         catch { /* engine not up yet; next tick retries */ }
     }
-    private static string FmtSpeed(ulong bps) => bps switch
+    // Concept仪表: big number + small unit.
+    private void SetSpeed(TextBlock tb, ulong bps)
     {
-        >= 1024 * 1024 => $"{bps / 1048576.0:0.00} MB/s",
-        >= 1024 => $"{bps / 1024.0:0.0} KB/s",
-        _ => $"{bps} B/s",
-    };
+        var (num, unit) = bps switch
+        {
+            >= 1024 * 1024 => ($"{bps / 1048576.0:0.00}", " MB/s"),
+            >= 1024 => ($"{bps / 1024.0:0.0}", " KB/s"),
+            _ => ($"{bps}", " B/s"),
+        };
+        tb.Inlines.Clear();
+        tb.Inlines.Add(new Run
+        {
+            Text = num, FontSize = 26,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        });
+        tb.Inlines.Add(new Run
+        {
+            Text = unit, FontSize = 14,
+            Foreground = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(255, 0x89, 0x93, 0xA3)),
+        });
+    }
+    // Latency capsule colour tiers by real measured ms; no
+    // value stays grey with — (never fabricated).
+    private void PaintLatency(string? latency)
+    {
+        var digits = new string((latency ?? "")
+            .TakeWhile(c => char.IsDigit(c) || c == ' ').ToArray()).Trim();
+        int? ms = int.TryParse(digits, out var v) ? v : null;
+        var (bg, fg, bars) = ms switch
+        {
+            null => (0x1F8993A3u, 0x8993A3u, 0),
+            <= 150 => (0x2616A779u, 0x0B8A5Fu, 3),
+            <= 300 => (0x26D97706u, 0xB45309u, 2),
+            _ => (0x26DC2626u, 0xB91C1Cu, 1),
+        };
+        static Windows.UI.Color C(uint argb) => Windows.UI.Color.FromArgb(
+            (byte)(argb >> 24), (byte)(argb >> 16),
+            (byte)(argb >> 8), (byte)argb);
+        LatencyCapsule.Background = new SolidColorBrush(C(
+            bg >> 24 == 0 ? bg | 0xFF000000 : bg));
+        LatencyText.Foreground = new SolidColorBrush(C(fg | 0xFF000000));
+        var barBrush = new SolidColorBrush(C(fg | 0xFF000000));
+        var dimBrush = new SolidColorBrush(C(0x408993A3));
+        SignalBar1.Fill = bars >= 1 ? barBrush : dimBrush;
+        SignalBar2.Fill = bars >= 2 ? barBrush : dimBrush;
+        SignalBar3.Fill = bars >= 3 ? barBrush : dimBrush;
+    }
     private static string FmtBytes(ulong b) => b switch
     {
         >= 1024UL * 1024 * 1024 => $"{b / 1073741824.0:0.00} GB",
