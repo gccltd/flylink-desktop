@@ -43,7 +43,14 @@
                  with theme-white text were invisible in dark. -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="ShellBrush" Color="#DCEEFF" />
+                    <!-- Round12 (Yi): one unified region - nav, content
+                         and title bar share one background, no hard
+                         split between pane and page. -->
+                    <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#E3F0FF" Offset="0" />
+                        <GradientStop Color="#F4F9FF" Offset="0.45" />
+                        <GradientStop Color="#FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
                     <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="CardBrush" Color="#EEF6FF" />
                     <SolidColorBrush x:Key="TileBrush" Color="#EAF2FF" />
@@ -70,7 +77,11 @@
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#DCEBFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="ShellBrush" Color="#0B1420" />
+                    <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#0B1420" Offset="0" />
+                        <GradientStop Color="#0F1A2A" Offset="0.5" />
+                        <GradientStop Color="#121C2B" Offset="1" />
+                    </LinearGradientBrush>
                     <SolidColorBrush x:Key="PanelBrush" Color="#121C2B" />
                     <SolidColorBrush x:Key="CardBrush" Color="#1A283C" />
                     <SolidColorBrush x:Key="TileBrush" Color="#1E3049" />
