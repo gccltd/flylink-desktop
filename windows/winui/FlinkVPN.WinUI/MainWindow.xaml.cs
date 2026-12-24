@@ -21,19 +21,52 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer _toastTimer = new()
         { Interval = TimeSpan.FromSeconds(4) };
 
+    // Toast generation: progress updates are posted to the
+    // dispatcher from probe threads and can execute AFTER the
+    // completion toast (Yi: capsule stuck at 延迟测试中 16/16,
+    // never switched to 延迟测试完成). Every completion (and
+    // every new progress run) bumps the generation; a queued
+    // progress update from an older generation is dropped
+    // instead of overwriting the completion capsule.
+    private int _toastGeneration;
+
     /// <summary>Round11 top capsule notice (replaces bottom
     /// InfoBars). Latest message wins; auto-hides.</summary>
-    public static void ShowToast(InfoBarSeverity severity, string message) =>
-        Instance?.ShowToastCore(severity, message);
+    public static void ShowToast(InfoBarSeverity severity, string message)
+    {
+        if (Instance is not { } w) return;
+        w._toastGeneration++;
+        w.ShowToastCore(severity, message);
+    }
 
     /// <summary>Round12 (Yi): in-progress work (latency probe
     /// 16/16, sync) lives in the same top-centre capsule, not
     /// as separate page-corner text. Progress stays until the
     /// completion ShowToast replaces it in place
-    /// (延迟测试中 → 延迟测试完成, 同步中 → 同步完成).</summary>
-    public static void ShowProgressToast(string message) =>
-        Instance?.ShowToastCore(InfoBarSeverity.Informational, message,
+    /// (延迟测试中 → 延迟测试完成, 同步中 → 同步完成).
+    /// Returns the run token for UpdateProgressToast.</summary>
+    public static int BeginProgressToast(string message)
+    {
+        if (Instance is not { } w) return -1;
+        var gen = ++w._toastGeneration;
+        w.ShowToastCore(InfoBarSeverity.Informational, message,
             progress: true);
+        return gen;
+    }
+
+    /// <summary>Progress update for a BeginProgressToast run;
+    /// dropped if the run already completed (stale queued
+    /// dispatcher item) or a newer toast took over.</summary>
+    public static void UpdateProgressToast(int generation, string message)
+    {
+        if (Instance is not { } w || generation != w._toastGeneration)
+            return;
+        w.ShowToastCore(InfoBarSeverity.Informational, message,
+            progress: true);
+    }
+
+    public static void ShowProgressToast(string message) =>
+        BeginProgressToast(message);
 
     private void ShowToastCore(InfoBarSeverity severity, string message,
         bool progress = false)

@@ -131,21 +131,25 @@ public sealed partial class NodesPage : Page
             return;
         }
         SetBusy(true);
-        MainWindow.ShowProgressToast($"延迟测试中 0/{targets}…");
+        var toastGen = MainWindow.BeginProgressToast(
+            $"延迟测试中 0/{targets}…");
         try
         {
             var (ok, failed, total) = await LatencyProbe.ProbeAllAsync(
                 AppState.Current.Nodes,
                 (done, all) => DispatcherQueue.TryEnqueue(() =>
-                    MainWindow.ShowProgressToast(
+                    MainWindow.UpdateProgressToast(toastGen,
                         $"延迟测试中 {done}/{all}…")));
-            if (SortBox.SelectedIndex == 1) Bind();
+            // Completion capsule first (invalidates any queued
+            // 16/16 progress item), rebind after: a Bind hiccup
+            // must never leave the capsule stuck on 测试中.
             SetBusy(false);
             ShowInfo(failed == 0
                     ? $"延迟测试完成：{ok} 个节点全部正常。"
                     : $"延迟测试完成：{ok} 个正常，{failed} 个超时/失败（见每行结果）。",
                 failed == 0 ? InfoBarSeverity.Success
                             : InfoBarSeverity.Warning);
+            if (SortBox.SelectedIndex == 1) Bind();
         }
         catch (Exception ex)
         {
