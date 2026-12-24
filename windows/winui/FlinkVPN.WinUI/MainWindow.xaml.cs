@@ -119,18 +119,85 @@ public sealed partial class MainWindow : Window
     private IntPtr _prevWndProc;
 
 
-    private void ApplyCaptionColors()
+    // Round20 (Yi real machine): system caption close hover
+    // rendered as a red block clipped by the rounded window
+    // corner. Own inset rounded caption buttons instead;
+    // system title bar hidden, border/resize kept, drag via
+    // a non-client caption region over the top strip.
+    private void SetupCaptionButtons()
     {
+        if (AppWindow.Presenter is OverlappedPresenter p)
+            p.SetBorderAndTitleBar(true, false);
+        RootGrid.SizeChanged += (_, _) => UpdateCaptionRegion();
+        AppWindow.Changed += (_, _) => UpdateMaxGlyph();
+        UpdateCaptionRegion();
+        UpdateMaxGlyph();
+    }
+
+    private void UpdateCaptionRegion()
+    {
+        try
+        {
+            var scale = WindowChrome.Scale(this);
+            var w = Math.Max(0, (RootGrid.ActualWidth - 308) * scale);
+            var src = Microsoft.UI.Input.InputNonClientPointerSource
+                .GetForWindowId(AppWindow.Id);
+            src.SetRegionRects(
+                Microsoft.UI.Input.NonClientRegionKind.Caption,
+                new[] { new RectInt32(0, 0, (int)w, (int)(44 * scale)) });
+        }
+        catch { /* drag region is cosmetic; never block startup */ }
+    }
+
+    private void UpdateMaxGlyph()
+    {
+        var max = AppWindow.Presenter is OverlappedPresenter p
+            && p.State == OverlappedPresenterState.Maximized;
+        CaptionMax.Content = max ? "\uE923" : "\uE922";
+        ToolTipService.SetToolTip(CaptionMax, max ? "还原" : "最大化");
+    }
+
+    private void CaptionMin_Click(object sender, RoutedEventArgs e)
+    {
+        if (AppWindow.Presenter is OverlappedPresenter p) p.Minimize();
+    }
+
+    private void CaptionMax_Click(object sender, RoutedEventArgs e)
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter p) return;
+        if (p.State == OverlappedPresenterState.Maximized) p.Restore();
+        else p.Maximize();
+        UpdateMaxGlyph();
+    }
+
+    private void CaptionClose_Click(object sender, RoutedEventArgs e)
+        => AppWindow.Close();
+
+    private void Caption_PointerEntered(object sender,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Button b) return;
         var dark = RootGrid.ActualTheme == ElementTheme.Dark;
-        var bar = AppWindow.TitleBar;
-        bar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
-        bar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-        bar.ButtonForegroundColor = dark ? Color.FromArgb(255, 237, 243, 251) : Color.FromArgb(255, 32, 41, 56);
-        bar.ButtonInactiveForegroundColor = dark ? Color.FromArgb(255, 159, 176, 195) : Color.FromArgb(255, 137, 147, 163);
-        bar.ButtonHoverBackgroundColor = dark ? Color.FromArgb(255, 29, 51, 82) : Color.FromArgb(255, 227, 238, 255);
-        bar.ButtonHoverForegroundColor = bar.ButtonForegroundColor;
-        bar.ButtonPressedBackgroundColor = dark ? Color.FromArgb(255, 36, 66, 106) : Color.FromArgb(255, 207, 228, 255);
-        bar.ButtonPressedForegroundColor = bar.ButtonForegroundColor;
+        if (b == CaptionClose)
+        {
+            b.Background = new SolidColorBrush(
+                Color.FromArgb(255, 232, 17, 35));
+            b.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        }
+        else
+        {
+            b.Background = new SolidColorBrush(dark
+                ? Color.FromArgb(255, 29, 51, 82)
+                : Color.FromArgb(255, 227, 238, 255));
+        }
+    }
+
+    private void Caption_PointerExited(object sender,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Button b) return;
+        b.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        b.ClearValue(Button.ForegroundProperty);
     }
 
     private void ApplyLanguage()
@@ -155,15 +222,8 @@ public sealed partial class MainWindow : Window
         WindowChrome.ApplyIcon(this);
         // Logical 1120x744 scaled by DPI: a raw physical resize
         // squeezed the window to half size at 200% (Yi 2026-12-24).
-        WindowChrome.ResizeLogicalCentered(this, 1120, 744);
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-        // Round16 (Yi, v0.2.0 real machine): system caption
-        // hover was a dark grey block clipped by the rounded
-        // window corner, glyphs near-invisible on the light
-        // shell. Theme the caption buttons: transparent rest,
-        // light-blue hover/pressed, dark glyphs (dark twin).
-        ApplyCaptionColors();
-        RootGrid.ActualThemeChanged += (_, _) => ApplyCaptionColors();
+        WindowChrome.ResizeLogicalCentered(this, 1120, 760);
+        SetupCaptionButtons();
         AppWindow.Closing += (_, e) =>
         {
             if (_exiting) return;
