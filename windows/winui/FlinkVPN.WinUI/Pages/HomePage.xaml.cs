@@ -16,16 +16,60 @@ public sealed partial class HomePage : Page
     private bool _connected;
     private ulong _lastRx, _lastTx;
     private bool _hasSample;
-    private static readonly HttpClient _http = MakeHttp();
     private int _exitIpGen;
     private string? _latencyProbeKey;
-    private static HttpClient MakeHttp()
+    // Round19 exit-IP root cause: the old probe was serial
+    // (4 endpoints x 5s x 4 rounds = ~95s of 获取中) over the
+    // default handler, which (a) honours the Windows system
+    // proxy - a leftover Clash proxy pointing at a dead port
+    // fails every request - and (b) may sit on a black-holed
+    // IPv6 route while the TUN is IPv4. Now: all endpoints
+    // race in parallel over two routes (direct, bypassing the
+    // system proxy so the TUN captures it; and system-proxy),
+    // sockets forced to IPv4, 4s per probe, 3 rounds.
+    private static readonly HttpClient _httpDirect = MakeHttp(false);
+    private static readonly HttpClient _httpSystem = MakeHttp(true);
+    private static HttpClient MakeHttp(bool useProxy)
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = useProxy,
+            ConnectTimeout = TimeSpan.FromSeconds(4),
+            ConnectCallback = ConnectIPv4Async,
+        };
+        var http = new HttpClient(handler)
+            { Timeout = TimeSpan.FromSeconds(5) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FlinkVPN-WinUI");
         http.DefaultRequestHeaders.Accept.ParseAdd("text/plain");
         return http;
+    }
+    private static async ValueTask<System.IO.Stream> ConnectIPv4Async(
+        SocketsHttpConnectionContext ctx, CancellationToken ct)
+    {
+        var addrs = await Dns.GetHostAddressesAsync(
+            ctx.DnsEndPoint.Host, ct);
+        Exception? last = null;
+        foreach (var addr in addrs.Where(a =>
+                     a.AddressFamily ==
+                     System.Net.Sockets.AddressFamily.InterNetwork))
+        {
+            var socket = new System.Net.Sockets.Socket(
+                System.Net.Sockets.AddressFamily.InterNetwork,
+                System.Net.Sockets.SocketType.Stream,
+                System.Net.Sockets.ProtocolType.Tcp)
+                { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(
+                    new IPEndPoint(addr, ctx.DnsEndPoint.Port), ct);
+                return new System.Net.Sockets.NetworkStream(
+                    socket, ownsSocket: true);
+            }
+            catch (Exception ex) { last = ex; socket.Dispose(); }
+        }
+        throw last ?? new HttpRequestException(
+            $"no IPv4 address for {ctx.DnsEndPoint.Host}");
     }
     private readonly DispatcherTimer _tick = new()
         { Interval = TimeSpan.FromSeconds(1) };
@@ -70,13 +114,14 @@ public sealed partial class HomePage : Page
         }
         else TrafficText.Inlines.Add(new Run { Text = "—" });
         TrafficBar.Value = s.TotalGb > 0 ? s.RemainingGb / s.TotalGb * 100 : 0;
-        PlanText.Text = s.TotalGb > 0 ? $"{s.PlanName} · {s.Expiry} 到期" : "";
         LatencyText.Text = node?.Latency ?? "— ms";
         PaintLatency(node?.Latency);
         LatencyText2.Text = node?.Latency ?? "—";
         EnsureLatency(node);
         ProtoText.Text = string.IsNullOrEmpty(s.SelectedProtocol) ? "—" : s.SelectedProtocol.ToUpperInvariant();
         AutoReconnectToggle.IsOn = SettingsStore.Current.AutoConnect;
+        AutoReconnectState.Text = SettingsStore.Current.AutoConnect
+            ? "当前：已开启" : "当前：未开启";
         PaintMode();
     }
     // Home latency must be a real measured ms, not "—":
@@ -172,7 +217,7 @@ public sealed partial class HomePage : Page
                 n => n.Id == AppState.Current.SelectedNodeId));
         MainWindow.Instance?.RefreshFooter();
         if (_connected) _ = RefreshExitIpAsync();
-        else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); SetSpeed(DownSpeed, 0); SetSpeed(UpSpeed, 0); }
+        else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; ExitIpRetry.Visibility = Visibility.Collapsed; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); SetSpeed(DownSpeed, 0); SetSpeed(UpSpeed, 0); }
         PowerButton.BorderBrush = new SolidColorBrush(_connected
             ? Windows.UI.Color.FromArgb(255, 0xD9, 0xF7, 0xEA)
             : Windows.UI.Color.FromArgb(255, 0xEA, 0xF4, 0xFF));
@@ -307,55 +352,91 @@ public sealed partial class HomePage : Page
         >= 1024 => $"{b / 1024.0:0.0} KB",
         _ => $"{b} B",
     };
-    // Round17: single ipify call failed on Yi's machine
-    // (获取失败 while connected). Probe several plain-text
-    // endpoints in rounds with backoff; the first answer that
-    // parses as a real IP wins. Nothing is fabricated: total
-    // failure still shows 获取失败.
+    // Round19: parallel race, see MakeHttp note. First real
+    // IP wins; total failure names the reason and offers a
+    // retry instead of 获取中 forever. Nothing is fabricated.
     private static readonly (string Url, bool Trace)[] ExitIpEndpoints =
     {
         ("https://www.cloudflare.com/cdn-cgi/trace", true),
         ("https://api.ipify.org", false),
         ("https://icanhazip.com", false),
         ("https://checkip.amazonaws.com", false),
+        ("https://ipinfo.io/ip", false),
+        ("https://ifconfig.me/ip", false),
     };
     private async Task RefreshExitIpAsync()
     {
         var gen = ++_exitIpGen;
         ExitIpText.Text = "获取中…";
         ExitIpSub.Text = "正在查询真实出口";
+        ExitIpRetry.Visibility = Visibility.Collapsed;
         // Let the tunnel settle before the first probe so the
         // answer reflects the exit, not the pre-connect route.
-        await Task.Delay(1500);
-        foreach (var backoffMs in new[] { 0, 2000, 4000, 8000 })
+        await Task.Delay(1200);
+        string reason = "查询无响应";
+        foreach (var backoffMs in new[] { 0, 3000, 6000 })
         {
+            if (!_connected || gen != _exitIpGen) return;
             if (backoffMs > 0) await Task.Delay(backoffMs);
-            foreach (var (url, trace) in ExitIpEndpoints)
+            var (ip, why) = await RaceExitIpAsync();
+            if (!_connected || gen != _exitIpGen) return;
+            if (ip != null)
             {
-                if (!_connected || gen != _exitIpGen) return;
-                var ip = await ProbeExitIpAsync(url, trace);
-                if (ip == null) continue;
-                if (!_connected || gen != _exitIpGen) return;
                 ExitIpText.Text = ip;
                 var node = AppState.Current.Nodes.FirstOrDefault(
                     n => n.Id == AppState.Current.SelectedNodeId);
                 ExitIpSub.Text = node != null ? node.DisplayName : "真实出口";
+                ExitIpRetry.Visibility = Visibility.Collapsed;
                 return;
             }
+            reason = why;
         }
         if (_connected && gen == _exitIpGen)
         {
             ExitIpText.Text = "获取失败";
-            ExitIpSub.Text = "出口 IP 查询未返回";
+            ExitIpSub.Text = $"查询失败：{reason}";
+            ExitIpRetry.Visibility = Visibility.Visible;
         }
     }
-    private static async Task<string?> ProbeExitIpAsync(string url, bool trace)
+    private static async Task<(string? Ip, string Reason)>
+        RaceExitIpAsync()
+    {
+        using var cts = new CancellationTokenSource(
+            TimeSpan.FromSeconds(5));
+        var tasks = ExitIpEndpoints
+            .SelectMany(ep => new[]
+            {
+                ProbeExitIpAsync(_httpDirect, ep.Url, ep.Trace, cts.Token),
+                ProbeExitIpAsync(_httpSystem, ep.Url, ep.Trace, cts.Token),
+            }).ToList();
+        var reasons = new List<string>();
+        while (tasks.Count > 0)
+        {
+            var done = await Task.WhenAny(tasks);
+            tasks.Remove(done);
+            var (ip, why) = await done;
+            if (ip != null)
+            {
+                cts.Cancel();
+                return (ip, "");
+            }
+            if (why.Length > 0) reasons.Add(why);
+        }
+        // Most common failure category is the honest summary.
+        var top = reasons.GroupBy(r => r)
+            .OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
+        return (null, top ?? "查询无响应");
+    }
+    private static async Task<(string? Ip, string Reason)>
+        ProbeExitIpAsync(HttpClient http, string url, bool trace,
+            CancellationToken ct)
     {
         try
         {
-            using var cts = new CancellationTokenSource(
-                TimeSpan.FromSeconds(5));
-            var body = await _http.GetStringAsync(url, cts.Token);
+            using var probeCts = CancellationTokenSource
+                .CreateLinkedTokenSource(ct);
+            probeCts.CancelAfter(TimeSpan.FromSeconds(4));
+            var body = await http.GetStringAsync(url, probeCts.Token);
             string? candidate = null;
             if (trace)
             {
@@ -366,12 +447,42 @@ public sealed partial class HomePage : Page
             else candidate = body.Trim();
             return candidate != null
                 && IPAddress.TryParse(candidate, out var parsed)
-                ? parsed.ToString() : null;
+                ? (parsed.ToString(), "") : (null, "返回内容异常");
         }
-        catch { return null; }
+        catch (OperationCanceledException)
+        {
+            return (null, ct.IsCancellationRequested ? "" : "连接超时");
+        }
+        catch (HttpRequestException ex)
+        {
+            return (null, ex.InnerException is
+                System.Net.Sockets.SocketException se
+                ? se.SocketErrorCode switch
+                {
+                    System.Net.Sockets.SocketError.HostNotFound
+                        or System.Net.Sockets.SocketError.NoData
+                        => "DNS 解析失败",
+                    System.Net.Sockets.SocketError.ConnectionRefused
+                        => "连接被拒绝",
+                    System.Net.Sockets.SocketError.TimedOut
+                        => "连接超时",
+                    _ => "网络不可达",
+                }
+                : "网络请求失败");
+        }
+        catch { return (null, "网络请求失败"); }
+    }
+    private void ExitIpRetry_Click(object sender, RoutedEventArgs e)
+    {
+        if (_connected) _ = RefreshExitIpAsync();
     }
     private void CopyIp_Click(object sender, RoutedEventArgs e)
     {
+        if (!IPAddress.TryParse(ExitIpText.Text, out _))
+        {
+            ShowInfo(InfoBarSeverity.Warning, "暂无可复制的出口 IP");
+            return;
+        }
         var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
         pkg.SetText(ExitIpText.Text);
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
@@ -389,6 +500,7 @@ public sealed partial class HomePage : Page
             SettingsStore.Current.Mode = mode;
             AppState.Current.Mode = mode;
             SettingsStore.Save();
+            PaintMode();
             ShowInfo(InfoBarSeverity.Informational,
                 "分流模式已保存，下次连接生效");
         }
@@ -401,11 +513,19 @@ public sealed partial class HomePage : Page
             "global" => 0, "rule" => 1, _ => 2,
         };
         _paintingMode = false;
+        ModeSub.Text = SettingsStore.Current.Mode switch
+        {
+            "global" => "全部流量走所选节点",
+            "rule" => "按规则决定直连或走节点",
+            _ => "自动选择每条连接的走向",
+        };
     }
     private void AutoReconnect_Toggled(object sender, RoutedEventArgs e)
     {
         SettingsStore.Current.AutoConnect = AutoReconnectToggle.IsOn;
         SettingsStore.Save();
+        AutoReconnectState.Text = AutoReconnectToggle.IsOn
+            ? "当前：已开启" : "当前：未开启";
     }
     private void SwitchNode_Click(object sender, RoutedEventArgs e) => MainWindow.Instance?.Navigate("nodes");
     private async void ManagePlan_Click(object sender, RoutedEventArgs e) =>

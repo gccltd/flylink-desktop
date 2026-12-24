@@ -421,22 +421,10 @@ public sealed partial class MainWindow : Window
     public void RefreshFooter()
     {
         var s = AppState.Current;
-        // Concept bottom-left, real data only: connection state,
-        // installed version, real plan name (never a fake 免费版).
-        FooterStatusText.Text = s.EngineState switch
-        {
-            "CONNECTED" => "已连接",
-            "BUSY" => "连接中…",
-            _ => "未连接",
-        };
-        FooterStatusDot.Fill = new SolidColorBrush(s.EngineState switch
-        {
-            "CONNECTED" => Color.FromArgb(255, 0x16, 0xA7, 0x79),
-            "BUSY" => Color.FromArgb(255, 0xD9, 0x7A, 0x06),
-            _ => Color.FromArgb(255, 0x89, 0x93, 0xA3),
-        });
-        FooterVersionText.Text =
-            $"v{UpdateChecker.CurrentVersion} · WinUI 3";
+        // Round19 (Yi): no always-on status/version card in the
+        // footer; only the account block (real plan name, never
+        // a fake 免费版) plus the update card when a strictly
+        // newer version exists (ShowUpdateCard).
         FooterPlan.Text = s.IsSignedIn ? s.PlanName : "未登录";
         FooterEmail.Text = s.Email ?? "点击登录 · 个人账户";
         FooterAvatarText.Text = string.IsNullOrEmpty(s.Email)
@@ -449,22 +437,25 @@ public sealed partial class MainWindow : Window
         await Windows.System.Launcher.LaunchUriAsync(
             new Uri("https://web.flinkvpn.com/#portal=marketplace"));
 
-    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    private UpdateChecker.UpdateAsset? _pendingUpdate;
+
+    /// <summary>Round19 (Yi): the bottom-left card appears only
+    /// for a strictly newer version (CheckLatestAsync already
+    /// enforces that); otherwise it stays collapsed and takes
+    /// no space. Shown even when the auto dialog was dismissed
+    /// with 稍后, so the reminder remains reachable.</summary>
+    public void ShowUpdateCard(UpdateChecker.UpdateAsset asset)
     {
-        // Yi 2026-12-24: update notification only when a newer
-        // version is actually found; no new version = no popup
-        // and no toast (manual check just flips the link text).
-        CheckUpdateButton.Content = "正在检查更新…";
-        var asset = await UpdateChecker.CheckLatestAsync();
-        if (asset == null)
-        {
-            CheckUpdateButton.Content = "已是最新版本";
-            await Task.Delay(2000);
-            CheckUpdateButton.Content = "检查更新 ›";
-            return;
-        }
-        CheckUpdateButton.Content = "检查更新 ›";
-        await OfferUpdateAsync(asset, manual: true);
+        _pendingUpdate = asset;
+        UpdateCardVersion.Text =
+            $"v{asset.Version} 可用（当前 v{UpdateChecker.CurrentVersion}）";
+        UpdateCard.Visibility = Visibility.Visible;
+    }
+
+    private async void UpdateCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate != null)
+            await OfferUpdateAsync(_pendingUpdate, manual: true);
     }
 
     private bool _updateDialogOpen;
@@ -474,6 +465,7 @@ public sealed partial class MainWindow : Window
     public async Task OfferUpdateAsync(UpdateChecker.UpdateAsset asset,
         bool manual)
     {
+        ShowUpdateCard(asset);
         if (_updateDialogOpen) return;
         if (!manual && SettingsStore.Current.DismissedUpdateVersion
                 == asset.Version) return;

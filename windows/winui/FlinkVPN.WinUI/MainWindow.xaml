@@ -54,21 +54,27 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.PaneFooter>
-                <StackPanel Margin="12,0,12,14" Spacing="10">
-                    <!-- Concept bottom-left: real status card. -->
-                    <Border Background="{ThemeResource CardPanelBrush}"
+                <StackPanel Margin="12,0,12,14">
+                    <!-- Round19 (Yi): update card exists ONLY when a
+                         strictly newer version was found; no new
+                         version = collapsed, no placeholder, the
+                         account block moves up. Manual check stays
+                         in Settings. Margin lives on the card so
+                         collapsing leaves no gap. -->
+                    <Border x:Name="UpdateCard" Visibility="Collapsed" Margin="0,0,0,10"
+                            Background="{ThemeResource CardPanelBrush}"
                             BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
                             CornerRadius="16" Padding="14,11">
                         <StackPanel Spacing="3">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Ellipse x:Name="FooterStatusDot" Width="9" Height="9" Fill="#8993A3" VerticalAlignment="Center" />
-                                <TextBlock x:Name="FooterStatusText" Text="未连接" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Ellipse Width="9" Height="9" Fill="#E5484D" VerticalAlignment="Center" />
+                                <TextBlock Text="发现新版本" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock x:Name="FooterVersionText" Text="" FontSize="12"
+                            <TextBlock x:Name="UpdateCardVersion" Text="" FontSize="12"
                                        Foreground="{ThemeResource TextSecondaryBrush}" />
-                            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="CheckUpdateButton" Content="检查更新 ›" Click="CheckUpdate_Click"
+                            <Button FontFamily="{StaticResource FlinkFontFamily}" Content="立即更新 ›" Click="UpdateCard_Click"
                                     Background="Transparent" BorderThickness="0" Padding="0,2"
-                                    Foreground="{StaticResource BrandPrimaryBrush}" FontSize="13"
+                                    Foreground="{StaticResource BrandPrimaryBrush}" FontSize="13" FontWeight="SemiBold"
                                     HorizontalAlignment="Left" />
                         </StackPanel>
                     </Border>

@@ -78,6 +78,7 @@ public sealed partial class SettingsPage : Page
                 await Task.Delay(2000);
                 return;
             }
+            MainWindow.Instance?.ShowUpdateCard(asset);
             // Capsule: silent service update first (no UAC, no
             // installer window, GUI relaunched by the watchdog);
             // /passive installer only as fallback.
