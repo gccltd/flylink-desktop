@@ -84,7 +84,7 @@
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="关闭窗口时" FontSize="15" FontWeight="Normal" />
                 </StackPanel>
-                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="CloseBox" Grid.Column="2" Width="190"
+                <ComboBox x:Name="CloseBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="最小化到托盘" Tag="tray" />
                     <ComboBoxItem Content="退出应用" Tag="exit" />
@@ -125,7 +125,7 @@
                     <TextBlock Text="按间隔自动同步订阅与套餐；节点页可随时手动刷新。"
                                FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
-                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="SyncIntervalBox" Grid.Column="2" Width="190"
+                <ComboBox x:Name="SyncIntervalBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="每 30 分钟" Tag="30" />
                     <ComboBoxItem Content="每 6 小时" Tag="360" />
@@ -140,7 +140,7 @@
                 </Border>
                 <TextBlock Grid.Column="1" Text="应用主题" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
-                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="ThemeBox" Grid.Column="2" Width="190"
+                <ComboBox x:Name="ThemeBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="跟随系统" Tag="system" />
                     <ComboBoxItem Content="浅色" Tag="light" />
@@ -154,7 +154,7 @@
                 </Border>
                 <TextBlock Grid.Column="1" Text="字体管理" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
-                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="FontSizeBox" Grid.Column="2" Width="190"
+                <ComboBox x:Name="FontSizeBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="标准" Tag="standard" />
                     <ComboBoxItem Content="大字" Tag="large" />
@@ -167,7 +167,7 @@
                 </Border>
                 <TextBlock Grid.Column="1" Text="界面语言" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
-                <ComboBox FontFamily="{StaticResource FlinkFontFamily}" x:Name="LanguageBox" Grid.Column="2" Width="190"
+                <ComboBox x:Name="LanguageBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
                     <ComboBoxItem Content="简体中文" Tag="zh" />
                     <ComboBoxItem Content="English" Tag="en" />

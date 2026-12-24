@@ -137,7 +137,7 @@
                         </StackPanel>
                     </Grid>
                 </Border>
-                <ComboBox x:Name="SortBox" FontFamily="{StaticResource FlinkFontFamily}" FontSize="15" FontWeight="Normal" Grid.Column="3" SelectedIndex="0" Width="128"
+                <ComboBox x:Name="SortBox" FontSize="15" FontWeight="Normal" Grid.Column="3" SelectedIndex="0" Width="128"
                           Background="Transparent" BorderThickness="0"
                           VerticalAlignment="Center" SelectionChanged="SortBox_SelectionChanged">
                     <ComboBoxItem Content="默认排序" />
