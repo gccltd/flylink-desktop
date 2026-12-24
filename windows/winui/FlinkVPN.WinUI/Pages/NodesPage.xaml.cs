@@ -10,6 +10,7 @@ namespace FlinkVPN.WinUI.Pages;
 public sealed partial class NodesPage : Page
 {
     private bool _busy;
+    private Storyboard? _modeStoryboard;
     private List<SplitRule>? _draft;
     private string _draftFallback = "proxy";
     private bool _drawerOpen;
@@ -82,6 +83,12 @@ public sealed partial class NodesPage : Page
         const double segmentSpacing = 2;
         var x = activeIndex * (segmentWidth + segmentSpacing);
         ModeIndicator.Width = segmentWidth;
+        // Rapid clicks (Yi round14): kill any in-flight slide
+        // before starting the next, otherwise overlapping
+        // storyboards fight over TranslateX/Scale and the fill
+        // lands cropped over the neighbouring label.
+        _modeStoryboard?.Stop();
+        _modeStoryboard = null;
         if (!animate)
         {
             ModeIndicatorTransform.TranslateX = x;
@@ -90,6 +97,8 @@ public sealed partial class NodesPage : Page
             return;
         }
         var fromX = ModeIndicatorTransform.TranslateX;
+        ModeIndicatorTransform.ScaleX = 1;
+        ModeIndicatorTransform.ScaleY = 1;
         var dir = Math.Sign(x - fromX);
         var sb = new Storyboard();
         var slide = new DoubleAnimationUsingKeyFrames();
@@ -129,6 +138,16 @@ public sealed partial class NodesPage : Page
             Storyboard.SetTargetProperty(squash, prop);
             sb.Children.Add(squash);
         }
+        // Land exactly on the segment, whatever the bounce did.
+        sb.Completed += (_, _) =>
+        {
+            if (_modeStoryboard != sb) return;
+            _modeStoryboard = null;
+            ModeIndicatorTransform.TranslateX = x;
+            ModeIndicatorTransform.ScaleX = 1;
+            ModeIndicatorTransform.ScaleY = 1;
+        };
+        _modeStoryboard = sb;
         sb.Begin();
     }
     private void Mode_Click(object sender, RoutedEventArgs e)

@@ -76,10 +76,15 @@
                 </Button>
             </NavigationView.PaneFooter>
             <Grid>
-                <!-- Round12 (Yi): no inset white panel / hard
-                     boundary; page sits on the same unified
-                     shell background as nav + title bar. -->
-                <Frame x:Name="ContentFrame" Margin="0,44,0,0" />
+                <!-- Round14 (Yi): nav + title bar share the shell
+                     background, but the content area is its own
+                     rounded panel again (round12 unification
+                     melted it into the window, wave bleeding
+                     through the lower half). -->
+                <Border Background="{ThemeResource PanelBrush}"
+                        CornerRadius="16" Margin="0,44,12,12">
+                    <Frame x:Name="ContentFrame" />
+                </Border>
                 <StackPanel Orientation="Horizontal" Spacing="14"
                             HorizontalAlignment="Right" VerticalAlignment="Top"
                             Margin="0,10,168,0">
