@@ -171,7 +171,7 @@ public sealed partial class MainWindow : Window
     }
 
     private void CaptionClose_Click(object sender, RoutedEventArgs e)
-        => AppWindow.Close();
+        => Close();
 
     private void Caption_PointerEntered(object sender,
         Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
