@@ -25,6 +25,7 @@ public sealed partial class NodesPage : Page
                     Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
                 Rules_Click(this, new RoutedEventArgs());
         };
+        ModeTrack.SizeChanged += (_, _) => ApplyMode();
         KeyDown += NodesPage_KeyDown;
     }
     private void Bind()
@@ -50,27 +51,86 @@ public sealed partial class NodesPage : Page
     }
     private static int ParseLatency(string v) =>
         int.TryParse(v.Replace("ms", "").Trim(), out var n) ? n : int.MaxValue;
-    private void ApplyMode()
+    private void ApplyMode(bool animate = false)
     {
         var mode = SettingsStore.Current.Mode;
         AppState.Current.Mode = mode;
+        Button? activeBtn = null;
         foreach (var (btn, tag) in new[] { (ModeGlobal, "global"), (ModeRule, "rule"), (ModeAuto, "auto") })
         {
             var active = tag == mode;
-            btn.Background = new SolidColorBrush(active
-                ? Windows.UI.Color.FromArgb(255,0x15,0x5C,0xFF)
-                : Windows.UI.Color.FromArgb(0,0,0,0));
+            if (active) activeBtn = btn;
             btn.Foreground = new SolidColorBrush(active
                 ? Microsoft.UI.Colors.White : SettingsStore.IsDark ? Windows.UI.Color.FromArgb(255,0xED,0xF3,0xFB) : Windows.UI.Color.FromArgb(255,0x20,0x29,0x38));
-            // FlinkType.Tab 16/600, TabSelected 650: SemiBold both,
-            // fill colour carries the selected state.
             btn.FontWeight = Microsoft.UI.Text.FontWeights.Medium;
         }
+        if (activeBtn == null || activeBtn.ActualWidth <= 0) return;
+        // Sliding indicator (Yi round13): blue fill travels to
+        // the selected segment with a small impact overshoot +
+        // squash, instead of swapping fills (which flickered
+        // grey-white under the default button template).
+        var x = activeBtn.TransformToVisual(ModeTrack)
+            .TransformPoint(new Windows.Foundation.Point(0, 0)).X;
+        var w = activeBtn.ActualWidth;
+        if (!animate)
+        {
+            ModeIndicatorTransform.TranslateX = x;
+            ModeIndicator.Width = w;
+            return;
+        }
+        var fromX = ModeIndicatorTransform.TranslateX;
+        var dir = Math.Sign(x - fromX);
+        var sb = new Storyboard();
+        var slide = new DoubleAnimationUsingKeyFrames();
+        slide.KeyFrames.Add(new EasingDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(150)),
+            Value = x + dir * 5,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        });
+        slide.KeyFrames.Add(new EasingDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(230)),
+            Value = x,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+        });
+        Storyboard.SetTarget(slide, ModeIndicatorTransform);
+        Storyboard.SetTargetProperty(slide, "TranslateX");
+        sb.Children.Add(slide);
+        var width = new DoubleAnimation
+        {
+            To = w, Duration = TimeSpan.FromMilliseconds(200),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(width, ModeIndicator);
+        Storyboard.SetTargetProperty(width, "Width");
+        sb.Children.Add(width);
+        // Impact squash on landing.
+        foreach (var prop in new[] { "ScaleX", "ScaleY" })
+        {
+            var squash = new DoubleAnimationUsingKeyFrames();
+            squash.KeyFrames.Add(new EasingDoubleKeyFrame
+            {
+                KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(150)),
+                Value = prop == "ScaleX" ? 1.05 : 0.94,
+            });
+            squash.KeyFrames.Add(new EasingDoubleKeyFrame
+            {
+                KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(250)),
+                Value = 1.0,
+                EasingFunction = new BackEase
+                    { EasingMode = EasingMode.EaseOut, Amplitude = 0.6 },
+            });
+            Storyboard.SetTarget(squash, ModeIndicatorTransform);
+            Storyboard.SetTargetProperty(squash, prop);
+            sb.Children.Add(squash);
+        }
+        sb.Begin();
     }
     private void Mode_Click(object sender, RoutedEventArgs e)
     {
         SettingsStore.Current.Mode = (sender as Button)?.Tag as string ?? "auto";
-        SettingsStore.Save(); ApplyMode();
+        SettingsStore.Save(); ApplyMode(animate: true);
         if (AppState.Current.EngineState == "CONNECTED")
             ShowInfo("模式已保存，下次连接生效。");
     }

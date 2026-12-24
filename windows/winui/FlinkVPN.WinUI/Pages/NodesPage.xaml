@@ -20,6 +20,69 @@
         <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#4A5A70" />
         <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#5B6B82" />
         <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="White" />
+        <!-- Round13 (Yi): mode segmented buttons - default
+             template swapped the blue fill for theme grey on
+             hover/press (grey-white flicker). Custom template:
+             transparent, hover = faint brand tint overlay,
+             press = deeper tint + slight scale. The blue fill
+             is the sliding indicator behind. -->
+        <Style x:Key="ModeButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="22,7" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="Root" Background="Transparent"
+                              RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="PressScale" />
+                            </Grid.RenderTransform>
+                            <Border x:Name="HoverTint" CornerRadius="8"
+                                    Background="#155CFF" Opacity="0" />
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}" />
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverTint"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0.08" Duration="0:0:0.12" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverTint"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0.16" Duration="0:0:0.08" />
+                                            <DoubleAnimation Storyboard.TargetName="PressScale"
+                                                             Storyboard.TargetProperty="ScaleX"
+                                                             To="0.96" Duration="0:0:0.08" />
+                                            <DoubleAnimation Storyboard.TargetName="PressScale"
+                                                             Storyboard.TargetProperty="ScaleY"
+                                                             To="0.96" Duration="0:0:0.08" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Root"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0.5" Duration="0:0:0.1" />
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Page.Resources>
     <Grid>
         <Grid Padding="36,28,36,24" RowDefinitions="Auto,Auto,Auto,*,Auto">
@@ -49,18 +112,26 @@
                 </StackPanel>
                 <Border Grid.Column="1" Background="{ThemeResource SubtleBrush}" CornerRadius="10" Padding="4"
                         Margin="28,0,0,0">
-                    <StackPanel Orientation="Horizontal" Spacing="2">
-                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeGlobal" Content="全局" Tag="global" Click="Mode_Click"
-                                Background="Transparent" BorderThickness="0" CornerRadius="8"
-                                Padding="22,7" />
-                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeRule" Content="规则" Tag="rule" Click="Mode_Click"
-                                Background="Transparent" BorderThickness="0" CornerRadius="8"
-                                Padding="22,7" />
-                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeAuto" Content="自动分流" Tag="auto" Click="Mode_Click"
-                                Background="{StaticResource BrandBlueBrush}" Foreground="White"
-                                BorderThickness="0" CornerRadius="8" Padding="22,7"
-                                FontWeight="Normal" />
-                    </StackPanel>
+                    <Grid x:Name="ModeTrack">
+                        <!-- Sliding indicator with impact bounce -->
+                        <Border x:Name="ModeIndicator" HorizontalAlignment="Left"
+                                VerticalAlignment="Stretch" Width="80"
+                                CornerRadius="8"
+                                Background="{StaticResource BrandBlueBrush}"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform>
+                                <CompositeTransform x:Name="ModeIndicatorTransform" />
+                            </Border.RenderTransform>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeGlobal" Content="全局" Tag="global" Click="Mode_Click"
+                                    Style="{StaticResource ModeButton}" />
+                            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeRule" Content="规则" Tag="rule" Click="Mode_Click"
+                                    Style="{StaticResource ModeButton}" />
+                            <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeAuto" Content="自动分流" Tag="auto" Click="Mode_Click"
+                                    Style="{StaticResource ModeButton}" FontWeight="Normal" />
+                        </StackPanel>
+                    </Grid>
                 </Border>
                 <ComboBox x:Name="SortBox" FontFamily="{StaticResource FlinkFontFamily}" FontSize="15" FontWeight="Normal" Grid.Column="3" SelectedIndex="0" Width="128"
                           Background="Transparent" BorderThickness="0"
