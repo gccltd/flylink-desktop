@@ -5,10 +5,6 @@
     xmlns:controls="using:FlinkVPN.WinUI.Controls"
     xmlns:toolkit="using:CommunityToolkit.WinUI.Controls">
     <Page.Resources>
-        <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="ms-appx:///CommunityToolkit.WinUI.Controls.Segmented/Segmented.xaml" />
-            </ResourceDictionary.MergedDictionaries>
         <!-- Round11: default Button template swaps Background to
              theme grey on PointerOver/Pressed/Disabled, washing
              the blue/green gradient to grey-white (Yi). Custom
@@ -62,7 +58,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        </ResourceDictionary>
     </Page.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
     <Grid Padding="32,20,32,18" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="10">
@@ -216,7 +211,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreyBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Layers" Width="15" Height="15" Stroke="#3A4658" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="分流模式" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <!-- .NET Foundation Community Toolkit Segmented
                          (official toolkit control, Yi 2026-12-24). -->
-                    <toolkit:Segmented x:Name="ModeSegmented" Style="{StaticResource ButtonSegmentedStyle}" HorizontalAlignment="Stretch"
+                    <toolkit:Segmented x:Name="ModeSegmented" HorizontalAlignment="Stretch"
                                        SelectionChanged="ModeSegmented_SelectionChanged">
                         <toolkit:SegmentedItem Content="全局模式" Tag="global" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
                         <toolkit:SegmentedItem Content="规则模式" Tag="rule" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
