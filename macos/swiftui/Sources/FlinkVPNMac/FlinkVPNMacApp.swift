@@ -88,13 +88,43 @@ struct CardTitle: View {
             Text(title).font(.headline) }
     }
 }
+/// Press feedback for every button (Windows hover/pressed parity):
+/// slight shrink + fade while pressed, animated.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+/// Hover feedback: light-blue wash + pointing-hand cursor.
+struct HoverHighlight: ViewModifier {
+    var corner: CGFloat = 12
+    @State private var hover = false
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: corner)
+                .fill(Color.blue.opacity(hover ? 0.07 : 0)))
+            .onHover { h in
+                hover = h
+                if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+            .animation(.easeOut(duration: 0.12), value: hover)
+    }
+}
+extension View {
+    func hoverHighlight(corner: CGFloat = 12) -> some View {
+        modifier(HoverHighlight(corner: corner))
+    }
+}
 /// Custom segmented control (Windows pill style; also renders in shots).
 struct SegControl: View {
     var options: [String]; @Binding var selection: Int
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options.indices, id: \.self) { i in
-                Button { selection = i } label: {
+                Button { withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) { selection = i } } label: {
                     VStack(spacing: 3) {
                         Text(options[i]).font(.callout.weight(selection == i ? .semibold : .regular))
                             .foregroundStyle(selection == i ? Color.primary : Color.secondary)
@@ -104,7 +134,7 @@ struct SegControl: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 6)
                     .background(selection == i ? Color.white.opacity(0.85) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 9))
-                }.buttonStyle(.plain)
+                }.buttonStyle(PressStyle())
             }
         }
         .padding(3)
@@ -115,13 +145,13 @@ struct SegControl: View {
 struct FlinkToggle: View {
     @Binding var isOn: Bool
     var body: some View {
-        Button { isOn.toggle() } label: {
+        Button { withAnimation(.spring(response: 0.28, dampingFraction: 0.75)) { isOn.toggle() } } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
                 Capsule().fill(isOn ? Color.blue : Color.gray.opacity(0.45))
                     .frame(width: 46, height: 26)
                 Circle().fill(Color.white).frame(width: 20, height: 20).padding(3)
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(PressStyle())
     }
 }
 struct FlinkProgress: View {
@@ -145,7 +175,7 @@ struct PrimaryButton: View {
                 .background(disabled ? Color.gray.opacity(0.5)
                                      : Color(red: 0.10, green: 0.42, blue: 1.0),
                             in: RoundedRectangle(cornerRadius: 11))
-        }.buttonStyle(.plain).disabled(disabled)
+        }.buttonStyle(PressStyle()).disabled(disabled)
     }
 }
 
@@ -158,7 +188,7 @@ struct PillButton: View {
                 .padding(.horizontal, 14).padding(.vertical, 7)
                 .background(Color.white.opacity(0.85), in: Capsule())
                 .overlay(Capsule().stroke(Color.gray.opacity(0.22)))
-        }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.5 : 1)
+        }.buttonStyle(PressStyle()).disabled(disabled).opacity(disabled ? 0.5 : 1)
     }
 }
 
@@ -267,6 +297,13 @@ struct ContentView: View {
     @State var page: Page = .home
     var forceLogin = false
     var body: some View {
+        // 未登录:整窗登录区,不进侧栏+内容面板(与 Windows 一致)。
+        if !state.isSignedIn || forceLogin {
+            ZStack {
+                GlassBackground()
+                LoginView()
+            }
+        } else {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 216)
@@ -284,16 +321,12 @@ struct ContentView: View {
                     VStack(spacing: 0) {
                         topBar
                         Group {
-                        if (!state.isSignedIn || forceLogin) && page != .settings {
-                            LoginView()
-                        } else {
                             switch page {
                             case .home: HomeView(goNodes: { page = .nodes })
                             case .nodes: NodesView()
                             case .account: AccountView()
                             case .settings: SettingsView()
                             }
-                        }
                         }
                     }
                 }
@@ -302,6 +335,7 @@ struct ContentView: View {
                     .stroke(Color.white.opacity(0.65), lineWidth: 1))
                 .padding(.top, 10).padding(.trailing, 10).padding(.bottom, 10)
             }
+        }
         }
     }
     private var sidebar: some View {
@@ -315,7 +349,7 @@ struct ContentView: View {
                     Text("Fast. Secure. Free.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 14).padding(.top, 40).padding(.bottom, 16)
+            .padding(.horizontal, 20).padding(.top, 52).padding(.bottom, 16) // logo 在红绿灯(关闭/缩放)按钮下方
             ForEach(Page.allCases) { p in
                 Button { page = p } label: {
                     HStack(spacing: 10) {
@@ -327,8 +361,9 @@ struct ContentView: View {
                     .padding(.horizontal, 12).padding(.vertical, 9)
                     .background(page == p ? Color.blue.opacity(0.14) : .clear,
                                 in: Capsule())
+                    .hoverHighlight(corner: 20)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
                 .padding(.horizontal, 10)
             }
             Spacer()
@@ -346,7 +381,7 @@ struct ContentView: View {
                     Text(state.email ?? "登录后同步套餐").font(.caption)
                         .foregroundStyle(.secondary).lineLimit(1)
                     Button("购买/续费套餐 ›") { openURL("https://web.flinkvpn.com/#portal=marketplace") }
-                        .buttonStyle(.plain).font(.caption.bold()).foregroundStyle(.blue)
+                        .buttonStyle(PressStyle()).font(.caption.bold()).foregroundStyle(.blue)
                     HStack(spacing: 5) {
                         Circle().fill(engine.connected ? .green : .gray).frame(width: 7, height: 7)
                         Text(engine.connected ? "已连接" : "未连接").font(.caption2).foregroundStyle(.secondary)
@@ -367,16 +402,16 @@ struct ContentView: View {
                 if let logo = logoImage() {
                     Image(nsImage: logo).resizable().frame(width: 24, height: 24)
                 }
-            }.buttonStyle(.plain).help("打开用户中心")
+            }.buttonStyle(PressStyle()).help("打开用户中心")
             Button { openURL("https://t.me/flyline_vpn_bot") } label: {
                 Image(systemName: "paperplane.fill").font(.system(size: 13))
                     .foregroundStyle(.white).frame(width: 26, height: 26)
                     .background(Color(red: 0.15, green: 0.62, blue: 0.92), in: Circle())
-            }.buttonStyle(.plain).help("Telegram")
+            }.buttonStyle(PressStyle()).help("Telegram")
             Button { openURL("https://github.com/gccltd/flylink-desktop") } label: {
                 GitHubMark().fill(Color(red: 0.09, green: 0.09, blue: 0.09))
                     .frame(width: 24, height: 24)
-            }.buttonStyle(.plain).help("GitHub")
+            }.buttonStyle(PressStyle()).help("GitHub")
             // Status capsule always visible like Windows
             if engine.connected, let since = engine.connectedSince {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -434,9 +469,9 @@ struct LoginView: View {
                     Button("服务条款") { openURL("https://flinkvpn.com/terms") }
                     Button("隐私政策") { openURL("https://flinkvpn.com/privacy") }
                 }
-                .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+                .buttonStyle(PressStyle()).font(.callout).foregroundStyle(.secondary)
             }
-            .padding(32).frame(width: 360)
+            .padding(.top, 56).padding(.horizontal, 36).padding(.bottom, 32).frame(width: 400) // logo 在红绿灯按钮下方
             Divider()
             // Right form
             VStack(alignment: .leading, spacing: 16) {
@@ -468,17 +503,17 @@ struct LoginView: View {
                 HStack(spacing: 6) {
                     Text("还没有账户？").foregroundStyle(.secondary)
                     Button("注册") { openURL("https://web.flinkvpn.com/web/register/") }
-                        .buttonStyle(.plain).foregroundStyle(.blue).bold()
+                        .buttonStyle(PressStyle()).foregroundStyle(.blue).bold()
                     Spacer()
                     Button { openURL("https://t.me/flyline_vpn_bot") } label: {
                         Image(systemName: "paperplane.fill").foregroundStyle(.white)
                             .frame(width: 28, height: 28)
                             .background(Color(red: 0.15, green: 0.62, blue: 0.92), in: Circle())
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(PressStyle())
                     Button { openURL("https://github.com/gccltd/flylink-desktop") } label: {
                         GitHubMark().fill(Color(red: 0.09, green: 0.09, blue: 0.09))
                             .frame(width: 26, height: 26)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(PressStyle())
                 }
                 .font(.callout)
                 Spacer()
@@ -524,7 +559,7 @@ struct HomeView: View {
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(Color.gray.opacity(0.10), in: Capsule())
-                        Button("切换节点 ›") { goNodes() }.buttonStyle(.plain).foregroundStyle(.blue).bold()
+                        Button("切换节点 ›") { goNodes() }.buttonStyle(PressStyle()).foregroundStyle(.blue).bold()
                     }
                 }
                 HStack(spacing: 14) {
@@ -560,7 +595,7 @@ struct HomeView: View {
                                 if engine.connected {
                                     Button { Task { await engine.fetchExitIP() } } label: {
                                         Image(systemName: "arrow.clockwise")
-                                    }.buttonStyle(.plain)
+                                    }.buttonStyle(PressStyle())
                                 }
                             }
                             Text(engine.connected ? "当前真实出口" : "连接后显示真实出口")
@@ -631,7 +666,7 @@ struct HomeView: View {
                                            startPoint: .top, endPoint: .bottom), in: Circle())
                 .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 1))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .disabled(engine.connecting)
         }
         .frame(maxWidth: .infinity).frame(height: 196)
@@ -701,7 +736,7 @@ struct NodesView: View {
                 }
                 Spacer()
                 PillButton(title: probing ? "测速中…" : "刷新延迟", disabled: probing) { probeAll() }
-                PillButton(title: "同步") {
+                PillButton(title: state.syncState == "同步中…" ? "同步中…" : "同步", disabled: state.syncState == "同步中…") {
                     Task {
                         if state.authKind == "sublink",
                            let link = state.keychainGet("sublink") { await state.syncSubLink(link) }
@@ -739,8 +774,9 @@ struct NodesView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(
                                     state.selectedNode == node.name ? Color.blue.opacity(0.55)
                                                                     : Color.white.opacity(0.4)))
+                                .hoverHighlight(corner: 14)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressStyle())
                             .disabled(node.info)
                         }
                     }
@@ -799,7 +835,7 @@ struct AccountView: View {
                             }
                             Spacer()
                             Text(state.syncState).font(.caption).foregroundStyle(.secondary)
-                            PillButton(title: "同步") {
+                            PillButton(title: state.syncState == "同步中…" ? "同步中…" : "同步", disabled: state.syncState == "同步中…") {
                                 Task {
                                     if state.authKind == "sublink",
                                        let link = state.keychainGet("sublink") { await state.syncSubLink(link) }
@@ -851,7 +887,8 @@ struct AccountView: View {
                             .background(ZStack { RoundedRectangle(cornerRadius: 14).fill(.ultraThinMaterial)
                                                  RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.45)) })
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.6)))
-                        }.buttonStyle(.plain)
+                            .hoverHighlight(corner: 14)
+                        }.buttonStyle(PressStyle())
                     }
                 }
                 GlassCard {
@@ -983,7 +1020,7 @@ struct MenuBarView: View {
                 Spacer()
                 Button { openURL("https://web.flinkvpn.com") } label: {
                     Image(systemName: "gearshape").foregroundStyle(.secondary)
-                }.buttonStyle(.plain)
+                }.buttonStyle(PressStyle())
             }
             // Big power + status + timer
             VStack(spacing: 8) {
@@ -997,7 +1034,7 @@ struct MenuBarView: View {
                             : [.blue, Color(red: 0.1, green: 0.45, blue: 1)],
                             startPoint: .top, endPoint: .bottom), in: Circle())
                         .overlay(Circle().stroke(Color.white.opacity(0.55)))
-                }.buttonStyle(.plain).disabled(engine.connecting)
+                }.buttonStyle(PressStyle()).disabled(engine.connecting)
                 if engine.connected, let since = engine.connectedSince {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         Text("已连接 \(elapsedText(since))").font(.headline).foregroundStyle(.green)
