@@ -6,7 +6,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
-                <ResourceDictionary Source="Themes/DropdownTheme.xaml" />
+                <ResourceDictionary Source="Themes/ControlTheme.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <!-- Round7 type parity: the same subset Noto Sans SC
                  variable font Compose bundles (FlinkType.kt:
@@ -39,6 +39,48 @@
                 <Setter Property="Margin" Value="0,1" />
             </Style>
             <Style TargetType="ComboBox">
+                <Style.Resources>
+                    <!-- Lightweight styling scope: item template
+                         ThemeResource lookup does not reach app
+                         dictionaries (round15 capture: panel
+                         white but selected stayed system cyan). -->
+                    <ResourceDictionary>
+                        <ResourceDictionary.ThemeDictionaries>
+                    <ResourceDictionary x:Key="Light">
+                            <SolidColorBrush x:Key="ComboBoxItemBackground" Color="Transparent" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#EAF3FF" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundPressed" Color="#DCEBFF" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#EAF3FF" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#DCEBFF" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="#CFE4FF" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedUnfocused" Color="#EAF3FF" />
+                            <SolidColorBrush x:Key="ComboBoxItemForeground" Color="#202938" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundPointerOver" Color="#202938" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundPressed" Color="#202938" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundSelected" Color="#155CFF" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPointerOver" Color="#155CFF" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPressed" Color="#155CFF" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedUnfocused" Color="#155CFF" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Dark">
+                            <SolidColorBrush x:Key="ComboBoxItemBackground" Color="Transparent" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#1D3352" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundPressed" Color="#24426A" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#1D3352" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#24426A" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="#2A4E7E" />
+                            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedUnfocused" Color="#1D3352" />
+                            <SolidColorBrush x:Key="ComboBoxItemForeground" Color="#EDF3FB" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundPointerOver" Color="#EDF3FB" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundPressed" Color="#EDF3FB" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundSelected" Color="#7FB2FF" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPointerOver" Color="#7FB2FF" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPressed" Color="#7FB2FF" />
+                            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedUnfocused" Color="#7FB2FF" />
+                    </ResourceDictionary>
+                        </ResourceDictionary.ThemeDictionaries>
+                    </ResourceDictionary>
+                </Style.Resources>
                 <Setter Property="CornerRadius" Value="10" />
                 <Setter Property="FontFamily"
                         Value="{StaticResource FlinkFontFamily}" />
@@ -93,16 +135,6 @@
                     <SolidColorBrush x:Key="AtlasOverlayBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#EAF2FF" />
                     <SolidColorBrush x:Key="RowPressedBrush" Color="#DCEBFF" />
-                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#DCEBFF" />
-                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#DCEBFF" />
-                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#CFE4FF" />
-                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#155CFF" />
-                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="#155CFF" />
-                    <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="#EAF3FF" />
-                    <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
-                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#EAF3FF" />
-                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#EAF3FF" />
-                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#DCEBFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="0,1">
@@ -124,16 +156,6 @@
                     <SolidColorBrush x:Key="AtlasOverlayBrush" Color="#D90B1420" />
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#1D3352" />
                     <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
-                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#1D3352" />
-                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#1D3352" />
-                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#24426A" />
-                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#7FB2FF" />
-                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="#7FB2FF" />
-                    <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="#16273E" />
-                    <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
-                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#1D3352" />
-                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#1D3352" />
-                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#24426A" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
