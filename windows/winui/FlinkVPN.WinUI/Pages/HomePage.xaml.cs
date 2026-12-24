@@ -80,7 +80,6 @@ public sealed partial class HomePage : Page
             ? Windows.UI.Color.FromArgb(255, 0x0E, 0x9F, 0x6E)
             : SettingsStore.IsDark ? Windows.UI.Color.FromArgb(255, 0xED, 0xF3, 0xFB) : Windows.UI.Color.FromArgb(255, 0x20, 0x29, 0x38));
         StatusCapsuleText.Text = StatusText.Text;
-        StatusCapsuleText.Foreground = StatusText.Foreground;
         StatusDot.Fill = new SolidColorBrush(_connected
             ? Windows.UI.Color.FromArgb(255, 0x16, 0xA7, 0x79)
             : state == "BUSY"

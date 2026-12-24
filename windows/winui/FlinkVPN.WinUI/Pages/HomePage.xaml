@@ -92,11 +92,10 @@
                 <StackPanel Orientation="Horizontal" Spacing="9">
                     <Ellipse x:Name="StatusDot" Width="10" Height="10"
                              Fill="#8993A3" VerticalAlignment="Center" />
-                    <TextBlock x:Name="StatusCapsuleText" Text="未连接"
+                    <TextBlock x:Name="StatusCapsuleText" Text="未连接" Foreground="#202938"
                                FontSize="14" FontWeight="Normal"
                                VerticalAlignment="Center" />
-                    <TextBlock x:Name="StatusTimer" Text="" FontSize="14"
-                               Foreground="{ThemeResource TextSecondaryBrush}"
+                    <TextBlock x:Name="StatusTimer" Text="" FontSize="14" Foreground="#5B6B82"
                                VerticalAlignment="Center" />
                 </StackPanel>
             </Border>
