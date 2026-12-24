@@ -30,7 +30,7 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Padding" Value="22,7" />
+            <Setter Property="Padding" Value="10,7" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -115,7 +115,7 @@
                     <Grid x:Name="ModeTrack">
                         <!-- Sliding indicator with impact bounce -->
                         <Border x:Name="ModeIndicator" HorizontalAlignment="Left"
-                                VerticalAlignment="Stretch" Width="92"
+                                VerticalAlignment="Stretch" Width="96"
                                 CornerRadius="8"
                                 Background="{StaticResource BrandBlueBrush}"
                                 RenderTransformOrigin="0.5,0.5">
@@ -129,11 +129,11 @@
                                  index, so it can never bleed over the
                                  neighbouring label (Yi round14 crop). -->
                             <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeGlobal" Content="全局" Tag="global" Click="Mode_Click"
-                                    Style="{StaticResource ModeButton}" Width="92" />
+                                    Style="{StaticResource ModeButton}" Width="96" />
                             <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeRule" Content="规则" Tag="rule" Click="Mode_Click"
-                                    Style="{StaticResource ModeButton}" Width="92" />
+                                    Style="{StaticResource ModeButton}" Width="96" />
                             <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="ModeAuto" Content="自动分流" Tag="auto" Click="Mode_Click"
-                                    Style="{StaticResource ModeButton}" Width="92" FontWeight="Normal" />
+                                    Style="{StaticResource ModeButton}" Width="96" FontWeight="Normal" />
                         </StackPanel>
                     </Grid>
                 </Border>

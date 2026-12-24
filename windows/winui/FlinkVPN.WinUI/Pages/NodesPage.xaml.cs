@@ -79,7 +79,7 @@ public sealed partial class NodesPage : Page
         // is exactly one segment wide and positioned purely by
         // index. Measuring button ActualWidth let the fill bleed
         // over the neighbouring label (规则 cropped by blue).
-        const double segmentWidth = 92;
+        const double segmentWidth = 96;
         const double segmentSpacing = 2;
         var x = activeIndex * (segmentWidth + segmentSpacing);
         ModeIndicator.Width = segmentWidth;
