@@ -10,6 +10,7 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        Loaded += (_, _) => Controls.DropdownChrome.Attach(this);
         var s = SettingsStore.Current;
         AutoStartToggle.IsOn = s.AutoStart;
         AutoConnectToggle.IsOn = s.AutoConnect;

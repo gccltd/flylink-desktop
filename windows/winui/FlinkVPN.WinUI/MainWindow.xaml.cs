@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace FlinkVPN.WinUI;
@@ -117,6 +118,21 @@ public sealed partial class MainWindow : Window
     private WndProc? _wndProc;
     private IntPtr _prevWndProc;
 
+
+    private void ApplyCaptionColors()
+    {
+        var dark = RootGrid.ActualTheme == ElementTheme.Dark;
+        var bar = AppWindow.TitleBar;
+        bar.ButtonBackgroundColor = Colors.Transparent;
+        bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        bar.ButtonForegroundColor = dark ? Color.FromArgb(255, 237, 243, 251) : Color.FromArgb(255, 32, 41, 56);
+        bar.ButtonInactiveForegroundColor = dark ? Color.FromArgb(255, 159, 176, 195) : Color.FromArgb(255, 137, 147, 163);
+        bar.ButtonHoverBackgroundColor = dark ? Color.FromArgb(255, 29, 51, 82) : Color.FromArgb(255, 227, 238, 255);
+        bar.ButtonHoverForegroundColor = bar.ButtonForegroundColor;
+        bar.ButtonPressedBackgroundColor = dark ? Color.FromArgb(255, 36, 66, 106) : Color.FromArgb(255, 207, 228, 255);
+        bar.ButtonPressedForegroundColor = bar.ButtonForegroundColor;
+    }
+
     private void ApplyLanguage()
     {
         NavHome.Content = SettingsStore.Tr("连接首页", "Home");
@@ -141,6 +157,13 @@ public sealed partial class MainWindow : Window
         // squeezed the window to half size at 200% (Yi 2026-12-24).
         WindowChrome.ResizeLogicalCentered(this, 1120, 744);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        // Round16 (Yi, v0.2.0 real machine): system caption
+        // hover was a dark grey block clipped by the rounded
+        // window corner, glyphs near-invisible on the light
+        // shell. Theme the caption buttons: transparent rest,
+        // light-blue hover/pressed, dark glyphs (dark twin).
+        ApplyCaptionColors();
+        RootGrid.ActualThemeChanged += (_, _) => ApplyCaptionColors();
         AppWindow.Closing += (_, e) =>
         {
             if (_exiting) return;
