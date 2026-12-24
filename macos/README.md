@@ -30,3 +30,12 @@ licenses/SBOM 校验进包：
 PacketTunnel/引擎，不能当可用的 macOS VPN 客户端分发。
 Windows MSI 同批补齐 Lucide/Noto 随包（`windows/ci/Stage-Engine.ps1`
 暂存 + SBOM 条目 + CI 安装后校验清单）。
+
+## SwiftUI 原生壳（macos/swiftui，2026-12-24）
+
+Yi 定 Mac 用原生：SwiftUI 四页（首页/节点/账户/设置）+ 菜单栏，
+通用包 arm64+x86_64，最低 macOS 13（2018 Intel 老 Mac 可装验 UI）。
+IPC 契约按 Windows EngineIpcClient 移植（白名单/64KiB/hello），
+但 PacketTunnel entitlement 未获批、引擎未接入：电源键如实提示
+未接入，不造假连接。CI `macos-swiftui.yml` 出 .app zip+dmg
+（ad-hoc 签名，未公证，Gatekeeper 首次打开会警告）+ 页面渲染截图。
