@@ -52,7 +52,7 @@ public static class SettingsStore
 
     /// <summary>Effective dark for code-drawn colours: explicit
     /// dark, or system + Windows app theme dark.</summary>
-    public static bool IsDark => Current.Theme switch
+    public static bool IsDark => (Environment.GetEnvironmentVariable("FLINK_CAPTURE_THEME") ?? Current.Theme) switch
     {
         "dark" => true,
         "light" => false,
