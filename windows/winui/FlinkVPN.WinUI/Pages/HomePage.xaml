@@ -97,9 +97,9 @@
         </Grid>
 
         <Grid Grid.Row="1" HorizontalAlignment="Center" Width="170" Height="158">
-            <Ellipse Width="240" Height="240" HorizontalAlignment="Center" VerticalAlignment="Center"
+            <Ellipse x:Name="PowerHalo" Width="240" Height="240" RenderTransformOrigin="0.5,0.5" HorizontalAlignment="Center" VerticalAlignment="Center"
                      Fill="{ThemeResource HomeGlowBrush}" IsHitTestVisible="False" />
-            <Ellipse Width="156" Height="156" HorizontalAlignment="Center" VerticalAlignment="Center"
+            <Ellipse x:Name="PowerRing" Width="156" Height="156" RenderTransformOrigin="0.5,0.5" HorizontalAlignment="Center" VerticalAlignment="Center"
                      Stroke="#B9D4F5" StrokeThickness="1.5" StrokeDashArray="3 5" Opacity="0.7" />
             <Ellipse Width="140" Height="140" HorizontalAlignment="Center" VerticalAlignment="Center"
                      Stroke="#FFFFFF" StrokeThickness="7" Opacity="0.8" />

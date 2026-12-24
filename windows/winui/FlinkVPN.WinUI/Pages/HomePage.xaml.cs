@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 
 namespace FlinkVPN.WinUI.Pages;
 
@@ -15,6 +16,7 @@ public sealed partial class HomePage : Page
     private bool _hasSample;
     private static readonly HttpClient _http = MakeHttp();
     private int _exitIpGen;
+    private Storyboard? _breath;
     private static HttpClient MakeHttp()
     {
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
@@ -41,7 +43,7 @@ public sealed partial class HomePage : Page
         {
             ApplyAccount(); await RefreshStatusAsync(); _tick.Start();
         };
-        Unloaded += (_, _) => _tick.Stop();
+        Unloaded += (_, _) => { _tick.Stop(); _breath?.Stop(); };
     }
     private void ApplyAccount()
     {
@@ -124,12 +126,53 @@ public sealed partial class HomePage : Page
                 },
             },
         };
+        StartBreathing(_connected);
         if (_connected) _ = RefreshExitIpAsync();
         else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); SetSpeed(DownSpeed, 0); SetSpeed(UpSpeed, 0); }
         PowerButton.BorderBrush = new SolidColorBrush(
             Windows.UI.Color.FromArgb(255, 0xEA, 0xF4, 0xFF));
     }
 
+    // Power halo breathing: ~2.8s soft cycle (opacity + scale,
+    // auto-reverse), stronger when connected, faint when not.
+    // Two lightweight property animations; hover/press feedback
+    // on the button itself is untouched.
+    private void StartBreathing(bool connected)
+    {
+        _breath?.Stop();
+        var scale = new ScaleTransform();
+        PowerHalo.RenderTransform = scale;
+        var ringScale = new ScaleTransform();
+        PowerRing.RenderTransform = ringScale;
+        var dur = new Duration(TimeSpan.FromMilliseconds(1400));
+        DoubleAnimation Anim(double from, double to) => new()
+        {
+            From = from, To = to, Duration = dur,
+            AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase
+                { EasingMode = EasingMode.EaseInOut },
+        };
+        var sb = new Storyboard();
+        void Add(DependencyObject target, string prop,
+            DoubleAnimation a)
+        {
+            Storyboard.SetTarget(a, target);
+            Storyboard.SetTargetProperty(a, prop);
+            sb.Children.Add(a);
+        }
+        Add(PowerHalo, "Opacity",
+            Anim(connected ? 0.55 : 0.22, connected ? 1.0 : 0.45));
+        var haloTo = connected ? 1.13 : 1.05;
+        Add(scale, "ScaleX", Anim(1.0, haloTo));
+        Add(scale, "ScaleY", Anim(1.0, haloTo));
+        Add(PowerRing, "Opacity",
+            Anim(connected ? 0.45 : 0.3, connected ? 0.95 : 0.55));
+        var ringTo = connected ? 1.045 : 1.02;
+        Add(ringScale, "ScaleX", Anim(1.0, ringTo));
+        Add(ringScale, "ScaleY", Anim(1.0, ringTo));
+        _breath = sb;
+        sb.Begin();
+    }
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
     {
         PowerButton.IsEnabled = false;
