@@ -13,7 +13,8 @@ struct NodeItem: Identifiable, Equatable {
 final class AppState: ObservableObject {
     static let shared = AppState()
     @Published var email: String? = nil
-    @Published var authKind: String = ""        // web | sublink
+    @Published var authKind: String = ""        // cognito | web | sublink
+    @Published var totpRequired = false         // MFA challenge pending
     @Published var nodes: [NodeItem] = []
     @Published var selectedNode: String = ""
     @Published var planName: String = ""
@@ -25,6 +26,9 @@ final class AppState: ObservableObject {
     @Published var busy: String? = nil
     var accessToken: String? = nil
     var refreshToken: String? = nil
+    private var totpSession: String? = nil
+    private var totpUsername: String? = nil
+    private var totpRemember = true
     var accountId: String? = nil
     var artifactYAML: String? = nil   // retained subscription config (0600 file too)
     var isSignedIn: Bool { email != nil || authKind == "sublink" }
@@ -78,6 +82,12 @@ final class AppState: ObservableObject {
             Task { await syncSubLink(link) }
             return
         }
+        if let refresh = keychainGet("cognito-refresh"), let mail = keychainGet("email") {
+            refreshToken = refresh; email = mail; authKind = "cognito"
+            accountId = keychainGet("account-id")
+            Task { await refreshCognitoAndSync() }
+            return
+        }
         if let refresh = keychainGet("web-refresh"), let mail = keychainGet("email") {
             refreshToken = refresh; email = mail; authKind = "web"
             accountId = keychainGet("account-id")
@@ -91,8 +101,11 @@ final class AppState: ObservableObject {
         }
         email = nil; authKind = ""; nodes = []; selectedNode = ""
         accessToken = nil; refreshToken = nil; accountId = nil
+        totpRequired = false; totpSession = nil; totpUsername = nil
         planName = ""; usageText = ""; usageFraction = nil; remainingText = ""; syncState = "未同步"
-        for k in ["web-refresh", "email", "account-id", "sublink"] { keychainSet(k, nil) }
+        for k in ["web-refresh", "cognito-refresh", "email", "account-id", "sublink"] {
+            keychainSet(k, nil)
+        }
         try? FileManager.default.removeItem(at: supportDir.appendingPathComponent("subscription.yaml"))
         artifactYAML = nil
     }
@@ -131,6 +144,210 @@ final class AppState: ObservableObject {
         try await jsonPost(apiOrigin + "/api/write/v1" + suffix, body)
     }
 
+    // MARK: Email/password login (Cognito SRP, Windows parity)
+    /// Same flow as Windows AccountSync.LoginAsync: bootstrap
+    /// USER_PASSWORD_AUTH (result ignored, SRP decides), then
+    /// USER_SRP_AUTH -> PASSWORD_VERIFIER, then either signed
+    /// in or a SOFTWARE_TOKEN_MFA (TOTP 验证码) challenge.
+    /// Passwords/tokens are never logged or stored plaintext;
+    /// only the refresh token goes to Keychain when 记住我.
+    func loginWithEmail(email rawEmail: String, password: String,
+                        remember: Bool) async {
+        let mail = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard mail.contains("@"), !password.isEmpty else {
+            notice = "请填写邮箱和密码。"; return
+        }
+        busy = "正在登录…"; notice = nil
+        defer { busy = nil }
+        do {
+            _ = try? await cognitoCall("InitiateAuth", [
+                "AuthFlow": "USER_PASSWORD_AUTH",
+                "ClientId": SRP.bootstrapClientId,
+                "AuthParameters": ["USERNAME": mail, "PASSWORD": password],
+            ])
+            let (smallA, largeA) = SRP.clientKey()
+            let initiate = try await cognitoCall("InitiateAuth", [
+                "AuthFlow": "USER_SRP_AUTH",
+                "ClientId": SRP.mainClientId,
+                "AuthParameters": ["USERNAME": mail,
+                                   "SRP_A": largeA.hexString],
+            ])
+            guard initiate["ChallengeName"] as? String == "PASSWORD_VERIFIER",
+                  let parms = initiate["ChallengeParameters"] as? [String: Any],
+                  let userId = parms["USER_ID_FOR_SRP"] as? String,
+                  let secretBlock = parms["SECRET_BLOCK"] as? String,
+                  let serverB = parms["SRP_B"] as? String,
+                  let salt = parms["SALT"] as? String else {
+                throw cognitoFailure(initiate)
+            }
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: "en_US")
+            fmt.timeZone = TimeZone(identifier: "UTC")
+            fmt.dateFormat = "EEE MMM d HH:mm:ss 'UTC' yyyy"
+            let timestamp = fmt.string(from: Date())
+            guard let signature = SRP.signature(
+                userId: userId, password: password, smallA: smallA,
+                largeA: largeA, serverBHex: serverB, saltHex: salt,
+                secretBlockBase64: secretBlock, timestamp: timestamp) else {
+                throw Err("服务器返回了无法识别的数据，请稍后重试。")
+            }
+            let response = try await cognitoCall("RespondToAuthChallenge", [
+                "ChallengeName": "PASSWORD_VERIFIER",
+                "ClientId": SRP.mainClientId,
+                "ChallengeResponses": [
+                    "USERNAME": userId,
+                    "PASSWORD_CLAIM_SECRET_BLOCK": secretBlock,
+                    "PASSWORD_CLAIM_SIGNATURE": signature,
+                    "TIMESTAMP": timestamp,
+                ],
+            ])
+            try await cognitoOutcome(response, email: mail, remember: remember)
+        } catch {
+            notice = (error as? LocalizedError)?.errorDescription
+                ?? "登录失败，请核对邮箱和密码后重试。"
+        }
+    }
+
+    func submitTotp(code rawCode: String) async {
+        let code = rawCode.trimmingCharacters(in: .whitespaces)
+        guard let session = totpSession, let username = totpUsername else {
+            totpRequired = false; return
+        }
+        guard code.count == 6, code.allSatisfy(\.isNumber) else {
+            notice = "请输入 6 位验证码。"; return
+        }
+        busy = "正在验证…"; notice = nil
+        defer { busy = nil }
+        do {
+            let response = try await cognitoCall("RespondToAuthChallenge", [
+                "ChallengeName": "SOFTWARE_TOKEN_MFA",
+                "ClientId": SRP.mainClientId,
+                "Session": session,
+                "ChallengeResponses": ["USERNAME": username,
+                                       "SOFTWARE_TOKEN_MFA_CODE": code],
+            ])
+            try await cognitoOutcome(response, email: username,
+                                     remember: totpRemember)
+            if totpRequired {
+                notice = "动态验证码不正确，请核对后重试。"
+            }
+        } catch {
+            notice = (error as? LocalizedError)?.errorDescription
+                ?? "动态验证码不正确或已过期，请重试。"
+        }
+    }
+
+    private func cognitoOutcome(_ response: [String: Any], email mail: String,
+                                remember: Bool) async throws {
+        if let auth = response["AuthenticationResult"] as? [String: Any],
+           let access = auth["AccessToken"] as? String {
+            let refresh = auth["RefreshToken"] as? String
+            // Verify account before committing identity (Windows
+            // AccountIdAsync): /me must report an active account.
+            let me = try await jsonGet("/api/read/v1/me", token: access)
+            guard let account = me["account"] as? [String: Any],
+                  account["status"] as? String == "active",
+                  let acct = account["id"] as? String else {
+                throw Err("登录已过期，请重新登录。")
+            }
+            accessToken = access; refreshToken = refresh
+            email = mail; accountId = acct; authKind = "cognito"
+            totpRequired = false; totpSession = nil; totpUsername = nil
+            keychainSet("sublink", nil); keychainSet("web-refresh", nil)
+            if remember, let refresh {
+                keychainSet("cognito-refresh", refresh)
+                keychainSet("email", mail); keychainSet("account-id", acct)
+            } else {
+                keychainSet("cognito-refresh", nil)
+                keychainSet("email", nil); keychainSet("account-id", nil)
+            }
+            notice = "登录成功，正在同步…"
+            await syncPortal()
+            return
+        }
+        if response["ChallengeName"] as? String == "SOFTWARE_TOKEN_MFA",
+           let session = response["Session"] as? String, !session.isEmpty {
+            totpSession = session; totpUsername = mail
+            totpRemember = remember; totpRequired = true
+            notice = "请输入验证器上的 6 位验证码。"
+            return
+        }
+        throw cognitoFailure(response)
+    }
+
+    private func refreshCognitoAndSync() async {
+        guard let refreshToken else { return }
+        do {
+            let response = try await cognitoCall("InitiateAuth", [
+                "AuthFlow": "REFRESH_TOKEN_AUTH",
+                "ClientId": SRP.mainClientId,
+                "AuthParameters": ["REFRESH_TOKEN": refreshToken],
+            ], sessionContext: true)
+            guard let auth = response["AuthenticationResult"] as? [String: Any],
+                  let access = auth["AccessToken"] as? String else {
+                throw Err("登录已过期，请重新登录。")
+            }
+            accessToken = access
+            if let newRefresh = auth["RefreshToken"] as? String {
+                self.refreshToken = newRefresh
+                keychainSet("cognito-refresh", newRefresh)
+            }
+            await syncPortal()
+        } catch {
+            syncState = "登录已过期"
+            notice = "登录已过期，请重新登录。"
+            email = nil; authKind = ""
+        }
+    }
+
+    private func cognitoCall(_ action: String, _ body: [String: Any],
+                             sessionContext: Bool = false) async throws -> [String: Any] {
+        var req = URLRequest(url: URL(string: SRP.cognitoEndpoint)!)
+        req.httpMethod = "POST"
+        req.setValue("AWSCognitoIdentityProviderService.\(action)",
+                     forHTTPHeaderField: "X-Amz-Target")
+        req.setValue("application/x-amz-json-1.1",
+                     forHTTPHeaderField: "Content-Type")
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.timeoutInterval = 25
+        let data: Data; let resp: URLResponse
+        do { (data, resp) = try await URLSession.shared.data(for: req) }
+        catch { throw Err("网络连接失败，请检查网络后重试。") }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let obj = (try? JSONSerialization.jsonObject(with: data))
+            as? [String: Any] ?? [:]
+        if !(200..<300).contains(status) {
+            throw cognitoFailure(obj, sessionContext: sessionContext)
+        }
+        return obj
+    }
+
+    /// Error wording mirrors Windows LoginFailure.
+    private func cognitoFailure(_ root: [String: Any],
+                                sessionContext: Bool = false) -> Err {
+        let type = root["__type"] as? String ?? ""
+        if type.contains("TooManyRequests") || type.contains("LimitExceeded")
+            || type.contains("TooManyFailedAttempts") {
+            return Err("操作太频繁，请稍后再试。")
+        }
+        if type.contains("UserNotConfirmed") {
+            return Err("邮箱尚未验证，请先在用户中心完成注册验证。")
+        }
+        if type.contains("CodeMismatch") || type.contains("ExpiredCode") {
+            return Err("动态验证码不正确或已过期，请重试。")
+        }
+        if sessionContext
+            && (type.contains("NotAuthorized") || type.contains("UserNotFound")) {
+            return Err("登录已过期，请重新登录。")
+        }
+        if type.contains("NotAuthorized") || type.contains("UserNotFound") {
+            return Err("邮箱或密码不正确，请核对后重试。")
+        }
+        let short = type.split(separator: "#").last.map(String.init) ?? "未知错误"
+        return Err("登录失败（\(short)），请稍后重试。")
+    }
+
     // MARK: Web login (PKCE loopback, same contract as Windows)
     func loginWithWeb() async {
         busy = "等待浏览器确认…"; notice = nil
@@ -157,6 +374,7 @@ final class AppState: ObservableObject {
             accountId = acct; authKind = "web"
             keychainSet("web-refresh", refresh); keychainSet("email", mail)
             keychainSet("account-id", acct); keychainSet("sublink", nil)
+            keychainSet("cognito-refresh", nil)
             notice = "登录成功，正在同步…"
             await syncPortal()
         } catch {

@@ -5,6 +5,10 @@ import AppKit
 struct FlinkVPNMacMain {
     static func main() {
         let args = CommandLine.arguments
+        if args.contains("--srp-selftest") {
+            print("SRP_SELFTEST", SRP.selfTest() ? "PASS" : "FAIL")
+            exit(SRP.selfTest() ? 0 : 3)
+        }
         if let i = args.firstIndex(of: "--render-shots"), i + 1 < args.count {
             let dir = args[i + 1]
             Task { @MainActor in RenderShots.run(dir: dir); exit(0) }
@@ -291,6 +295,64 @@ struct GlassBackground: View {
     }
 }
 
+/// Top-right shell logos. Windows order: home F→Telegram→GitHub,
+/// login Telegram→F(官网)→GitHub. Always in the outer shell
+/// strip at the window corner, never inside the content panel.
+struct SocialLogos: View {
+    enum Order { case home, login }
+    var order: Order = .home
+    private var fButton: some View {
+        Button { openURL(order == .home ? "https://web.flinkvpn.com"
+                                        : "https://flinkvpn.com") } label: {
+            if let logo = logoImage() {
+                Image(nsImage: logo).resizable().frame(width: 24, height: 24)
+            }
+        }.buttonStyle(PressStyle())
+            .help(order == .home ? "打开用户中心" : "官网")
+            .hoverHighlight(corner: 12)
+    }
+    private var telegramButton: some View {
+        Button { openURL("https://t.me/flyline_vpn_bot") } label: {
+            Image(systemName: "paperplane.fill").font(.system(size: 13))
+                .foregroundStyle(.white).frame(width: 26, height: 26)
+                .background(Color(red: 0.15, green: 0.62, blue: 0.92), in: Circle())
+        }.buttonStyle(PressStyle()).help("Telegram").hoverHighlight(corner: 13)
+    }
+    private var githubButton: some View {
+        Button { openURL("https://github.com/gccltd/flylink-desktop") } label: {
+            GitHubMark().fill(Color(red: 0.09, green: 0.09, blue: 0.09))
+                .frame(width: 24, height: 24)
+        }.buttonStyle(PressStyle()).help("GitHub").hoverHighlight(corner: 12)
+    }
+    var body: some View {
+        HStack(spacing: 14) {
+            if order == .home {
+                fButton; telegramButton; githubButton
+            } else {
+                telegramButton; fButton; githubButton
+            }
+        }
+    }
+}
+
+
+/// Rounded top-leading corner only (Windows login form panel;
+/// UnevenRoundedRectangle is not in the macOS 13 SDK here).
+struct TopLeadingRounded: Shape {
+    var radius: CGFloat = 16
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + radius))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + radius, y: rect.minY),
+                          control: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var engine: Engine
@@ -313,28 +375,34 @@ struct ContentView: View {
                     Rectangle().fill(Color.white.opacity(0.35)).frame(width: 1)
                 }
             // Two-part shell like Windows: outer shell + rounded
-            // content panel inset, content never cut by window edge.
-            ZStack {
-                Color(red: 0.90, green: 0.94, blue: 1.0).ignoresSafeArea()
+            // content panel inset. The F/Telegram/GitHub logos sit
+            // in the shell strip at the window's top-right corner,
+            // OUTSIDE/above the content panel (Yi 2026-12-24:
+            // 右上角 logo 放到界面右上角,不放内容区).
+            VStack(spacing: 0) {
+                shellTopBar
                 ZStack {
                     GlassBackground()
-                    VStack(spacing: 0) {
-                        topBar
-                        Group {
-                            switch page {
-                            case .home: HomeView(goNodes: { page = .nodes })
-                            case .nodes: NodesView()
-                            case .account: AccountView()
-                            case .settings: SettingsView()
-                            }
+                    Group {
+                        switch page {
+                        case .home: HomeView(goNodes: { page = .nodes })
+                        case .nodes: NodesView()
+                        case .account: AccountView()
+                        case .settings: SettingsView()
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .topLeading)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16)
                     .stroke(Color.white.opacity(0.65), lineWidth: 1))
-                .padding(.top, 10).padding(.trailing, 10).padding(.bottom, 10)
+                .overlay(alignment: .topTrailing) {
+                    statusCapsule.padding(.top, 16).padding(.trailing, 22)
+                }
+                .padding(.trailing, 10).padding(.bottom, 10)
             }
+            .background(Color(red: 0.90, green: 0.94, blue: 1.0))
         }
         }
     }
@@ -394,25 +462,17 @@ struct ContentView: View {
         }
     }
 
-    private var topBar: some View {
+    /// Shell strip at the window top-right (outside content panel).
+    private var shellTopBar: some View {
         HStack(spacing: 14) {
             Spacer()
-            // F (portal) -> Telegram -> GitHub, same order as Windows
-            Button { openURL("https://web.flinkvpn.com") } label: {
-                if let logo = logoImage() {
-                    Image(nsImage: logo).resizable().frame(width: 24, height: 24)
-                }
-            }.buttonStyle(PressStyle()).help("打开用户中心")
-            Button { openURL("https://t.me/flyline_vpn_bot") } label: {
-                Image(systemName: "paperplane.fill").font(.system(size: 13))
-                    .foregroundStyle(.white).frame(width: 26, height: 26)
-                    .background(Color(red: 0.15, green: 0.62, blue: 0.92), in: Circle())
-            }.buttonStyle(PressStyle()).help("Telegram")
-            Button { openURL("https://github.com/gccltd/flylink-desktop") } label: {
-                GitHubMark().fill(Color(red: 0.09, green: 0.09, blue: 0.09))
-                    .frame(width: 24, height: 24)
-            }.buttonStyle(PressStyle()).help("GitHub")
-            // Status capsule always visible like Windows
+            SocialLogos(order: .home)
+        }
+        .padding(.trailing, 18).frame(height: 46)
+    }
+
+    private var statusCapsule: some View {
+        Group {
             if engine.connected, let since = engine.connectedSince {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     HStack(spacing: 6) {
@@ -433,7 +493,6 @@ struct ContentView: View {
                 .overlay(Capsule().stroke(Color.white.opacity(0.6)))
             }
         }
-        .padding(.horizontal, 22).padding(.top, 12).frame(height: 46)
     }
 
     private func elapsed(_ since: Date) -> String {
@@ -442,10 +501,22 @@ struct ContentView: View {
     }
 }
 
+/// Login, Windows LoginPage parity: left shield panel, right
+/// form panel below a shell strip whose Telegram/F/GitHub logos
+/// sit at the window's top-right corner (outside the form).
+/// Tabs 账号登录/订阅链接; account form is email + password +
+/// 记住我/忘记密码, TOTP 双重验证 field appears only when the
+/// server asks (SOFTWARE_TOKEN_MFA), then 登录 / 恢复登录 /
+/// 通过 FlinkVPN 登录 (web) / 注册 / 帮助·条款·隐私.
 struct LoginView: View {
     @EnvironmentObject var state: AppState
+    @State private var tab = 0            // 0 account, 1 sublink
+    @State private var email = ""
+    @State private var password = ""
+    @State private var showPassword = false
+    @State private var remember = true
+    @State private var totpCode = ""
     @State private var subLink = ""
-    @State private var tab = 0
     var body: some View {
         HStack(spacing: 0) {
             // Left shield panel like Windows login
@@ -454,72 +525,204 @@ struct LoginView: View {
                     if let logo = logoImage() {
                         Image(nsImage: logo).resizable().frame(width: 36, height: 36)
                     }
-                    Text("FlinkVPN").font(.title3.bold())
+                    Text("FlinkVPN").font(.title3.bold()).italic()
+                        .foregroundStyle(Color(red: 0, green: 0.43, blue: 1))
                 }
                 Spacer()
+                Text("安全连接，").font(.system(size: 32, weight: .regular))
+                    + Text("隐私优先。").font(.system(size: 32, weight: .regular))
+                        .foregroundColor(Color(red: 0.10, green: 0.42, blue: 1))
+                Text("登录后即可查看套餐、选择节点。").foregroundStyle(.secondary)
                 if let shield = resourceImage("shield.png") {
                     Image(nsImage: shield).resizable().scaledToFit()
-                        .frame(maxWidth: 300)
+                        .frame(maxWidth: 340)
                 }
-                Text("安全连接，\n隐私优先。").font(.system(size: 30, weight: .bold))
-                Text("登录后即可查看套餐、选择节点。").foregroundStyle(.secondary)
                 Spacer()
-                HStack(spacing: 14) {
-                    Button("帮助中心") { openURL("https://flinkvpn.com/use") }
-                    Button("服务条款") { openURL("https://flinkvpn.com/terms") }
-                    Button("隐私政策") { openURL("https://flinkvpn.com/privacy") }
-                }
-                .buttonStyle(PressStyle()).font(.callout).foregroundStyle(.secondary)
             }
-            .padding(.top, 56).padding(.horizontal, 36).padding(.bottom, 32).frame(width: 400) // logo 在红绿灯按钮下方
-            Divider()
-            // Right form
-            VStack(alignment: .leading, spacing: 16) {
-                Spacer()
-                Text("欢迎回来").font(.system(size: 28, weight: .bold))
-                Text("通过网页或订阅链接登录 FlinkVPN").foregroundStyle(.secondary)
-                SegControl(options: ["网页登录", "订阅链接"], selection: $tab)
-                if tab == 0 {
-                    Text("在浏览器确认登录，完成后自动回到应用。账号密码在网页端输入。")
-                        .font(.callout).foregroundStyle(.secondary)
-                    PrimaryButton(title: state.busy ?? "通过 FlinkVPN 登录",
-                                  disabled: state.busy != nil) {
-                        Task { await state.loginWithWeb() }
-                    }
-                } else {
-                    Text("粘贴订阅链接").font(.callout.bold())
-                    TextField("https://…", text: $subLink)
-                        .textFieldStyle(.roundedBorder).controlSize(.large)
-                    Text("链接仅保存在本机（Keychain 加密）。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    PrimaryButton(title: state.busy ?? "使用订阅链接登录",
-                                  disabled: state.busy != nil || subLink.isEmpty) {
-                        Task { await state.loginWithSubLink(subLink) }
-                    }
-                }
-                if let notice = state.notice {
-                    Text(notice).font(.callout).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 6) {
-                    Text("还没有账户？").foregroundStyle(.secondary)
-                    Button("注册") { openURL("https://web.flinkvpn.com/web/register/") }
-                        .buttonStyle(PressStyle()).foregroundStyle(.blue).bold()
+            .padding(.top, 56).padding(.horizontal, 36).padding(.bottom, 32)
+            .frame(width: 400) // logo 在红绿灯按钮下方
+            // Right: shell strip (logos at window top-right) + form panel
+            VStack(spacing: 0) {
+                HStack(spacing: 14) {
                     Spacer()
-                    Button { openURL("https://t.me/flyline_vpn_bot") } label: {
-                        Image(systemName: "paperplane.fill").foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(Color(red: 0.15, green: 0.62, blue: 0.92), in: Circle())
+                    SocialLogos(order: .login)
+                }
+                .padding(.trailing, 18).frame(height: 46)
+                ScrollView {
+                    form
+                        .frame(maxWidth: 420, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 48).padding(.vertical, 18)
+                }
+                .background(Color.white.opacity(0.72))
+                .clipShape(TopLeadingRounded(radius: 16))
+                .overlay(TopLeadingRounded(radius: 16)
+                    .stroke(Color.white.opacity(0.65), lineWidth: 1))
+            }
+        }
+    }
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SegControl(options: ["账号登录", "订阅链接"], selection: $tab)
+            Text("欢迎回来").font(.system(size: 30, weight: .regular))
+                .padding(.top, 4)
+            Text(tab == 0 ? "使用邮箱和密码登录 FlinkVPN"
+                          : "粘贴订阅链接即可使用")
+                .foregroundStyle(.secondary)
+            if tab == 0 {
+                fieldLabel("电子邮箱")
+                loginField(icon: "envelope") {
+                    TextField("邮箱", text: $email)
+                        .textFieldStyle(.plain)
+                        .autocorrectionDisabled()
+                }
+                fieldLabel("密码")
+                loginField(icon: "lock") {
+                    Group {
+                        if showPassword {
+                            TextField("请输入密码", text: $password)
+                        } else {
+                            SecureField("请输入密码", text: $password)
+                        }
+                    }
+                    .textFieldStyle(.plain)
+                    Button { showPassword.toggle() } label: {
+                        Image(systemName: showPassword ? "eye.slash" : "eye")
+                            .foregroundStyle(.secondary)
                     }.buttonStyle(PressStyle())
-                    Button { openURL("https://github.com/gccltd/flylink-desktop") } label: {
-                        GitHubMark().fill(Color(red: 0.09, green: 0.09, blue: 0.09))
-                            .frame(width: 26, height: 26)
-                    }.buttonStyle(PressStyle())
+                        .help(showPassword ? "隐藏密码" : "显示密码")
+                }
+                HStack {
+                    Button { remember.toggle() } label: {
+                        HStack(spacing: 7) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 5)
+                                    .fill(remember
+                                          ? Color(red: 0.10, green: 0.42, blue: 1)
+                                          : Color.white)
+                                    .frame(width: 20, height: 20)
+                                    .overlay(RoundedRectangle(cornerRadius: 5)
+                                        .stroke(Color.gray.opacity(0.4)))
+                                if remember {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            Text("记住我")
+                        }
+                    }.buttonStyle(PressStyle()).hoverHighlight(corner: 8)
+                    Spacer()
+                    Button("忘记密码？") { openURL("https://web.flinkvpn.com/") }
+                        .buttonStyle(PressStyle()).foregroundStyle(.blue)
+                        .hoverHighlight(corner: 8)
                 }
                 .font(.callout)
+                if state.totpRequired {
+                    fieldLabel("双重验证")
+                    loginField(icon: "number") {
+                        TextField("6 位验证码", text: $totpCode)
+                            .textFieldStyle(.plain)
+                            .autocorrectionDisabled()
+                    }
+                    Text("输入验证器应用上的 6 位动态验证码。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                fieldLabel("订阅链接")
+                loginField(icon: "link") {
+                    TextField("粘贴订阅链接", text: $subLink)
+                        .textFieldStyle(.plain)
+                        .autocorrectionDisabled()
+                }
+                Text("链接仅保存在本机（Keychain 加密）。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            PrimaryButton(
+                title: state.busy ?? (tab == 1 ? "使用订阅链接  →"
+                    : state.totpRequired ? "验证并登录  →" : "登录  →"),
+                // Windows parity: button stays blue; empty fields
+                // are reported on click, not by greying the button.
+                disabled: state.busy != nil) {
+                Task {
+                    if tab == 1 {
+                        await state.loginWithSubLink(subLink)
+                    } else if state.totpRequired {
+                        await state.submitTotp(code: totpCode)
+                    } else {
+                        await state.loginWithEmail(email: email,
+                                                   password: password,
+                                                   remember: remember)
+                    }
+                }
+            }
+            .onSubmit { /* Return in a field submits like the button */ }
+            if let notice = state.notice {
+                Text(notice).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("恢复登录") { state.restore() }
+                .buttonStyle(PressStyle()).foregroundStyle(.blue)
+                .font(.callout).hoverHighlight(corner: 8)
+            Button {
+                Task { await state.loginWithWeb() }
+            } label: {
+                HStack(spacing: 10) {
+                    if let logo = logoImage() {
+                        Image(nsImage: logo).resizable().frame(width: 22, height: 22)
+                    }
+                    Text(state.busy == "等待浏览器确认…"
+                         ? "等待浏览器确认…请在用户中心点确认"
+                         : "通过 FlinkVPN 登录")
+                        .font(.body)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                .background(Color.white.opacity(0.85), in: Capsule())
+                .overlay(Capsule().stroke(
+                    Color(red: 0.56, green: 0.72, blue: 1), lineWidth: 1))
+            }
+            .buttonStyle(PressStyle()).disabled(state.busy != nil)
+            .hoverHighlight(corner: 24)
+            HStack(spacing: 6) {
+                Spacer()
+                Text("还没有账户？").foregroundStyle(.secondary)
+                Button("立即注册") {
+                    openURL("https://web.flinkvpn.com/web/register/")
+                }.buttonStyle(PressStyle()).foregroundStyle(.blue)
+                    .hoverHighlight(corner: 8)
                 Spacer()
             }
-            .padding(36).frame(maxWidth: .infinity)
+            .font(.callout)
+            HStack(spacing: 10) {
+                Spacer()
+                Button("帮助中心") { openURL("https://flinkvpn.com/use") }
+                Text("|").foregroundStyle(.secondary)
+                Button("服务条款") { openURL("https://flinkvpn.com/terms") }
+                Text("|").foregroundStyle(.secondary)
+                Button("隐私政策") { openURL("https://flinkvpn.com/privacy") }
+                Spacer()
+            }
+            .buttonStyle(PressStyle()).font(.callout)
+            .foregroundStyle(.secondary)
         }
+    }
+
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text).font(.callout)
+    }
+    private func loginField<Content: View>(
+        icon: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(.secondary)
+                .frame(width: 18)
+            content()
+        }
+        .padding(.horizontal, 14).frame(height: 46)
+        .background(Color.white.opacity(0.9),
+                    in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9)
+            .stroke(Color.gray.opacity(0.28), lineWidth: 1))
     }
 }
 
@@ -1153,11 +1356,13 @@ enum Snapshot {
         state.usageText = "23.29 GB / 93.13 GB"
         state.remainingText = "69.84 GB"; state.usageFraction = 0.75
         let pages: [(String, Page, Bool)] = [
-            ("mac-login", .home, true), ("mac-home", .home, false),
+            ("mac-login", .home, true), ("mac-login-totp", .home, true),
+            ("mac-home", .home, false),
             ("mac-nodes", .nodes, false), ("mac-account", .account, false),
             ("mac-settings", .settings, false),
         ]
         for (name, page, login) in pages {
+            state.totpRequired = (name == "mac-login-totp")
             let view = ContentView(page: page, forceLogin: login)
                 .environmentObject(state).environmentObject(engine)
                 .frame(width: 1120, height: 744).preferredColorScheme(.light)
