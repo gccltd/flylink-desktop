@@ -1,0 +1,159 @@
+<Page
+    x:Class="FlinkVPN.WinUI.Pages.HomePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:FlinkVPN.WinUI.Controls">
+    <Page.Resources>
+        <!-- Round11: default Button template swaps Background to
+             theme grey on PointerOver/Pressed/Disabled, washing
+             the blue/green gradient to grey-white (Yi). Custom
+             template keeps the state gradient in every state;
+             hover/press feedback is a white overlay + scale. -->
+        <Style x:Key="PowerButtonStyle" TargetType="Button">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="PowerBg" CornerRadius="112"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="PowerScale" ScaleX="1" ScaleY="1" />
+                                </Border.RenderTransform>
+                                <Grid>
+                                    <Border x:Name="PowerOverlay" CornerRadius="112"
+                                            Background="{ThemeResource PanelBrush}" Opacity="0" />
+                                    <ContentPresenter HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="PowerOverlay.Opacity" Value="0.14" />
+                                            <Setter Target="PowerScale.ScaleX" Value="1.02" />
+                                            <Setter Target="PowerScale.ScaleY" Value="1.02" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="PowerOverlay.Opacity" Value="0.22" />
+                                            <Setter Target="PowerScale.ScaleX" Value="0.97" />
+                                            <Setter Target="PowerScale.ScaleY" Value="0.97" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="PowerBg.Opacity" Value="0.88" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+    <Grid Padding="36,28,36,24" RowDefinitions="Auto,*,Auto">
+        <!-- Atlas backdrop spans the whole panel like Compose
+             HomeAtlasBackground (orbit centre / wave bases are
+             fractions of panel height): static pre-render of the
+             HomeAtlasGeometry static layer (2.1-degree dotted
+             continents + three tilted orbits, one bitmap instead
+             of ~3000 Ellipse elements) plus the round7 animated
+             overlay (meteors + waves, Compose ~20fps split). -->
+        <Image Source="ms-appx:///Assets/atlas.png" Stretch="Fill"
+               Grid.RowSpan="3" Margin="-36,-28,-36,-24" Opacity="0.55"
+               IsHitTestVisible="False" />
+        <controls:AtlasOverlay Grid.RowSpan="3"
+                               Margin="-36,-28,-36,-24" />
+        <!-- Dark: dim the light atlas artwork so theme-white
+             text stays readable. -->
+        <Border Grid.RowSpan="3" Margin="-36,-28,-36,-24"
+                Background="{ThemeResource AtlasOverlayBrush}"
+                IsHitTestVisible="False" />
+        <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="连接首页" FontSize="26" FontWeight="Normal" />
+            <!-- Round11 (Yi): connection status + timer collect
+                 into a top-right capsule; 同步订阅 removed from
+                 home (nodes refresh + settings interval cover it). -->
+            <Border Grid.Column="1" CornerRadius="20" Padding="16,8"
+                    BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
+                    VerticalAlignment="Center">
+                <Border.Background>
+                    <AcrylicBrush TintColor="#FFFFFF" TintOpacity="0.65"
+                                  TintLuminosityOpacity="0.85"
+                                  FallbackColor="#F2F8FF" />
+                </Border.Background>
+                <StackPanel Orientation="Horizontal" Spacing="9">
+                    <Ellipse x:Name="StatusDot" Width="10" Height="10"
+                             Fill="#8993A3" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusCapsuleText" Text="未连接" Foreground="#202938"
+                               FontSize="14" FontWeight="Normal"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusTimer" Text="" FontSize="14" Foreground="#5B6B82"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
+                <!-- Round12 (Yi): central big status + timer removed;
+                     top-right capsule carries both. -->
+                <!-- Round8: Compose power halo - two soft rings
+                     behind the button (white inner ring + pale
+                     blue outer ring), button itself unchanged. -->
+                <Grid HorizontalAlignment="Center" Margin="0,18,0,6"
+                      Width="288" Height="288">
+                    <Ellipse Width="288" Height="288" Stroke="#D6E9FF"
+                             StrokeThickness="2" Opacity="0.55" />
+                    <Ellipse Width="258" Height="258" Stroke="#FFFFFF"
+                             StrokeThickness="10" Opacity="0.75" />
+                    <Ellipse Width="244" Height="244" Stroke="#BFD9FF"
+                             StrokeThickness="2" Opacity="0.8" />
+                <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Style="{StaticResource PowerButtonStyle}" Width="224" Height="224" CornerRadius="112"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" Click="PowerButton_Click"
+                        Foreground="White" BorderThickness="6" BorderBrush="#EAF4FF">
+                    <Button.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#4DA3FF" Offset="0" />
+                            <GradientStop Color="#155CFF" Offset="1" />
+                        </LinearGradientBrush>
+                    </Button.Background>
+                    <controls:LucideIcon Icon="Power" Width="82" Height="82" Stroke="White" StrokeWidth="1.7" />
+                </Button>
+                </Grid>
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="2" Background="{ThemeResource CardBrush}" CornerRadius="16" Padding="22,16">
+            <Grid ColumnDefinitions="Auto,*,Auto,1.2*,Auto">
+                <controls:FlagChip x:Name="NodeFlag" Width="58" Height="42" />
+                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="NodeText" Text="自动推荐" FontSize="18" FontWeight="Normal" />
+                    <TextBlock x:Name="NodeSub" Text="已选择" FontSize="12"
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
+                </StackPanel>
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="2" Content="切换节点 ›" Click="SwitchNode_Click"
+                        Background="Transparent" BorderThickness="0"
+                        Foreground="{StaticResource BrandPrimaryBrush}"
+                        VerticalAlignment="Center" Margin="0,0,22,0" />
+                <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="5">
+                    <TextBlock x:Name="TrafficText" Text="剩余 —" FontSize="15" FontWeight="Normal" />
+<controls:RemainingBar x:Name="TrafficBar" Height="8" />
+                    <TextBlock x:Name="PlanText" Text="" FontSize="12"
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
+                </StackPanel>
+                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="4" Content="管理套餐 ↗" Click="ManagePlan_Click"
+                        Background="Transparent" BorderThickness="0"
+                        Foreground="{StaticResource BrandPrimaryBrush}"
+                        VerticalAlignment="Top" Margin="18,0,0,0" />
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

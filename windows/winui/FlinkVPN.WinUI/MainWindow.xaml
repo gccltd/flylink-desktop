@@ -1,0 +1,147 @@
+<Window
+    x:Class="FlinkVPN.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:FlinkVPN.WinUI.Controls"
+    Title="FlinkVPN">
+    <Grid x:Name="RootGrid" Background="{ThemeResource ShellBrush}">
+
+        <!-- Round13 (Yi): unified shell made the full-strength
+             300px wave bleed through the lower half of every
+             page (blue shadow, content unreadable). Keep it a
+             faint bottom accent only. -->
+        <Image Source="ms-appx:///Assets/sky-wave.png" Stretch="UniformToFill"
+               Height="150" Opacity="0.22" VerticalAlignment="Bottom" />
+        <NavigationView x:Name="Nav" PaneDisplayMode="Left" IsSettingsVisible="False"
+                        IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
+                        OpenPaneLength="208" SelectionChanged="Nav_SelectionChanged">
+            <NavigationView.Resources>
+                <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
+                <Thickness x:Key="NavigationViewContentGridBorderThickness">0</Thickness>
+                <CornerRadius x:Key="NavigationViewContentGridCornerRadius">0</CornerRadius>
+                <Style TargetType="NavigationViewItem">
+                    <Setter Property="CornerRadius" Value="20" />
+                    <Setter Property="Margin" Value="12,3" />
+                    <Setter Property="MinHeight" Value="44" />
+                </Style>
+            </NavigationView.Resources>
+            <NavigationView.PaneHeader>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="20,18,0,18">
+                    <controls:BrandMark Width="25" Height="25" VerticalAlignment="Center" />
+                    <TextBlock Text="FlinkVPN" FontSize="21" FontStyle="Italic" FontWeight="SemiBold" CharacterSpacing="-40"
+                               VerticalAlignment="Center">
+                        <TextBlock.Foreground>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#00A8FF" Offset="0" />
+                                <GradientStop Color="#006EFF" Offset="0.55" />
+                                <GradientStop Color="#6E00FF" Offset="1" />
+                            </LinearGradientBrush>
+                        </TextBlock.Foreground>
+                    </TextBlock>
+                </StackPanel>
+            </NavigationView.PaneHeader>
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="NavHome" Content="连接首页" Tag="home" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                    <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-home.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavNodes" Content="节点选择" Tag="nodes" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                    <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-nodes.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavAccount" Content="账户中心" Tag="account" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                    <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-account.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavSettings" Content="系统设置" Tag="settings" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                    <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-settings.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <NavigationView.PaneFooter>
+                <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="AccountFooter" Click="AccountFooter_Click"
+                        Background="Transparent" BorderThickness="0"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        Margin="12,0,12,16" Padding="10,8" CornerRadius="12">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Border Width="36" Height="36" CornerRadius="18" Background="{ThemeResource PanelBrush}">
+                            <TextBlock Text="F" Foreground="#155CFF" FontWeight="Normal"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="FooterEmail" Text="未登录" FontSize="13" FontWeight="Normal" TextTrimming="CharacterEllipsis" MaxWidth="128" />
+                            <TextBlock x:Name="FooterSub" Text="点击登录 · 个人账户" FontSize="12" FontWeight="Normal"
+                                       Foreground="{ThemeResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Button>
+            </NavigationView.PaneFooter>
+            <Grid>
+                <!-- Round14 (Yi): nav + title bar share the shell
+                     background, but the content area is its own
+                     rounded panel again (round12 unification
+                     melted it into the window, wave bleeding
+                     through the lower half). -->
+                <Border Background="{ThemeResource PanelBrush}"
+                        CornerRadius="16" Margin="0,44,12,12">
+                    <Frame x:Name="ContentFrame" />
+                </Border>
+                <StackPanel Orientation="Horizontal" Spacing="14"
+                            HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Margin="0,10,168,0">
+                    <!-- Round14 (Yi): F mark first = message notifications,
+                         red dot when unread > 0, click opens web
+                         portal. No backend unread source yet, dot
+                         stays hidden until a real count arrives. -->
+                    <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Social_Click" Tag="messages" Background="Transparent"
+                            BorderThickness="0" Padding="4" ToolTipService.ToolTip="消息通知">
+                        <Grid Width="26" Height="26">
+                            <controls:BrandMark Width="22" Height="22"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Ellipse x:Name="UnreadDot" Width="9" Height="9" Fill="#E5484D"
+                                     Stroke="White" StrokeThickness="1.5"
+                                     HorizontalAlignment="Right" VerticalAlignment="Top"
+                                     Visibility="Collapsed" />
+                        </Grid>
+                    </Button>
+                    <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Social_Click" Tag="telegram" Background="Transparent"
+                            BorderThickness="0" Padding="4" ToolTipService.ToolTip="Telegram">
+                        <Border Width="26" Height="26" CornerRadius="13" Background="#229ED9">
+                            <Path Width="15" Height="15" Stretch="Uniform" Fill="White" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M21.9 4.4 19 19.1c-.2 1-.8 1.2-1.7.8l-4.6-3.4-2.2 2.1c-.3.3-.5.5-1 .5l.4-4.7L18.4 7c.4-.3-.1-.5-.6-.2L7.3 13.4 2.8 12c-1-.3-1-1 .2-1.4l17.6-6.8c.8-.3 1.5.2 1.3.6Z" />
+                        </Border>
+                    </Button>
+                    <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Social_Click" Tag="github" Background="Transparent"
+                            BorderThickness="0" Padding="4" ToolTipService.ToolTip="GitHub">
+                        <Path Width="24" Height="24" Stretch="Uniform" Fill="#181717"
+                              Data="M12 .297c-6.63 0-12 5.373-12 12c0 5.303 3.438 9.8 8.205 11.385c.6.113.82-.258.82-.577c0-.285-.01-1.04-.015-2.04c-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729c1.205.084 1.838 1.236 1.838 1.236c1.07 1.835 2.809 1.305 3.495.998c.108-.776.417-1.305.76-1.605c-2.665-.3-5.466-1.332-5.466-5.93c0-1.31.465-2.38 1.235-3.22c-.135-.303-.54-1.523.105-3.176c0 0 1.005-.322 3.3 1.23c.96-.267 1.98-.399 3-.405c1.02.006 2.04.138 3 .405c2.28-1.552 3.285-1.23 3.285-1.23c.645 1.653.24 2.873.12 3.176c.765.84 1.23 1.91 1.23 3.22c0 4.61-2.805 5.625-5.475 5.92c.42.36.81 1.096.81 2.22c0 1.606-.015 2.896-.015 3.286c0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </NavigationView>
+
+        <Frame x:Name="LoginFrame" Visibility="Collapsed" />
+
+        <!-- Round11 (Yi): all transient notices collect into one
+             top-centre white translucent blurred capsule instead
+             of bottom InfoBars covering content. -->
+        <Border x:Name="ToastCapsule" Visibility="Collapsed" Opacity="0"
+                HorizontalAlignment="Center" VerticalAlignment="Top"
+                Margin="0,54,0,0" CornerRadius="22" Padding="18,10,10,10"
+                BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" MaxWidth="680">
+            <Border.Background>
+                <AcrylicBrush TintColor="#FFFFFF" TintOpacity="0.72"
+                              TintLuminosityOpacity="0.85"
+                              FallbackColor="#F2F8FF" />
+            </Border.Background>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <Ellipse x:Name="ToastDot" Width="10" Height="10"
+                         Fill="#16A779" VerticalAlignment="Center" />
+                <TextBlock x:Name="ToastText" FontSize="14" Foreground="#202938" MaxWidth="560"
+                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button x:Name="ToastClose" FontFamily="{StaticResource FlinkFontFamily}" Content="✕"
+                        Click="ToastClose_Click" Background="Transparent"
+                        BorderThickness="0" Padding="6,2" FontSize="12"
+                        Foreground="{ThemeResource TextSecondaryBrush}" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

@@ -237,6 +237,7 @@ func (ps *pipeServer) serveOne(epoch uint64) error {
 	server := ipc.NewServer(epoch, ident, os.Getpid())
 	server.SetEngine(ps.runtime.manager)
 	server.SetProvisioner(ps.runtime.provisioner)
+	server.SetUpdater(ps.runtime.updater)
 	server.SetBinariesReporter(func() map[string]any {
 		return ps.runtime.paths.binariesReport(ps.cfg)
 	})

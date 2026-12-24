@@ -1,0 +1,203 @@
+name: winui-shell
+
+on:
+  pull_request:
+    paths:
+      - "windows/winui/**"
+      - ".github/workflows/winui-shell.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build WinUI shell
+        shell: pwsh
+        working-directory: windows/winui
+        run: |
+          msbuild FlinkVPN.WinUI/FlinkVPN.WinUI.csproj /t:Restore /p:Configuration=Release /p:Platform=x64
+          msbuild FlinkVPN.WinUI/FlinkVPN.WinUI.csproj /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64
+      - name: XamlCompiler output on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse windows/winui -Include output.json,input.json |
+            ForEach-Object { Get-Content $_.FullName }
+      - name: SRP known-answer self-test (login regression lock)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          $env:FLINK_SELFTEST = "1"
+          $p = Start-Process $exe.FullName -PassThru -Wait
+          "selftest-exit=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "SRP self-test failed" }
+          Remove-Item Env:FLINK_SELFTEST -ErrorAction SilentlyContinue
+      - name: Screenshots (every page, UI review loop)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          New-Item -ItemType Directory -Force shots | Out-Null
+          foreach ($page in @("login","home","nodes","account","settings","tray","flags","dropdown")) {
+            $env:FLINK_CAPTURE = "$PWD/shots/winui-$page.png"
+            $env:FLINK_CAPTURE_PAGE = $page
+            $p = Start-Process $exe.FullName -PassThru
+            $p.WaitForExit(30000) | Out-Null
+            if (-not $p.HasExited) { $p.Kill() }
+          }
+          foreach ($page in @("login","home","nodes","account","settings","tray","dropdown")) {
+            $env:FLINK_CAPTURE = "$PWD/shots/winui-dark-$page.png"
+            $env:FLINK_CAPTURE_PAGE = $page
+            $env:FLINK_CAPTURE_THEME = "dark"
+            $p = Start-Process $exe.FullName -PassThru
+            $p.WaitForExit(30000) | Out-Null
+            if (-not $p.HasExited) { $p.Kill() }
+          }
+          Remove-Item Env:FLINK_CAPTURE_THEME -ErrorAction SilentlyContinue
+          # Mode segmented three states (round14 indicator crop):
+          # global / rule / auto, drawer shut, indicator visible.
+          foreach ($mode in @("global","rule","auto")) {
+            $env:FLINK_CAPTURE = "$PWD/shots/winui-nodes-mode-$mode.png"
+            $env:FLINK_CAPTURE_PAGE = "nodes"
+            $env:FLINK_CAPTURE_MODE = $mode
+            $p = Start-Process $exe.FullName -PassThru
+            $p.WaitForExit(30000) | Out-Null
+            if (-not $p.HasExited) { $p.Kill() }
+          }
+          Remove-Item Env:FLINK_CAPTURE_MODE -ErrorAction SilentlyContinue
+          Get-ChildItem shots | Select-Object Name, Length
+      - name: Memory probe (UI working set)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          Remove-Item Env:FLINK_CAPTURE -ErrorAction SilentlyContinue
+          $p = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 8
+          $p.Refresh()
+          "working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
+          "private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
+          $privWs = (Get-Counter "\Process(FlinkVPN*)\Working Set - Private" -ErrorAction SilentlyContinue).CounterSamples |
+            Measure-Object CookedValue -Sum
+          "private-working-set-mb=$([math]::Round($privWs.Sum/1MB,1))"
+          if (-not $p.HasExited) { $p.Kill() }
+
+      - name: Memory probe (home, atlas animation running)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          Remove-Item Env:FLINK_CAPTURE -ErrorAction SilentlyContinue
+          # Keep the home page (and its 20fps atlas overlay) in
+          # front for the whole probe instead of restoring to
+          # the login page, so the number includes the animation.
+          $env:FLINK_KEEP_HOME = "1"
+          $p = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 8
+          $p.Refresh()
+          "home-working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
+          "home-private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
+          $privWs = (Get-Counter "\Process(FlinkVPN*)\Working Set - Private" -ErrorAction SilentlyContinue).CounterSamples |
+            Measure-Object CookedValue -Sum
+          "home-private-working-set-mb=$([math]::Round($privWs.Sum/1MB,1))"
+          if (-not $p.HasExited) { $p.Kill() }
+          Remove-Item Env:FLINK_KEEP_HOME -ErrorAction SilentlyContinue
+
+      - name: Memory variant framework-dependent WASDK
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          winget install --id Microsoft.WindowsAppRuntime.1.7 -e --silent --accept-package-agreements --accept-source-agreements
+          "winget-exit=$LASTEXITCODE"
+          Get-AppxPackage Microsoft.WindowsAppRuntime.1.7 | Select-Object Name, Version
+          msbuild windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:WindowsAppSDKSelfContained=false /p:PublishDir=$PWD/publish-fd/
+          "fd-build-exit=$LASTEXITCODE"
+          Get-ChildItem publish-fd | Measure-Object Length -Sum | ForEach-Object { "fd-bytes=$($_.Sum)" }
+          $p = Start-Process "$PWD/publish-fd/FlinkVPN.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { "fd-exited=$($p.ExitCode)" } else {
+            $p.Refresh()
+            "fd-working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
+            "fd-private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
+            $p.Kill()
+          }
+      - name: Memory variant trimming
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          msbuild windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:WindowsAppSDKSelfContained=true /p:PublishTrimmed=true /p:TrimMode=partial /p:PublishDir=$PWD/publish-trim/
+          "trim-build-exit=$LASTEXITCODE"
+          Get-ChildItem publish-trim | Measure-Object Length -Sum | ForEach-Object { "trim-bytes=$($_.Sum)" }
+          $env:FLINK_CAPTURE = "$PWD/shots/winui-trim-home.png"
+          $env:FLINK_CAPTURE_PAGE = "home"
+          $p = Start-Process "$PWD/publish-trim/FlinkVPN.exe" -PassThru
+          $p.WaitForExit(30000) | Out-Null
+          if (-not $p.HasExited) { $p.Kill() }
+          "trim-capture-exists=$(Test-Path $env:FLINK_CAPTURE)"
+          Remove-Item Env:FLINK_CAPTURE -ErrorAction SilentlyContinue
+          $p = Start-Process "$PWD/publish-trim/FlinkVPN.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { "trim-exited=$($p.ExitCode)" } else {
+            $p.Refresh()
+            "trim-working-set-mb=$([math]::Round($p.WorkingSet64/1MB,1))"
+            "trim-private-mb=$([math]::Round($p.PrivateMemorySize64/1MB,1))"
+            $p.Kill()
+          }
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/helper/go.mod
+      - name: Draft MSI (WinUI shell + engine service, same UpgradeCode)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          $image = $exe.Directory.FullName
+          New-Item -ItemType Directory -Force "$image/Engine" | Out-Null
+          # Single version source: csproj <Version> feeds GUI
+          # assembly, helper ldflags and MSI ProductVersion.
+          $version = ([xml](Get-Content windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
+          if (-not $version) { throw "csproj Version missing" }
+          Write-Host "version=$version"
+          Push-Location windows/helper
+          go build -ldflags="-H=windowsgui -X main.version=$version" -o "$image/Engine/flylink-engine.exe" ./cmd/flylink-engine
+          if ($LASTEXITCODE -ne 0) { throw "helper build failed" }
+          Pop-Location
+          & windows/ci/Stage-Engine.ps1 -ResourcesDir $image
+          Copy-Item $exe.FullName (Join-Path $image "FlyLink.exe") -Force
+          # Satellite .mui language ids fail WiX ICE03; zh/en UI only.
+          Get-ChildItem $image -Directory | Where-Object {
+            $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and
+            $_.Name -notin @('zh-CN','en-US') } |
+            Remove-Item -Recurse -Force
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $wix) {
+              choco install wixtoolset --no-progress -y
+              $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            }
+            if (-not $wix) { throw "candle.exe not found" }
+            $env:PATH = "$(Split-Path $wix.FullName);$env:PATH"
+          }
+          & windows/ci/Build-Msi.ps1 -AppImageDir $image -Version $version `
+            -OutMsi "$PWD/FlinkVPN-winui-draft.msi"
+          Get-Item "$PWD/FlinkVPN-winui-draft.msi" |
+            ForEach-Object { "msi-bytes=$($_.Length)" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winui-shell
+          path: |
+            shots/**
+            FlinkVPN-winui-draft.msi
+            windows/winui/FlinkVPN.WinUI/bin/**
+          if-no-files-found: ignore

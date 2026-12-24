@@ -15,6 +15,7 @@ import (
 	"flylink/windows-helper/internal/grant"
 	"flylink/windows-helper/internal/nettx"
 	"flylink/windows-helper/internal/provision"
+	"flylink/windows-helper/internal/update"
 	"flylink/windows-helper/internal/wintun"
 )
 
@@ -159,6 +160,7 @@ type helperRuntime struct {
 	manager     *engine.Manager
 	provisioner *provision.Provisioner
 	paths       controlledPaths
+	updater     *update.Service
 }
 
 // buildHelperRuntime assembles the session manager and provisioner.
@@ -240,6 +242,7 @@ func buildHelperRuntime(cfg config) (*helperRuntime, string) {
 		},
 	}
 	rt := &helperRuntime{manager: mgr, provisioner: prov, paths: paths}
+	rt.updater = buildUpdater(cfg, rt)
 
 	loaded, err := prov.LoadPersisted()
 	if err != nil {

@@ -2,7 +2,7 @@ name: Release
 
 # FlinkVPN Desktop GitHub Release (Yi 2026-12-23): pushing a
 # vX.Y.Z tag builds the signed Windows MSI on a Windows runner,
-# verifies it passes the in-app updater's dual-accept signature
+# WinUI .NET shell since v0.2.0 (Yi 2026-12-23). Verifies dual-accept signature
 # rule (Valid formal cert OR NotTrusted + pinned self-signed
 # thumbprint), generates a SHA-256 checksum file, and publishes
 # a GitHub Release with MSI + checksum. Signing secrets are
@@ -45,37 +45,51 @@ jobs:
           if ($version -notmatch '^\d+\.\d+\.\d+$') {
             throw "tag is not vX.Y.Z: ${{ github.ref_name }}"
           }
-          $app = Get-Content app/src/commonMain/kotlin/com/flylink/desktop/App.kt -Raw
-          if ($app -notmatch ('const val FlinkAppVersion = "' + [regex]::Escape($version) + '"')) {
-            throw "FlinkAppVersion does not equal tag version $version"
+          $csproj = ([xml](Get-Content windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
+          if ($csproj -ne $version) {
+            throw "WinUI csproj Version $csproj does not equal tag version $version"
           }
-          $gradle = Get-Content app/build.gradle.kts -Raw
-          if ($gradle -notmatch ('orElse\("' + [regex]::Escape($version) + '"\)')) {
-            throw "packageVersion default does not equal tag version $version"
-          }
+          # Compose GUI frozen at 0.1.17; WinUI csproj is the
+          # single release version source since v0.2.0.
           $notes = "docs/release-notes/v$version.md"
           if (-not (Test-Path $notes)) { throw "release notes missing: $notes" }
           Add-Content $env:GITHUB_ENV "FLYLINK_VERSION=$version"
           Add-Content $env:GITHUB_ENV "FLYLINK_NOTES=$notes"
           Write-Host "RELEASE-VERSION-OK: $version (app + package + notes in step)"
-      - name: Install Android platform 36 (runner-preinstalled SDK)
-        shell: bash
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build WinUI shell (v0.2.0 .NET shell replaces Compose GUI)
+        shell: pwsh
+        working-directory: windows/winui
         run: |
-          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          SDKM=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager* 2>/dev/null | head -1)
-          yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" "platforms;android-36" "build-tools;36.0.0"
-      - name: Stage flylink-engine.exe into Engine resources
+          msbuild FlinkVPN.WinUI/FlinkVPN.WinUI.csproj /t:Restore /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw "WinUI restore failed" }
+          msbuild FlinkVPN.WinUI/FlinkVPN.WinUI.csproj /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64
+          if ($LASTEXITCODE -ne 0) { throw "WinUI build failed" }
+      - name: Stage engine service + Mihomo into WinUI image
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force app/resources/windows-x64/Engine | Out-Null
+          $exe = Get-ChildItem -Recurse windows/winui -Filter FlinkVPN.exe |
+            Select-Object -First 1
+          if (-not $exe) { throw "WinUI FlinkVPN.exe not found" }
+          $image = $exe.Directory.FullName
+          New-Item -ItemType Directory -Force "$image/Engine" | Out-Null
           Push-Location windows/helper
-          go build -ldflags="-H=windowsgui" -o ../../app/resources/windows-x64/Engine/flylink-engine.exe ./cmd/flylink-engine
+          go build -ldflags="-H=windowsgui -X main.version=$env:FLYLINK_VERSION" -o "$image/Engine/flylink-engine.exe" ./cmd/flylink-engine
           if ($LASTEXITCODE -ne 0) { throw "helper build failed" }
           Pop-Location
-      - name: Stage pinned Mihomo + Wintun + licenses + SBOM
-        shell: pwsh
-        run: '& windows/ci/Stage-Engine.ps1'
+          & windows/ci/Stage-Engine.ps1 -ResourcesDir $image
+          # Updater/launch contracts expect FlyLink.exe beside the
+          # WinUI FlinkVPN.exe (same binary, historical name).
+          Copy-Item $exe.FullName (Join-Path $image "FlyLink.exe") -Force
+          Get-ChildItem $image -Directory | Where-Object {
+            $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and
+            $_.Name -notin @('zh-CN','en-US') } |
+            Remove-Item -Recurse -Force
+          Add-Content $env:GITHUB_ENV "FLYLINK_APP_IMAGE=$image"
+          Write-Host "app image: $image"
       - name: Ensure WiX Toolset v3 on PATH
         shell: pwsh
         run: |
@@ -92,27 +106,6 @@ jobs:
             $env:PATH = "$dir;$env:PATH"
           }
           candle.exe -? | Select-Object -First 2
-      - name: Build app image (createDistributable)
-        shell: bash
-        run: ./gradlew :app:createDistributable "-Pflylink.packageVersion=${FLYLINK_VERSION}" --stacktrace
-      - name: Locate app image
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem app/build/compose/binaries/main/app -Recurse -Filter FlyLink.exe |
-            Select-Object -First 1
-          if (-not $exe) { throw "app image FlyLink.exe not found" }
-          Add-Content $env:GITHUB_ENV "FLYLINK_APP_IMAGE=$($exe.Directory.FullName)"
-          Write-Host "app image: $($exe.Directory.FullName)"
-      - name: Assert JVM memory caps in packaged FlyLink.cfg
-        shell: pwsh
-        run: |
-          $cfg = Get-Content (Join-Path $env:FLYLINK_APP_IMAGE "app/FlyLink.cfg") -Raw
-          foreach ($opt in @("-Xms16m","-Xmx192m","-Xss512k","-XX:+UseSerialGC","-XX:MaxMetaspaceSize=96m","-XX:ReservedCodeCacheSize=64m","-XX:MaxDirectMemorySize=64m","-XX:TieredStopAtLevel=1","-Dskiko.gpu.resourceCacheLimit=33554432")) {
-            if ($cfg -notmatch [regex]::Escape($opt)) {
-              throw "FlyLink.cfg missing JVM memory cap: $opt"
-            }
-          }
-          Write-Host "CFG-MEMORY-OK: all JVM memory caps present in packaged FlyLink.cfg"
       - name: Sign FlyLink.exe + flylink-engine.exe (required)
         shell: pwsh
         env:
@@ -130,6 +123,7 @@ jobs:
             if (-not $signtool) { throw "signtool.exe not found" }
             $targets = @(
               (Join-Path $env:FLYLINK_APP_IMAGE "FlyLink.exe"),
+              (Join-Path $env:FLYLINK_APP_IMAGE "FlinkVPN.exe"),
               (Get-ChildItem $env:FLYLINK_APP_IMAGE -Recurse -Filter flylink-engine.exe |
                 Select-Object -First 1).FullName
             )
@@ -151,7 +145,7 @@ jobs:
       - name: Build MSI (WiX, ProductName FlinkVPN)
         shell: pwsh
         run: |
-          $out = Join-Path $env:GITHUB_WORKSPACE "app/build/compose/binaries/main/msi/FlinkVPN-$env:FLYLINK_VERSION.msi"
+          $out = Join-Path $env:GITHUB_WORKSPACE "FlinkVPN-$env:FLYLINK_VERSION.msi"
           & windows/ci/Build-Msi.ps1 -AppImageDir $env:FLYLINK_APP_IMAGE -Version $env:FLYLINK_VERSION -OutMsi $out
           Add-Content $env:GITHUB_ENV "FLYLINK_MSI_PATH=$out"
       - name: Verify MSI metadata (ProductName/version/UpgradeCode)
@@ -250,7 +244,7 @@ jobs:
         with:
           name: flinkvpn-release-${{ github.ref_name }}
           path: |
-            app/build/compose/binaries/main/msi/FlinkVPN-*.msi
-            app/build/compose/binaries/main/msi/FlinkVPN-*.msi.sha256
+            FlinkVPN-*.msi
+            FlinkVPN-*.msi.sha256
           if-no-files-found: error
           retention-days: 30

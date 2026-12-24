@@ -46,6 +46,7 @@ var serviceVerbs = map[string]bool{
 type cliAction struct {
 	verb string
 	arg  string
+	arg2 string
 }
 
 // parseArgs returns the zero action for the normal serve path
@@ -57,6 +58,10 @@ func parseArgs(args []string) (cliAction, error) {
 	}
 	if len(args) == 2 && args[0] == "service" && serviceVerbs[args[1]] {
 		return cliAction{verb: args[1]}, nil
+	}
+	if len(args) == 4 && args[0] == "service" && args[1] == "update-watch" &&
+		args[2] != "" && args[3] != "" {
+		return cliAction{verb: args[1], arg: args[2], arg2: args[3]}, nil
 	}
 	if len(args) == 3 && args[0] == "service" &&
 		(args[1] == "apply-grant-keys-url" || args[1] == "capture-user-for" ||

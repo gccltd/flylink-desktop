@@ -202,6 +202,13 @@ func main() {
 		}
 		return
 	}
+	if err == nil && verb == "update-watch" {
+		if err := runUpdateWatchdog(action.arg, action.arg2); err != nil {
+			serviceLog("update-watch error: %v", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err == nil && verb == "ensure-running" {
 		// MSI deferred elevated action: restart/start the service
 		// so the new helper binary and freshly captured install

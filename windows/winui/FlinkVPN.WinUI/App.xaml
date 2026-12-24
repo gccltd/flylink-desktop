@@ -1,0 +1,159 @@
+<Application
+    x:Class="FlinkVPN.WinUI.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <ResourceDictionary Source="Themes/ControlTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <!-- Round7 type parity: the same subset Noto Sans SC
+                 variable font Compose bundles (FlinkType.kt:
+                 YaHei ships only Regular/Bold, so SemiBold
+                 titles synthesised extra-bold). Bundled copy is
+                 byte-identical to the Compose resource; OFL
+                 licence ships beside it in Assets; DirectWrite
+                 system fallback covers glyphs outside the subset.
+                 Weights step one notch below the FlinkType tokens
+                 (700->Medium, 600->Medium, 500->Normal, logo
+                 900->Bold): the production Compose baseline
+                 renders those tokens visibly lighter than a true
+                 named-weight instantiation, and matching the
+                 baseline screenshot is the parity target. -->
+            <FontFamily x:Key="FlinkFontFamily">ms-appx:///Assets/NotoSansSC-VF.ttf#Noto Sans SC</FontFamily>
+            <Style TargetType="TextBlock">
+                <Setter Property="FontFamily"
+                        Value="{StaticResource FlinkFontFamily}" />
+                <Setter Property="Foreground"
+                        Value="{ThemeResource TextPrimaryBrush}" />
+            </Style>
+            <!-- Round13 (Yi): hover/pressed fills rounded on
+                 every surface, no square shadow blocks. Local
+                 CornerRadius (capsules, power) still wins. -->
+            <Style TargetType="Button">
+                <Setter Property="CornerRadius" Value="10" />
+            </Style>
+            <Style TargetType="ListViewItem">
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Margin" Value="0,1" />
+            </Style>
+            <Style TargetType="ComboBox">
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="FontFamily"
+                        Value="{StaticResource FlinkFontFamily}" />
+            </Style>
+            <!-- Round15 (Yi): dropdown list rounded white panel,
+                 selected/hover rounded light-blue fill, every
+                 ComboBox site-wide (settings + node sort).
+                 Item margin insets the fill from the panel edge
+                 so the rounded corners actually show. -->
+            <Style TargetType="ComboBoxItem">
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Margin" Value="4,2" />
+                <Setter Property="Padding" Value="12,8" />
+                <Setter Property="FontFamily"
+                        Value="{StaticResource FlinkFontFamily}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ComboBoxItem">
+                            <Grid x:Name="LayoutRoot" Background="Transparent"
+                                  CornerRadius="{TemplateBinding CornerRadius}"
+                                  Control.IsTemplateFocusTarget="True">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+<VisualState x:Name="Normal" />
+<VisualState x:Name="PointerOver"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowHoverBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextPrimaryBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="Pressed"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowPressedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextPrimaryBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="Selected"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowSelectedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="SelectedUnfocused"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowSelectedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="SelectedPointerOver"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowPressedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="SelectedPressed"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource RowPressedBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource DropdownSelectedFgBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="Disabled"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextSecondaryBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+<VisualState x:Name="SelectedDisabled"><Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="1" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="LayoutRoot" Storyboard.TargetProperty="Background"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleBrush}" /></ObjectAnimationUsingKeyFrames><ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground"><DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextSecondaryBrush}" /></ObjectAnimationUsingKeyFrames></Storyboard></VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Rectangle x:Name="Pill" Width="3" Height="16"
+                                           RadiusX="1.5" RadiusY="1.5" Opacity="0"
+                                           HorizontalAlignment="Left"
+                                           VerticalAlignment="Center"
+                                           Margin="4,0,0,0"
+                                           Fill="{ThemeResource DropdownSelectedFgBrush}" />
+                                <ContentPresenter x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{ThemeResource TextPrimaryBrush}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="Center"
+                                    Margin="{TemplateBinding Padding}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <!-- Brand tokens (account spec 2026-12-23) -->
+            <Color x:Key="BrandBlue">#155CFF</Color>
+            <Color x:Key="BrandPrimary">#286CF6</Color>
+            <Color x:Key="BrandAux">#72A9FF</Color>
+            <Color x:Key="TextPrimary">#202938</Color>
+            <Color x:Key="TextSecondary">#8993A3</Color>
+            <Color x:Key="Divider">#E7ECF3</Color>
+            <Color x:Key="Success">#16A779</Color>
+            <SolidColorBrush x:Key="BrandBlueBrush" Color="{StaticResource BrandBlue}" />
+            <SolidColorBrush x:Key="BrandPrimaryBrush" Color="{StaticResource BrandPrimary}" />
+            <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource Success}" />
+            <!-- Round11 dark adaptation (Yi): every surface/text
+                 token resolves per theme; hardcoded light fills
+                 with theme-white text were invisible in dark. -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <!-- Round12 (Yi): one unified region - nav, content
+                         and title bar share one background, no hard
+                         split between pane and page. -->
+                    <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#EDF5FF" Offset="0" />
+                        <GradientStop Color="#F7FBFF" Offset="0.45" />
+                        <GradientStop Color="#FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="CardBrush" Color="#EEF6FF" />
+                    <SolidColorBrush x:Key="TileBrush" Color="#EAF2FF" />
+                    <SolidColorBrush x:Key="SubtleBrush" Color="#F2F7FF" />
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#202938" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#8993A3" />
+                    <SolidColorBrush x:Key="DividerBrush" Color="#E7ECF3" />
+                    <SolidColorBrush x:Key="SoftBorderBrush" Color="#DCE9F7" />
+                    <SolidColorBrush x:Key="SuccessBgBrush" Color="#E2F6EE" />
+                    <SolidColorBrush x:Key="WarningBgBrush" Color="#FFF4E0" />
+                    <SolidColorBrush x:Key="RowHoverBrush" Color="#F5F9FF" />
+                    <SolidColorBrush x:Key="AtlasOverlayBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="RowSelectedBrush" Color="#EAF2FF" />
+                    <SolidColorBrush x:Key="DropdownSelectedFgBrush" Color="#155CFF" />
+                    <SolidColorBrush x:Key="RowPressedBrush" Color="#DCEBFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#0D1726" Offset="0" />
+                        <GradientStop Color="#101B2A" Offset="0.5" />
+                        <GradientStop Color="#121C2B" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="PanelBrush" Color="#121C2B" />
+                    <SolidColorBrush x:Key="CardBrush" Color="#1A283C" />
+                    <SolidColorBrush x:Key="TileBrush" Color="#1E3049" />
+                    <SolidColorBrush x:Key="SubtleBrush" Color="#162336" />
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#EDF3FB" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#9FB0C3" />
+                    <SolidColorBrush x:Key="DividerBrush" Color="#26364C" />
+                    <SolidColorBrush x:Key="SoftBorderBrush" Color="#2A3D57" />
+                    <SolidColorBrush x:Key="SuccessBgBrush" Color="#123528" />
+                    <SolidColorBrush x:Key="WarningBgBrush" Color="#3A2E12" />
+                    <SolidColorBrush x:Key="RowHoverBrush" Color="#18273C" />
+                    <SolidColorBrush x:Key="AtlasOverlayBrush" Color="#D90B1420" />
+                    <SolidColorBrush x:Key="RowSelectedBrush" Color="#1D3352" />
+                    <SolidColorBrush x:Key="DropdownSelectedFgBrush" Color="#7FB2FF" />
+                    <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

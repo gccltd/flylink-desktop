@@ -36,9 +36,12 @@ class V0117GuiMemoryTest {
 
     @Test
     fun packagedCfgAssertedAndMemoryMeasured() {
+        // v0.2.0: release builds the WinUI shell, not Compose;
+        // FlyLink.cfg caps stay asserted on installed Compose
+        // packages below, release asserts the WinUI build.
         val release = source("../.github/workflows/release.yml")
-        assertTrue("CFG-MEMORY-OK" in release)
-        assertTrue("FlyLink.cfg" in release)
+        assertTrue("Build WinUI shell" in release)
+        assertTrue("FlinkVPN.WinUI.csproj" in release)
         val installed = source("../windows/ci/Test-InstalledApp.ps1")
         assertTrue("CFG-MEMORY-OK" in installed)
         assertTrue("GUI-MEMORY-OK" in installed)
