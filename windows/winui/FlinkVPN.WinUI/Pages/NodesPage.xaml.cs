@@ -19,10 +19,17 @@ public sealed partial class NodesPage : Page
         InitializeComponent();
         Loaded += (_, _) =>
         {
+            // Capture fixture: force a mode segment for the
+            // three-state indicator review (round14), drawer
+            // stays shut so the segmented control is visible.
+            var captureMode = Environment.GetEnvironmentVariable("FLINK_CAPTURE_MODE");
+            if (!string.IsNullOrEmpty(captureMode))
+                SettingsStore.Current.Mode = captureMode;
             ApplyMode(); Bind();
             // Capture fixture: drawer open for parity review.
             if (!string.IsNullOrEmpty(
-                    Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
+                    Environment.GetEnvironmentVariable("FLINK_CAPTURE"))
+                && string.IsNullOrEmpty(captureMode))
                 Rules_Click(this, new RoutedEventArgs());
         };
         ModeTrack.SizeChanged += (_, _) => ApplyMode();
@@ -55,27 +62,31 @@ public sealed partial class NodesPage : Page
     {
         var mode = SettingsStore.Current.Mode;
         AppState.Current.Mode = mode;
-        Button? activeBtn = null;
+        var activeIndex = 2;
+        var index = 0;
         foreach (var (btn, tag) in new[] { (ModeGlobal, "global"), (ModeRule, "rule"), (ModeAuto, "auto") })
         {
             var active = tag == mode;
-            if (active) activeBtn = btn;
+            if (active) activeIndex = index;
+            index++;
             btn.Foreground = new SolidColorBrush(active
                 ? Microsoft.UI.Colors.White : SettingsStore.IsDark ? Windows.UI.Color.FromArgb(255,0xED,0xF3,0xFB) : Windows.UI.Color.FromArgb(255,0x20,0x29,0x38));
             btn.FontWeight = Microsoft.UI.Text.FontWeights.Medium;
         }
-        if (activeBtn == null || activeBtn.ActualWidth <= 0) return;
-        // Sliding indicator (Yi round13): blue fill travels to
-        // the selected segment with a small impact overshoot +
-        // squash, instead of swapping fills (which flickered
-        // grey-white under the default button template).
-        var x = activeBtn.TransformToVisual(ModeTrack)
-            .TransformPoint(new Windows.Foundation.Point(0, 0)).X;
-        var w = activeBtn.ActualWidth;
+        // Sliding indicator (Yi round13/14): segments are equal
+        // fixed width (92 + 2 spacing in XAML), so the indicator
+        // is exactly one segment wide and positioned purely by
+        // index. Measuring button ActualWidth let the fill bleed
+        // over the neighbouring label (规则 cropped by blue).
+        const double segmentWidth = 92;
+        const double segmentSpacing = 2;
+        var x = activeIndex * (segmentWidth + segmentSpacing);
+        ModeIndicator.Width = segmentWidth;
         if (!animate)
         {
             ModeIndicatorTransform.TranslateX = x;
-            ModeIndicator.Width = w;
+            ModeIndicatorTransform.ScaleX = 1;
+            ModeIndicatorTransform.ScaleY = 1;
             return;
         }
         var fromX = ModeIndicatorTransform.TranslateX;
@@ -85,7 +96,7 @@ public sealed partial class NodesPage : Page
         slide.KeyFrames.Add(new EasingDoubleKeyFrame
         {
             KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(150)),
-            Value = x + dir * 5,
+            Value = x + dir * 2,
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
         });
         slide.KeyFrames.Add(new EasingDoubleKeyFrame
@@ -97,22 +108,15 @@ public sealed partial class NodesPage : Page
         Storyboard.SetTarget(slide, ModeIndicatorTransform);
         Storyboard.SetTargetProperty(slide, "TranslateX");
         sb.Children.Add(slide);
-        var width = new DoubleAnimation
-        {
-            To = w, Duration = TimeSpan.FromMilliseconds(200),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        };
-        Storyboard.SetTarget(width, ModeIndicator);
-        Storyboard.SetTargetProperty(width, "Width");
-        sb.Children.Add(width);
-        // Impact squash on landing.
+        // Impact squash on landing (kept small so the fill
+        // never covers the neighbouring label mid-bounce).
         foreach (var prop in new[] { "ScaleX", "ScaleY" })
         {
             var squash = new DoubleAnimationUsingKeyFrames();
             squash.KeyFrames.Add(new EasingDoubleKeyFrame
             {
                 KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(150)),
-                Value = prop == "ScaleX" ? 1.05 : 0.94,
+                Value = prop == "ScaleX" ? 1.02 : 0.97,
             });
             squash.KeyFrames.Add(new EasingDoubleKeyFrame
             {

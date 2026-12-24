@@ -61,6 +61,17 @@ jobs:
             if (-not $p.HasExited) { $p.Kill() }
           }
           Remove-Item Env:FLINK_CAPTURE_THEME -ErrorAction SilentlyContinue
+          # Mode segmented three states (round14 indicator crop):
+          # global / rule / auto, drawer shut, indicator visible.
+          foreach ($mode in @("global","rule","auto")) {
+            $env:FLINK_CAPTURE = "$PWD/shots/winui-nodes-mode-$mode.png"
+            $env:FLINK_CAPTURE_PAGE = "nodes"
+            $env:FLINK_CAPTURE_MODE = $mode
+            $p = Start-Process $exe.FullName -PassThru
+            $p.WaitForExit(30000) | Out-Null
+            if (-not $p.HasExited) { $p.Kill() }
+          }
+          Remove-Item Env:FLINK_CAPTURE_MODE -ErrorAction SilentlyContinue
           Get-ChildItem shots | Select-Object Name, Length
       - name: Memory probe (UI working set)
         shell: pwsh
