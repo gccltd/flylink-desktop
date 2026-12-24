@@ -123,8 +123,8 @@ public sealed partial class MainWindow : Window
     {
         var dark = RootGrid.ActualTheme == ElementTheme.Dark;
         var bar = AppWindow.TitleBar;
-        bar.ButtonBackgroundColor = Colors.Transparent;
-        bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        bar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+        bar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
         bar.ButtonForegroundColor = dark ? Color.FromArgb(255, 237, 243, 251) : Color.FromArgb(255, 32, 41, 56);
         bar.ButtonInactiveForegroundColor = dark ? Color.FromArgb(255, 159, 176, 195) : Color.FromArgb(255, 137, 147, 163);
         bar.ButtonHoverBackgroundColor = dark ? Color.FromArgb(255, 29, 51, 82) : Color.FromArgb(255, 227, 238, 255);
