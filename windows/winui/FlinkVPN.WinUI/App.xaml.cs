@@ -1,3 +1,4 @@
+using System.IO;
 using FlinkVPN.WinUI.Services;
 using Microsoft.UI.Xaml;
 
@@ -44,7 +45,28 @@ public partial class App : Application
             finally { _syncing = false; }
         };
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
+        {
             _syncTimer.Start();
+            _ = AutoCheckUpdateAsync();
+        }
+    }
+
+    private async Task AutoCheckUpdateAsync()
+    {
+        // Auto-check on launch + daily; toast only, install stays
+        // on the settings capsule click.
+        while (true)
+        {
+            try
+            {
+                var asset = await UpdateChecker.CheckLatestAsync();
+                if (asset != null)
+                    MainWindow.ShowToast(InfoBarSeverity.Informational,
+                        $"发现新版本 {asset.Version}，在系统设置点「下载更新」静默安装。");
+            }
+            catch { }
+            await Task.Delay(TimeSpan.FromHours(24));
+        }
     }
 
     private async Task RestoreSessionAsync()
@@ -56,7 +78,15 @@ public partial class App : Application
                 _window?.RefreshFooter();
                 await AccountSync.SyncAsync();
                 _window?.RefreshFooter();
-                if (SettingsStore.Current.AutoConnect)
+                // Silent-update reconnect: the service wrote a
+                // marker when it stopped a live tunnel to install.
+                var marker = Path.Combine(
+                    Environment.GetFolderPath(
+                        Environment.SpecialFolder.CommonApplicationData),
+                    "FlyLinkEngine", "update", "update-reconnect");
+                var reconnect = File.Exists(marker);
+                if (reconnect) { try { File.Delete(marker); } catch { } }
+                if (SettingsStore.Current.AutoConnect || reconnect)
                 {
                     try { await GrantConnect.ConnectAsync(); }
                     catch { /* home page shows real state + error on tap */ }

@@ -152,8 +152,13 @@ jobs:
             Select-Object -First 1
           $image = $exe.Directory.FullName
           New-Item -ItemType Directory -Force "$image/Engine" | Out-Null
+          # Single version source: csproj <Version> feeds GUI
+          # assembly, helper ldflags and MSI ProductVersion.
+          $version = ([xml](Get-Content windows/winui/FlinkVPN.WinUI/FlinkVPN.WinUI.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
+          if (-not $version) { throw "csproj Version missing" }
+          Write-Host "version=$version"
           Push-Location windows/helper
-          go build -ldflags="-H=windowsgui" -o "$image/Engine/flylink-engine.exe" ./cmd/flylink-engine
+          go build -ldflags="-H=windowsgui -X main.version=$version" -o "$image/Engine/flylink-engine.exe" ./cmd/flylink-engine
           if ($LASTEXITCODE -ne 0) { throw "helper build failed" }
           Pop-Location
           & windows/ci/Stage-Engine.ps1 -ResourcesDir $image
@@ -172,7 +177,7 @@ jobs:
             if (-not $wix) { throw "candle.exe not found" }
             $env:PATH = "$(Split-Path $wix.FullName);$env:PATH"
           }
-          & windows/ci/Build-Msi.ps1 -AppImageDir $image -Version 0.2.0 `
+          & windows/ci/Build-Msi.ps1 -AppImageDir $image -Version $version `
             -OutMsi "$PWD/FlinkVPN-winui-draft.msi"
           Get-Item "$PWD/FlinkVPN-winui-draft.msi" |
             ForEach-Object { "msi-bytes=$($_.Length)" }

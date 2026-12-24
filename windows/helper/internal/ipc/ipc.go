@@ -25,6 +25,7 @@ import (
 
 	"flylink/windows-helper/internal/engine"
 	"flylink/windows-helper/internal/provision"
+	"flylink/windows-helper/internal/update"
 )
 
 const (
@@ -49,11 +50,20 @@ var Whitelist = map[string]bool{
 	// accepted from the pipe (see internal/provision).
 	"helper.provisionChallenge": true, "helper.provision": true,
 	"helper.provisionStatus": true,
+	// Silent update (Yi 2026-12-24): payload is only a version
+	// number; origin/asset/paths/args are fixed in internal/update.
+	"helper.update": true, "helper.updateStatus": true,
 }
 
 // Provisioner is the shared provisioning service (one per helper
 // process). Nil means this build has no provisioning wired; the
 // provision types then refuse with GRANT_NOT_CONFIGURED.
+// Updater is the silent-update service (one per helper process).
+type Updater interface {
+	Start(version string) (update.Status, error)
+	Status() update.Status
+}
+
 type Provisioner interface {
 	NewChallenge() (provision.Challenge, error)
 	Provision(ctx context.Context, req provision.Request) (provision.Status, error)
@@ -121,6 +131,7 @@ type Server struct {
 	engine *engine.Manager
 	// provisioner is shared across pipe connections like engine.
 	provisioner Provisioner
+	updater     Updater
 	// binaries reports controlled-path Mihomo/Wintun presence for
 	// provisionStatus/diagnostics; set by cmd wiring. Nil => unknown.
 	binaries func() map[string]any
@@ -134,6 +145,9 @@ func (s *Server) SetEngine(m *engine.Manager) { s.engine = m }
 
 // SetProvisioner wires the shared provisioning service.
 func (s *Server) SetProvisioner(p Provisioner) { s.provisioner = p }
+
+// SetUpdater wires the silent-update service.
+func (s *Server) SetUpdater(u Updater) { s.updater = u }
 
 // SetBinariesReporter wires controlled-path binary presence reporting
 // (presence + sha256 only, never paths from the client).
@@ -409,6 +423,28 @@ func (s *Server) dispatch(e Envelope) Envelope {
 		delete(s.staged, p.StagedConfigRef)
 		s.StartExecutions++
 		return ok(e.ID, e.Type, sess, statusPayload(st))
+	case "helper.update":
+		if s.updater == nil {
+			return fail(e.ID, e.Type, sess, "UPDATE_NOT_CONFIGURED")
+		}
+		var p struct {
+			Version string `json:"version"`
+		}
+		dec := json.NewDecoder(strings.NewReader(string(e.Payload)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&p); err != nil {
+			return fail(e.ID, e.Type, sess, "UPDATE_VERSION_INVALID")
+		}
+		st, err := s.updater.Start(p.Version)
+		if err != nil {
+			return fail(e.ID, e.Type, sess, err.Error())
+		}
+		return ok(e.ID, e.Type, sess, st)
+	case "helper.updateStatus":
+		if s.updater == nil {
+			return ok(e.ID, e.Type, sess, update.Status{State: "idle", Percent: -1})
+		}
+		return ok(e.ID, e.Type, sess, s.updater.Status())
 	case "engine.stop":
 		if s.engine != nil {
 			_ = s.engine.Stop(context.Background(), "client-stop")

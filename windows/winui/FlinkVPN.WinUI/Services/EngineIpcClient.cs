@@ -27,6 +27,7 @@ public sealed class EngineIpcClient : IDisposable
         "engine.startLocal", "engine.status", "engine.subscribe",
         "engine.diagnostics", "helper.provisionChallenge",
         "helper.provision", "helper.provisionStatus",
+        "helper.update", "helper.updateStatus",
     };
 
     private static readonly Dictionary<string, int> TimeoutsMs = new()
@@ -40,6 +41,7 @@ public sealed class EngineIpcClient : IDisposable
         ["helper.provisionChallenge"] = 10_000,
         ["helper.provision"] = 30_000,
         ["helper.provisionStatus"] = 10_000,
+        ["helper.update"] = 10_000, ["helper.updateStatus"] = 10_000,
         ["config.chunk"] = 10_000,
     };
 

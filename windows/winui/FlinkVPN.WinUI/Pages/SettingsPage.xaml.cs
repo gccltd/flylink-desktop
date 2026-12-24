@@ -69,12 +69,20 @@ public sealed partial class SettingsPage : Page
                 MainWindow.ShowToast(InfoBarSeverity.Informational, "已是最新版本，或暂时无法检查更新。");
                 return;
             }
-            // Capsule: download -> SHA-256 -> signature -> msiexec,
-            // progress on the capsule itself.
-            await UpdateChecker.DownloadVerifyAndLaunchAsync(asset,
-                (stage, percent) => DispatcherQueue.TryEnqueue(() =>
+            // Capsule: silent service update first (no UAC, no
+            // installer window, GUI relaunched by the watchdog);
+            // /passive installer only as fallback.
+            void Progress(string stage, int percent) =>
+                DispatcherQueue.TryEnqueue(() =>
                     UpdateButton.Content = percent >= 0
-                        ? $"{stage} {percent}%" : $"{stage}…"));
+                        ? $"{stage} {percent}%" : $"{stage}…");
+            if (await UpdateChecker.TrySilentUpdateAsync(asset, Progress))
+            {
+                MainWindow.ShowToast(InfoBarSeverity.Success,
+                    $"新版本 {asset.Version} 正在静默安装，完成后自动重启。");
+                return;
+            }
+            await UpdateChecker.DownloadVerifyAndLaunchAsync(asset, Progress);
             MainWindow.ShowToast(InfoBarSeverity.Success, $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。");
             await Task.Delay(800);
             MainWindow.Instance?.ExitApp();

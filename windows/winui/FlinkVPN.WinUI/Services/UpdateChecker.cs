@@ -124,7 +124,7 @@ public static class UpdateChecker
                     SignatureFailureMessage(signature));
             progress("正在启动安装", -1);
             Process.Start(new ProcessStartInfo("msiexec.exe",
-                $"/i \"{target}\"")
+                $"/i \"{target}\" /passive /norestart")
             {
                 UseShellExecute = true,
             });
@@ -133,6 +133,55 @@ public static class UpdateChecker
         {
             try { File.Delete(target); } catch { }
             throw;
+        }
+    }
+
+    /// <summary>True silent update: the engine service (already
+    /// privileged) downloads, verifies and installs /quiet, then
+    /// relaunches the GUI. Returns false when the service path is
+    /// unavailable/failed before installing, so the capsule can
+    /// fall back to the /passive installer. Progress mirrors the
+    /// service status poll.</summary>
+    public static async Task<bool> TrySilentUpdateAsync(UpdateAsset asset,
+        Action<string, int> progress, CancellationToken ct = default)
+    {
+        try
+        {
+            var ipc = MainWindow.Ipc;
+            if (!ipc.IsConnected) await ipc.ConnectAsync(ct);
+            await ipc.RequestAsync("helper.update",
+                new() { ["version"] = asset.Version }, ct);
+            var deadline = DateTime.UtcNow.AddMinutes(30);
+            while (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(1000, ct);
+                if (!ipc.IsConnected) await ipc.ConnectAsync(ct);
+                var resp = await ipc.RequestAsync("helper.updateStatus", ct: ct);
+                var p = resp.GetProperty("payload");
+                var state = p.TryGetProperty("state", out var st)
+                    ? st.GetString() : null;
+                var percent = p.TryGetProperty("percent", out var pc)
+                    && pc.TryGetInt32(out var pv) ? pv : -1;
+                switch (state)
+                {
+                    case "downloading":
+                        progress("正在下载更新", percent); break;
+                    case "verifying":
+                        progress("正在校验更新", -1); break;
+                    case "installing":
+                        progress("正在静默安装，应用将自动重启", -1);
+                        return true; // MSI closes + watchdog relaunches us
+                    case "done":
+                        return true;
+                    case "failed":
+                        return false;
+                }
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
         }
     }
 
