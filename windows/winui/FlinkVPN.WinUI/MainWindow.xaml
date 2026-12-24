@@ -29,31 +29,27 @@
                 </Style>
             </NavigationView.Resources>
             <NavigationView.PaneHeader>
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="20,18,0,18">
-                    <controls:BrandMark Width="25" Height="25" VerticalAlignment="Center" />
-                    <TextBlock Text="FlinkVPN" FontSize="21" FontStyle="Italic" FontWeight="SemiBold" CharacterSpacing="-40"
-                               VerticalAlignment="Center">
-                        <TextBlock.Foreground>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                <GradientStop Color="#00A8FF" Offset="0" />
-                                <GradientStop Color="#006EFF" Offset="0.55" />
-                                <GradientStop Color="#6E00FF" Offset="1" />
-                            </LinearGradientBrush>
-                        </TextBlock.Foreground>
-                    </TextBlock>
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="20,16,0,14">
+                    <controls:BrandMark Width="34" Height="34" VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center" Spacing="0">
+                        <TextBlock Text="FlinkVPN" FontSize="20" FontWeight="Bold"
+                                   Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <TextBlock Text="Fast. Secure. Free." FontSize="11"
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+                    </StackPanel>
                 </StackPanel>
             </NavigationView.PaneHeader>
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="NavHome" Content="连接首页" Tag="home" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavHome" Content="首页" Tag="home" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-home.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavNodes" Content="节点选择" Tag="nodes" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavNodes" Content="节点" Tag="nodes" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-nodes.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavAccount" Content="账户中心" Tag="account" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavAccount" Content="账户" Tag="account" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-account.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavSettings" Content="系统设置" Tag="settings" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
+                <NavigationViewItem x:Name="NavSettings" Content="设置" Tag="settings" FontFamily="{StaticResource FlinkFontFamily}" FontSize="16" FontWeight="Normal">
                     <NavigationViewItem.Icon><BitmapIcon UriSource="ms-appx:///Assets/nav-settings.png" ShowAsMonochrome="True" Width="20" Height="20" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>

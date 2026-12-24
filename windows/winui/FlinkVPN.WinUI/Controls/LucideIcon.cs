@@ -158,6 +158,21 @@ public sealed class LucideIcon : Grid
         ["Download"] = (new[] {
             "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
             "m7 10 5 5 5-5", "M12 15V3" }, Array.Empty<string>()),
+        ["Upload"] = (new[] {
+            "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+            "m17 8-5-5-5 5", "M12 3v12" }, Array.Empty<string>()),
+        ["Layers"] = (new[] {
+            "m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z",
+            "m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65",
+            "m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" },
+            Array.Empty<string>()),
+        ["Info"] = (new[] {
+            "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0",
+            "M12 16v-4", "M12 8h.01" }, Array.Empty<string>()),
+        ["Copy"] = (new[] {
+            "M9 9h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2z",
+            "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" },
+            Array.Empty<string>()),
         ["LogOut"] = (new[] {
             "m16 17 5-5-5-5", "M21 12H9",
             "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" }, Array.Empty<string>()),

@@ -28,7 +28,21 @@ public sealed class FlagChip : Grid
         set => SetValue(CodeProperty, value);
     }
 
+    public static readonly DependencyProperty CircleProperty =
+        DependencyProperty.Register(nameof(Circle), typeof(bool),
+            typeof(FlagChip), new PropertyMetadata(false,
+                (d, _) => ((FlagChip)d).Redraw()));
+
+    /// <summary>Round17 concept: circular flag (home node bar).</summary>
+    public bool Circle
+    {
+        get => (bool)GetValue(CircleProperty);
+        set => SetValue(CircleProperty, value);
+    }
+
     private readonly Canvas _canvas = new();
+    private Border? _bg;
+    private Border? _gloss;
 
     private static readonly HashSet<string> Drawn = new()
     {
@@ -61,7 +75,7 @@ public sealed class FlagChip : Grid
     public FlagChip()
     {
         // Border is sealed in WinUI; compose it inside a Grid.
-        Children.Add(new Border
+        Children.Add(_bg = new Border
         {
             Background = new SolidColorBrush(Microsoft.UI.Colors.White),
             BorderBrush = new SolidColorBrush(Hex(0xD9E4F2)),
@@ -72,7 +86,7 @@ public sealed class FlagChip : Grid
         // Round6 flag finish: soft top gloss + rounded hairline
         // over the square-clipped flag so corners read rounded
         // like the Compose chip instead of poking past the border.
-        Children.Add(new Border
+        Children.Add(_gloss = new Border
         {
             CornerRadius = new CornerRadius(8),
             BorderBrush = new SolidColorBrush(Hex(0xC9D9EE)),
@@ -131,6 +145,9 @@ public sealed class FlagChip : Grid
         var w = ActualWidth;
         var h = ActualHeight;
         if (w <= 4 || h <= 4) return;
+        var corner = new CornerRadius(Circle ? Math.Min(w, h) / 2 : 8);
+        if (_bg != null) _bg.CornerRadius = corner;
+        if (_gloss != null) _gloss.CornerRadius = corner;
         var code = Normalize(Code);
         if (code == null)
         {
@@ -161,18 +178,26 @@ public sealed class FlagChip : Grid
             return;
         }
         // Flag inset like Compose (chip padding + rounded clip).
-        var fx = 3.0;
-        var fy = 3.0;
-        var fw = w - 6;
-        var fh = h - 6;
+        var inset = Circle ? 1.0 : 3.0;
+        var fx = inset;
+        var fy = inset;
+        var fw = w - inset * 2;
+        var fh = h - inset * 2;
         var flag = new Canvas
         {
             Width = fw,
             Height = fh,
-            Clip = new RectangleGeometry
-            {
-                Rect = new Windows.Foundation.Rect(0, 0, fw, fh),
-            },
+            Clip = Circle
+                ? new EllipseGeometry
+                {
+                    Center = new Windows.Foundation.Point(fw / 2, fh / 2),
+                    RadiusX = fw / 2,
+                    RadiusY = fh / 2,
+                }
+                : new RectangleGeometry
+                {
+                    Rect = new Windows.Foundation.Rect(0, 0, fw, fh),
+                },
         };
         Canvas.SetLeft(flag, fx);
         Canvas.SetTop(flag, fy);

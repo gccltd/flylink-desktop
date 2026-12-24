@@ -133,7 +133,24 @@
                     <SolidColorBrush x:Key="AtlasOverlayBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#EAF2FF" />
                     <SolidColorBrush x:Key="DropdownSelectedFgBrush" Color="#155CFF" />
-                    <SolidColorBrush x:Key="RowPressedBrush" Color="#DCEBFF" />
+                                        <SolidColorBrush x:Key="RowPressedBrush" Color="#DCEBFF" />
+                    <!-- Round17 concept home: translucent cards over a
+                         soft blue-white gradient glow (no dotted map). -->
+                    <SolidColorBrush x:Key="CardPanelBrush" Color="#D9FFFFFF" />
+                    <LinearGradientBrush x:Key="HomeBgBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#F6FAFF" Offset="0" />
+                        <GradientStop Color="#E9F1FE" Offset="0.55" />
+                        <GradientStop Color="#F4F8FF" Offset="1" />
+                    </LinearGradientBrush>
+                    <RadialGradientBrush x:Key="HomeGlowBrush">
+                        <GradientStop Color="#4D7FB8FF" Offset="0" />
+                        <GradientStop Color="#007FB8FF" Offset="1" />
+                    </RadialGradientBrush>
+                    <SolidColorBrush x:Key="SegmentTrackBrush" Color="#EDF1F7" />
+                    <SolidColorBrush x:Key="ChipBlueBgBrush" Color="#E3EEFF" />
+                    <SolidColorBrush x:Key="ChipPurpleBgBrush" Color="#F3E8FF" />
+                    <SolidColorBrush x:Key="ChipGreenBgBrush" Color="#E0F5EC" />
+                    <SolidColorBrush x:Key="ChipGreyBgBrush" Color="#EEF1F6" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="0,1">
@@ -155,7 +172,22 @@
                     <SolidColorBrush x:Key="AtlasOverlayBrush" Color="#D90B1420" />
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#1D3352" />
                     <SolidColorBrush x:Key="DropdownSelectedFgBrush" Color="#7FB2FF" />
-                    <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
+                                        <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
+                    <SolidColorBrush x:Key="CardPanelBrush" Color="#D61A283C" />
+                    <LinearGradientBrush x:Key="HomeBgBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#101B2A" Offset="0" />
+                        <GradientStop Color="#14263F" Offset="0.55" />
+                        <GradientStop Color="#101B2A" Offset="1" />
+                    </LinearGradientBrush>
+                    <RadialGradientBrush x:Key="HomeGlowBrush">
+                        <GradientStop Color="#335E96E8" Offset="0" />
+                        <GradientStop Color="#005E96E8" Offset="1" />
+                    </RadialGradientBrush>
+                    <SolidColorBrush x:Key="SegmentTrackBrush" Color="#1E3049" />
+                    <SolidColorBrush x:Key="ChipBlueBgBrush" Color="#1D3352" />
+                    <SolidColorBrush x:Key="ChipPurpleBgBrush" Color="#2E2145" />
+                    <SolidColorBrush x:Key="ChipGreenBgBrush" Color="#123528" />
+                    <SolidColorBrush x:Key="ChipGreyBgBrush" Color="#22334A" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

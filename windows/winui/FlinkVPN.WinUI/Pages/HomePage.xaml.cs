@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using FlinkVPN.WinUI.Services;
 using Microsoft.UI.Xaml;
@@ -12,7 +13,16 @@ public sealed partial class HomePage : Page
     private bool _connected;
     private ulong _lastRx, _lastTx;
     private bool _hasSample;
-    private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private static readonly HttpClient _http = MakeHttp();
+    private int _exitIpGen;
+    private static HttpClient MakeHttp()
+    {
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FlinkVPN-WinUI");
+        http.DefaultRequestHeaders.Accept.ParseAdd("text/plain");
+        return http;
+    }
     private readonly DispatcherTimer _tick = new()
         { Interval = TimeSpan.FromSeconds(1) };
     public HomePage()
@@ -92,6 +102,9 @@ public sealed partial class HomePage : Page
                 : Windows.UI.Color.FromArgb(255, 0x89, 0x93, 0xA3));
         StatusTimer.Text = _connected
             ? AppState.Current.ConnectedDurationText : "";
+        // Round17 concept: power stays blue gradient in every
+        // state; connected is signalled by the green status dot
+        // in the capsule, not by turning the button green.
         PowerButton.Background = new LinearGradientBrush
         {
             StartPoint = new Windows.Foundation.Point(0, 0),
@@ -100,25 +113,20 @@ public sealed partial class HomePage : Page
             {
                 new GradientStop
                 {
-                    Color = _connected
-                        ? Windows.UI.Color.FromArgb(255, 0x2E, 0xD3, 0xA6)
-                        : Windows.UI.Color.FromArgb(255, 0x4D, 0xA3, 0xFF),
+                    Color = Windows.UI.Color.FromArgb(255, 0x3D, 0x9B, 0xFF),
                     Offset = 0,
                 },
                 new GradientStop
                 {
-                    Color = _connected
-                        ? Windows.UI.Color.FromArgb(255, 0x0B, 0xA3, 0x6E)
-                        : Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF),
+                    Color = Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF),
                     Offset = 1,
                 },
             },
         };
         if (_connected) _ = RefreshExitIpAsync();
-        else { ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); DownSpeed.Text = "0 KB/s"; UpSpeed.Text = "0 KB/s"; }
-        PowerButton.BorderBrush = new SolidColorBrush(_connected
-            ? Windows.UI.Color.FromArgb(255, 0xD8, 0xF5, 0xE9)
-            : Windows.UI.Color.FromArgb(255, 0xEA, 0xF4, 0xFF));
+        else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); DownSpeed.Text = "0 KB/s"; UpSpeed.Text = "0 KB/s"; }
+        PowerButton.BorderBrush = new SolidColorBrush(
+            Windows.UI.Color.FromArgb(255, 0xEA, 0xF4, 0xFF));
     }
 
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
@@ -168,17 +176,68 @@ public sealed partial class HomePage : Page
         >= 1024 => $"{b / 1024.0:0.0} KB",
         _ => $"{b} B",
     };
+    // Round17: single ipify call failed on Yi's machine
+    // (获取失败 while connected). Probe several plain-text
+    // endpoints in rounds with backoff; the first answer that
+    // parses as a real IP wins. Nothing is fabricated: total
+    // failure still shows 获取失败.
+    private static readonly (string Url, bool Trace)[] ExitIpEndpoints =
+    {
+        ("https://www.cloudflare.com/cdn-cgi/trace", true),
+        ("https://api.ipify.org", false),
+        ("https://icanhazip.com", false),
+        ("https://checkip.amazonaws.com", false),
+    };
     private async Task RefreshExitIpAsync()
+    {
+        var gen = ++_exitIpGen;
+        ExitIpText.Text = "获取中…";
+        ExitIpSub.Text = "正在查询真实出口";
+        // Let the tunnel settle before the first probe so the
+        // answer reflects the exit, not the pre-connect route.
+        await Task.Delay(1500);
+        foreach (var backoffMs in new[] { 0, 2000, 4000, 8000 })
+        {
+            if (backoffMs > 0) await Task.Delay(backoffMs);
+            foreach (var (url, trace) in ExitIpEndpoints)
+            {
+                if (!_connected || gen != _exitIpGen) return;
+                var ip = await ProbeExitIpAsync(url, trace);
+                if (ip == null) continue;
+                if (!_connected || gen != _exitIpGen) return;
+                ExitIpText.Text = ip;
+                var node = AppState.Current.Nodes.FirstOrDefault(
+                    n => n.Id == AppState.Current.SelectedNodeId);
+                ExitIpSub.Text = node != null ? node.DisplayName : "真实出口";
+                return;
+            }
+        }
+        if (_connected && gen == _exitIpGen)
+        {
+            ExitIpText.Text = "获取失败";
+            ExitIpSub.Text = "出口 IP 查询未返回";
+        }
+    }
+    private static async Task<string?> ProbeExitIpAsync(string url, bool trace)
     {
         try
         {
-            var ip = (await _http.GetStringAsync("https://api.ipify.org")).Trim();
-            if (!_connected) return;
-            ExitIpText.Text = ip;
-            var node = AppState.Current.Nodes.FirstOrDefault(n => n.Id == AppState.Current.SelectedNodeId);
-            ExitIpSub.Text = node != null ? node.DisplayName : "真实出口";
+            using var cts = new CancellationTokenSource(
+                TimeSpan.FromSeconds(5));
+            var body = await _http.GetStringAsync(url, cts.Token);
+            string? candidate = null;
+            if (trace)
+            {
+                foreach (var line in body.Split('\n'))
+                    if (line.StartsWith("ip=", StringComparison.Ordinal))
+                        candidate = line[3..].Trim();
+            }
+            else candidate = body.Trim();
+            return candidate != null
+                && IPAddress.TryParse(candidate, out var parsed)
+                ? parsed.ToString() : null;
         }
-        catch { if (_connected) { ExitIpText.Text = "获取失败"; ExitIpSub.Text = "出口 IP 查询未返回"; } }
+        catch { return null; }
     }
     private void CopyIp_Click(object sender, RoutedEventArgs e)
     {
@@ -201,15 +260,24 @@ public sealed partial class HomePage : Page
     private void PaintMode()
     {
         var mode = SettingsStore.Current.Mode;
+        var dark = ActualTheme == ElementTheme.Dark;
         foreach (var (btn, key) in new[] { (ModeGlobal, "global"), (ModeRule, "rule"), (ModeAuto, "auto") })
         {
             var on = mode == key;
-            btn.Background = new SolidColorBrush(on
-                ? Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF)
-                : Windows.UI.Color.FromArgb(255, 0xEE, 0xF3, 0xFB));
+            // Round17 concept: grey track, selected segment blue,
+            // unselected transparent on the track.
+            btn.Background = on
+                ? new SolidColorBrush(
+                    Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF))
+                : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             btn.Foreground = new SolidColorBrush(on
                 ? Microsoft.UI.Colors.White
-                : Windows.UI.Color.FromArgb(255, 0x20, 0x29, 0x38));
+                : dark
+                    ? Windows.UI.Color.FromArgb(255, 0xC7, 0xD5, 0xE8)
+                    : Windows.UI.Color.FromArgb(255, 0x3A, 0x46, 0x58));
+            btn.FontWeight = on
+                ? Microsoft.UI.Text.FontWeights.SemiBold
+                : Microsoft.UI.Text.FontWeights.Normal;
         }
     }
     private void AutoReconnect_Toggled(object sender, RoutedEventArgs e)

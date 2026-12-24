@@ -135,10 +135,10 @@ public sealed partial class MainWindow : Window
 
     private void ApplyLanguage()
     {
-        NavHome.Content = SettingsStore.Tr("连接首页", "Home");
-        NavNodes.Content = SettingsStore.Tr("节点选择", "Nodes");
-        NavAccount.Content = SettingsStore.Tr("账户中心", "Account");
-        NavSettings.Content = SettingsStore.Tr("系统设置", "Settings");
+        NavHome.Content = SettingsStore.Tr("首页", "Home");
+        NavNodes.Content = SettingsStore.Tr("节点", "Nodes");
+        NavAccount.Content = SettingsStore.Tr("账户", "Account");
+        NavSettings.Content = SettingsStore.Tr("设置", "Settings");
     }
     public MainWindow()
     {
