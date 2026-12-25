@@ -436,11 +436,16 @@ public sealed partial class MainWindow : Window
             var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
                 Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId,
                 stream.AsRandomAccessStream());
-            encoder.SetPixelData(
-                Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
-                Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
-                (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96,
-                System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(pixels));
+            // No managed byte[] copy of the pixel buffer: the
+            // app runs under a 32MB GC heap hard limit and
+            // ToArray OOMs on large-window captures (lucky).
+            using var softwareBitmap =
+                new Windows.Graphics.Imaging.SoftwareBitmap(
+                    Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                    bitmap.PixelWidth, bitmap.PixelHeight,
+                    Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
+            softwareBitmap.CopyFromBuffer(pixels);
+            encoder.SetSoftwareBitmap(softwareBitmap);
             await encoder.FlushAsync();
         }
         catch (Exception ex)
