@@ -110,9 +110,9 @@ struct FlinkVPNApp: App {
                 if let icon = menuBarIconImage() {
                     Image(nsImage: icon).resizable()
                         .renderingMode(.template)
-                        .foregroundStyle(Color.primary)
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
+                        .foregroundStyle(Color.primary)
                         .frame(width: 18, height: 18)
                 } else if let logo = logoImage() {
                     Image(nsImage: logo).resizable()
