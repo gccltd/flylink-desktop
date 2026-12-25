@@ -648,7 +648,7 @@ struct ContentView: View {
                     HStack(spacing: 5) {
                         Circle().fill(engine.connected ? .green : .gray).frame(width: 7, height: 7)
                         Text(engine.connected ? "已连接" : "未连接").font(.caption2).foregroundStyle(.secondary)
-                        Text("· 版本 0.2.2").font(.caption2).foregroundStyle(.secondary)
+                        Text("· 版本 0.2.3").font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 0)
@@ -2133,7 +2133,7 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 14)
                 Divider()
-                settingRow(icon: "arrow.down.circle", title: "版本 0.2.2 · Mac 原生版", sub: nil) {
+                settingRow(icon: "arrow.down.circle", title: "版本 0.2.3 · Mac 原生版", sub: nil) {
                     PillButton(title: updateText) { checkUpdate() }
                 }
                 .padding(.vertical, 14)
@@ -2158,11 +2158,11 @@ struct SettingsView: View {
         Task {
             var req = URLRequest(url: URL(string:
                 "https://api.github.com/repos/gccltd/flylink-desktop/releases/latest")!)
-            req.setValue("FlinkVPN/0.2.2", forHTTPHeaderField: "User-Agent")
+            req.setValue("FlinkVPN/0.2.3", forHTTPHeaderField: "User-Agent")
             if let (data, _) = try? await URLSession.shared.data(for: req),
                let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                let tag = obj["tag_name"] as? String {
-                updateText = tag == "v0.2.2" ? "已是最新版本" : "发现新版本 \(tag)"
+                updateText = tag == "v0.2.3" ? "已是最新版本" : "发现新版本 \(tag)"
             } else { updateText = "检查失败，点重试" }
         }
     }
