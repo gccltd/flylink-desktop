@@ -67,14 +67,21 @@ struct FlinkVPNApp: App {
             // Top menu-bar icon (not Dock): drawn F badge so macOS
             // cannot template it white like a label image.
             ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(LinearGradient(colors: [Color(red: 0, green: 0.66, blue: 1),
-                                                  Color(red: 0.35, green: 0.3, blue: 1)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 18, height: 18)
-                Text("F").font(.system(size: 12, weight: .heavy).italic())
-                    .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
+                // Original app-icon F mark (Yi 12-25: 按应用图标
+                // 重绘) -- the real gradient F from logo.png,
+                // not a typeset letter in a box. Original
+                // rendering keeps brand colours in light/dark
+                // menu bars; green dot = connected.
+                if let logo = logoImage() {
+                    Image(nsImage: logo).resizable()
+                        .renderingMode(.original)
+                        .interpolation(.high)
+                        .frame(width: 18, height: 18)
+                } else {
+                    Text("F").font(.system(size: 14, weight: .heavy).italic())
+                        .foregroundStyle(Color(red: 0.05, green: 0.45, blue: 1))
+                        .frame(width: 18, height: 18)
+                }
                 if engine.connected {
                     Circle().fill(Color.green).frame(width: 6, height: 6)
                         .overlay(Circle().stroke(Color.white, lineWidth: 1))
