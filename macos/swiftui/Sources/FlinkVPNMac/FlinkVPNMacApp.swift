@@ -137,9 +137,36 @@ struct CardTitle: View {
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .opacity(configuration.isPressed ? 0.80 : 1)
+            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+    }
+}
+/// Primary capsule (使用此节点 etc.): unmistakable press --
+/// shrink + darken + shadow collapse (Yi 12-24: 点下去反馈差).
+struct PrimaryPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.93 : 1)
+            .brightness(configuration.isPressed ? -0.14 : 0)
+            .shadow(color: Color.blue.opacity(configuration.isPressed ? 0.05 : 0.30),
+                    radius: configuration.isPressed ? 2 : 8,
+                    y: configuration.isPressed ? 1 : 3)
+            .animation(.spring(response: 0.22, dampingFraction: 0.65),
+                       value: configuration.isPressed)
+    }
+}
+/// Power button: deep shrink + glow flare while pressed so a
+/// click can never feel like nothing happened (Yi 12-24).
+struct PowerPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.90 : 1)
+            .brightness(configuration.isPressed ? 0.10 : 0)
+            .shadow(color: Color.blue.opacity(configuration.isPressed ? 0.55 : 0.18),
+                    radius: configuration.isPressed ? 26 : 10)
+            .animation(.spring(response: 0.24, dampingFraction: 0.60),
+                       value: configuration.isPressed)
     }
 }
 /// Hover feedback: light-blue wash + pointing-hand cursor.
@@ -922,12 +949,33 @@ struct LoginView: View {
     private func loginField<Content: View>(
         icon: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(.secondary)
+            Image(systemName: icon)
+                .foregroundStyle(Color(red: 0.10, green: 0.42, blue: 1))
                 .frame(width: 18)
             content()
         }
         .padding(.horizontal, 14).frame(height: 46)
-        .liquidGlass(cornerRadius: 9, strength: 1.25, shadow: false)
+        // Input wells must read as input space (Yi 12-24:
+        // 输入区和背景太接近看不到): much more solid milky
+        // white than the shell, blue-grey hairline, soft inner
+        // top shade -- still liquid, clearly a field.
+        .background(
+            RoundedRectangle(cornerRadius: 9)
+                .fill(LinearGradient(
+                    colors: [Color.white.opacity(0.88),
+                             Color(red: 0.94, green: 0.97, blue: 1).opacity(0.82)],
+                    startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: 9)
+                    .stroke(Color(red: 0.45, green: 0.62, blue: 0.92).opacity(0.55),
+                            lineWidth: 1.2)
+                    .allowsHitTesting(false))
+                .overlay(
+                    LinearGradient(colors: [Color(red: 0.30, green: 0.45, blue: 0.75).opacity(0.14), .clear],
+                                   startPoint: .top, endPoint: .center)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .allowsHitTesting(false))
+                .shadow(color: Color(red: 0.25, green: 0.45, blue: 0.85).opacity(0.10),
+                        radius: 5, y: 2))
     }
 }
 
@@ -936,6 +984,7 @@ struct HomeView: View {
     @EnvironmentObject var engine: Engine
     var goNodes: () -> Void
     @State private var breathing = false
+    @State private var powerPulse = false
     @AppStorage("autoReconnect") private var autoReconnect = true
     var selected: NodeItem? { state.nodes.first { $0.name == state.selectedNode } }
     var body: some View {
@@ -951,9 +1000,11 @@ struct HomeView: View {
                     homeStatusCapsule
                 }
                 powerButton
-                // Node bar + six cards shifted down (Yi 12-24:
-                // 这六个组件下移一些高度) -- extra gap under the
-                // power area, taken from the bottom margin below.
+                // Node bar + six cards shifted down again (Yi
+                // 12-24 23:42: 位置再降低一些) -- +20 gap under
+                // the power area; ScrollView + bottom margin keep
+                // the last row unclipped with breathing room.
+                Color.clear.frame(height: 20)
                 GlassCard {
                     HStack(spacing: 12) {
                         FlagChip(nodeName: state.selectedNode, size: 44)
@@ -1079,7 +1130,9 @@ struct HomeView: View {
         HStack(spacing: 8) {
             Circle().fill(engine.connected ? Color.green : Color.gray)
                 .frame(width: 10, height: 10)
-            Text(engine.connected ? "已连接" : (engine.connecting ? "连接中…" : "未连接"))
+            Text(engine.connected ? "已连接"
+                 : engine.connecting ? "连接中…"
+                 : engine.disconnecting ? "断开中…" : "未连接")
                 .font(.system(size: 14, weight: .semibold))
             if engine.connected, let since = engine.connectedSince {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -1097,8 +1150,10 @@ struct HomeView: View {
     }
     private var powerButton: some View {
         let on = engine.connected
-        let halo = on ? Color(red: 0.07, green: 0.73, blue: 0.51)
-                      : Color(red: 0.08, green: 0.42, blue: 1)
+        let busy = engine.connecting || engine.disconnecting
+        let halo = busy ? Color(red: 0.98, green: 0.60, blue: 0.10)
+            : on ? Color(red: 0.07, green: 0.73, blue: 0.51)
+                 : Color(red: 0.08, green: 0.42, blue: 1)
         return ZStack {
             // Breathing halo: two soft radial glows (no hard disc
             // edge), outer slower/wider, inner tighter; dashed
@@ -1117,25 +1172,58 @@ struct HomeView: View {
                 .scaleEffect(breathing ? 0.97 : 1.06)
                 .opacity(breathing ? 1 : 0.7)
                 .animation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true), value: breathing)
-            Circle().stroke(halo.opacity(0.35),
-                            style: StrokeStyle(lineWidth: 1, dash: [4, 6]))
+            Circle().stroke(halo.opacity(busy ? 0.75 : 0.35),
+                            style: StrokeStyle(lineWidth: busy ? 2.5 : 1, dash: [4, 6]))
                 .frame(width: 132, height: 132)
-                .rotationEffect(.degrees(breathing ? 12 : -12))
-                .animation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true), value: breathing)
+                .rotationEffect(.degrees(breathing ? 180 : -180))
+                .animation(busy
+                    ? .linear(duration: 1.1).repeatForever(autoreverses: false)
+                    : .easeInOut(duration: 3.2).repeatForever(autoreverses: true),
+                    value: breathing)
+            // Click pulse ring: expands + fades on every tap.
+            Circle().stroke(halo.opacity(powerPulse ? 0 : 0.65), lineWidth: 3)
+                .frame(width: 108, height: 108)
+                .scaleEffect(powerPulse ? 1.55 : 1)
+                .allowsHitTesting(false)
             Button {
+                // Immediate feedback before any async work: pulse
+                // ring + status toast, so the tap is never 无感
+                // even when connect then fails a guard (Yi 12-24).
+                powerPulse = false
+                withAnimation(.easeOut(duration: 0.55)) { powerPulse = true }
+                state.notice = on ? "正在断开…" : "正在连接…"
                 Task { on ? await engine.disconnect() : await engine.connect() }
             } label: {
-                Image(systemName: "power")
-                    .font(.system(size: 46, weight: .light))
-                .foregroundStyle(.white)
+                ZStack {
+                    Image(systemName: "power")
+                        .font(.system(size: 46, weight: .light))
+                        .foregroundStyle(.white)
+                        .opacity(busy ? 0.45 : 1)
+                    if busy {
+                        TimelineView(.animation) { ctx in
+                            Circle().trim(from: 0.15, to: 0.85)
+                                .stroke(Color.white,
+                                        style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                                .frame(width: 62, height: 62)
+                                .rotationEffect(.degrees(
+                                    ctx.date.timeIntervalSinceReferenceDate
+                                        .truncatingRemainder(dividingBy: 1) * 360))
+                        }
+                    }
+                }
                 .frame(width: 104, height: 104)
-                .background(LinearGradient(colors: on ? [.green, Color(red: 0.05, green: 0.65, blue: 0.35)]
-                                                   : [.blue, Color(red: 0.1, green: 0.45, blue: 1)],
-                                           startPoint: .top, endPoint: .bottom), in: Circle())
+                .background(LinearGradient(
+                    colors: busy ? [Color(red: 0.98, green: 0.62, blue: 0.12),
+                                    Color(red: 0.94, green: 0.45, blue: 0.05)]
+                        : on ? [.green, Color(red: 0.05, green: 0.65, blue: 0.35)]
+                             : [.blue, Color(red: 0.1, green: 0.45, blue: 1)],
+                    startPoint: .top, endPoint: .bottom), in: Circle())
                 .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 1))
+                .contentShape(Circle())
             }
-            .buttonStyle(PressStyle())
-            .disabled(engine.connecting)
+            .buttonStyle(PowerPressStyle())
+            .disabled(busy)
+            .help(on ? "断开连接" : "连接")
         }
         .frame(maxWidth: .infinity).frame(height: 152)
     }
@@ -1201,6 +1289,9 @@ struct NodesView: View {
     @State var showRules = false
     @State var draft: [SplitRule] = []
     @State private var pendingNode: String = ""
+    @State private var savedFlash = false
+    @State private var refreshing = false
+    @State private var spin = false
 
     private var visibleNodes: [NodeItem] {
         switch sort {
@@ -1213,6 +1304,15 @@ struct NodesView: View {
     private var chosen: String {
         pendingNode.isEmpty ? state.selectedNode : pendingNode
     }
+    private func flashSaved() {
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+            savedFlash = true
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            withAnimation(.easeOut(duration: 0.25)) { savedFlash = false }
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -1224,19 +1324,40 @@ struct NodesView: View {
                         .font(.system(size: 13)).foregroundStyle(.secondary)
                         .padding(.top, 6)
                     Spacer()
-                    HStack(spacing: 18) {
+                    HStack(spacing: 6) {
+                        // Big hit areas + spinning/pulsing icons +
+                        // toast: never 无感 (Yi 12-24).
                         Button { probeAll() } label: {
-                            Image(systemName: "speedometer")
-                                .font(.system(size: 19))
-                                .foregroundStyle(probing ? .blue : .secondary)
-                        }.buttonStyle(PressStyle()).disabled(probing)
+                            ZStack {
+                                if probing {
+                                    Circle().stroke(Color.blue.opacity(0.25), lineWidth: 2)
+                                        .frame(width: 30, height: 30)
+                                    Circle().trim(from: 0, to: 0.3)
+                                        .stroke(Color.blue, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                        .frame(width: 30, height: 30)
+                                        .rotationEffect(.degrees(spin ? 360 : 0))
+                                        .animation(.linear(duration: 0.8).repeatForever(autoreverses: false), value: spin)
+                                }
+                                Image(systemName: "speedometer")
+                                    .font(.system(size: 19, weight: probing ? .bold : .regular))
+                                    .foregroundStyle(probing ? .blue : .secondary)
+                                    .scaleEffect(probing ? 1.12 : 1)
+                            }
+                            .frame(width: 38, height: 38).contentShape(Rectangle())
+                        }.buttonStyle(PrimaryPressStyle()).disabled(probing)
                             .help("测延迟").hoverHighlight(corner: 10)
                         Button { refresh() } label: {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 18, weight: .semibold))
-                        }.buttonStyle(PressStyle())
-                            .disabled(state.syncState == "同步中…")
-                            .help("刷新节点").hoverHighlight(corner: 10)
+                                .foregroundStyle(refreshing ? .blue : .secondary)
+                                .rotationEffect(.degrees(refreshing && spin ? 360 : 0))
+                                .animation(refreshing
+                                    ? .linear(duration: 0.8).repeatForever(autoreverses: false)
+                                    : .default, value: spin)
+                                .frame(width: 38, height: 38).contentShape(Rectangle())
+                        }.buttonStyle(PrimaryPressStyle())
+                            .disabled(refreshing || state.syncState == "同步中…")
+                            .help("同步/刷新节点").hoverHighlight(corner: 10)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 9)
                     .liquidGlassCapsule()
@@ -1358,20 +1479,42 @@ struct NodesView: View {
                     Text(chosen.isEmpty ? "自动推荐" : chosen)
                         .font(.system(size: 15)).lineLimit(1)
                     Spacer()
-                    Button("使用此节点") {
-                        if !chosen.isEmpty {
+                    Button {
+                        // Every tap answers visibly (Yi 12-24:
+                        // 点不动没反应). Root cause was the notice
+                        // toast only rendering on Home, so saving
+                        // here changed nothing on screen.
+                        if chosen.isEmpty {
+                            state.notice = "请先点选一个节点，再使用。"
+                        } else if chosen == state.selectedNode && pendingNode.isEmpty {
+                            state.notice = "已在使用此节点：\(chosen)"
+                            flashSaved()
+                        } else {
                             state.selectedNode = chosen
                             pendingNode = ""
                             state.notice = engine.connected
                                 ? "节点已保存，重新连接后生效。"
                                 : "节点已保存，连接时生效。"
+                            flashSaved()
                         }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if savedFlash {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 13, weight: .bold))
+                            }
+                            Text(savedFlash ? "已保存" : "使用此节点")
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 26).padding(.vertical, 8)
+                        .background(savedFlash
+                            ? Color(red: 0.07, green: 0.68, blue: 0.45)
+                            : Color(red: 0.08, green: 0.36, blue: 1),
+                            in: Capsule())
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(PressStyle())
-                    .font(.system(size: 14)).foregroundStyle(.white)
-                    .padding(.horizontal, 26).padding(.vertical, 8)
-                    .background(Color(red: 0.08, green: 0.36, blue: 1),
-                                in: Capsule())
+                    .buttonStyle(PrimaryPressStyle())
                     .hoverHighlight(corner: 16)
                 }
                 .padding(.leading, 18).padding(.trailing, 6)
@@ -1382,13 +1525,36 @@ struct NodesView: View {
             .padding(.horizontal, 40).padding(.top, 32).padding(.bottom, 28)
 
             if showRules {
-                Color(red: 0.06, green: 0.16, blue: 0.29).opacity(0.36)
+                // Frosted-glass scrim (Yi 12-24: 背景模糊磨砂):
+                // real backdrop blur material + pale-blue tint,
+                // drawer itself stays milky translucent liquid.
+                Rectangle()
+                    .fill(Color.white.opacity(0.22))
+                    .background(.ultraThinMaterial)
+                    .overlay(Color(red: 0.35, green: 0.55, blue: 0.95).opacity(0.10))
                     .ignoresSafeArea()
                     .onTapGesture {
                         withAnimation(.easeOut(duration: 0.2)) { showRules = false }
                     }
+                    .transition(.opacity)
                 rulesDrawer
                     .transition(.move(edge: .trailing))
+            }
+            // Notice toast on THIS page too -- without it the
+            // 使用此节点 save confirmation was invisible here.
+            if let notice = state.notice {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(notice).font(.callout.weight(.medium))
+                }
+                .padding(.horizontal, 16).padding(.vertical, 9)
+                .liquidGlassCapsule(strength: 1.2, shadow: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: .top)
+                .padding(.top, 14)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .allowsHitTesting(false)
             }
             // Latency-refresh capsule popup (top-centre toast).
             if let probeToast {
@@ -1627,16 +1793,35 @@ struct NodesView: View {
         return d < 120 ? .green : (d < 300 ? .orange : .red)
     }
     private func refresh() {
-        Task {
+        guard !refreshing else { return }
+        refreshing = true; spin = true
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            probeToast = "正在同步节点…"
+        }
+        Task { @MainActor in
             if state.authKind == "sublink",
                let link = state.keychainGet("sublink") {
                 await state.syncSubLink(link)
             } else { await state.syncPortal() }
+            refreshing = false
+            let ok = state.syncState.hasPrefix("已同步")
+            withAnimation {
+                probeToast = ok
+                    ? "同步完成（\(state.nodes.filter { !$0.info }.count) 个节点）"
+                    : "同步未完成：\(state.syncState)"
+            }
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            withAnimation { probeToast = nil }
         }
     }
     private func probeAll() {
-        probing = true
+        guard !probing else { return }
         let total = state.nodes.filter { !$0.info }.count
+        if total == 0 {
+            state.notice = "暂无节点，请先同步订阅。"
+            return
+        }
+        probing = true; spin = true
         var done = 0
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
             probeToast = "正在刷新延迟… 0/\(total)"
@@ -1651,7 +1836,7 @@ struct NodesView: View {
                 probeToast = "正在刷新延迟… \(done)/\(total)"
             }
             probing = false
-            withAnimation { probeToast = "延迟已刷新（\(total) 个节点）" }
+            withAnimation { probeToast = "延迟测试完成（\(total) 个节点）" }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             withAnimation { probeToast = nil }
         }
@@ -2019,9 +2204,24 @@ struct MenuBarView: View {
             }
             Divider()
             Button {
+                state.notice = engine.connected ? "正在断开…" : "正在连接…"
                 Task { engine.connected ? await engine.disconnect() : await engine.connect() }
             } label: {
-                Image(systemName: "power").font(.system(size: 36, weight: .light))
+                ZStack {
+                    Image(systemName: "power").font(.system(size: 36, weight: .light))
+                        .opacity(engine.connecting || engine.disconnecting ? 0.45 : 1)
+                    if engine.connecting || engine.disconnecting {
+                        TimelineView(.animation) { ctx in
+                            Circle().trim(from: 0.15, to: 0.85)
+                                .stroke(Color.white,
+                                        style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                .frame(width: 48, height: 48)
+                                .rotationEffect(.degrees(
+                                    ctx.date.timeIntervalSinceReferenceDate
+                                        .truncatingRemainder(dividingBy: 1) * 360))
+                        }
+                    }
+                }
                     .foregroundStyle(.white).frame(width: 88, height: 88)
                     .background(engine.connected
                         ? Color(red: 0.07, green: 0.73, blue: 0.51)   // #12B981
@@ -2031,7 +2231,8 @@ struct MenuBarView: View {
                         engine.connected
                             ? Color(red: 0.85, green: 0.96, blue: 0.91)
                             : Color(red: 0.85, green: 0.91, blue: 1), lineWidth: 6))
-            }.buttonStyle(PressStyle()).disabled(engine.connecting)
+            }.buttonStyle(PowerPressStyle())
+                .disabled(engine.connecting || engine.disconnecting)
                 .frame(maxWidth: .infinity)
             VStack(spacing: 2) {
                 HStack(spacing: 8) {
@@ -2041,7 +2242,8 @@ struct MenuBarView: View {
                             .foregroundStyle(Color(red: 0.05, green: 0.62, blue: 0.43))
                     }
                     Text(engine.connected ? "已连接"
-                         : engine.connecting ? "连接中…" : "未连接")
+                         : engine.connecting ? "连接中…"
+                         : engine.disconnecting ? "断开中…" : "未连接")
                         .font(.system(size: 20))
                         .foregroundStyle(engine.connected
                             ? Color(red: 0.05, green: 0.62, blue: 0.43)
@@ -2189,11 +2391,15 @@ enum Snapshot {
         let pages: [(String, Page, Bool)] = [
             ("mac-login", .home, true), ("mac-login-totp", .home, true),
             ("mac-home", .home, false),
-            ("mac-nodes", .nodes, false), ("mac-nodes-rules", .nodes, false), ("mac-account", .account, false),
+            ("mac-home-connecting", .home, false),
+            ("mac-nodes", .nodes, false), ("mac-nodes-saved", .nodes, false), ("mac-nodes-rules", .nodes, false), ("mac-account", .account, false),
             ("mac-settings", .settings, false),
         ]
         for (name, page, login) in pages {
             state.totpRequired = (name == "mac-login-totp")
+            engine.connecting = (name == "mac-home-connecting")
+            state.notice = name == "mac-home-connecting" ? "正在连接…"
+                : name == "mac-nodes-saved" ? "节点已保存，连接时生效。" : nil
             let view = name == "mac-nodes-rules"
                 ? AnyView(NodesView(showRules: true, draft: SplitRules.defaultRules())
                     .environmentObject(state).environmentObject(engine)

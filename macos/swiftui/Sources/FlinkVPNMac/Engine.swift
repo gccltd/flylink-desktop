@@ -11,6 +11,7 @@ final class Engine: ObservableObject {
     static let shared = Engine()
     @Published var connected = false
     @Published var connecting = false
+    @Published var disconnecting = false
     @Published var connectedSince: Date? = nil
     @Published var downSpeed: Double = 0
     @Published var upSpeed: Double = 0
@@ -189,6 +190,8 @@ final class Engine: ObservableObject {
     }
 
     func disconnect() async {
+        disconnecting = true
+        defer { disconnecting = false }
         await stopEngine()
         connected = false
         connectedSince = nil
