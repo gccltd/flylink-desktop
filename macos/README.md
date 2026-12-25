@@ -45,3 +45,17 @@ Yi 定 Mac 用原生：SwiftUI 四页（首页/节点/账户/设置）+ 菜单�
 引擎（系统弹密码）；账号模式 Grant 设备密钥签发未移植，现走订阅
 配置直连；邮箱密码 SRP 未移植。CI `macos-swiftui.yml` 出 .app
 zip+dmg（ad-hoc 签名，未公证，Gatekeeper 首次打开会警告）。
+
+菜单栏 F 图标（2026-12-25）：Mac 菜单栏对应 Windows 托盘，
+规范是单色模板图标，Yi 已定单色版。专用资产由
+`macos/swiftui/ci/make-menubar-icon.py` 从原版 `logo.png`
+（256×256）按 alpha bbox (13,17)-(240,230) 紧裁 F 本体
+（227×213，宽高比 1.066）后等比缩放生成（72×72，F 占画布
+宽 90.3%、比例偏差 0.01%）：`MenuBarIconTemplate.png` 为
+原版 alpha 通道的纯黑剪影，代码标 `isTemplate` + template
+渲染，系统自动浅色菜单栏黑、深色菜单栏白。禁止
+排版字母、禁止 AI 生成、禁止非等比拉伸。代码
+`MenuBarExtra` label 用模板资产 +
+`.aspectRatio(contentMode: .fit)` 锁比例（18pt），连接状态
+保留单独绿色小圆点不遮 F，fallback 为原版 logo 同样
+aspect-fit；Dock AppIcon 与导航 logo 不动。

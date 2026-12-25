@@ -14,6 +14,10 @@ APP="$OUT/FlinkVPN.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/FlinkVPN"
 cp Resources/logo.png "$APP/Contents/Resources/logo.png"
+# Menu-bar F: tight-cropped from logo.png at true proportions
+# (ci/make-menubar-icon.py); code aspect-fits it, never stretches.
+# Monochrome template: system renders it black/white per menu bar.
+cp Resources/MenuBarIconTemplate.png "$APP/Contents/Resources/MenuBarIconTemplate.png"
 cp Resources/shield.png "$APP/Contents/Resources/shield.png"
 # App icon: Resources/AppIcon.png (1024, macOS grid: rounded-rect
 # inset + F at 52% -- full-bleed logo read oversized in the Dock)

@@ -24,6 +24,13 @@ final class Engine: ObservableObject {
     @Published var mode: Int = UserDefaults.standard.object(forKey: "splitMode") == nil
         ? 2 : UserDefaults.standard.integer(forKey: "splitMode")
     private var pollTask: Task<Void, Never>? = nil
+    /// Bumped by disconnect()/cancelPendingConnect() so an in-flight
+    /// connect() aborts at its next checkpoint instead of bringing
+    /// the engine up after a disconnect (update-install race).
+    private var connectGeneration = 0
+    /// Set by the updater while an install is in flight: connect()
+    /// refuses to start the engine from a bundle being swapped.
+    var updateInstalling = false
     private let controller = "http://127.0.0.1:19090"
     private let secret = "flinkvpn-mac-local"
 
@@ -132,6 +139,11 @@ final class Engine: ObservableObject {
     func connect() async {
         let state = AppState.shared
         guard !connecting, !connected else { return }
+        guard !updateInstalling else {
+            state.notice = "正在安装更新，安装完成重启后再连接。"
+            return
+        }
+        let generation = connectGeneration
         guard let binary = engineBinary else {
             state.notice = "引擎未安装：包内缺少 Mihomo，请重新安装完整版。"
             return
@@ -155,7 +167,9 @@ final class Engine: ObservableObject {
         // Preflight: validate config as the user before asking for
         // admin, so a bad config fails fast with mihomo's own error
         // instead of a silent timeout after the password prompt.
-        if let err = await validateConfig(binary: binary, dir: dir, configFile: configFile) {
+        let validationError = await validateConfig(binary: binary, dir: dir, configFile: configFile)
+        guard generation == connectGeneration else { return }
+        if let err = validationError {
             state.notice = "引擎配置校验失败：\(err)"
             return
         }
@@ -164,12 +178,23 @@ final class Engine: ObservableObject {
         let pidFile = dir.appendingPathComponent("engine.pid").path
         let cmd = "'\(binary.path)' -d '\(dir.path)' -f '\(configFile.path)' > '\(log)' 2>&1 & echo $! > '\(pidFile)'"
         let ok = await runAdmin(cmd)
+        guard generation == connectGeneration else {
+            // Disconnect/update cancelled us while the admin prompt
+            // was up; if the engine did start, stop it again so it
+            // is not left running behind the caller's back.
+            if ok { _ = await stopEngine() }
+            return
+        }
         guard ok else {
             state.notice = "未授权管理员权限，引擎无法启动 TUN。"
             return
         }
         // Wait for controller.
         for _ in 0..<60 {
+            if generation != connectGeneration {
+                _ = await stopEngine()
+                return
+            }
             if await controllerAlive() {
                 connected = true
                 connectedSince = Date()
@@ -186,18 +211,55 @@ final class Engine: ObservableObject {
         state.notice = tail.isEmpty
             ? "引擎启动超时，请查看日志后重试。"
             : "引擎启动超时：\(tail.suffix(120))"
-        await stopEngine()
+        _ = await stopEngine()
     }
 
-    func disconnect() async {
+    /// Ask an in-flight connect() to abort at its next checkpoint.
+    /// Does not wait; callers that must be sure the engine is down
+    /// (updater) wait for `connecting` to clear, then disconnect().
+    func cancelPendingConnect() {
+        connectGeneration += 1
+    }
+
+    /// True when a live engine process is recorded in the pid file,
+    /// whether or not this app instance considers itself connected
+    /// (e.g. a connect that was cancelled after the engine started).
+    var engineProcessPresent: Bool {
+        guard let pid = recordedEnginePID() else { return false }
+        return kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    private func recordedEnginePID() -> pid_t? {
+        let pidFile = supportDir.appendingPathComponent("engine.pid").path
+        guard let text = try? String(contentsOfFile: pidFile, encoding: .utf8),
+              let pid = pid_t(text.trimmingCharacters(
+                  in: .whitespacesAndNewlines)), pid > 1 else { return nil }
+        return pid
+    }
+
+    /// Returns true only when the engine is confirmed stopped (or
+    /// was never running). False means the admin prompt was
+    /// cancelled or the kill failed and the engine may still be
+    /// running; connected state is left untouched in that case so
+    /// the UI does not claim a disconnect that never happened.
+    /// Existing UI callers ignore the result, as before.
+    @discardableResult
+    func disconnect() async -> Bool {
+        connectGeneration += 1
         disconnecting = true
         defer { disconnecting = false }
-        await stopEngine()
+        let stopped = await stopEngine()
+        guard stopped else {
+            AppState.shared.notice =
+                "未授权管理员权限，引擎没有停下来，仍在运行。"
+            return false
+        }
         connected = false
         connectedSince = nil
         downSpeed = 0; upSpeed = 0; exitIP = "未连接"
         pollTask?.cancel(); pollTask = nil
         AppState.shared.notice = "已断开"
+        return true
     }
 
     private func validateConfig(binary: URL, dir: URL, configFile: URL) async -> String? {
@@ -215,12 +277,29 @@ final class Engine: ObservableObject {
         }.value
     }
 
-    private func stopEngine() async {
+    /// True when no engine process remains. No recorded/live pid
+    /// means nothing to kill and NO admin prompt is shown (the
+    /// not-connected update path must stay prompt-free). A live
+    /// pid needs the admin prompt; cancelling it, or the process
+    /// surviving the kill, returns false.
+    @discardableResult
+    private func stopEngine() async -> Bool {
         let pidFile = supportDir.appendingPathComponent("engine.pid").path
-        if let pid = (try? String(contentsOfFile: pidFile, encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty {
-            _ = await runAdmin("kill \(pid) 2>/dev/null; sleep 1; kill -9 \(pid) 2>/dev/null; rm -f '\(pidFile)'")
+        guard let pid = recordedEnginePID() else {
+            // Missing/garbage pid file: nothing we can or need to
+            // kill. Clear a garbage file so it cannot wedge later
+            // stops; it is user-owned, no prompt needed.
+            try? FileManager.default.removeItem(atPath: pidFile)
+            return true
         }
+        guard kill(pid, 0) == 0 || errno == EPERM else {
+            try? FileManager.default.removeItem(atPath: pidFile)
+            return true
+        }
+        let authorized = await runAdmin(
+            "kill \(pid) 2>/dev/null; sleep 1; kill -9 \(pid) 2>/dev/null; rm -f '\(pidFile)'")
+        guard authorized else { return false }
+        return !(kill(pid, 0) == 0 || errno == EPERM)
     }
 
     private func runAdmin(_ shell: String) async -> Bool {
@@ -278,7 +357,8 @@ final class Engine: ObservableObject {
         for endpoint in ["https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"] {
             var req = URLRequest(url: URL(string: endpoint)!)
             req.timeoutInterval = 8
-            req.setValue("FlinkVPN/0.2.4", forHTTPHeaderField: "User-Agent")
+            req.setValue("FlinkVPN/\(AppVersion.current)",
+                         forHTTPHeaderField: "User-Agent")
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                (resp as? HTTPURLResponse)?.statusCode == 200,
                let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),

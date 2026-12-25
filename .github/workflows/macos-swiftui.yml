@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build universal app, zip, dmg, render shots
         run: bash macos/swiftui/ci/build-app.sh
+      - name: Updater self-test
+        run: macos/swiftui/dist/FlinkVPN.app/Contents/MacOS/FlinkVPN --updater-selftest
       - name: Upload app packages
         uses: actions/upload-artifact@v4
         with:
