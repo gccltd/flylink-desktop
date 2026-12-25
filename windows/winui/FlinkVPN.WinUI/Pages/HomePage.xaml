@@ -59,10 +59,27 @@
             </Setter>
         </Style>
     </Page.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-    <!-- Round20 (Yi): bottom cards clipped at panel edge; shift card region down, keep a clear bottom margin inside the panel. -->
-    <!-- Bottom clip fix (Yi 2026-12-25): total home height exceeded the panel, bottom strip clipped. Compressed paddings/spacing/power box so cards + bottom margin fit inside the panel at 1120x760. -->
-    <Grid Padding="32,18,32,16" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="10">
+    <ScrollViewer x:Name="HomeScroll" VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled">
+    <!-- Adaptive height (Yi 2026-12-25): the old all-Auto rows
+         sized the page to its natural height, so any window
+         taller than the 1120x760 design size left a dead blank
+         strip below the bottom cards. The grid now stretches
+         to at least the viewport height and the power hero +
+         both card rows are star rows that share the extra
+         height (cards grow, content stays centred). Row
+         MinHeights keep every row at or above its natural
+         height, so a short window scrolls instead of clipping
+         or squeezing content. -->
+    <Grid Padding="32,18,32,16" RowSpacing="10"
+          MinHeight="{Binding ElementName=HomeScroll, Path=ViewportHeight}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="1.2*" MinHeight="152" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="1*" MinHeight="160" />
+            <RowDefinition Height="0.6*" MinHeight="118" />
+        </Grid.RowDefinitions>
         <!-- Round17 concept: soft blue-white gradient + glow,
              dotted atlas map removed; orbit/wave motion kept at
              low opacity only. -->
@@ -166,7 +183,7 @@
 
         <Grid Grid.Row="3" ColumnDefinitions="*,*,*" ColumnSpacing="14">
             <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
-                <StackPanel Spacing="5">
+                <StackPanel Spacing="5" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Download" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="下载速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <TextBlock x:Name="DownSpeed" Text="0 KB/s" FontSize="26" FontWeight="SemiBold" />
                     <controls:SpeedCurve x:Name="DownCurve" Height="34" />
@@ -174,7 +191,7 @@
                 </StackPanel>
             </Border>
             <Border Grid.Column="1" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
-                <StackPanel Spacing="5">
+                <StackPanel Spacing="5" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipPurpleBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Upload" Width="15" Height="15" Stroke="#9B5CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="上传速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <TextBlock x:Name="UpSpeed" Text="0 KB/s" FontSize="26" FontWeight="SemiBold" />
                     <controls:SpeedCurve x:Name="UpCurve" Height="34" />
@@ -182,7 +199,7 @@
                 </StackPanel>
             </Border>
             <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
-                <StackPanel Spacing="5">
+                <StackPanel Spacing="5" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreenBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Shield" Width="15" Height="15" Stroke="#12A150" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="连接信息" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <Grid ColumnDefinitions="*,Auto"><TextBlock Text="协议" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="ProtoText" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
                     <Border Height="1" Background="{ThemeResource DividerBrush}" />
@@ -196,7 +213,7 @@
 
         <Grid Grid.Row="4" ColumnDefinitions="*,1.2*,*" ColumnSpacing="14">
             <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
-                <StackPanel Spacing="3">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Globe" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="出口 IP" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <Grid ColumnDefinitions="*,Auto">
                         <TextBlock x:Name="ExitIpText" Text="未连接" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />

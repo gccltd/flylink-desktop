@@ -72,6 +72,19 @@ jobs:
             if (-not $p.HasExited) { $p.Kill() }
           }
           Remove-Item Env:FLINK_CAPTURE_MODE -ErrorAction SilentlyContinue
+          # Home adaptive-height proof (Yi 2026-12-25): same page
+          # at small / default / large / maximised window sizes;
+          # bottom cards must sit at the panel bottom at every
+          # height, short window scrolls instead of clipping.
+          foreach ($size in @("900x600","1120x760","1440x900","1920x1040")) {
+            $env:FLINK_CAPTURE = "$PWD/shots/winui-home-$size.png"
+            $env:FLINK_CAPTURE_PAGE = "home"
+            $env:FLINK_CAPTURE_SIZE = $size
+            $p = Start-Process $exe.FullName -PassThru
+            $p.WaitForExit(30000) | Out-Null
+            if (-not $p.HasExited) { $p.Kill() }
+          }
+          Remove-Item Env:FLINK_CAPTURE_SIZE -ErrorAction SilentlyContinue
           Get-ChildItem shots | Select-Object Name, Length
       - name: Memory probe (UI working set)
         shell: pwsh

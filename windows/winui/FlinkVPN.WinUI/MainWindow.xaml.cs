@@ -272,7 +272,19 @@ public sealed partial class MainWindow : Window
         WindowChrome.ApplyIcon(this);
         // Logical 1120x744 scaled by DPI: a raw physical resize
         // squeezed the window to half size at 200% (Yi 2026-12-24).
-        WindowChrome.ResizeLogicalCentered(this, 1120, 760);
+        // Capture-only size override (FLINK_CAPTURE_SIZE=WxH in
+        // logical px) so CI can render the home page at small /
+        // default / large / maximised sizes and prove the layout
+        // fills the window at every height (Yi 2026-12-25).
+        // Ignored unless FLINK_CAPTURE is set.
+        var (winW, winH) = (1120.0, 760.0);
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE"))
+            && Environment.GetEnvironmentVariable("FLINK_CAPTURE_SIZE") is { } sizeSpec
+            && sizeSpec.Split('x') is [var wText, var hText]
+            && double.TryParse(wText, out var capW) && capW >= 640
+            && double.TryParse(hText, out var capH) && capH >= 480)
+            (winW, winH) = (capW, capH);
+        WindowChrome.ResizeLogicalCentered(this, winW, winH);
         SetupCaptionButtons();
         AppWindow.Closing += (_, e) =>
         {
