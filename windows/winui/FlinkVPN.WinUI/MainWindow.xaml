@@ -211,6 +211,12 @@
             <StackPanel Orientation="Horizontal" Spacing="10">
                 <Ellipse x:Name="ToastDot" Width="10" Height="10"
                          Fill="#16A779" VerticalAlignment="Center" />
+                <!-- Yi 2026-12-25: informational (blue) toast
+                     shows a refresh icon, not a blue dot. -->
+                <controls:LucideIcon x:Name="ToastRefresh" Icon="RefreshCw"
+                        Width="16" Height="16" Stroke="#155CFF" StrokeWidth="2.2"
+                        Visibility="Collapsed" VerticalAlignment="Center"
+                        RenderTransformOrigin="0.5,0.5" />
                 <TextBlock x:Name="ToastText" FontSize="14" Foreground="#202938" MaxWidth="560"
                            TextWrapping="Wrap" VerticalAlignment="Center" />
                 <Button x:Name="ToastClose" FontFamily="{StaticResource FlinkFontFamily}" Content="✕"
