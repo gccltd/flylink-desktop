@@ -28,6 +28,14 @@
              clipped by the window's rounded corner. Removed;
              the home page carries its own gradient/glow inside
              the panel. -->
+        <!-- Liquid-glass atmosphere (Yi 2026-12-24, chase Mac):
+             blue/cyan/indigo glow pools behind nav + content so
+             the acrylic surfaces have colour to transmit instead
+             of washing to grey-white. -->
+        <Ellipse Width="640" Height="640" HorizontalAlignment="Right" VerticalAlignment="Top"
+                 Margin="0,-320,-200,0" Fill="{ThemeResource HomeGlowBrush}" IsHitTestVisible="False" />
+        <Ellipse Width="520" Height="520" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                 Margin="-260,0,0,-220" Fill="{ThemeResource HomeGlowBrush}" IsHitTestVisible="False" />
         <NavigationView x:Name="Nav" PaneDisplayMode="Left" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
                         OpenPaneLength="208" SelectionChanged="Nav_SelectionChanged">
@@ -39,7 +47,7 @@
                 <Thickness x:Key="NavigationViewContentGridBorderThickness">0</Thickness>
                 <CornerRadius x:Key="NavigationViewContentGridCornerRadius">0</CornerRadius>
                 <Style TargetType="NavigationViewItem">
-                    <Setter Property="CornerRadius" Value="20" />
+                    <Setter Property="CornerRadius" Value="10" />
                     <Setter Property="Margin" Value="12,3" />
                     <Setter Property="MinHeight" Value="44" />
                 </Style>
@@ -80,7 +88,7 @@
                     <Border x:Name="UpdateCard" Visibility="Collapsed" Margin="0,0,0,10"
                             Background="{ThemeResource CardPanelBrush}"
                             BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
-                            CornerRadius="16" Padding="14,11">
+                            CornerRadius="12" Padding="14,11">
                         <StackPanel Spacing="3">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Ellipse Width="9" Height="9" Fill="#E5484D" VerticalAlignment="Center" />
@@ -99,7 +107,7 @@
                         <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="AccountFooter" Click="AccountFooter_Click"
                                 Background="Transparent" BorderThickness="0"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                Padding="6,4" CornerRadius="14">
+                                Padding="6,4" CornerRadius="10">
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <Border Width="38" Height="38" CornerRadius="19">
                                     <Border.Background>
@@ -134,7 +142,8 @@
                      melted it into the window, wave bleeding
                      through the lower half). -->
                 <Border Background="{ThemeResource PanelBrush}"
-                        CornerRadius="16" Margin="0,44,12,12">
+                        BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
+                        CornerRadius="12" Margin="0,44,12,12">
                     <Frame x:Name="ContentFrame" />
                 </Border>
                 <StackPanel Orientation="Horizontal" Spacing="14"

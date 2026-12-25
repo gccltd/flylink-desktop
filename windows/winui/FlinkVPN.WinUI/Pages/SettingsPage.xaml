@@ -20,11 +20,11 @@
         <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#5B6B82" />
         <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="White" />
     </Page.Resources>
-    <ScrollViewer Padding="40,20,40,16">
+    <ScrollViewer Padding="40,16,40,20">
         <StackPanel MaxWidth="900" HorizontalAlignment="Stretch">
             <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Text="系统设置" FontSize="26" FontWeight="Normal" />
-                <Border Grid.Column="1" CornerRadius="16" Padding="16,7"
+                <Border Grid.Column="1" CornerRadius="12" Padding="16,7"
                         BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" Background="{ThemeResource SubtleBrush}"
                         VerticalAlignment="Center">
                     <TextBlock x:Name="SaveBadge" Text="●  自动保存到本机" FontSize="12"
@@ -32,8 +32,8 @@
                 </Border>
             </Grid>
 
-            <TextBlock Text="通用" FontSize="16" FontWeight="Normal" Margin="0,13,0,3" />
-            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
+            <TextBlock Text="通用" FontSize="16" FontWeight="Normal" Margin="0,9,0,2" />
+            <Grid Padding="4,6" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Power" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -56,7 +56,7 @@
                 </StackPanel>
             </Grid>
             <Border Height="1" Background="{ThemeResource DividerBrush}" />
-            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
+            <Grid Padding="4,6" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Rocket" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -77,7 +77,7 @@
                 </StackPanel>
             </Grid>
             <Border Height="1" Background="{ThemeResource DividerBrush}" />
-            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
+            <Grid Padding="4,6" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="PanelBottom" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -91,8 +91,8 @@
                 </ComboBox>
             </Grid>
 
-            <TextBlock Text="连接" FontSize="16" FontWeight="Normal" Margin="0,13,0,3" />
-            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
+            <TextBlock Text="连接" FontSize="16" FontWeight="Normal" Margin="0,9,0,2" />
+            <Grid Padding="4,6" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Shield" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -116,7 +116,7 @@
             </Grid>
 
             <Border Height="1" Background="{ThemeResource DividerBrush}" />
-            <Grid Padding="4,8" ColumnDefinitions="Auto,*,Auto">
+            <Grid Padding="4,6" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="RefreshCw" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -133,8 +133,8 @@
                 </ComboBox>
             </Grid>
 
-            <TextBlock Text="外观与语言" FontSize="16" FontWeight="Normal" Margin="0,13,0,3" />
-            <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
+            <TextBlock Text="外观与语言" FontSize="16" FontWeight="Normal" Margin="0,9,0,2" />
+            <Grid Padding="4,5" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Palette" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -148,7 +148,7 @@
                 </ComboBox>
             </Grid>
             <Border Height="1" Background="{ThemeResource DividerBrush}" />
-            <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
+            <Grid Padding="4,5" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Type" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -161,7 +161,7 @@
                 </ComboBox>
             </Grid>
             <Border Height="1" Background="{ThemeResource DividerBrush}" />
-            <Grid Padding="4,7" ColumnDefinitions="Auto,*,Auto">
+            <Grid Padding="4,5" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Languages" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -174,8 +174,8 @@
                 </ComboBox>
             </Grid>
 
-            <Border Height="1" Background="{ThemeResource DividerBrush}" Margin="0,16,0,14" />
-            <Grid ColumnDefinitions="Auto,*">
+            <Border Height="1" Background="{ThemeResource DividerBrush}" Margin="0,10,0,12" />
+            <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,6">
                 <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="UpdateButton" Click="UpdateButton_Click"
                         Background="{StaticResource BrandBlueBrush}" Foreground="White"
                         CornerRadius="20" Padding="28,11" FontWeight="Normal">
