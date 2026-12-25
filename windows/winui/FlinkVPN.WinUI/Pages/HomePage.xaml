@@ -34,16 +34,16 @@
                                     <VisualState x:Name="Normal" />
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="PowerOverlay.Opacity" Value="0.14" />
-                                            <Setter Target="PowerScale.ScaleX" Value="1.02" />
-                                            <Setter Target="PowerScale.ScaleY" Value="1.02" />
+                                            <Setter Target="PowerOverlay.Opacity" Value="0.20" />
+                                            <Setter Target="PowerScale.ScaleX" Value="1.05" />
+                                            <Setter Target="PowerScale.ScaleY" Value="1.05" />
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="PowerOverlay.Opacity" Value="0.22" />
-                                            <Setter Target="PowerScale.ScaleX" Value="0.97" />
-                                            <Setter Target="PowerScale.ScaleY" Value="0.97" />
+                                            <Setter Target="PowerOverlay.Opacity" Value="0.34" />
+                                            <Setter Target="PowerScale.ScaleX" Value="0.91" />
+                                            <Setter Target="PowerScale.ScaleY" Value="0.91" />
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -120,6 +120,9 @@
                      Stroke="#FFFFFF" StrokeThickness="7" Opacity="0.8" />
             <Ellipse Width="132" Height="132" HorizontalAlignment="Center" VerticalAlignment="Center"
                      Stroke="#C9DEFA" StrokeThickness="1.5" Opacity="0.9" />
+            <Ellipse x:Name="PowerPulse" Width="132" Height="132" RenderTransformOrigin="0.5,0.5"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Stroke="#3D9BFF" StrokeThickness="3" Opacity="0" IsHitTestVisible="False" />
             <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="PowerButton" Style="{StaticResource PowerButtonStyle}" Width="118" Height="118" CornerRadius="59"
                     HorizontalAlignment="Center" VerticalAlignment="Center" Click="PowerButton_Click"
                     Foreground="White" BorderThickness="5" BorderBrush="#EAF4FF">

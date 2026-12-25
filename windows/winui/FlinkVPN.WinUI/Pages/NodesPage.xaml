@@ -11,6 +11,57 @@
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}" />
         </Style>
+        <!-- Yi 2026-12-24: 使用此节点 press feedback was
+             near-invisible (default template grey wash).
+             Custom template: hover grows, press shrinks with
+             a white overlay, disabled stays readable. -->
+        <Style x:Key="UseNodeButtonStyle" TargetType="Button">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="UseScale" ScaleX="1" ScaleY="1" />
+                            </Grid.RenderTransform>
+                            <Border x:Name="UseBg" CornerRadius="15"
+                                    Background="{TemplateBinding Background}">
+                                <Grid>
+                                    <Border x:Name="UseOverlay" CornerRadius="15"
+                                            Background="White" Opacity="0" />
+                                    <ContentPresenter HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"
+                                                      Margin="{TemplateBinding Padding}" />
+                                </Grid>
+                            </Border>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="UseOverlay.Opacity" Value="0.16" />
+                                            <Setter Target="UseScale.ScaleX" Value="1.04" />
+                                            <Setter Target="UseScale.ScaleY" Value="1.04" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="UseOverlay.Opacity" Value="0.30" />
+                                            <Setter Target="UseScale.ScaleX" Value="0.93" />
+                                            <Setter Target="UseScale.ScaleY" Value="0.93" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="UseBg.Opacity" Value="0.75" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#5B6B82" />
         <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#4A5A70" />
         <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#3E4D61" />
@@ -282,7 +333,7 @@
                                VerticalAlignment="Center" />
                     <TextBlock x:Name="SelectedName" Grid.Column="2" Text="自动推荐"
                                FontSize="15" FontWeight="Normal" Margin="16,0,0,0" VerticalAlignment="Center" />
-                    <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="UseNodeButton" Grid.Column="3" Content="使用此节点"
+                    <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="UseNodeButton" Grid.Column="3" Content="使用此节点" Style="{StaticResource UseNodeButtonStyle}"
                             Click="UseNode_Click" Background="{StaticResource BrandBlueBrush}"
                             Foreground="White" CornerRadius="15" Height="30" Padding="24,0"
                             FontSize="14" FontWeight="Normal" VerticalAlignment="Center" />

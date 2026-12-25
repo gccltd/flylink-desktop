@@ -166,33 +166,56 @@ public sealed partial class NodesPage : Page
             SelectedName.Text = node.Name;
         }
     }
+    private bool _usingNode;
     private async void UseNode_Click(object sender, RoutedEventArgs e)
     {
+        if (_usingNode) return;
         if (NodeList.SelectedItem is not AppState.NodeItem node || node.Info)
         { ShowInfo("请先选择节点。"); return; }
+        _usingNode = true;
+        // Yi 2026-12-24: instant visible acknowledgement on
+        // the button itself, never a silent click.
+        var wasConnected = AppState.Current.EngineState == "CONNECTED";
+        UseNodeButton.Content = wasConnected ? "切换中…" : "✓ 已选择";
+        UseNodeButton.IsEnabled = false;
         AppState.Current.SelectedNodeId = node.Id;
         AppState.Current.SelectedNodeName = node.Name;
         AppState.Current.SelectedProtocol = node.Protocol.ToLowerInvariant();
         SettingsStore.Current.SelectedNodeId = node.Id;
         SettingsStore.Save();
-        if (AppState.Current.EngineState == "CONNECTED")
+        if (wasConnected)
         {
-            UseNodeButton.IsEnabled = false;
             try
             {
                 await MainWindow.Ipc.StopEngineAsync();
                 AppState.Current.EngineState = await GrantConnect.ConnectAsync();
+                UseNodeButton.Content = "✓ 已切换";
+                ShowInfo($"已切换到 {node.Name}，连接已恢复。",
+                    InfoBarSeverity.Success);
             }
             catch (Exception ex)
             {
                 // Stay on this page so the error is visible; engine
                 // was stopped, so state must not claim CONNECTED.
                 AppState.Current.ObserveEngineState("DISCONNECTED");
-                ShowInfo(ex.Message);
+                UseNodeButton.Content = "切换失败，重试";
+                ShowInfo(ex.Message, InfoBarSeverity.Error);
+                UseNodeButton.IsEnabled = true;
+                _usingNode = false;
                 return;
             }
-            finally { UseNodeButton.IsEnabled = true; }
         }
+        else
+        {
+            ShowInfo($"已选择 {node.Name}，回首页点电源即可连接。",
+                InfoBarSeverity.Success);
+        }
+        // Brief hold so the ✓ state is actually seen before
+        // the page changes (Yi: no silent jumps).
+        await Task.Delay(450);
+        UseNodeButton.Content = "使用此节点";
+        UseNodeButton.IsEnabled = true;
+        _usingNode = false;
         MainWindow.Instance?.Navigate("home");
     }
 

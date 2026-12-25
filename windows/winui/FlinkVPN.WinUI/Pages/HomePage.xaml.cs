@@ -263,21 +263,102 @@ public sealed partial class HomePage : Page
             visual.StartAnimation("Scale", scale);
         }
     }
+    private bool _powerBusy;
+    private Storyboard? _ringSpin;
+    // Yi 2026-12-24: power click must never feel dead -
+    // instant pulse ring + busy capsule + spinning dashed
+    // ring while connecting/disconnecting, explicit
+    // success/failure toast at the end.
+    private void PulsePower()
+    {
+        var sb = new Storyboard();
+        var scale = new DoubleAnimation
+        {
+            From = 1.0, To = 1.55,
+            Duration = TimeSpan.FromMilliseconds(550),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(scale, PowerPulse);
+        Storyboard.SetTargetProperty(scale, "(UIElement.RenderTransform).(ScaleTransform.ScaleX)");
+        var scaleY = new DoubleAnimation
+        {
+            From = 1.0, To = 1.55,
+            Duration = TimeSpan.FromMilliseconds(550),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(scaleY, PowerPulse);
+        Storyboard.SetTargetProperty(scaleY, "(UIElement.RenderTransform).(ScaleTransform.ScaleY)");
+        var fade = new DoubleAnimation
+        {
+            From = 0.85, To = 0,
+            Duration = TimeSpan.FromMilliseconds(550),
+        };
+        Storyboard.SetTarget(fade, PowerPulse);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        PowerPulse.RenderTransform = new ScaleTransform();
+        sb.Children.Add(scale); sb.Children.Add(scaleY); sb.Children.Add(fade);
+        sb.Begin();
+    }
+    private void SetRingSpinning(bool spin)
+    {
+        _ringSpin?.Stop(); _ringSpin = null;
+        if (!spin) return;
+        PowerRing.RenderTransform = new RotateTransform();
+        var rot = new DoubleAnimation
+        {
+            From = 0, To = 360,
+            Duration = TimeSpan.FromMilliseconds(1400),
+            RepeatBehavior = RepeatBehavior.Forever,
+        };
+        Storyboard.SetTarget(rot, PowerRing);
+        Storyboard.SetTargetProperty(rot,
+            "(UIElement.RenderTransform).(RotateTransform.Angle)");
+        _ringSpin = new Storyboard();
+        _ringSpin.Children.Add(rot);
+        _ringSpin.Begin();
+    }
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_powerBusy) return;
+        _powerBusy = true;
+        var disconnecting = _connected;
+        PulsePower();
         PowerButton.IsEnabled = false;
+        StatusCapsuleText.Text = disconnecting ? "断开中…" : "连接中…";
+        StatusDot.Fill = new SolidColorBrush(
+            Windows.UI.Color.FromArgb(255, 0xD9, 0x7A, 0x06));
+        SetRingSpinning(true);
         try
         {
-            if (_connected) ApplyState(await MainWindow.Ipc.StopEngineAsync());
+            if (disconnecting)
+            {
+                ApplyState(await MainWindow.Ipc.StopEngineAsync());
+                ShowInfo(InfoBarSeverity.Informational, "已断开连接。");
+            }
             else
             {
                 var result = await GrantConnect.ConnectAsync();
                 ApplyState(result);
-                if (result != "CONNECTED") ShowInfo(InfoBarSeverity.Warning, "连接未完成，请重试。");
+                if (result == "CONNECTED")
+                {
+                    PulsePower();
+                    ShowInfo(InfoBarSeverity.Success, "连接成功。");
+                }
+                else ShowInfo(InfoBarSeverity.Warning, "连接未完成，请重试。");
             }
         }
-        catch (Exception ex) { ShowInfo(InfoBarSeverity.Error, ex.Message); }
-        finally { PowerButton.IsEnabled = true; ApplyAccount(); }
+        catch (Exception ex)
+        {
+            ApplyState(AppState.Current.EngineState);
+            ShowInfo(InfoBarSeverity.Error, ex.Message);
+        }
+        finally
+        {
+            SetRingSpinning(false);
+            _powerBusy = false;
+            PowerButton.IsEnabled = true;
+            ApplyAccount();
+        }
     }
 
     private async Task SampleTrafficAsync()
