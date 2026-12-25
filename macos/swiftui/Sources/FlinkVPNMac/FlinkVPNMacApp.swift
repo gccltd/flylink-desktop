@@ -1313,19 +1313,24 @@ struct NodesView: View {
                 .padding(.top, 28).padding(.bottom, 22)
                 // Table header 地区/节点名称/协议/延迟 (1.1/1.6/1/0.7)
                 GeometryReader { geo in
+                    let usable = max(geo.size.width - 44, 0)
                     HStack(spacing: 0) {
-                        Text("地区").frame(width: geo.size.width * 1.1 / 4.4,
+                        Text("地区").frame(width: usable * 1.1 / 4.4,
                                           alignment: .leading)
-                        Text("节点名称").frame(width: geo.size.width * 1.6 / 4.4,
+                        Text("节点名称").frame(width: usable * 1.6 / 4.4,
                                               alignment: .leading)
-                        Text("协议").frame(width: geo.size.width * 1.0 / 4.4,
+                        Text("协议").frame(width: usable * 1.0 / 4.4,
                                           alignment: .leading)
-                        Text("延迟").frame(width: geo.size.width * 0.7 / 4.4,
+                        Text("延迟").frame(width: usable * 0.7 / 4.4,
                                           alignment: .leading)
                     }
                     .font(.system(size: 14)).foregroundStyle(.secondary)
                     .padding(.horizontal, 22)
-                    .frame(height: 46)
+                    // Explicit full-size frame: GeometryReader
+                    // children default to top-leading, which stuck
+                    // header/row text to the top edge (Yi 12-24).
+                    .frame(width: geo.size.width, height: geo.size.height,
+                           alignment: .leading)
                     .liquidGlass(cornerRadius: 8, strength: 0.7, shadow: false)
                 }
                 .frame(height: 46).padding(.bottom, 10)
@@ -1344,13 +1349,18 @@ struct NodesView: View {
                         }
                     }
                 }
-                // Bottom saved bar
-                HStack(spacing: 16) {
+                // Bottom saved bar: slim capsule (Yi 12-24: 两侧
+                // 圆角胶囊、高度约原来的三分之一、注意裁切).
+                // Was ~80pt tall (18+18 padding around a 44pt
+                // button); now a fixed 36pt capsule with a 28pt
+                // capsule button inside, flag/text vertically
+                // centred, nothing clipped.
+                HStack(spacing: 12) {
                     RectFlag(nodeName: chosen)
                     Text("已保存").font(.system(size: 13))
                         .foregroundStyle(.secondary)
                     Text(chosen.isEmpty ? "自动推荐" : chosen)
-                        .font(.system(size: 16)).lineLimit(1)
+                        .font(.system(size: 15)).lineLimit(1)
                     Spacer()
                     Button("使用此节点") {
                         if !chosen.isEmpty {
@@ -1362,15 +1372,16 @@ struct NodesView: View {
                         }
                     }
                     .buttonStyle(PressStyle())
-                    .font(.system(size: 15)).foregroundStyle(.white)
-                    .padding(.horizontal, 34).padding(.vertical, 12)
+                    .font(.system(size: 14)).foregroundStyle(.white)
+                    .padding(.horizontal, 26).padding(.vertical, 5)
                     .background(Color(red: 0.08, green: 0.36, blue: 1),
-                                in: RoundedRectangle(cornerRadius: 10))
-                    .hoverHighlight(corner: 10)
+                                in: Capsule())
+                    .hoverHighlight(corner: 14)
                 }
-                .padding(.horizontal, 24).padding(.vertical, 18)
-                .liquidGlass(cornerRadius: 12)
-                .padding(.top, 22)
+                .padding(.leading, 18).padding(.trailing, 4)
+                .frame(height: 36)
+                .liquidGlassCapsule()
+                .padding(.top, 14)
             }
             .padding(.horizontal, 40).padding(.top, 32).padding(.bottom, 28)
 
@@ -1411,13 +1422,14 @@ struct NodesView: View {
             if !node.info { pendingNode = node.name }
         } label: {
             GeometryReader { geo in
+                let usable = max(geo.size.width - 44, 0)
                 HStack(spacing: 0) {
                     HStack(spacing: 12) {
                         RectFlag(nodeName: node.name)
                         Text(region(of: node.name))
                             .font(.system(size: 16)).lineLimit(1)
                     }
-                    .frame(width: geo.size.width * 1.1 / 4.4, alignment: .leading)
+                    .frame(width: usable * 1.1 / 4.4, alignment: .leading)
                     HStack(spacing: 10) {
                         Text(node.name)
                             .font(.system(size: 16,
@@ -1433,16 +1445,21 @@ struct NodesView: View {
                                     .allowsHitTesting(false))
                         }
                     }
-                    .frame(width: geo.size.width * 1.6 / 4.4, alignment: .leading)
+                    .frame(width: usable * 1.6 / 4.4, alignment: .leading)
                     Text(node.info ? "提示信息" : node.protocolName)
                         .font(.system(size: 15))
-                        .frame(width: geo.size.width * 1.0 / 4.4, alignment: .leading)
+                        .frame(width: usable * 1.0 / 4.4, alignment: .leading)
                     Text(node.delayMs.map { "\($0) ms" } ?? "—")
                         .font(.system(size: 15))
                         .foregroundStyle(delayColor(node.delayMs))
-                        .frame(width: geo.size.width * 0.7 / 4.4, alignment: .leading)
+                        .frame(width: usable * 0.7 / 4.4, alignment: .leading)
                 }
                 .padding(.horizontal, 22)
+                // Vertically centre the whole row: GeometryReader
+                // children default to top-leading, so flag/text
+                // stuck to the row above (Yi 12-24).
+                .frame(width: geo.size.width, height: geo.size.height,
+                       alignment: .leading)
             }
             .frame(height: 60)
             .background(selected ? Color.blue.opacity(0.08) : Color.clear,
