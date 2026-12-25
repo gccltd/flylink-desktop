@@ -402,43 +402,32 @@ struct GlassCard<Content: View>: View {
     }
 }
 
-struct GlassBackground: View {
+/// Whole-window shell ambience ONLY (Yi 2026-12-24: 内容区被
+/// 做成了两层卡片,要里面的、不需要蓝色区域). There is no
+/// outer blue content panel/frame any more: nav and content sit
+/// on this one pale Coins ambience (light-blue gradient + very
+/// soft glows), and the only surfaces are the inner milky
+/// liquid-glass cards / integrated page. Glows stay faint so
+/// no blue region reads as a second card behind the inner one.
+struct ShellBackground: View {
     var body: some View {
         ZStack {
-            // Sky base with real colour depth (never fading to
-            // solid white): the glass cards can only show
-            // 莹白透明模糊 if there is colour underneath to
-            // blur through. The old near-white base + weak blobs
-            // made even translucent cards read as white plates.
-            LinearGradient(colors: [Color(red: 0.76, green: 0.86, blue: 1.0),
-                                    Color(red: 0.88, green: 0.94, blue: 1.0),
-                                    Color(red: 0.82, green: 0.90, blue: 1.0)],
+            LinearGradient(colors: [Color(red: 0.87, green: 0.92, blue: 1.0),
+                                    Color(red: 0.94, green: 0.97, blue: 1.0),
+                                    Color(red: 0.89, green: 0.94, blue: 1.0)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [Color.blue.opacity(0.28), .clear],
+            RadialGradient(colors: [Color.blue.opacity(0.16), .clear],
                            center: .topLeading, startRadius: 0, endRadius: 560)
-            RadialGradient(colors: [Color.cyan.opacity(0.24), .clear],
+            RadialGradient(colors: [Color.cyan.opacity(0.13), .clear],
                            center: .topTrailing, startRadius: 0, endRadius: 500)
-            RadialGradient(colors: [Color.indigo.opacity(0.20), .clear],
+            RadialGradient(colors: [Color.indigo.opacity(0.10), .clear],
                            center: .bottomTrailing, startRadius: 0, endRadius: 460)
-            // Colour glows under the glass cards: radial
-            // gradients (soft by construction -- blurred circles
-            // still showed a hard rim in snapshots). These are
-            // what the translucent card surfaces show through.
-            RadialGradient(colors: [Color.blue.opacity(0.38), .clear],
-                           center: .center, startRadius: 0, endRadius: 340)
-                .frame(width: 680, height: 680).offset(x: -280, y: -240)
-            RadialGradient(colors: [Color.cyan.opacity(0.32), .clear],
-                           center: .center, startRadius: 0, endRadius: 310)
-                .frame(width: 620, height: 620).offset(x: 340, y: -200)
-            RadialGradient(colors: [Color.indigo.opacity(0.28), .clear],
-                           center: .center, startRadius: 0, endRadius: 360)
-                .frame(width: 720, height: 720).offset(x: 260, y: 320)
             RadialGradient(colors: [Color(red: 0.20, green: 0.85, blue: 0.75)
-                                        .opacity(0.26), .clear],
-                           center: .center, startRadius: 0, endRadius: 300)
-                .frame(width: 600, height: 600).offset(x: -310, y: 310)
+                                        .opacity(0.10), .clear],
+                           center: .bottomLeading, startRadius: 0, endRadius: 420)
         }
         .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 }
 
@@ -510,52 +499,42 @@ struct ContentView: View {
         // 未登录:整窗登录区,不进侧栏+内容面板(与 Windows 一致)。
         if !state.isSignedIn || forceLogin {
             ZStack {
-                GlassBackground()
+                ShellBackground()
                 LoginView()
             }
             .ignoresSafeArea(.container, edges: .top)
         } else {
-        // Two parts like Windows MainWindow: (1) navigation pane
-        // (208pt, transparent) sitting on the shared shell
-        // background, (2) content as its own rounded panel inset
-        // from the shell (margin 0/44/12/12, radius 16). The
-        // shell strip above the panel carries the top-right
-        // logos at the window corner, outside the content.
+        // Navigation pane (208pt) + content on ONE pale shell
+        // ambience. No outer blue content panel (Yi 2026-12-24:
+        // 要里面的、不需要蓝色区域); each page's inner glass
+        // surface is the single card layer. The shell strip
+        // above the content carries the top-right logos.
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 208)
-            // Two-part shell like Windows: outer shell + rounded
-            // content panel inset. The F/Telegram/GitHub logos sit
-            // in the shell strip at the window's top-right corner,
-            // OUTSIDE/above the content panel (Yi 2026-12-24:
-            // 右上角 logo 放到界面右上角,不放内容区).
+            // F/Telegram/GitHub logos sit in the shell strip at
+            // the window's top-right corner, above the content
+            // (Yi 2026-12-24: 右上角 logo 放到界面右上角).
             VStack(spacing: 0) {
                 shellTopBar
-                ZStack {
-                    GlassBackground()
-                    Group {
-                        switch page {
-                        case .home: HomeView(goNodes: { page = .nodes })
-                        case .nodes: NodesView()
-                        case .account: AccountView()
-                        case .settings: SettingsView()
-                        }
+                // No outer blue panel: the page's own inner
+                // glass surface is the only card layer, sitting
+                // directly on the pale shell ambience.
+                Group {
+                    switch page {
+                    case .home: HomeView(goNodes: { page = .nodes })
+                    case .nodes: NodesView()
+                    case .account: AccountView()
+                    case .settings: SettingsView()
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: .topLeading)
-                    .id(page)
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.white.opacity(0.65), lineWidth: 1))
-                .padding(.trailing, 12).padding(.bottom, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: .topLeading)
+                .id(page)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
-        .background(LinearGradient(
-            colors: [Color(red: 0.80, green: 0.88, blue: 1.0),
-                     Color(red: 0.90, green: 0.95, blue: 1.0)],
-            startPoint: .top, endPoint: .bottom))
+        .background(ShellBackground())
         // hiddenTitleBar still insets content by the titlebar
         // safe area (~28pt), pushing nav/logo/content down vs
         // Windows (logo top 16, panel top 44). Yi 2026-12-24:
@@ -591,7 +570,9 @@ struct ContentView: View {
                         Spacer()
                     }
                     .foregroundStyle(page == p ? Color.blue : Color.primary)
-                    .padding(.horizontal, 12).frame(minHeight: 44)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Capsule())
                     .background {
                         if page == p {
                             Capsule().fill(Color.white.opacity(0.38))
@@ -1009,7 +990,7 @@ struct HomeView: View {
                         }
                     }
                 }
-                .frame(height: 150)
+                .frame(height: 132)
                 GeometryReader { rowGeo in
                 HStack(spacing: 14) {
                     GlassCard(fillHeight: true) {
@@ -1053,9 +1034,9 @@ struct HomeView: View {
                     .frame(width: (rowGeo.size.width - 28) / 3.2)
                 }
                 }
-                .frame(height: 118)
+                .frame(height: 104)
             }
-            .padding(.horizontal, 32).padding(.vertical, 24)
+            .padding(.horizontal, 32).padding(.top, 20).padding(.bottom, 28)
         }
         // Notice is a top-centre toast overlay (Windows), not a
         // layout row -- in-flow it pushed the six cards off-panel.
@@ -1110,29 +1091,29 @@ struct HomeView: View {
             Circle().fill(RadialGradient(
                 colors: [halo.opacity(0.28), halo.opacity(0.10), .clear],
                 center: .center, startRadius: 40, endRadius: 132))
-                .frame(width: 264, height: 264)
+                .frame(width: 212, height: 212)
                 .scaleEffect(breathing ? 1.08 : 0.96)
                 .opacity(breathing ? 0.65 : 1)
                 .animation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true), value: breathing)
             Circle().fill(RadialGradient(
                 colors: [halo.opacity(0.34), halo.opacity(0.12), .clear],
                 center: .center, startRadius: 30, endRadius: 92))
-                .frame(width: 184, height: 184)
+                .frame(width: 150, height: 150)
                 .scaleEffect(breathing ? 0.97 : 1.06)
                 .opacity(breathing ? 1 : 0.7)
                 .animation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true), value: breathing)
             Circle().stroke(halo.opacity(0.35),
                             style: StrokeStyle(lineWidth: 1, dash: [4, 6]))
-                .frame(width: 156, height: 156)
+                .frame(width: 132, height: 132)
                 .rotationEffect(.degrees(breathing ? 12 : -12))
                 .animation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true), value: breathing)
             Button {
                 Task { on ? await engine.disconnect() : await engine.connect() }
             } label: {
                 Image(systemName: "power")
-                    .font(.system(size: 52, weight: .light))
+                    .font(.system(size: 46, weight: .light))
                 .foregroundStyle(.white)
-                .frame(width: 118, height: 118)
+                .frame(width: 104, height: 104)
                 .background(LinearGradient(colors: on ? [.green, Color(red: 0.05, green: 0.65, blue: 0.35)]
                                                    : [.blue, Color(red: 0.1, green: 0.45, blue: 1)],
                                            startPoint: .top, endPoint: .bottom), in: Circle())
@@ -1141,7 +1122,7 @@ struct HomeView: View {
             .buttonStyle(PressStyle())
             .disabled(engine.connecting)
         }
-        .frame(maxWidth: .infinity).frame(height: 184)
+        .frame(maxWidth: .infinity).frame(height: 152)
     }
     private func signalBars(delay: Int?) -> some View {
         let level = delay == nil ? 0 : (delay! < 120 ? 3 : (delay! < 300 ? 2 : 1))
@@ -2108,16 +2089,16 @@ struct MenuBarView: View {
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 14).frame(width: 320)
-        // 莹白透明模糊液态 popup: sky gradient + colour blobs
-        // under the glass node card, never a white plate.
+        // 莹白透明模糊液态 popup on the same pale shell
+        // ambience; the glass node card is the only card layer.
         .background(ZStack {
             LinearGradient(colors: [Color(red: 0.80, green: 0.89, blue: 1),
                                     Color(red: 0.90, green: 0.95, blue: 1)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [Color.blue.opacity(0.38), .clear],
+            RadialGradient(colors: [Color.blue.opacity(0.16), .clear],
                            center: .center, startRadius: 0, endRadius: 190)
                 .frame(width: 380, height: 380).offset(x: -110, y: -160)
-            RadialGradient(colors: [Color.cyan.opacity(0.32), .clear],
+            RadialGradient(colors: [Color.cyan.opacity(0.13), .clear],
                            center: .center, startRadius: 0, endRadius: 180)
                 .frame(width: 360, height: 360).offset(x: 120, y: 180)
         })
@@ -2142,15 +2123,15 @@ enum RenderShots {
         let state = AppState.shared; let engine = Engine.shared
         let pages: [(String, AnyView)] = [
             ("mac-login", AnyView(LoginView().environmentObject(state)
-                .frame(width: 1020, height: 700).background(GlassBackground()))),
+                .frame(width: 1020, height: 700).background(ShellBackground()))),
             ("mac-home", AnyView(HomeView(goNodes: {}).environmentObject(state).environmentObject(engine)
-                .frame(width: 780, height: 700).background(GlassBackground()))),
+                .frame(width: 780, height: 700).background(ShellBackground()))),
             ("mac-nodes", AnyView(NodesView().environmentObject(state).environmentObject(engine)
-                .frame(width: 780, height: 700).background(GlassBackground()))),
+                .frame(width: 780, height: 700).background(ShellBackground()))),
             ("mac-account", AnyView(AccountView().environmentObject(state)
-                .frame(width: 780, height: 700).background(GlassBackground()))),
+                .frame(width: 780, height: 700).background(ShellBackground()))),
             ("mac-settings", AnyView(SettingsView().environmentObject(engine)
-                .frame(width: 780, height: 700).background(GlassBackground()))),
+                .frame(width: 780, height: 700).background(ShellBackground()))),
             ("mac-menubar", AnyView(MenuBarView().environmentObject(state).environmentObject(engine))),
         ]
         for (name, view) in pages {
@@ -2200,7 +2181,7 @@ enum Snapshot {
                 ? AnyView(NodesView(showRules: true, draft: SplitRules.defaultRules())
                     .environmentObject(state).environmentObject(engine)
                     .frame(width: 912, height: 744)
-                    .background(GlassBackground()))
+                    .background(ShellBackground()))
                 : AnyView(ContentView(page: page, forceLogin: login)
                 .environmentObject(state).environmentObject(engine)
                 .frame(width: 1120, height: 744).preferredColorScheme(.light)
