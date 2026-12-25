@@ -72,7 +72,65 @@ jobs:
             if (-not $p.HasExited) { $p.Kill() }
           }
           Remove-Item Env:FLINK_CAPTURE_MODE -ErrorAction SilentlyContinue
+          # Home adaptive-height proof (Yi 2026-12-25): same page
+          # at small / default / large / maximised window sizes
+          # (DIP); bottom cards must sit at the panel bottom at
+          # every height, short window scrolls instead of
+          # clipping. Capture forces the requested DIP size on
+          # the root element and clips the glow overflow, so PNG
+          # pixels = DIP x rasterization scale: on this 100%
+          # runner pixels == nominal DIP exactly (asserted in
+          # the next step); on lucky at 200% pixels == 2x DIP.
+          foreach ($size in @("900x600","1120x744","1440x900","1920x1040")) {
+            $env:FLINK_CAPTURE = "$PWD/shots/winui-home-${size}dip.png"
+            $env:FLINK_CAPTURE_PAGE = "home"
+            $env:FLINK_CAPTURE_SIZE = $size
+            $p = Start-Process $exe.FullName -PassThru
+            $p.WaitForExit(30000) | Out-Null
+            if (-not $p.HasExited) { $p.Kill() }
+          }
+          Remove-Item Env:FLINK_CAPTURE_SIZE -ErrorAction SilentlyContinue
           Get-ChildItem shots | Select-Object Name, Length
+      # Independent hard assertion (NOT continue-on-error):
+      # each sized home capture's PNG pixels must equal its
+      # nominal DIP size on this 100%-scale runner. The old
+      # captures silently rendered three different window
+      # sizes as one identical clamped image; that must go
+      # red, never pass as proof.
+      - name: Assert home capture PNG pixels == nominal DIP
+        shell: pwsh
+        run: |
+          foreach ($size in @("900x600","1120x744","1440x900","1920x1040")) {
+            $file = "shots/winui-home-${size}dip.png"
+            if (-not (Test-Path $file)) { throw "missing $file" }
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path $file).Path)
+            if ($bytes.Length -lt 24) { throw "$file too small ($($bytes.Length) bytes)" }
+            # PNG IHDR width/height: big-endian uint32 at 16/20.
+            $w = ([int]$bytes[16] -shl 24) -bor ([int]$bytes[17] -shl 16) -bor ([int]$bytes[18] -shl 8) -bor [int]$bytes[19]
+            $h = ([int]$bytes[20] -shl 24) -bor ([int]$bytes[21] -shl 16) -bor ([int]$bytes[22] -shl 8) -bor [int]$bytes[23]
+            $want = $size -split 'x'
+            "$file png-pixels=${w}x${h} nominal-dip=$size"
+            if (Test-Path "$file.txt") { Get-Content "$file.txt" }
+            if ($w -ne [int]$want[0] -or $h -ne [int]$want[1]) {
+              throw "$file is ${w}x${h} pixels, expected $size (DIP at 100% scale)"
+            }
+            # Exact pixels alone do not prove the window fills
+            # the frame: descendant overflow once squeezed the
+            # window into ~71%x58% of an exact-size PNG with
+            # transparent borders (lucky 2026-12-25). The shell
+            # background is opaque, so all four corners (inset
+            # 2px) must be opaque.
+            Add-Type -AssemblyName System.Drawing
+            $bmp = [System.Drawing.Bitmap]::FromFile((Resolve-Path $file).Path)
+            try {
+              foreach ($pt in @(@(2,2), @(($w-3),2), @(2,($h-3)), @(($w-3),($h-3)))) {
+                $a = $bmp.GetPixel($pt[0], $pt[1]).A
+                if ($a -lt 250) {
+                  throw "$file corner $($pt[0]),$($pt[1]) alpha=$a (window does not fill frame)"
+                }
+              }
+            } finally { $bmp.Dispose() }
+          }
       - name: Memory probe (UI working set)
         shell: pwsh
         continue-on-error: true
