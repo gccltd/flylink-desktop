@@ -429,7 +429,12 @@ public sealed partial class MainWindow : Window
                 System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(pixels));
             await encoder.FlushAsync();
         }
-        finally { _exiting = true; Application.Current.Exit(); }
+        catch { /* capture is best-effort */ }
+        // Exit AFTER the using-stream above has disposed and
+        // flushed: exiting from a finally raced the file flush
+        // and left 0-byte PNGs at larger window sizes on lucky.
+        _exiting = true;
+        Application.Current.Exit();
     }
 
     private void SetupTray()
