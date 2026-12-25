@@ -416,7 +416,21 @@ public sealed partial class MainWindow : Window
         try
         {
             var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
-            await bitmap.RenderAsync(element);
+            // Cap the render size: at 200% DPI a large window
+            // renders a multi-thousand-pixel bitmap (glow
+            // overflow included) and the pixel-buffer copy
+            // OOMs, leaving a 0-byte PNG (lucky 2026-12-25).
+            if (element is FrameworkElement fe
+                && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+            {
+                var scale = Math.Min(1.5,
+                    2200 / Math.Max(fe.ActualWidth, fe.ActualHeight));
+                await bitmap.RenderAsync(element,
+                    (int)Math.Round(fe.ActualWidth * scale),
+                    (int)Math.Round(fe.ActualHeight * scale));
+            }
+            else
+                await bitmap.RenderAsync(element);
             var pixels = await bitmap.GetPixelsAsync();
             using var stream = File.Create(path);
             var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
