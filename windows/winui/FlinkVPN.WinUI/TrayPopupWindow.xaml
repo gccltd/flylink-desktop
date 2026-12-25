@@ -58,9 +58,12 @@
             </Setter>
         </Style>
         </Grid.Resources>
-        <!-- Scrolls only when the popup height is clamped to a
-             short work area (200% DPI); hidden otherwise. -->
-        <ScrollViewer VerticalScrollBarVisibility="Auto"
+        <!-- Scrolls (wheel) only when the popup height is clamped
+             to a short work area (200% DPI). The bar itself stays
+             hidden: Auto showed a stray scrollbar down the right
+             edge, overlaying the traffic text and exit button,
+             even when the content fit (Yi 2026-12-24). -->
+        <ScrollViewer VerticalScrollBarVisibility="Hidden"
                       HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="ContentPanel" Spacing="14">
             <Grid ColumnDefinitions="*,Auto,Auto">
