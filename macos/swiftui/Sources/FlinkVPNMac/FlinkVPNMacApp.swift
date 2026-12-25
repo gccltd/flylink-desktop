@@ -87,25 +87,38 @@ struct FlinkVPNApp: App {
         MenuBarExtra {
             MenuBarView().environmentObject(state).environmentObject(engine).environmentObject(appearance).preferredColorScheme(appearance.theme.colorScheme).foregroundStyle(Color.primary)
         } label: {
-            // Menu-bar icon: brand F (18pt, menu-bar height) with a
-            // green dot when connected; dimmed when not. Replaces
-            // the generic SF shield, which read as a system icon.
-            // Top menu-bar icon (not Dock): drawn F badge so macOS
-            // cannot template it white like a label image.
+            // Menu-bar icon: brand F (18pt, menu-bar height) as a
+            // monochrome template image, green dot when connected.
             ZStack(alignment: .bottomTrailing) {
-                // Original app-icon F mark (Yi 12-25: 按应用图标
-                // 重绘) -- the real gradient F from logo.png,
-                // not a typeset letter in a box. Original
-                // rendering keeps brand colours in light/dark
-                // menu bars; green dot = connected.
-                if let logo = logoImage() {
+                // Dedicated menu-bar asset (Yi 12-25: 证明图 F
+                // 被拉细长; Mac 菜单栏同 Windows 托盘, 规范是
+                // 单色模板图标): MenuBarIconTemplate.png is the
+                // original F silhouette tight-cropped from
+                // logo.png at its true proportions (227x213,
+                // ratio 1.066; see ci/make-menubar-icon.py),
+                // filling ~90% of a square canvas so it stays
+                // bold at 18pt. Template rendering lets macOS
+                // draw it black on light menu bars and white on
+                // dark ones, matching the neighbouring system
+                // icons (Yi decided monochrome). aspectRatio(.fit)
+                // locks the proportions
+                // -- the mark can never stretch again. The
+                // connected state stays a separate small green
+                // dot that does not cover the F. Fallback is
+                // the original logo, also aspect-fit, never a
+                // typeset letter.
+                if let icon = menuBarIconImage() {
+                    Image(nsImage: icon).resizable()
+                        .renderingMode(.template)
+                        .foregroundStyle(Color.primary)
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 18, height: 18)
+                } else if let logo = logoImage() {
                     Image(nsImage: logo).resizable()
                         .renderingMode(.original)
                         .interpolation(.high)
-                        .frame(width: 18, height: 18)
-                } else {
-                    Text("F").font(.system(size: 14, weight: .heavy).italic())
-                        .foregroundStyle(Color(red: 0.05, green: 0.45, blue: 1))
+                        .aspectRatio(contentMode: .fit)
                         .frame(width: 18, height: 18)
                 }
                 if engine.connected {
@@ -147,6 +160,15 @@ func logoImage() -> NSImage? {
     return NSImage(contentsOf: local)
 }
 
+
+/// Menu-bar F as a template image: macOS recolors it black/white
+/// for light/dark menu bars. Returns nil if the asset is missing
+/// (caller falls back to the original colour logo, aspect-fit).
+func menuBarIconImage() -> NSImage? {
+    guard let img = resourceImage("MenuBarIconTemplate.png") else { return nil }
+    img.isTemplate = true
+    return img
+}
 
 func resourceImage(_ name: String) -> NSImage? {
     if let url = Bundle.main.resourceURL?.appendingPathComponent(name),
