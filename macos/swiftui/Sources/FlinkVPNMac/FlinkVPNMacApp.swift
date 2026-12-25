@@ -1386,6 +1386,7 @@ struct HomeView: View {
 struct NodesView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var engine: Engine
+    @Environment(\.colorScheme) private var colorScheme
     @State private var probing = false
     @State private var probeToast: String? = nil
     @State private var sort = 0
@@ -1634,9 +1635,12 @@ struct NodesView: View {
                 // real backdrop blur material + pale-blue tint,
                 // drawer itself stays milky translucent liquid.
                 Rectangle()
-                    .fill(Color.white.opacity(0.22))
+                    .fill(colorScheme == .dark
+                          ? Color.black.opacity(0.28)
+                          : Color.white.opacity(0.22))
                     .background(.ultraThinMaterial)
-                    .overlay(Color(red: 0.35, green: 0.55, blue: 0.95).opacity(0.10))
+                    .overlay(Color(red: 0.35, green: 0.55, blue: 0.95)
+                        .opacity(colorScheme == .dark ? 0.06 : 0.10))
                     .ignoresSafeArea()
                     .onTapGesture {
                         withAnimation(.easeOut(duration: 0.2)) { showRules = false }
@@ -2516,7 +2520,10 @@ enum RenderShots {
                 .environmentObject(AppearanceSettings.shared))),
         ]
         for (name, view) in pages {
-            let renderer = ImageRenderer(content: view)
+            let renderer = ImageRenderer(content: view
+                .preferredColorScheme(
+                    AppearanceSettings.shared.theme.colorScheme)
+                .foregroundStyle(Color.primary))
             renderer.scale = 2
             if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                let rep = NSBitmapImageRep(data: tiff),
