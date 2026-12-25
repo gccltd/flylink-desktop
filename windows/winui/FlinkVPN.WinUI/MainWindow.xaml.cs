@@ -19,6 +19,9 @@ public sealed partial class MainWindow : Window
     private TrayIcon? _tray;
     private TrayPopupWindow? _trayPopup;
     private bool _exiting;
+    // Capture-only requested size in DIP (FLINK_CAPTURE_SIZE);
+    // null on normal runs and unsized captures.
+    private (double W, double H)? _captureDipSize;
     private readonly DispatcherTimer _toastTimer = new()
         { Interval = TimeSpan.FromSeconds(4) };
 
@@ -270,20 +273,29 @@ public sealed partial class MainWindow : Window
         // working set; the sky gradient + wave strip carry the look.
         ExtendsContentIntoTitleBar = true;
         WindowChrome.ApplyIcon(this);
-        // Logical 1120x744 scaled by DPI: a raw physical resize
-        // squeezed the window to half size at 200% (Yi 2026-12-24).
+        // Logical 1120x744 DIP scaled by DPI: a raw physical
+        // resize squeezed the window to half size at 200%
+        // (Yi 2026-12-24). The code previously defaulted to
+        // 1120x760 while the comment and concept said 744.
         // Capture-only size override (FLINK_CAPTURE_SIZE=WxH in
-        // logical px) so CI can render the home page at small /
+        // DIP) so CI/lucky can render the home page at small /
         // default / large / maximised sizes and prove the layout
         // fills the window at every height (Yi 2026-12-25).
-        // Ignored unless FLINK_CAPTURE is set.
-        var (winW, winH) = (1120.0, 760.0);
+        // Ignored unless FLINK_CAPTURE is set. The window resize
+        // is best-effort (the OS clamps it to the work area);
+        // CaptureAsync forces the requested DIP size on the root
+        // element itself, so the render is exact even when the
+        // window could not grow that large (CI runner).
+        var (winW, winH) = (1120.0, 744.0);
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE"))
             && Environment.GetEnvironmentVariable("FLINK_CAPTURE_SIZE") is { } sizeSpec
             && sizeSpec.Split('x') is [var wText, var hText]
             && double.TryParse(wText, out var capW) && capW >= 640
             && double.TryParse(hText, out var capH) && capH >= 480)
+        {
             (winW, winH) = (capW, capH);
+            _captureDipSize = (capW, capH);
+        }
         WindowChrome.ResizeLogicalCentered(this, winW, winH);
         SetupCaptionButtons();
         AppWindow.Closing += (_, e) =>
@@ -416,18 +428,113 @@ public sealed partial class MainWindow : Window
         try
         {
             var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
-            // Cap the render size: at 200% DPI a large window
-            // renders a multi-thousand-pixel bitmap (glow
-            // overflow included) and the pixel-buffer copy
-            // OOMs, leaving a 0-byte PNG (lucky 2026-12-25).
-            if (element is FrameworkElement fe
-                && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+            // Exact-size capture (Yi 2026-12-25 audit): the old
+            // code rendered Actual*1.5 DIP, and RenderTargetBitmap
+            // multiplies by the rasterization scale again and
+            // includes child overflow (the root glow ellipses
+            // spill 200-320 DIP past every edge), so the PNG was
+            // neither the named size nor window-shaped: white
+            // borders all round, window occupying 34-47% of the
+            // image, large sizes clamped at the 4096 texture cap.
+            // Now: render at exactly the DIP size -- the
+            // requested FLINK_CAPTURE_SIZE forced onto the root
+            // element (bypassing the OS work-area clamp on the
+            // window itself), or the actual DIP size for unsized
+            // captures -- with the glow spill cropped. PNG
+            // pixels = DIP x rasterization scale (CI 100% ->
+            // pixels == DIP; lucky 200% -> pixels == 2x DIP).
+            // Facts land in a .txt sidecar.
+            // Cropping needs more than Clip: RenderTargetBitmap
+            // computes its render bounds from the unclipped
+            // descendant bounds (measured on lucky 2026-12-25:
+            // exact-size PNG, but the full glow-overflow bounds
+            // squeezed inside it, window at 71%x58% surrounded
+            // by transparency -- with Clip on the element and
+            // with a clipped host alike; Clip crops the drawing,
+            // not the bounds). So RootGrid goes in a clipped
+            // host AND NeutralizeOverflowingDecor pulls every
+            // spilling decorative element back inside the host
+            // rect before rendering. Capture-only: the process
+            // exits right after.
+            var captureInfo = "";
+            if (element is FrameworkElement fe)
             {
-                var scale = Math.Min(1.5,
-                    2200 / Math.Max(fe.ActualWidth, fe.ActualHeight));
-                await bitmap.RenderAsync(element,
-                    (int)Math.Round(fe.ActualWidth * scale),
-                    (int)Math.Round(fe.ActualHeight * scale));
+                double renderW, renderH;
+                if (_captureDipSize is { } dip
+                    && ReferenceEquals(fe, RootGrid))
+                {
+                    renderW = dip.W;
+                    renderH = dip.H;
+                }
+                else
+                {
+                    renderW = fe.ActualWidth;
+                    renderH = fe.ActualHeight;
+                }
+                if (renderW > 0 && renderH > 0)
+                {
+                    fe.Width = renderW;
+                    fe.Height = renderH;
+                    FrameworkElement renderElement = fe;
+                    if (ReferenceEquals(fe, RootGrid))
+                    {
+                        var host = new Grid
+                        {
+                            Width = renderW,
+                            Height = renderH,
+                            Clip = new RectangleGeometry
+                            {
+                                Rect = new Windows.Foundation.Rect(
+                                    0, 0, renderW, renderH),
+                            },
+                        };
+                        Content = null;
+                        host.Children.Add(fe);
+                        Content = host;
+                        renderElement = host;
+                    }
+                    else
+                    {
+                        fe.Clip = new RectangleGeometry
+                        {
+                            Rect = new Windows.Foundation.Rect(
+                                0, 0, renderW, renderH),
+                        };
+                    }
+                    renderElement.UpdateLayout();
+                    // Reparenting reloads the tree; let layout
+                    // and page Loaded handlers settle, then force
+                    // a final layout pass at the exact size.
+                    await Task.Delay(300);
+                    renderElement.UpdateLayout();
+                    var overflowInfo = "";
+                    if (renderElement is Grid hostGrid)
+                    {
+                        try
+                        {
+                            overflowInfo = NeutralizeOverflowingDecor(
+                                hostGrid, renderW, renderH);
+                        }
+                        catch (Exception nex)
+                        {
+                            overflowInfo =
+                                "overflow-error=" + nex.GetType().Name +
+                                ":" + nex.Message;
+                        }
+                    }
+                    renderElement.UpdateLayout();
+                    captureInfo =
+                        $"requested-dip={_captureDipSize?.W}x{_captureDipSize?.H} " +
+                        $"render-dip={renderW}x{renderH} " +
+                        $"actual-dip={fe.ActualWidth}x{fe.ActualHeight} " +
+                        $"rasterization-scale={fe.XamlRoot?.RasterizationScale} " +
+                        overflowInfo;
+                    await bitmap.RenderAsync(renderElement,
+                        (int)Math.Round(renderW),
+                        (int)Math.Round(renderH));
+                }
+                else
+                    await bitmap.RenderAsync(element);
             }
             else
                 await bitmap.RenderAsync(element);
@@ -447,6 +554,14 @@ public sealed partial class MainWindow : Window
             softwareBitmap.CopyFromBuffer(pixels);
             encoder.SetSoftwareBitmap(softwareBitmap);
             await encoder.FlushAsync();
+            try
+            {
+                File.WriteAllText(path + ".txt",
+                    captureInfo +
+                    $" png-pixels={bitmap.PixelWidth}x{bitmap.PixelHeight}" +
+                    " (png-pixels = render-dip x rasterization-scale)");
+            }
+            catch { }
         }
         catch (Exception ex)
         {
@@ -460,6 +575,118 @@ public sealed partial class MainWindow : Window
         // and left 0-byte PNGs at larger window sizes on lucky.
         _exiting = true;
         Application.Current.Exit();
+    }
+
+    // Capture-only: RenderTargetBitmap expands its render
+    // bounds to the union of ALL descendant bounds, so any
+    // decorative element spilling past the host rect (glow
+    // ellipses with negative margins, background borders and
+    // the atlas overlay inset by negative margins) squeezes
+    // the window into part of the PNG surrounded by
+    // transparency -- measured on lucky 2026-12-25 even after
+    // swapping ellipses for host-sized gradient borders (the
+    // replacement borders themselves overflowed their parent
+    // grid). Clip does not shrink the bounds either. So:
+    // zero negative margins, cap ellipse size to the host,
+    // relayout, and collapse any decorative element still
+    // spilling. Returns remaining-overflow diagnostics for
+    // the .txt sidecar. Capture-only: process exits after.
+    private static string NeutralizeOverflowingDecor(
+        Grid host, double hostW, double hostH)
+    {
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var elements = new List<FrameworkElement>();
+            CollectElements(host, elements);
+            var changed = false;
+            foreach (var el in elements)
+            {
+                // Only our own decorative elements: touching
+                // NavigationView template internals (some carry
+                // negative margins by design) crashes XAML with
+                // E_INVALIDARG (lucky 2026-12-25).
+                if (ReferenceEquals(el, host)
+                    || el.ActualWidth <= 0 || el.ActualHeight <= 0
+                    || el.Visibility != Visibility.Visible
+                    || !(el is Microsoft.UI.Xaml.Shapes.Ellipse
+                         || el is Border
+                         || el.GetType().Name == "AtlasOverlay"))
+                    continue;
+                Windows.Foundation.Rect bounds;
+                try
+                {
+                    bounds = el.TransformToVisual(host)
+                        .TransformBounds(new Windows.Foundation.Rect(
+                            0, 0, el.ActualWidth, el.ActualHeight));
+                }
+                catch { continue; }
+                if (bounds.X >= -0.5 && bounds.Y >= -0.5
+                    && bounds.X + bounds.Width <= hostW + 0.5
+                    && bounds.Y + bounds.Height <= hostH + 0.5)
+                    continue;
+                var m = el.Margin;
+                if (m.Left < 0 || m.Top < 0
+                    || m.Right < 0 || m.Bottom < 0)
+                {
+                    el.Margin = new Thickness(
+                        Math.Max(0, m.Left), Math.Max(0, m.Top),
+                        Math.Max(0, m.Right), Math.Max(0, m.Bottom));
+                    changed = true;
+                }
+                if (el is Microsoft.UI.Xaml.Shapes.Ellipse)
+                {
+                    if (el.ActualWidth > hostW) el.Width = hostW;
+                    if (el.ActualHeight > hostH) el.Height = hostH;
+                    changed = true;
+                }
+                if (pass == 2 && !el.IsHitTestVisible)
+                {
+                    el.Visibility = Visibility.Collapsed;
+                    changed = true;
+                }
+            }
+            host.UpdateLayout();
+            if (!changed) break;
+        }
+        // Diagnostics: anything still outside the host rect.
+        var rest = new List<FrameworkElement>();
+        CollectElements(host, rest);
+        var notes = new List<string>();
+        foreach (var el in rest)
+        {
+            if (ReferenceEquals(el, host)
+                || el.ActualWidth <= 0 || el.ActualHeight <= 0
+                || el.Visibility != Visibility.Visible)
+                continue;
+            try
+            {
+                var b = el.TransformToVisual(host)
+                    .TransformBounds(new Windows.Foundation.Rect(
+                        0, 0, el.ActualWidth, el.ActualHeight));
+                if (b.X < -0.5 || b.Y < -0.5
+                    || b.X + b.Width > hostW + 0.5
+                    || b.Y + b.Height > hostH + 0.5)
+                    notes.Add(
+                        $"{el.GetType().Name}@{b.X:0},{b.Y:0}," +
+                        $"{b.Width:0}x{b.Height:0}");
+            }
+            catch { }
+            if (notes.Count >= 8) break;
+        }
+        return notes.Count == 0
+            ? "overflow=none"
+            : "overflow=" + string.Join(";", notes);
+    }
+
+    private static void CollectElements(
+        DependencyObject root, List<FrameworkElement> into)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement fe) into.Add(fe);
+            CollectElements(child, into);
+        }
     }
 
     private void SetupTray()
