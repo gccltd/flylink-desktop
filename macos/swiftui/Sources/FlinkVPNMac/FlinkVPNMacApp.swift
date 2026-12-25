@@ -1303,7 +1303,7 @@ struct HomeView: View {
                 powerPulse = false
                 withAnimation(.easeOut(duration: 0.55)) { powerPulse = true }
                 state.notice = on ? "正在断开…" : "正在连接…"
-                Task { on ? await engine.disconnect() : await engine.connect() }
+                Task { if on { await engine.disconnect() } else { await engine.connect() } }
             } label: {
                 ZStack {
                     Image(systemName: "power")
@@ -2365,9 +2365,12 @@ struct SettingsView: View {
             return tr("正在校验 v\(v) 安装包…",
                       "Verifying the v\(v) package…")
         case .ready(let v):
-            return tr("v\(v) 已下载并校验通过，点「重启并安装」完成更新，安装时会自动断开连接。",
-                      "v\(v) is downloaded and verified. Choose Restart & install to finish; the connection will drop during install.")
-        case .failed(let zh, let en, _):
+            return tr("v\(v) 已下载并校验通过，点「重启并安装」完成更新。如果当前已连接，安装时会先断开连接并弹出管理员密码框，请输入密码确认；未连接则不会弹框。",
+                      "v\(v) is downloaded and verified. Choose Restart & install to finish. If you are connected, it disconnects first and shows an admin password prompt — enter your password to confirm. No prompt appears when disconnected.")
+        case .installing(let v):
+            return tr("正在安装 v\(v)…如弹出管理员密码框，请输入密码确认。",
+                      "Installing v\(v)… If an admin password prompt appears, enter your password to confirm.")
+        case .failed(let zh, let en, _, _):
             return tr(zh, en)
         default:
             return nil
@@ -2381,8 +2384,9 @@ struct SettingsView: View {
             updater.downloadAndPrepare()
         case .ready:
             updater.installAndRelaunch()
-        case .failed(_, _, let retryDownload):
-            if retryDownload { updater.downloadAndPrepare() }
+        case .failed(_, _, let retryDownload, let retryInstall):
+            if retryInstall { updater.installAndRelaunch() }
+            else if retryDownload { updater.downloadAndPrepare() }
             else { updater.check() }
         case .checking, .downloading, .verifying, .installing:
             break
@@ -2429,7 +2433,7 @@ struct MenuBarView: View {
             Divider()
             Button {
                 state.notice = engine.connected ? "正在断开…" : "正在连接…"
-                Task { engine.connected ? await engine.disconnect() : await engine.connect() }
+                Task { if engine.connected { await engine.disconnect() } else { await engine.connect() } }
             } label: {
                 ZStack {
                     Image(systemName: "power").font(.system(size: 36, weight: .light))

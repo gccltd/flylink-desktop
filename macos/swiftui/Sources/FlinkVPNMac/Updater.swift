@@ -33,6 +33,14 @@ enum AppVersion {
         return .orderedSame
     }
 
+    /// Strict dotted-numeric version ("0.2.4"); anything else from
+    /// the release tag (suffixes, path tricks) is rejected before
+    /// it is interpolated into asset names or cache paths.
+    static func isValidVersion(_ v: String) -> Bool {
+        !v.isEmpty && v.split(separator: ".", omittingEmptySubsequences: false)
+            .allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
+    }
+
     /// "v0.2.4" -> "0.2.4" (asset names carry no v prefix).
     static func bare(_ tag: String) -> String {
         var t = tag.trimmingCharacters(in: .whitespaces)
@@ -66,7 +74,8 @@ final class AppUpdater: ObservableObject {
         case verifying(version: String)
         case ready(version: String)
         case installing(version: String)
-        case failed(zh: String, en: String, retryDownload: Bool)
+        case failed(zh: String, en: String, retryDownload: Bool,
+                    retryInstall: Bool = false)
     }
     @Published private(set) var phase: Phase = .idle
 
@@ -96,16 +105,25 @@ final class AppUpdater: ObservableObject {
         Task {
             defer { busy = false }
             do {
-                let rel = try await fetchLatest()
-                release = rel
-                if AppVersion.compare(rel.version, AppVersion.current)
-                    == .orderedDescending {
-                    phase = .available(version: rel.version)
-                } else {
-                    // Equal = up to date; older = never offer a
-                    // downgrade.
+                let latest = try await fetchLatest()
+                // Compare versions before demanding Mac assets: in
+                // the release window the Windows build can land
+                // first, and an already-current Mac must read as
+                // up to date, not as a failed check.
+                guard AppVersion.compare(latest.version,
+                                         AppVersion.current)
+                        == .orderedDescending else {
+                    release = nil
                     phase = .upToDate
+                    return
                 }
+                guard let rel = latest.release else {
+                    throw UpdateError(
+                        zh: "新版本 v\(latest.version) 还没有准备好 Mac 安装包，请稍后再试，或到官网手动下载。",
+                        en: "Version v\(latest.version) has no Mac package yet. Try later, or download manually from the website.")
+                }
+                release = rel
+                phase = .available(version: rel.version)
             } catch let e as UpdateError {
                 phase = .failed(zh: e.zh, en: e.en, retryDownload: false)
             } catch {
@@ -117,7 +135,12 @@ final class AppUpdater: ObservableObject {
         }
     }
 
-    private func fetchLatest() async throws -> Release {
+    private struct Latest {
+        var version: String
+        var release: Release?   // nil until Mac assets are present
+    }
+
+    private func fetchLatest() async throws -> Latest {
         var req = URLRequest(url: URL(string:
             "https://api.github.com/repos/gccltd/flylink-desktop/releases/latest")!)
         req.setValue("FlinkVPN/\(AppVersion.current)",
@@ -135,6 +158,11 @@ final class AppUpdater: ObservableObject {
                 en: "Update check failed: no version info from the server. Try again later.")
         }
         let version = AppVersion.bare(tag)
+        guard AppVersion.isValidVersion(version) else {
+            throw UpdateError(
+                zh: "检查更新失败，服务器返回的版本号不合规，请稍后重试。",
+                en: "Update check failed: the server returned an invalid version number. Try again later.")
+        }
         let zipName = "FlinkVPN-mac-\(version).zip"
         let shaName = "FlinkVPN-mac-\(version).sha256"
         var zip: (URL, Int64)?, sha: URL?
@@ -149,12 +177,28 @@ final class AppUpdater: ObservableObject {
             }
         }
         guard let zip, let sha else {
-            throw UpdateError(
-                zh: "新版本 \(tag) 还没有准备好 Mac 安装包，请稍后再试，或到官网手动下载。",
-                en: "Version \(tag) has no Mac package yet. Try later, or download manually from the website.")
+            return Latest(version: version, release: nil)
         }
-        return Release(version: version, zipURL: zip.0, zipName: zipName,
-                       zipSize: zip.1, shaURL: sha)
+        // Asset URLs come from the API response; only ever download
+        // from GitHub over https (browser_download_url for this
+        // repo is github.com/.../releases/download/...).
+        guard Self.isAllowedDownloadURL(zip.0),
+              Self.isAllowedDownloadURL(sha) else {
+            throw UpdateError(
+                zh: "检查更新失败，下载地址不合规，为安全起见已停止，请稍后重试。",
+                en: "Update check failed: the download address is not trusted, so it was stopped for safety. Try again later.")
+        }
+        return Latest(version: version,
+                      release: Release(version: version, zipURL: zip.0,
+                                       zipName: zipName, zipSize: zip.1,
+                                       shaURL: sha))
+    }
+
+    static func isAllowedDownloadURL(_ url: URL) -> Bool {
+        guard url.scheme == "https", let host = url.host?.lowercased()
+        else { return false }
+        return host == "github.com"
+            || host.hasSuffix(".githubusercontent.com")
     }
 
     // MARK: - Download + verify + unpack
@@ -303,26 +347,58 @@ final class AppUpdater: ObservableObject {
         }
         busy = true
         phase = .installing(version: rel.version)
+        Engine.shared.updateInstalling = true
         Task {
-            // Disconnect first so no mihomo engine is left running
-            // from the old bundle; then hand over to the helper and
-            // quit. Helper waits for this PID to exit before
-            // swapping, so order here cannot race the swap.
-            if Engine.shared.connected || Engine.shared.connecting {
-                await Engine.shared.disconnect()
+            // Stop the engine first so no mihomo is left running
+            // from the old bundle. Stopping a live engine pops the
+            // admin password prompt; if the user cancels it (or
+            // the kill fails) the install MUST abort -- swapping
+            // the bundle under a running engine orphans it. Not
+            // connected = no prompt, straight through.
+            let stopped = await stopEngineForInstall()
+            guard stopped else {
+                busy = false
+                Engine.shared.updateInstalling = false
+                phase = .failed(
+                    zh: "更新没有安装：连接没有断开（管理员密码框被取消，或引擎没停下来）。点「重试」会再次弹出密码框，请输入密码确认；也可以先手动断开连接再安装。",
+                    en: "Update not installed: the connection is still up (the admin password prompt was cancelled, or the engine did not stop). Retry will show the password prompt again; enter your password to confirm, or disconnect manually first.",
+                    retryDownload: false, retryInstall: true)
+                return
             }
             do {
                 try launchHelper(newApp: newApp, version: rel.version)
             } catch {
                 busy = false
+                Engine.shared.updateInstalling = false
                 phase = .failed(
                     zh: "无法启动安装程序，更新没有安装。可以重试，或到官网手动下载。",
                     en: "Could not start the installer; nothing was installed. Retry, or download manually from the website.",
-                    retryDownload: true)
+                    retryDownload: false, retryInstall: true)
                 return
             }
             NSApplication.shared.terminate(nil)
         }
+    }
+
+    /// True when it is safe to swap the bundle: no engine process
+    /// remains. A connect still in flight is cancelled and waited
+    /// out first, so it cannot bring the engine up after the
+    /// disconnect (its own checkpoints also abort it). Waiting is
+    /// bounded: a connect stuck on its admin prompt for 90s fails
+    /// the install as retryable instead of hanging forever.
+    private func stopEngineForInstall() async -> Bool {
+        if Engine.shared.connecting {
+            Engine.shared.cancelPendingConnect()
+            for _ in 0..<180 where Engine.shared.connecting {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            if Engine.shared.connecting { return false }
+        }
+        guard Engine.shared.connected
+                || Engine.shared.engineProcessPresent else {
+            return true
+        }
+        return await Engine.shared.disconnect()
     }
 
     /// nil when the current bundle can be swapped in place.
@@ -389,7 +465,7 @@ final class AppUpdater: ObservableObject {
         done
         if [ ! -d "$NEW" ]; then
           echo "new app missing at $NEW"
-          open "$OLD"
+          open "$OLD" || echo "relaunch of old app failed"
           exit 1
         fi
         for b in "$OLD".bak-*; do
@@ -399,7 +475,7 @@ final class AppUpdater: ObservableObject {
         if [ -d "$OLD" ]; then
           if ! mv "$OLD" "$BACKUP"; then
             echo "cannot move old app aside"
-            open "$OLD"
+            open "$OLD" || echo "relaunch of old app failed"
             exit 1
           fi
         else
@@ -409,14 +485,33 @@ final class AppUpdater: ObservableObject {
           echo "cannot move new app into place, rolling back"
           rm -rf "$OLD"
           if [ -n "$BACKUP" ]; then mv "$BACKUP" "$OLD"; fi
-          open "$OLD"
+          open "$OLD" || echo "relaunch of old app failed"
           exit 1
         fi
         xattr -dr com.apple.quarantine "$OLD" 2>/dev/null
-        open "$OLD"
-        echo "update installed; backup kept at $BACKUP"
-        rm -rf "$CACHE"
-        rm -f "$0"
+        if open "$OLD"; then
+          echo "update installed; backup kept at $BACKUP"
+          rm -rf "$CACHE"
+          rm -f "$0"
+          exit 0
+        fi
+        # New bundle would not launch: never leave the user with a
+        # broken app. Remove it, put the backup back, relaunch the
+        # old version. Cache is kept (only cleared on success) so
+        # the package and this log survive for a retry.
+        echo "new app failed to open, rolling back to backup"
+        rm -rf "$OLD"
+        if [ -n "$BACKUP" ] && [ -d "$BACKUP" ]; then
+          if mv "$BACKUP" "$OLD"; then
+            echo "backup restored at $OLD"
+            open "$OLD" || echo "relaunch of restored old app failed"
+          else
+            echo "cannot restore backup from $BACKUP"
+          fi
+        else
+          echo "no backup available to restore"
+        fi
+        exit 1
         """
 
     // MARK: - Plumbing
@@ -483,6 +578,23 @@ extension AppUpdater {
         expect(AppVersion.compare("0.3", "0.2.9") == .orderedDescending,
                "missing-component")
         expect(AppVersion.bare("v0.2.4") == "0.2.4", "bare")
+        expect(AppVersion.isValidVersion("0.2.4"), "version-ok")
+        expect(!AppVersion.isValidVersion("0.2.4-beta"), "version-suffix")
+        expect(!AppVersion.isValidVersion("../0.2.4"), "version-path")
+        expect(!AppVersion.isValidVersion("0..4"), "version-empty-part")
+        expect(!AppVersion.isValidVersion(""), "version-empty")
+        expect(isAllowedDownloadURL(URL(string:
+            "https://github.com/gccltd/flylink-desktop/releases/download/v0.2.4/FlinkVPN-mac-0.2.4.zip")!),
+            "url-github")
+        expect(isAllowedDownloadURL(URL(string:
+            "https://objects.githubusercontent.com/x")!),
+            "url-githubusercontent")
+        expect(!isAllowedDownloadURL(URL(string:
+            "http://github.com/x")!), "url-http")
+        expect(!isAllowedDownloadURL(URL(string:
+            "https://github.com.evil.example/x")!), "url-lookalike")
+        expect(!isAllowedDownloadURL(URL(string:
+            "https://evilgithubusercontent.com/x")!), "url-suffix-trick")
         let sums = """
             1f021c1f  FlinkVPN-mac-0.2.4.zip
             a3698874  FlinkVPN-mac-0.2.4.dmg
@@ -507,7 +619,78 @@ extension AppUpdater {
             } else { expect(false, "helper-syntax-run") }
             try? FileManager.default.removeItem(at: tmp)
         } else { expect(false, "helper-write") }
+        expect(helperSwapCase(openSucceeds: true), "helper-open-ok")
+        expect(helperSwapCase(openSucceeds: false),
+               "helper-open-fail-rollback")
         return ok
+    }
+
+    /// Run the real helper script against throwaway bundles with a
+    /// stub `open` first in PATH. Success: new bundle in place,
+    /// one backup kept, cache cleared. Open failure: new bundle
+    /// removed, backup restored in place, cache kept.
+    private static func helperSwapCase(openSucceeds: Bool) -> Bool {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(
+            "flinkvpn-helper-case-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let oldApp = root.appendingPathComponent("FlinkVPN.app")
+        let cache = root.appendingPathComponent("cache", isDirectory: true)
+        let newApp = cache.appendingPathComponent("FlinkVPN.app")
+        let stubBin = root.appendingPathComponent("bin", isDirectory: true)
+        func marker(_ app: URL, _ text: String) -> Bool {
+            (try? fm.createDirectory(at: app,
+                                     withIntermediateDirectories: true)) != nil
+                && (try? text.write(
+                    to: app.appendingPathComponent("marker"),
+                    atomically: true, encoding: .utf8)) != nil
+        }
+        guard marker(oldApp, "old"), marker(newApp, "new"),
+              (try? fm.createDirectory(at: stubBin,
+                                       withIntermediateDirectories: true)) != nil
+        else { return false }
+        let stub = stubBin.appendingPathComponent("open")
+        guard (try? "#!/bin/sh\nexit \(openSucceeds ? 0 : 1)\n".write(
+                to: stub, atomically: true, encoding: .utf8)) != nil,
+              (try? fm.setAttributes([.posixPermissions: 0o755],
+                                     ofItemAtPath: stub.path)) != nil
+        else { return false }
+        let script = cache.appendingPathComponent("install.sh")
+        guard (try? helperScript.write(to: script, atomically: true,
+                                       encoding: .utf8)) != nil
+        else { return false }
+        // A reaped child's pid is dead, so the helper proceeds.
+        let dead = Process()
+        dead.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        guard (try? dead.run()) != nil else { return false }
+        dead.waitUntilExit()
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = [script.path, String(dead.processIdentifier),
+                          oldApp.path, newApp.path, cache.path,
+                          root.appendingPathComponent("update.log").path]
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = stubBin.path + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+        proc.environment = env
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return false }
+        proc.waitUntilExit()
+        let markerText = try? String(
+            contentsOf: oldApp.appendingPathComponent("marker"),
+            encoding: .utf8)
+        let backups = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? [])
+            .filter { $0.hasPrefix("FlinkVPN.app.bak-") }
+        if openSucceeds {
+            return proc.terminationStatus == 0
+                && markerText == "new"
+                && backups.count == 1
+                && !fm.fileExists(atPath: cache.path)
+        }
+        return proc.terminationStatus != 0
+            && markerText == "old"
+            && backups.isEmpty
+            && fm.fileExists(atPath: cache.path)
     }
 }
 
