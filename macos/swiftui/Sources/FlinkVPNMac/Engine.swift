@@ -278,7 +278,7 @@ final class Engine: ObservableObject {
         for endpoint in ["https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"] {
             var req = URLRequest(url: URL(string: endpoint)!)
             req.timeoutInterval = 8
-            req.setValue("FlinkVPN/0.2.3", forHTTPHeaderField: "User-Agent")
+            req.setValue("FlinkVPN/0.2.4", forHTTPHeaderField: "User-Agent")
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                (resp as? HTTPURLResponse)?.statusCode == 200,
                let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
