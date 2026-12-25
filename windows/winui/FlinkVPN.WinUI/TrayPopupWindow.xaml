@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FlinkVPN.WinUI.Controls"
     Title="FlinkVPN">
-        <Grid x:Name="RootGrid" Background="{ThemeResource PanelBrush}" Padding="24,18"
+        <Grid x:Name="RootGrid" Background="{ThemeResource ShellBrush}" Padding="24,18"
           IsTabStop="True" PreviewKeyDown="Root_PreviewKeyDown">
         <Grid.Resources>
         <!-- Round12 (Yi): same power-button template as home -
@@ -106,8 +106,8 @@
                            HorizontalAlignment="Center" />
             </StackPanel>
             <Button FontFamily="{StaticResource FlinkFontFamily}" Click="Node_Click" HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch" Background="{ThemeResource PanelBrush}"
-                    BorderBrush="{ThemeResource SoftBorderBrush}" CornerRadius="16"
+                    HorizontalContentAlignment="Stretch" Background="{ThemeResource CardPanelBrush}"
+                    BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12"
                     Padding="14,10">
                 <Grid ColumnDefinitions="Auto,*,Auto">
                     <controls:FlagChip x:Name="NodeFlag" Width="44" Height="32"

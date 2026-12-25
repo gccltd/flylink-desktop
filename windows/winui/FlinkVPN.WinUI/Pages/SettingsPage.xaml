@@ -24,7 +24,7 @@
         <StackPanel MaxWidth="900" HorizontalAlignment="Stretch">
             <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Text="系统设置" FontSize="26" FontWeight="Normal" />
-                <Border Grid.Column="1" CornerRadius="16" Padding="16,7"
+                <Border Grid.Column="1" CornerRadius="12" Padding="16,7"
                         BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" Background="{ThemeResource SubtleBrush}"
                         VerticalAlignment="Center">
                     <TextBlock x:Name="SaveBadge" Text="●  自动保存到本机" FontSize="12"
