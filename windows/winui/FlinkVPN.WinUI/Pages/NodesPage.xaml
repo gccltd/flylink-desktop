@@ -136,7 +136,8 @@
         </Style>
     </Page.Resources>
     <Grid>
-        <Grid Padding="36,28,36,24" RowDefinitions="Auto,Auto,Auto,*,Auto">
+        <!-- Yi 2026-12-25: taller node list (more rows visible) + slightly taller bottom selection bar, nothing clipped. Top chrome compressed to fund both. -->
+        <Grid Padding="36,18,36,16" RowDefinitions="Auto,Auto,Auto,*,Auto">
             <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto">
                 <TextBlock Text="节点选择" FontSize="26" FontWeight="Normal" />
                 <TextBlock x:Name="CountText" Grid.Column="1" Text="" FontSize="13"
@@ -154,7 +155,7 @@
                 </Button>
             </Grid>
 
-            <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="0,20,0,16">
+            <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="0,12,0,10">
                 <StackPanel>
                     <TextBlock Text="全部节点" FontSize="16" FontWeight="Normal"
                                Foreground="{StaticResource BrandBlueBrush}" />
@@ -208,7 +209,7 @@
                 </Button>
             </Grid>
 
-            <Border Grid.Row="2" Background="{ThemeResource SubtleBrush}" CornerRadius="8" Padding="18,10">
+            <Border Grid.Row="2" Background="{ThemeResource SubtleBrush}" CornerRadius="8" Padding="18,7">
                 <Grid ColumnDefinitions="1.1*,1.6*,1*,0.7*">
                     <TextBlock Text="地区" FontSize="14" FontWeight="Normal" Foreground="{ThemeResource TextSecondaryBrush}" />
                     <TextBlock Grid.Column="1" Text="节点名称" FontSize="14" FontWeight="Normal"
@@ -323,8 +324,8 @@
             <!-- Yi round: thin capsule selection bar (Mac parity,
                  ~1/3 of the old ~76px bar), capsule ends, capsule
                  button inside, nothing clipped. -->
-            <Border Grid.Row="4" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="20" Height="40" Padding="18,0,5,0"
-                    Margin="0,12,0,0">
+            <Border Grid.Row="4" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="24" Height="48" Padding="18,0,6,0"
+                    Margin="0,10,0,0">
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto">
                     <controls:FlagChip x:Name="SelectedFlag" Width="36" Height="26"
                                        VerticalAlignment="Center" />
@@ -335,7 +336,7 @@
                                FontSize="15" FontWeight="Normal" Margin="16,0,0,0" VerticalAlignment="Center" />
                     <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="UseNodeButton" Grid.Column="3" Content="使用此节点" Style="{StaticResource UseNodeButtonStyle}"
                             Click="UseNode_Click" Background="{StaticResource BrandBlueBrush}"
-                            Foreground="White" CornerRadius="15" Height="30" Padding="24,0"
+                            Foreground="White" CornerRadius="17" Height="34" Padding="24,0"
                             FontSize="14" FontWeight="Normal" VerticalAlignment="Center" />
                 </Grid>
             </Border>
@@ -356,9 +357,7 @@
                 <!-- Round11: near-opaque acrylic so node rows and
                      the bottom bar no longer ghost through. -->
                 <Border.Background>
-                    <AcrylicBrush TintColor="#F4F9FF" TintOpacity="0.92"
-                                  TintLuminosityOpacity="0.95"
-                                  FallbackColor="#F4F9FF" />
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#E6FFFFFF" Offset="0" /><GradientStop Color="#CCF2F8FF" Offset="1" /></LinearGradientBrush>
                 </Border.Background>
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="DrawerShift" X="470" />

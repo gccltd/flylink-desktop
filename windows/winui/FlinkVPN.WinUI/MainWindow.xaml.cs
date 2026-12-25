@@ -30,6 +30,7 @@ public sealed partial class MainWindow : Window
     // progress update from an older generation is dropped
     // instead of overwriting the completion capsule.
     private int _toastGeneration;
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? _toastRefreshSpin;
 
     /// <summary>Round11 top capsule notice (replaces bottom
     /// InfoBars). Latest message wins; auto-hides.</summary>
@@ -84,6 +85,34 @@ public sealed partial class MainWindow : Window
             { X = Nav.Visibility == Visibility.Visible ? 104 : 0 };
         ToastClose.Visibility = progress
             ? Visibility.Collapsed : Visibility.Visible;
+        // Yi 2026-12-25: the blue informational dot becomes a
+        // refresh icon (spinning while work is in progress);
+        // success/warning/error keep their coloured dot.
+        var informational = severity == InfoBarSeverity.Informational;
+        ToastRefresh.Visibility = informational
+            ? Visibility.Visible : Visibility.Collapsed;
+        ToastDot.Visibility = informational
+            ? Visibility.Collapsed : Visibility.Visible;
+        _toastRefreshSpin?.Stop();
+        if (informational && progress)
+        {
+            ToastRefresh.RenderTransform = new RotateTransform();
+            var rot = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+            {
+                From = 0, To = 360,
+                Duration = new Duration(TimeSpan.FromSeconds(1.2)),
+                RepeatBehavior =
+                    Microsoft.UI.Xaml.Media.Animation.RepeatBehavior.Forever,
+            };
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(
+                rot, ToastRefresh);
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(
+                rot, "(UIElement.RenderTransform).(RotateTransform.Angle)");
+            _toastRefreshSpin =
+                new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+            _toastRefreshSpin.Children.Add(rot);
+            _toastRefreshSpin.Begin();
+        }
         ToastDot.Fill = new SolidColorBrush(severity switch
         {
             InfoBarSeverity.Success => Windows.UI.Color.FromArgb(255, 0x16, 0xA7, 0x79),
@@ -100,6 +129,7 @@ public sealed partial class MainWindow : Window
     private void ToastClose_Click(object sender, RoutedEventArgs e)
     {
         _toastTimer.Stop();
+        _toastRefreshSpin?.Stop();
         ToastCapsule.Visibility = Visibility.Collapsed;
     }
 
@@ -233,6 +263,7 @@ public sealed partial class MainWindow : Window
         _toastTimer.Tick += (_, _) =>
         {
             _toastTimer.Stop();
+            _toastRefreshSpin?.Stop();
             ToastCapsule.Visibility = Visibility.Collapsed;
         };
         // No Mica/Acrylic backdrop: composition surfaces cost
