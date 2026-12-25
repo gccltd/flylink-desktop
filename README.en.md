@@ -6,7 +6,7 @@
 
 **Connect. Secure. Simplify.**
 
-Desktop client for FlinkVPN · Windows released · macOS pending
+Desktop client for FlinkVPN · Windows / macOS released
 
 ### [⬇ Download for Windows v0.2.4](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.4/FlinkVPN-0.2.4.msi)
 
@@ -19,7 +19,7 @@ Desktop client for FlinkVPN · Windows released · macOS pending
 
 > Status: Windows v0.2.4 is available for download; a production
 > account can connect to production nodes (production grant is
-> open); macOS is pending. Project license not yet declared;
+> open); macOS v0.2.4 is released (ad-hoc signed, not notarized). Project license not yet declared;
 > commercial distribution is pending license review.
 
 </div>
@@ -59,7 +59,7 @@ Launch at login, Kill Switch, system/light/dark themes, standard/large font size
 | Platform | Status | Download |
 | --- | --- | --- |
 | Windows 10 / 11 x64 | v0.2.4 released | [FlinkVPN-0.2.4.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.4/FlinkVPN-0.2.4.msi) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.4)) |
-| macOS | Pending (unsigned, not notarized, no PacketTunnel, entitlement not yet granted, no release asset) | — |
+| macOS 13+ (Intel / Apple silicon) | v0.2.4 released (ad-hoc signed, not notarized, no PacketTunnel, entitlement not yet granted) | [FlinkVPN-mac-0.2.4.dmg](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.4/FlinkVPN-mac-0.2.4.dmg) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.4)) |
 
 The website download section links here; files are served by GitHub Releases: <https://flinkvpn.com>
 
@@ -77,7 +77,7 @@ Developer details (SHA-256, Authenticode, signer-fingerprint allowlist, failure 
 
 - Windows 10 / 11 (64-bit), admin rights to install the engine service
 - A FlinkVPN account or a valid subscription link
-- macOS build pending
+- macOS 13 or later (universal Intel / Apple silicon)
 
 ## Development
 
