@@ -28,7 +28,21 @@ final class AppState: ObservableObject {
     @Published var maxDevices: Int = 0
     @Published var usageUpdatedText: String = "—"
     @Published var lastSyncText: String = ""
-    @Published var notice: String? = nil
+    // Top capsule toast: auto-dismisses after 4s (Yi 12-24:
+    // 首页顶部弹窗常驻不消失). Every assignment reschedules;
+    // clearing cancels. Previously nothing ever cleared it.
+    @Published var notice: String? = nil {
+        didSet {
+            noticeTimer?.cancel(); noticeTimer = nil
+            guard notice != nil else { return }
+            noticeTimer = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.notice = nil
+            }
+        }
+    }
+    private var noticeTimer: Task<Void, Never>? = nil
     @Published var busy: String? = nil
     @Published var webWaiting = false   // browser confirm pending
     private var webListener: LoopbackListener? = nil

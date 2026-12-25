@@ -14,6 +14,17 @@ struct FlinkVPNMacMain {
             RunLoop.main.run()
             return
         }
+        if args.contains("--notice-selftest") {
+            Task { @MainActor in
+                AppState.shared.notice = "selftest"
+                try? await Task.sleep(nanoseconds: 4_600_000_000)
+                print("NOTICE_SELFTEST",
+                      AppState.shared.notice == nil ? "PASS" : "FAIL")
+                exit(AppState.shared.notice == nil ? 0 : 3)
+            }
+            RunLoop.main.run()
+            return
+        }
         if args.contains("--srp-selftest") {
             print("SRP_SELFTEST", SRP.selfTest() ? "PASS" : "FAIL")
             exit(SRP.selfTest() ? 0 : 3)
@@ -940,6 +951,9 @@ struct HomeView: View {
                     homeStatusCapsule
                 }
                 powerButton
+                // Node bar + six cards shifted down (Yi 12-24:
+                // 这六个组件下移一些高度) -- extra gap under the
+                // power area, taken from the bottom margin below.
                 GlassCard {
                     HStack(spacing: 12) {
                         FlagChip(nodeName: state.selectedNode, size: 44)
@@ -967,6 +981,7 @@ struct HomeView: View {
                         }.buttonStyle(PressStyle()).help("切换节点")
                     }
                 }
+                .padding(.top, 20)
                 HStack(spacing: 14) {
                     speedCard(title: "下载速度", icon: "arrow.down", color: .blue,
                               speed: engine.downSpeed, total: engine.downTotal, history: engine.downHistory)
@@ -1015,8 +1030,8 @@ struct HomeView: View {
                             SegControl(options: ["全局模式", "规则模式", "自动分流"],
                                        selection: Binding(get: { engine.mode },
                                                           set: { engine.setMode($0) }))
-                            Text(engine.mode == 0 ? "全部流量走节点" : (engine.mode == 1 ? "按规则匹配，首条命中的规则生效" : "自动选择每条连接的走向"))
-                                .font(.caption).foregroundStyle(.secondary)
+                            // No caption line (Yi 12-24: 去掉「自动选择
+                            // 每条连接的走向」,下排三卡高度对齐).
                         }
                     }
                     .frame(width: (rowGeo.size.width - 28) * 1.2 / 3.2)
@@ -1036,7 +1051,7 @@ struct HomeView: View {
                 }
                 .frame(height: 104)
             }
-            .padding(.horizontal, 32).padding(.top, 20).padding(.bottom, 28)
+            .padding(.horizontal, 32).padding(.top, 20).padding(.bottom, 16)
         }
         // Notice is a top-centre toast overlay (Windows), not a
         // layout row -- in-flow it pushed the six cards off-panel.
@@ -1314,7 +1329,8 @@ struct NodesView: View {
                            alignment: .leading)
                     .liquidGlass(cornerRadius: 8, strength: 0.7, shadow: false)
                 }
-                .frame(height: 46).padding(.bottom, 10)
+                // Header row 46 -> 36 (Yi 12-24: 这部分区域也降低行高).
+                .frame(height: 36).padding(.bottom, 8)
                 if state.nodes.isEmpty {
                     GlassCard { Text("暂无节点，请先同步订阅。")
                         .foregroundStyle(.secondary) }
@@ -1331,11 +1347,10 @@ struct NodesView: View {
                     }
                 }
                 // Bottom saved bar: slim capsule (Yi 12-24: 两侧
-                // 圆角胶囊、高度约原来的三分之一、注意裁切).
-                // Was ~80pt tall (18+18 padding around a 44pt
-                // button); now a fixed 36pt capsule with a 28pt
+                // 圆角胶囊、高度约原来的三分之一、注意裁切;
+                // then 36pt read too thin, so 46pt with a ~33pt
                 // capsule button inside, flag/text vertically
-                // centred, nothing clipped.
+                // centred, nothing clipped).
                 HStack(spacing: 12) {
                     RectFlag(nodeName: chosen)
                     Text("已保存").font(.system(size: 13))
@@ -1354,13 +1369,13 @@ struct NodesView: View {
                     }
                     .buttonStyle(PressStyle())
                     .font(.system(size: 14)).foregroundStyle(.white)
-                    .padding(.horizontal, 26).padding(.vertical, 5)
+                    .padding(.horizontal, 26).padding(.vertical, 8)
                     .background(Color(red: 0.08, green: 0.36, blue: 1),
                                 in: Capsule())
-                    .hoverHighlight(corner: 14)
+                    .hoverHighlight(corner: 16)
                 }
-                .padding(.leading, 18).padding(.trailing, 4)
-                .frame(height: 36)
+                .padding(.leading, 18).padding(.trailing, 6)
+                .frame(height: 46)
                 .liquidGlassCapsule()
                 .padding(.top, 14)
             }
@@ -1442,7 +1457,9 @@ struct NodesView: View {
                 .frame(width: geo.size.width, height: geo.size.height,
                        alignment: .leading)
             }
-            .frame(height: 60)
+            // Row height 60 -> 50 (Yi 12-24: 节点栏降低些高度);
+            // text stays vertically centred via the frame above.
+            .frame(height: 50)
             .background(selected ? Color.blue.opacity(0.08) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 12))
             .overlay(alignment: .leading) {
