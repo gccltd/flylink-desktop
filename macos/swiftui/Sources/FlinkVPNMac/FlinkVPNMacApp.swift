@@ -169,13 +169,21 @@ struct SegControl: View {
                             .frame(width: 22, height: 3)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 6)
-                    .background(selection == i ? Color.white.opacity(0.75) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 9))
+                    .background {
+                        if selection == i {
+                            RoundedRectangle(cornerRadius: 9)
+                                .fill(Color.white.opacity(0.55))
+                                .overlay(RoundedRectangle(cornerRadius: 9)
+                                    .stroke(Color.white.opacity(0.75)))
+                        }
+                    }
                 }.buttonStyle(PressStyle())
             }
         }
         .padding(3)
-        .background(Color.gray.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+        .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11)
+            .stroke(Color.white.opacity(0.45)).allowsHitTesting(false))
     }
 }
 /// Custom switch matching Windows toggle.
@@ -224,8 +232,7 @@ struct PillButton: View {
             Text(title).font(.callout.weight(.medium))
                 .foregroundStyle(destructive ? Color.red : Color(red: 0.12, green: 0.14, blue: 0.18))
                 .padding(.horizontal, 14).padding(.vertical, 7)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.gray.opacity(0.22)))
+                .liquidGlassCapsule()
         }.buttonStyle(PressStyle()).disabled(disabled).opacity(disabled ? 0.5 : 1)
     }
 }
@@ -271,8 +278,7 @@ struct FlagChip: View {
     var body: some View {
         Text(flag).font(.system(size: size * 0.62))
             .frame(width: size, height: size)
-            .background(Color.white.opacity(0.8), in: Circle())
-            .overlay(Circle().stroke(Color.gray.opacity(0.18)))
+            .liquidGlassCircle()
             .clipShape(Circle())
     }
 }
@@ -312,9 +318,75 @@ struct GitHubMark: Shape {
     }
 }
 
-/// Liquid-glass simulation for macOS 13 (no system Liquid Glass API
-/// before macOS 26): vibrancy material + specular top highlight +
-/// hairline border, no drop shadow (matches Windows concept).
+/// 莹白透明模糊液态玻璃 (Yi 2026-12-24: 内容区卡片不许是白色
+/// 灰度实心背景板,主体内容要莹白透明模糊液态). One shared
+/// surface for EVERY card-like surface (home six cards, nodes
+/// toolbar/bottom bar/rules drawer, account, settings, login
+/// panel/fields, menu-bar popup) so no page drifts back to a
+/// solid plate. Recipe, macOS 13-safe (no system Liquid Glass
+/// API before macOS 26):
+///   1. .ultraThinMaterial -- the thinnest vibrancy material,
+///      real backdrop blur; .regularMaterial + a 0.72 white
+///      wash (the old recipe) composited to an opaque white/
+///      grey plate and hid the colour blobs underneath.
+///   2. A faint milky-white gradient (莹白) so the surface
+///      still reads white-glass, not bare blur.
+///   3. A specular top sheen + gradient hairline border
+///      (bright top edge, soft bottom edge) for the liquid rim.
+///   4. One very soft blue-grey shadow for lift; no hard or
+///      rough drop shadow.
+struct LiquidGlass<S: Shape>: ViewModifier {
+    var shape: S
+    /// 1 = standard card; >1 for surfaces over a dimmed scrim
+    /// (rules drawer) that need a touch more milk for legibility.
+    var strength: Double = 1
+    var shadow = true
+    func body(content: Content) -> some View {
+        content
+            .background(ZStack {
+                // Translucent milky base. NOTE: .ultraThinMaterial
+                // rendered near-opaque white over in-window
+                // content on macOS 13 (Yi: 白色灰度背景板), so
+                // the glass is built from translucent layers
+                // over the pre-blurred colour blobs instead --
+                // guaranteed see-through in the real window and
+                // in snapshots alike.
+                shape.fill(Color.white.opacity(0.20 * strength))
+                shape.fill(LinearGradient(stops: [
+                    .init(color: .white.opacity(0.22 * strength), location: 0),
+                    .init(color: .white.opacity(0.08 * strength), location: 0.45),
+                    .init(color: Color(red: 0.85, green: 0.92, blue: 1)
+                            .opacity(0.12 * strength), location: 1),
+                ], startPoint: .top, endPoint: .bottom))
+                // Specular sheen pooling at the top edge.
+                shape.fill(LinearGradient(
+                    colors: [.white.opacity(0.18 * strength), .clear],
+                    startPoint: .top, endPoint: .center))
+            })
+            .overlay(shape.stroke(LinearGradient(
+                colors: [.white.opacity(0.90), .white.opacity(0.28)],
+                startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                .allowsHitTesting(false))
+            .shadow(color: shadow
+                        ? Color(red: 0.25, green: 0.45, blue: 0.85).opacity(0.10)
+                        : .clear,
+                    radius: 12, y: 4)
+    }
+}
+extension View {
+    func liquidGlass(cornerRadius: CGFloat = 18, strength: Double = 1,
+                     shadow: Bool = true) -> some View {
+        modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: cornerRadius),
+                             strength: strength, shadow: shadow))
+    }
+    func liquidGlassCapsule(strength: Double = 1, shadow: Bool = false) -> some View {
+        modifier(LiquidGlass(shape: Capsule(), strength: strength, shadow: shadow))
+    }
+    func liquidGlassCircle(strength: Double = 1) -> some View {
+        modifier(LiquidGlass(shape: Circle(), strength: strength, shadow: false))
+    }
+}
+
 struct GlassCard<Content: View>: View {
     var fillHeight = false
     @ViewBuilder var content: Content
@@ -326,40 +398,45 @@ struct GlassCard<Content: View>: View {
             .frame(maxWidth: .infinity,
                    maxHeight: fillHeight ? .infinity : nil,
                    alignment: .topLeading)
-            .background(ZStack {
-                // 莹白模糊玻璃: vibrancy blur + milky white gradient
-                RoundedRectangle(cornerRadius: 18).fill(.regularMaterial)
-                RoundedRectangle(cornerRadius: 18).fill(LinearGradient(
-                    colors: [Color.white.opacity(0.72), Color.white.opacity(0.38)],
-                    startPoint: .top, endPoint: .bottom))
-            })
-            .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.12)],
-                                           startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                    .allowsHitTesting(false))
+            .liquidGlass(cornerRadius: 12)
     }
 }
 
 struct GlassBackground: View {
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.88, green: 0.93, blue: 1.0),
-                                    Color(red: 0.96, green: 0.98, blue: 1.0), .white],
+            // Sky base with real colour depth (never fading to
+            // solid white): the glass cards can only show
+            // 莹白透明模糊 if there is colour underneath to
+            // blur through. The old near-white base + weak blobs
+            // made even translucent cards read as white plates.
+            LinearGradient(colors: [Color(red: 0.76, green: 0.86, blue: 1.0),
+                                    Color(red: 0.88, green: 0.94, blue: 1.0),
+                                    Color(red: 0.82, green: 0.90, blue: 1.0)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [Color.blue.opacity(0.16), .clear],
-                           center: .topLeading, startRadius: 0, endRadius: 520)
-            RadialGradient(colors: [Color.cyan.opacity(0.12), .clear],
-                           center: .topTrailing, startRadius: 0, endRadius: 460)
-            RadialGradient(colors: [Color.blue.opacity(0.08), .clear],
-                           center: .bottomTrailing, startRadius: 0, endRadius: 420)
-            // Blurred colour blobs under the glass cards (莹白模糊)
-            Circle().fill(Color.blue.opacity(0.20)).frame(width: 420, height: 420)
-                .blur(radius: 90).offset(x: -260, y: -220)
-            Circle().fill(Color.cyan.opacity(0.16)).frame(width: 380, height: 380)
-                .blur(radius: 90).offset(x: 320, y: -180)
-            Circle().fill(Color.indigo.opacity(0.12)).frame(width: 460, height: 460)
-                .blur(radius: 110).offset(x: 240, y: 300)
+            RadialGradient(colors: [Color.blue.opacity(0.28), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 560)
+            RadialGradient(colors: [Color.cyan.opacity(0.24), .clear],
+                           center: .topTrailing, startRadius: 0, endRadius: 500)
+            RadialGradient(colors: [Color.indigo.opacity(0.20), .clear],
+                           center: .bottomTrailing, startRadius: 0, endRadius: 460)
+            // Colour glows under the glass cards: radial
+            // gradients (soft by construction -- blurred circles
+            // still showed a hard rim in snapshots). These are
+            // what the translucent card surfaces show through.
+            RadialGradient(colors: [Color.blue.opacity(0.38), .clear],
+                           center: .center, startRadius: 0, endRadius: 340)
+                .frame(width: 680, height: 680).offset(x: -280, y: -240)
+            RadialGradient(colors: [Color.cyan.opacity(0.32), .clear],
+                           center: .center, startRadius: 0, endRadius: 310)
+                .frame(width: 620, height: 620).offset(x: 340, y: -200)
+            RadialGradient(colors: [Color.indigo.opacity(0.28), .clear],
+                           center: .center, startRadius: 0, endRadius: 360)
+                .frame(width: 720, height: 720).offset(x: 260, y: 320)
+            RadialGradient(colors: [Color(red: 0.20, green: 0.85, blue: 0.75)
+                                        .opacity(0.26), .clear],
+                           center: .center, startRadius: 0, endRadius: 300)
+                .frame(width: 600, height: 600).offset(x: -310, y: 310)
         }
         .ignoresSafeArea()
     }
@@ -469,15 +546,15 @@ struct ContentView: View {
                     .id(page)
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12)
                     .stroke(Color.white.opacity(0.65), lineWidth: 1))
                 .padding(.trailing, 12).padding(.bottom, 12)
             }
         }
         .background(LinearGradient(
-            colors: [Color(red: 0.88, green: 0.93, blue: 1.0),
-                     Color(red: 0.94, green: 0.97, blue: 1.0)],
+            colors: [Color(red: 0.80, green: 0.88, blue: 1.0),
+                     Color(red: 0.90, green: 0.95, blue: 1.0)],
             startPoint: .top, endPoint: .bottom))
         // hiddenTitleBar still insets content by the titlebar
         // safe area (~28pt), pushing nav/logo/content down vs
@@ -517,10 +594,13 @@ struct ContentView: View {
                     .padding(.horizontal, 12).frame(minHeight: 44)
                     .background {
                         if page == p {
-                            Capsule().fill(.regularMaterial)
+                            Capsule().fill(Color.white.opacity(0.38))
                                 .overlay(Capsule().fill(Color.blue.opacity(0.16)))
+                                .overlay(Capsule().fill(LinearGradient(
+                                    colors: [.white.opacity(0.30), .clear],
+                                    startPoint: .top, endPoint: .center)))
                                 .overlay(Capsule().stroke(LinearGradient(
-                                    colors: [.white.opacity(0.8), .white.opacity(0.15)],
+                                    colors: [.white.opacity(0.85), .white.opacity(0.25)],
                                     startPoint: .top, endPoint: .bottom)))
                                 .matchedGeometryEffect(id: "navPill", in: navNS)
                         }
@@ -576,8 +656,7 @@ struct ContentView: View {
                         Text("已连接 \(elapsed(since))").font(.caption.bold())
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.6)))
+                    .liquidGlassCapsule()
                 }
             } else {
                 HStack(spacing: 6) {
@@ -585,8 +664,7 @@ struct ContentView: View {
                     Text(engine.connecting ? "连接中…" : "未连接").font(.caption.bold())
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.6)))
+                .liquidGlassCapsule()
             }
         }
     }
@@ -664,12 +742,8 @@ struct LoginView: View {
                         .padding(.horizontal, max(24, min(63, (geo.size.width * 1.0 / 2.05 - 420) / 2)))
                         .padding(.top, 10).padding(.bottom, 16)
                 }
-                .background(.regularMaterial)
-                .background(Color.white.opacity(0.45))
-                .clipShape(TopLeadingRounded(radius: 14))
-                .overlay(TopLeadingRounded(radius: 14)
-                    .stroke(Color.white.opacity(0.65), lineWidth: 1)
-                    .allowsHitTesting(false))
+                .modifier(LiquidGlass(shape: TopLeadingRounded(radius: 10),
+                                      strength: 1.15, shadow: false))
             }
         }
         }
@@ -729,7 +803,7 @@ struct LoginView: View {
                                 RoundedRectangle(cornerRadius: 5)
                                     .fill(remember
                                           ? Color(red: 0.10, green: 0.42, blue: 1)
-                                          : Color.white)
+                                          : Color.white.opacity(0.45))
                                     .frame(width: 20, height: 20)
                                     .overlay(RoundedRectangle(cornerRadius: 5)
                                         .stroke(Color.gray.opacity(0.4)))
@@ -807,9 +881,10 @@ struct LoginView: View {
                         .font(.body)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
+                .liquidGlassCapsule(strength: 1.15)
                 .overlay(Capsule().stroke(
-                    Color(red: 0.56, green: 0.72, blue: 1), lineWidth: 1))
+                    Color(red: 0.56, green: 0.72, blue: 1).opacity(0.65), lineWidth: 1)
+                    .allowsHitTesting(false))
             }
             .buttonStyle(PressStyle()).disabled(state.busy != nil)
             .hoverHighlight(corner: 24)
@@ -860,10 +935,7 @@ struct LoginView: View {
             content()
         }
         .padding(.horizontal, 14).frame(height: 46)
-        .background(Color.white.opacity(0.9),
-                    in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9)
-            .stroke(Color.gray.opacity(0.28), lineWidth: 1))
+        .liquidGlass(cornerRadius: 9, strength: 1.25, shadow: false)
     }
 }
 
@@ -903,15 +975,14 @@ struct HomeView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Color.gray.opacity(0.10), in: Capsule())
+                        .liquidGlassCapsule()
                         Button("切换节点 ›") { goNodes() }.buttonStyle(PressStyle()).foregroundStyle(.blue).bold()
                         Button { goNodes() } label: {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 34, height: 34)
-                                .background(Color.white.opacity(0.7), in: Circle())
-                                .overlay(Circle().stroke(Color.gray.opacity(0.25)))
+                                .liquidGlassCircle()
                         }.buttonStyle(PressStyle()).help("切换节点")
                     }
                 }
@@ -992,9 +1063,7 @@ struct HomeView: View {
             if let notice = state.notice {
                 Text(notice).font(.callout)
                     .padding(.horizontal, 16).padding(.vertical, 9)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.6))
-                        .allowsHitTesting(false))
+                    .liquidGlassCapsule(shadow: true)
                     .padding(.top, 14)
             }
         }
@@ -1024,9 +1093,7 @@ struct HomeView: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.6))
-            .allowsHitTesting(false))
+        .liquidGlassCapsule()
     }
     private func elapsedText(_ since: Date) -> String {
         let s = Int(Date().timeIntervalSince(since))
@@ -1176,13 +1243,11 @@ struct NodesView: View {
                             .help("刷新节点").hoverHighlight(corner: 10)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 9)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.gray.opacity(0.22))
-                        .allowsHitTesting(false))
+                    .liquidGlassCapsule()
                 }
                 // Toolbar: 全部节点 | 全局/规则/自动分流 | 排序 | 管理规则
-                HStack(spacing: 18) {
-                    VStack(spacing: 6) {
+                HStack(spacing: 24) {
+                    VStack(spacing: 8) {
                         Text("全部节点").font(.system(size: 16))
                             .foregroundStyle(.blue)
                         Capsule().fill(Color.blue).frame(height: 3)
@@ -1245,7 +1310,7 @@ struct NodesView: View {
                         .hoverHighlight(corner: 9)
                     }.buttonStyle(PressStyle())
                 }
-                .padding(.top, 20).padding(.bottom, 16)
+                .padding(.top, 28).padding(.bottom, 22)
                 // Table header 地区/节点名称/协议/延迟 (1.1/1.6/1/0.7)
                 GeometryReader { geo in
                     HStack(spacing: 0) {
@@ -1259,12 +1324,11 @@ struct NodesView: View {
                                           alignment: .leading)
                     }
                     .font(.system(size: 14)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 18)
-                    .frame(height: 40)
-                    .background(Color.blue.opacity(0.05),
-                                in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.horizontal, 22)
+                    .frame(height: 46)
+                    .liquidGlass(cornerRadius: 8, strength: 0.7, shadow: false)
                 }
-                .frame(height: 40)
+                .frame(height: 46).padding(.bottom, 10)
                 if state.nodes.isEmpty {
                     GlassCard { Text("暂无节点，请先同步订阅。")
                         .foregroundStyle(.secondary) }
@@ -1275,7 +1339,7 @@ struct NodesView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(visibleNodes) { node in
                                 nodeRow(node)
-                                Divider().padding(.horizontal, 14)
+                                Divider().padding(.horizontal, 22)
                             }
                         }
                     }
@@ -1304,12 +1368,11 @@ struct NodesView: View {
                                 in: RoundedRectangle(cornerRadius: 10))
                     .hoverHighlight(corner: 10)
                 }
-                .padding(.horizontal, 20).padding(.vertical, 14)
-                .background(.regularMaterial,
-                            in: RoundedRectangle(cornerRadius: 14))
-                .padding(.top, 14)
+                .padding(.horizontal, 24).padding(.vertical, 18)
+                .liquidGlass(cornerRadius: 12)
+                .padding(.top, 22)
             }
-            .padding(.horizontal, 36).padding(.top, 28).padding(.bottom, 24)
+            .padding(.horizontal, 40).padding(.top, 32).padding(.bottom, 28)
 
             if showRules {
                 Color(red: 0.06, green: 0.16, blue: 0.29).opacity(0.36)
@@ -1332,10 +1395,7 @@ struct NodesView: View {
                     Text(probeToast).font(.callout.weight(.medium))
                 }
                 .padding(.horizontal, 16).padding(.vertical, 9)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.65))
-                    .allowsHitTesting(false))
-                .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
+                .liquidGlassCapsule(strength: 1.2, shadow: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: .top)
                 .padding(.top, 14)
@@ -1382,9 +1442,9 @@ struct NodesView: View {
                         .foregroundStyle(delayColor(node.delayMs))
                         .frame(width: geo.size.width * 0.7 / 4.4, alignment: .leading)
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 22)
             }
-            .frame(height: 46)
+            .frame(height: 60)
             .background(selected ? Color.blue.opacity(0.08) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 12))
             .overlay(alignment: .leading) {
@@ -1436,7 +1496,7 @@ struct NodesView: View {
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.vertical, 16)
+                    .padding(.vertical, 20)
                     HStack(spacing: 8) {
                         Image(systemName: "info.circle").foregroundStyle(.blue)
                         Text("自动分流也会优先使用已启用的规则。")
@@ -1470,14 +1530,11 @@ struct NodesView: View {
             }
             .padding(.top, 14)
         }
-        .padding(24)
-        .frame(width: 440)
+        .padding(30)
+        .frame(width: 468)
         .frame(maxHeight: .infinity)
         .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.18))
-        .background(.regularMaterial,
-                    in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20)
-            .stroke(Color.white.opacity(0.7)).allowsHitTesting(false))
+        .liquidGlass(cornerRadius: 14, strength: 1.5)
         .padding(12)
     }
 
@@ -1525,7 +1582,7 @@ struct NodesView: View {
                 .disabled(!group.canTurnOn && !group.enabled)
                 .opacity(!group.canTurnOn && !group.enabled ? 0.45 : 1)
         }
-        .padding(.vertical, 16)
+        .padding(.vertical, 20)
     }
 
     private func region(of name: String) -> String {
@@ -1593,10 +1650,7 @@ struct RectFlag: View {
         Text(FlagChip(nodeName: nodeName).flag)
             .font(.system(size: 20))
             .frame(width: 36, height: 26)
-            .background(Color.white.opacity(0.85),
-                        in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6)
-                .stroke(Color.gray.opacity(0.20)).allowsHitTesting(false))
+            .liquidGlass(cornerRadius: 6, shadow: false)
             .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
@@ -1635,6 +1689,29 @@ struct ModeSegmented: View {
     }
 }
 
+/// 一体化整面 (Yi 2026-12-24: 账户中心和设置不要拆成一张张
+/// 卡片): ONE liquid-glass surface filling the content panel,
+/// sections inside separated by hairlines -- the Windows
+/// account/settings layout (白底一体化整面+分区), in this
+/// round's 莹白透明模糊液态 material instead of solid white.
+/// Home keeps its six cards; only account/settings use this.
+struct IntegratedPage<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView {
+                content
+                    .padding(28)
+                    .frame(maxWidth: .infinity,
+                           minHeight: max(0, geo.size.height - 36),
+                           alignment: .topLeading)
+                    .liquidGlass(cornerRadius: 12, strength: 1.35)
+                    .padding(18)
+            }
+        }
+    }
+}
+
 struct AccountView: View {
     @EnvironmentObject var state: AppState
     private let entries: [(String, String, String, String)] = [
@@ -1646,76 +1723,107 @@ struct AccountView: View {
         ("账户安全", "登录和安全设置", "lock.shield", "security"),
     ]
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("账户中心").font(.largeTitle.bold())
-                Text("管理您的账户信息、套餐和服务").foregroundStyle(.secondary)
-                GlassCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                Circle().fill(LinearGradient(colors: [.blue, Color(red: 0.35, green: 0.3, blue: 1)],
-                                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                                    .frame(width: 48, height: 48)
-                                Text("F").font(.title3.bold()).foregroundStyle(.white)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(state.email ?? "未登录").font(.headline)
-                                Text(state.authKind == "sublink" ? "订阅链接登录" : "个人账户")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text(state.syncState).font(.caption).foregroundStyle(.secondary)
-                            PillButton(title: state.syncState == "同步中…" ? "同步中…" : "同步", disabled: state.syncState == "同步中…") {
-                                Task {
-                                    if state.authKind == "sublink",
-                                       let link = state.keychainGet("sublink") { await state.syncSubLink(link) }
-                                    else { await state.syncPortal() }
-                                }
-                            }
+        IntegratedPage {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("账户中心").font(.largeTitle.bold())
+                        Text("管理您的账户信息、套餐和服务").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("退出登录") { state.signOut() }
+                        .buttonStyle(PressStyle()).foregroundStyle(.secondary)
+                        .hoverHighlight(corner: 8)
+                }
+                // 账户分区
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle().fill(LinearGradient(colors: [.blue, Color(red: 0.35, green: 0.3, blue: 1)],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 54, height: 54)
+                        Text("F").font(.title2.bold()).foregroundStyle(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text(state.email ?? "未登录").font(.headline)
+                            Text(state.syncState).font(.caption.bold())
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 9).padding(.vertical, 2)
+                                .background(Color.green.opacity(0.12), in: Capsule())
                         }
-                        Divider()
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("我的套餐").font(.caption).foregroundStyle(.secondary)
-                                Text(state.planName.isEmpty ? "—" : state.planName).font(.headline)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(state.remainingText.isEmpty ? "—" : state.remainingText)
-                                    .font(.title3.bold()).foregroundStyle(.blue)
-                                Text("剩余可用流量\(state.usageText.isEmpty ? "" : " / 总流量 \(state.usageText.split(separator: "/").last?.trimmingCharacters(in: .whitespaces) ?? "")")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
+                        Text(state.authKind == "sublink" ? "订阅链接登录" : "个人账户")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if !state.lastSyncText.isEmpty {
+                            Text("最近同步：\(state.lastSyncText)")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-                        FlinkProgress(fraction: state.usageFraction)
+                    }
+                    Spacer()
+                    PillButton(title: state.syncState == "同步中…" ? "同步中…" : "同步", disabled: state.syncState == "同步中…") {
+                        Task {
+                            if state.authKind == "sublink",
+                               let link = state.keychainGet("sublink") { await state.syncSubLink(link) }
+                            else { await state.syncPortal() }
+                        }
+                    }
+                }
+                .padding(.vertical, 18)
+                Divider()
+                // 套餐分区
+                HStack(spacing: 10) {
+                    Text("我的套餐").font(.title3.bold())
+                    Text(state.planState).font(.caption.bold())
+                        .foregroundStyle(state.planState == "生效中" ? .green : .orange)
+                        .padding(.horizontal, 9).padding(.vertical, 2)
+                        .background((state.planState == "生效中" ? Color.green : Color.orange)
+                            .opacity(0.12), in: Capsule())
+                    Spacer()
+                    Text(state.planName).font(.callout).foregroundStyle(.secondary)
+                }
+                .padding(.top, 18)
+                HStack(alignment: .center, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.remainingText.isEmpty ? "—" : state.remainingText)
+                            .font(.system(size: 32, weight: .semibold)).foregroundStyle(.blue)
+                        Text("剩余可用流量\(state.usageText.isEmpty ? "" : " / 总流量 \(state.usageText.split(separator: "/").last?.trimmingCharacters(in: .whitespaces) ?? "")")")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("剩余比例").foregroundStyle(.secondary); Spacer()
                             Text(state.usageFraction.map { "\(Int($0 * 100))%" } ?? "—")
                         }.font(.callout)
+                        FlinkProgress(fraction: state.usageFraction)
                     }
-                }
-                HStack(spacing: 6) {
-                    Text(state.planState).font(.caption.bold())
-                        .foregroundStyle(state.planState == "生效中" ? .green : .orange)
-                    Text("· 到期 \(state.expiryText) · 最多 \(state.maxDevices) 台设备 · 用量更新 \(state.usageUpdatedText)")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 18).padding(.vertical, 10)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.6)))
-                HStack {
+                    .frame(maxWidth: .infinity)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("网页服务").font(.headline)
-                        Text("将在默认浏览器中打开").font(.caption).foregroundStyle(.secondary)
+                        Text(state.expiryText).font(.headline)
+                        Text("套餐到期时间").font(.caption).foregroundStyle(.secondary)
                     }
-                    Spacer()
+                    Button { openURL("https://web.flinkvpn.com/#portal=marketplace") } label: {
+                        Text("购买与续费 ›").font(.headline).foregroundStyle(.white)
+                            .padding(.horizontal, 24).padding(.vertical, 12)
+                            .background(Color(red: 0.08, green: 0.36, blue: 1),
+                                        in: Capsule())
+                    }.buttonStyle(PressStyle()).hoverHighlight(corner: 22)
                 }
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                .padding(.vertical, 14)
+                Text("最多设备：\(state.maxDevices) 台 · 用量更新：\(state.usageUpdatedText)")
+                    .font(.caption).foregroundStyle(.secondary)
+                Divider().padding(.top, 18)
+                // 网页服务分区:入口是整面内的行,不是卡片
+                HStack {
+                    Text("网页服务").font(.title3.bold())
+                    Spacer()
+                    Text("将在默认浏览器中打开").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.top, 18).padding(.bottom, 6)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 36),
+                                    GridItem(.flexible(), spacing: 36)],
+                          spacing: 0) {
                     ForEach(entries, id: \.0) { e in
                         Button { openURL("https://web.flinkvpn.com/#portal=\(e.3)") } label: {
-                            HStack(spacing: 10) {
+                            HStack(spacing: 12) {
                                 ChipIcon(icon: e.2, color: .blue)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(e.0).font(.body.bold()).foregroundStyle(.primary)
@@ -1724,25 +1832,43 @@ struct AccountView: View {
                                 Spacer()
                                 Text("↗").foregroundStyle(.secondary)
                             }
-                            .padding(14)
-                            .background(ZStack { RoundedRectangle(cornerRadius: 14).fill(.ultraThinMaterial)
-                                                 RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.45)) })
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.6)))
-                            .hoverHighlight(corner: 14)
+                            .padding(.vertical, 13)
+                            .overlay(alignment: .bottom) { Divider() }
+                            .hoverHighlight(corner: 10)
                         }.buttonStyle(PressStyle())
                     }
                 }
-                GlassCard {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("账户服务状态").font(.headline)
-                            Text(state.lastSyncText.isEmpty ? "数据同步 · \(state.syncState)" : "最近同步：\(state.lastSyncText) · \(state.syncState)").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        PillButton(title: "退出登录", destructive: true) { state.signOut() }
+                // 底部状态分区
+                HStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        ChipIcon(icon: "shield", color: .green)
+                        Text("账户服务状态").font(.body.bold())
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Divider().frame(height: 34)
+                    HStack(spacing: 10) {
+                        ChipIcon(icon: "arrow.triangle.2.circlepath", color: .blue)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("数据同步").font(.body.bold())
+                            Text(state.syncState).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 24)
+                    Divider().frame(height: 34)
+                    HStack(spacing: 10) {
+                        ChipIcon(icon: "laptopcomputer.and.iphone", color: .blue)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("设备管理").font(.body.bold())
+                            Text("设备上限 \(state.maxDevices) 台")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 24)
                 }
-            }.padding(24)
+                .padding(.top, 20)
+            }
         }
     }
 }
@@ -1754,69 +1880,65 @@ struct SettingsView: View {
     @AppStorage("syncInterval") private var syncInterval = 0
     @State private var updateText = "检查更新"
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        IntegratedPage {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text("系统设置").font(.largeTitle.bold())
                     Spacer()
                     Text("● 自动保存到本机").font(.caption).foregroundStyle(.secondary)
                         .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.6)))
+                        .liquidGlassCapsule()
                 }
-                Text("通用").font(.headline)
-                GlassCard {
-                    VStack(spacing: 12) {
-                        settingRow(icon: "power", title: "启动后自动连接",
-                                   sub: "打开 FlinkVPN 后自动连接已保存节点。") {
-                            HStack(spacing: 8) {
-                                Text(autoConnect ? "已开启" : "已关闭").foregroundStyle(.secondary)
-                                FlinkToggle(isOn: $autoConnect)
-                            }
-                        }
-                        Divider()
-                        settingRow(icon: "macwindow", title: "关闭窗口时",
-                                   sub: "保留在菜单栏可快速打开和连接。") {
-                            SegControl(options: ["保留菜单栏", "退出应用"],
-                                       selection: Binding(get: { closeToMenuBar ? 0 : 1 },
-                                                          set: { closeToMenuBar = $0 == 0 }))
-                                .frame(width: 220)
-                        }
+                Text("通用").font(.headline).padding(.top, 24).padding(.bottom, 4)
+                settingRow(icon: "power", title: "启动后自动连接",
+                           sub: "打开 FlinkVPN 后自动连接已保存节点。") {
+                    HStack(spacing: 8) {
+                        Text(autoConnect ? "已开启" : "已关闭").foregroundStyle(.secondary)
+                        FlinkToggle(isOn: $autoConnect)
                     }
                 }
-                Text("连接").font(.headline)
-                GlassCard {
-                    VStack(spacing: 12) {
-                        settingRow(icon: "arrow.triangle.2.circlepath", title: "订阅自动同步",
-                                   sub: "按间隔自动同步订阅与套餐；节点页可随时手动刷新。") {
-                            SegControl(options: ["30 分钟", "6 小时", "24 小时"],
-                                       selection: $syncInterval).frame(width: 260)
-                        }
-                        Divider()
-                        settingRow(icon: "shield", title: "引擎",
-                                   sub: "连接时系统会弹出管理员授权，用于启动 TUN 引擎。") {
-                            Text(engine.engineInstalled ? "Mihomo 已安装" : "未安装")
-                                .foregroundStyle(engine.engineInstalled ? .green : .red)
-                        }
-                    }
+                .padding(.vertical, 14)
+                Divider()
+                settingRow(icon: "macwindow", title: "关闭窗口时",
+                           sub: "保留在菜单栏可快速打开和连接。") {
+                    SegControl(options: ["保留菜单栏", "退出应用"],
+                               selection: Binding(get: { closeToMenuBar ? 0 : 1 },
+                                                  set: { closeToMenuBar = $0 == 0 }))
+                        .frame(width: 220)
                 }
-                Text("外观与语言").font(.headline)
-                GlassCard {
-                    VStack(spacing: 12) {
-                        settingRow(icon: "circle.lefthalf.filled", title: "应用主题", sub: nil) {
-                            Text("跟随系统").foregroundStyle(.secondary)
-                        }
-                        Divider()
-                        settingRow(icon: "character", title: "界面语言", sub: nil) {
-                            Text("简体中文").foregroundStyle(.secondary)
-                        }
-                        Divider()
-                        settingRow(icon: "arrow.down.circle", title: "版本 0.2.2 · Mac 原生版", sub: nil) {
-                            PillButton(title: updateText) { checkUpdate() }
-                        }
-                    }
+                .padding(.vertical, 14)
+                Group {
+                Text("连接").font(.headline).padding(.top, 24).padding(.bottom, 4)
+                settingRow(icon: "arrow.triangle.2.circlepath", title: "订阅自动同步",
+                           sub: "按间隔自动同步订阅与套餐；节点页可随时手动刷新。") {
+                    SegControl(options: ["30 分钟", "6 小时", "24 小时"],
+                               selection: $syncInterval).frame(width: 260)
                 }
-            }.padding(24)
+                .padding(.vertical, 14)
+                Divider()
+                settingRow(icon: "shield", title: "引擎",
+                           sub: "连接时系统会弹出管理员授权，用于启动 TUN 引擎。") {
+                    Text(engine.engineInstalled ? "Mihomo 已安装" : "未安装")
+                        .foregroundStyle(engine.engineInstalled ? .green : .red)
+                }
+                .padding(.vertical, 14)
+                Text("外观与语言").font(.headline).padding(.top, 24).padding(.bottom, 4)
+                settingRow(icon: "circle.lefthalf.filled", title: "应用主题", sub: nil) {
+                    Text("跟随系统").foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 14)
+                Divider()
+                settingRow(icon: "character", title: "界面语言", sub: nil) {
+                    Text("简体中文").foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 14)
+                Divider()
+                settingRow(icon: "arrow.down.circle", title: "版本 0.2.2 · Mac 原生版", sub: nil) {
+                    PillButton(title: updateText) { checkUpdate() }
+                }
+                .padding(.vertical, 14)
+                }
+            }
         }
     }
     private func settingRow<Accessory: View>(icon: String, title: String, sub: String?,
@@ -1931,10 +2053,7 @@ struct MenuBarView: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(Color.white.opacity(0.85),
-                            in: RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16)
-                    .stroke(Color.gray.opacity(0.22)))
+                .liquidGlass(cornerRadius: 12)
             }.buttonStyle(PressStyle())
             VStack(alignment: .leading, spacing: 6) {
                 Text("分流模式").font(.system(size: 13)).foregroundStyle(.secondary)
@@ -1972,12 +2091,18 @@ struct MenuBarView: View {
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 14).frame(width: 320)
-        // Liquid-glass popup: milky material over soft gradient.
+        // 莹白透明模糊液态 popup: sky gradient + colour blobs
+        // under the glass node card, never a white plate.
         .background(ZStack {
-            LinearGradient(colors: [Color(red: 0.90, green: 0.94, blue: 1),
-                                    Color.white],
-                           startPoint: .top, endPoint: .bottom)
-            Color.white.opacity(0.35)
+            LinearGradient(colors: [Color(red: 0.80, green: 0.89, blue: 1),
+                                    Color(red: 0.90, green: 0.95, blue: 1)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [Color.blue.opacity(0.38), .clear],
+                           center: .center, startRadius: 0, endRadius: 190)
+                .frame(width: 380, height: 380).offset(x: -110, y: -160)
+            RadialGradient(colors: [Color.cyan.opacity(0.32), .clear],
+                           center: .center, startRadius: 0, endRadius: 180)
+                .frame(width: 360, height: 360).offset(x: 120, y: 180)
         })
     }
     private func openMain(page: Page?) {
