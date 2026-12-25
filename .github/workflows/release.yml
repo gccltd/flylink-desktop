@@ -248,3 +248,47 @@ jobs:
             FlinkVPN-*.msi.sha256
           if-no-files-found: error
           retention-days: 30
+
+  mac-release:
+    name: Mac universal release (zip+dmg, ad-hoc signed)
+    needs: windows-release
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          grep -q "VERSION=\"\${VERSION:-$VERSION}\"" macos/swiftui/ci/build-app.sh \
+            || { echo "Mac build-app.sh default version != tag $VERSION"; exit 1; }
+      - name: Build universal app (arm64 + x86_64), zip + dmg
+        run: bash macos/swiftui/ci/build-app.sh
+      - name: SHA-256 checksums
+        run: |
+          cd macos/swiftui/dist
+          shasum -a 256 "FlinkVPN-mac-$VERSION.zip" "FlinkVPN-mac-$VERSION.dmg" \
+            > "FlinkVPN-mac-$VERSION.sha256"
+          cat "FlinkVPN-mac-$VERSION.sha256"
+          ls -la FlinkVPN-mac-*
+      - name: Upload Mac packages to the same GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd macos/swiftui/dist
+          gh release upload "v$VERSION" \
+            "FlinkVPN-mac-$VERSION.zip" \
+            "FlinkVPN-mac-$VERSION.dmg" \
+            "FlinkVPN-mac-$VERSION.sha256" \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          echo "MAC-RELEASE-UPLOADED v$VERSION"
+      - name: Upload release artifact copy (backup evidence)
+        uses: actions/upload-artifact@v4
+        with:
+          name: flinkvpn-mac-release-${{ github.ref_name }}
+          path: |
+            macos/swiftui/dist/FlinkVPN-mac-*.zip
+            macos/swiftui/dist/FlinkVPN-mac-*.dmg
+            macos/swiftui/dist/FlinkVPN-mac-*.sha256
+          if-no-files-found: error
+          retention-days: 30
