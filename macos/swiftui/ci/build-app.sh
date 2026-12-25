@@ -58,6 +58,9 @@ ls -la "$OUT/shots"
 # drop build intermediates + per-arch mihomo downloads.
 rm -rf .build "$OUT/mihomo-amd64" "$OUT/mihomo-arm64" "$OUT/AppIcon.iconset"
 ditto -c -k --keepParent "$APP" "$OUT/FlinkVPN-mac-$VERSION.zip"
-hdiutil create -volname FlinkVPN -srcfolder "$APP" -ov -format UDZO "$OUT/FlinkVPN-mac-$VERSION.dmg"
+# Explicit image size: default hdiutil sizing exhausted runner
+# disk twice (No space left, 2026-12-25).
+rm -rf "$HOME/Library/Caches/org.swift.swiftpm" "$HOME/.cache" 2>/dev/null || true
+hdiutil create -volname FlinkVPN -srcfolder "$APP" -ov -format UDZO -size 400m "$OUT/FlinkVPN-mac-$VERSION.dmg"
 shasum -a 256 "$OUT/FlinkVPN-mac-$VERSION.zip" "$OUT/FlinkVPN-mac-$VERSION.dmg"
 ls -la "$OUT"
