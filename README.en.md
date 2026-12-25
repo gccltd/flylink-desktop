@@ -8,7 +8,7 @@
 
 Desktop client for FlinkVPN · Windows released · macOS pending
 
-### [⬇ Download for Windows v0.2.3](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.3/FlinkVPN-0.2.3.msi)
+### [⬇ Download for Windows v0.2.4](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.4/FlinkVPN-0.2.4.msi)
 
 [All releases](https://github.com/gccltd/flylink-desktop/releases) ·
 [Website](https://flinkvpn.com) ·
@@ -17,7 +17,7 @@ Desktop client for FlinkVPN · Windows released · macOS pending
 
 [![Release](https://img.shields.io/github/v/release/gccltd/flylink-desktop)](https://github.com/gccltd/flylink-desktop/releases/latest)
 
-> Status: Windows v0.2.3 is available for download; a production
+> Status: Windows v0.2.4 is available for download; a production
 > account can connect to production nodes (production grant is
 > open); macOS is pending. Project license not yet declared;
 > commercial distribution is pending license review.
@@ -58,7 +58,7 @@ Launch at login, Kill Switch, system/light/dark themes, standard/large font size
 
 | Platform | Status | Download |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | v0.2.3 released | [FlinkVPN-0.2.3.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.3/FlinkVPN-0.2.3.msi) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.3)) |
+| Windows 10 / 11 x64 | v0.2.4 released | [FlinkVPN-0.2.4.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.4/FlinkVPN-0.2.4.msi) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.4)) |
 | macOS | Pending (unsigned, not notarized, no PacketTunnel, entitlement not yet granted, no release asset) | — |
 
 The website download section links here; files are served by GitHub Releases: <https://flinkvpn.com>
