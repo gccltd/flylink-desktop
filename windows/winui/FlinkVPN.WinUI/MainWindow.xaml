@@ -28,6 +28,14 @@
              clipped by the window's rounded corner. Removed;
              the home page carries its own gradient/glow inside
              the panel. -->
+        <!-- Liquid-glass atmosphere (Yi 2026-12-24, chase Mac):
+             blue/cyan/indigo glow pools behind nav + content so
+             the acrylic surfaces have colour to transmit instead
+             of washing to grey-white. -->
+        <Ellipse Width="640" Height="640" HorizontalAlignment="Right" VerticalAlignment="Top"
+                 Margin="0,-320,-200,0" Fill="{ThemeResource HomeGlowBrush}" IsHitTestVisible="False" />
+        <Ellipse Width="520" Height="520" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                 Margin="-260,0,0,-220" Fill="{ThemeResource HomeGlowBrush}" IsHitTestVisible="False" />
         <NavigationView x:Name="Nav" PaneDisplayMode="Left" IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
                         OpenPaneLength="208" SelectionChanged="Nav_SelectionChanged">
@@ -134,6 +142,7 @@
                      melted it into the window, wave bleeding
                      through the lower half). -->
                 <Border Background="{ThemeResource PanelBrush}"
+                        BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
                         CornerRadius="12" Margin="0,44,12,12">
                     <Frame x:Name="ContentFrame" />
                 </Border>

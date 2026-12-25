@@ -118,18 +118,18 @@
                          atmosphere, milky translucent blurred surfaces,
                          soft highlight borders, reduced corner radius. -->
                     <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#D9E9FF" Offset="0" />
-                        <GradientStop Color="#E6F0FF" Offset="0.45" />
-                        <GradientStop Color="#D2E4FF" Offset="1" />
+                        <GradientStop Color="#C4DBFF" Offset="0" />
+                        <GradientStop Color="#E8F2FF" Offset="0.45" />
+                        <GradientStop Color="#BFD7FF" Offset="1" />
                     </LinearGradientBrush>
-                    <AcrylicBrush x:Key="PanelBrush" TintColor="#FFFFFF" TintOpacity="0.52" TintLuminosityOpacity="0.78" FallbackColor="#F2F8FF" />
-                    <SolidColorBrush x:Key="CardBrush" Color="#B8FFFFFF" />
+                    <AcrylicBrush x:Key="PanelBrush" TintColor="#CFE3FF" TintOpacity="0.30" TintLuminosityOpacity="0.52" FallbackColor="#DFECFF" />
+                    <SolidColorBrush x:Key="CardBrush" Color="#99FFFFFF" />
                     <SolidColorBrush x:Key="TileBrush" Color="#CCEBF3FF" />
-                    <SolidColorBrush x:Key="SubtleBrush" Color="#A6FFFFFF" />
+                    <SolidColorBrush x:Key="SubtleBrush" Color="#7AFFFFFF" />
                     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#202938" />
                     <SolidColorBrush x:Key="TextSecondaryBrush" Color="#8993A3" />
                     <SolidColorBrush x:Key="DividerBrush" Color="#E7ECF3" />
-                    <SolidColorBrush x:Key="SoftBorderBrush" Color="#E8FFFFFF" />
+                    <LinearGradientBrush x:Key="SoftBorderBrush" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#F5FFFFFF" Offset="0" /><GradientStop Color="#59A9CCFF" Offset="1" /></LinearGradientBrush>
                     <SolidColorBrush x:Key="SuccessBgBrush" Color="#E2F6EE" />
                     <SolidColorBrush x:Key="WarningBgBrush" Color="#FFF4E0" />
                     <SolidColorBrush x:Key="RowHoverBrush" Color="#F5F9FF" />
@@ -140,15 +140,15 @@
                     <!-- Round17 concept home: translucent cards over a
                          soft blue-white gradient glow (no dotted map). -->
                     <!-- WinUI3 AcrylicBrush blurs in-app content behind the card; frost was invisible on Yi real machine because tint/luminosity were near-opaque over a near-white backdrop, hence lower tint + stronger colour pools behind cards. -->
-                    <AcrylicBrush x:Key="CardPanelBrush" TintColor="#FFFFFF" TintOpacity="0.30" TintLuminosityOpacity="0.62" FallbackColor="#F4F9FF" />
-                    <AcrylicBrush x:Key="HomeFrostBrush" TintColor="#FFFFFF" TintOpacity="0.16" TintLuminosityOpacity="0.78" FallbackColor="#F2F8FF" />
+                    <AcrylicBrush x:Key="CardPanelBrush" TintColor="#FFFFFF" TintOpacity="0.36" TintLuminosityOpacity="0.48" FallbackColor="#EDF5FF" />
+                    <AcrylicBrush x:Key="HomeFrostBrush" TintColor="#DCEBFF" TintOpacity="0.10" TintLuminosityOpacity="0.52" FallbackColor="#E3EFFF" />
                     <LinearGradientBrush x:Key="HomeBgBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#CFE2FF" Offset="0" />
-                        <GradientStop Color="#B9D4FF" Offset="0.55" />
-                        <GradientStop Color="#D8E8FF" Offset="1" />
+                        <GradientStop Color="#B9D4FF" Offset="0" />
+                        <GradientStop Color="#A3C4FF" Offset="0.55" />
+                        <GradientStop Color="#C2DAFF" Offset="1" />
                     </LinearGradientBrush>
                     <RadialGradientBrush x:Key="HomeGlowBrush">
-                        <GradientStop Color="#997FB8FF" Offset="0" />
+                        <GradientStop Color="#B37FB8FF" Offset="0" />
                         <GradientStop Color="#007FB8FF" Offset="1" />
                     </RadialGradientBrush>
                     <SolidColorBrush x:Key="SegmentTrackBrush" Color="#EDF1F7" />
@@ -163,14 +163,14 @@
                         <GradientStop Color="#101B2A" Offset="0.5" />
                         <GradientStop Color="#121C2B" Offset="1" />
                     </LinearGradientBrush>
-                    <AcrylicBrush x:Key="PanelBrush" TintColor="#16263C" TintOpacity="0.55" TintLuminosityOpacity="0.8" FallbackColor="#121C2B" />
+                    <AcrylicBrush x:Key="PanelBrush" TintColor="#1B3352" TintOpacity="0.42" TintLuminosityOpacity="0.58" FallbackColor="#14263F" />
                     <SolidColorBrush x:Key="CardBrush" Color="#CC1E3049" />
                     <SolidColorBrush x:Key="TileBrush" Color="#1E3049" />
                     <SolidColorBrush x:Key="SubtleBrush" Color="#162336" />
                     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#EDF3FB" />
                     <SolidColorBrush x:Key="TextSecondaryBrush" Color="#9FB0C3" />
                     <SolidColorBrush x:Key="DividerBrush" Color="#26364C" />
-                    <SolidColorBrush x:Key="SoftBorderBrush" Color="#66A9C8F5" />
+                    <LinearGradientBrush x:Key="SoftBorderBrush" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#99C8E2FF" Offset="0" /><GradientStop Color="#335E96E8" Offset="1" /></LinearGradientBrush>
                     <SolidColorBrush x:Key="SuccessBgBrush" Color="#123528" />
                     <SolidColorBrush x:Key="WarningBgBrush" Color="#3A2E12" />
                     <SolidColorBrush x:Key="RowHoverBrush" Color="#18273C" />
@@ -178,15 +178,15 @@
                     <SolidColorBrush x:Key="RowSelectedBrush" Color="#1D3352" />
                     <SolidColorBrush x:Key="DropdownSelectedFgBrush" Color="#7FB2FF" />
                                         <SolidColorBrush x:Key="RowPressedBrush" Color="#24426A" />
-                    <AcrylicBrush x:Key="CardPanelBrush" TintColor="#1E3049" TintOpacity="0.5" TintLuminosityOpacity="0.75" FallbackColor="#1A283C" />
-                    <AcrylicBrush x:Key="HomeFrostBrush" TintColor="#101B2A" TintOpacity="0.25" TintLuminosityOpacity="0.8" FallbackColor="#101B2A" />
+                    <AcrylicBrush x:Key="CardPanelBrush" TintColor="#24405F" TintOpacity="0.40" TintLuminosityOpacity="0.58" FallbackColor="#1D3352" />
+                    <AcrylicBrush x:Key="HomeFrostBrush" TintColor="#16263C" TintOpacity="0.16" TintLuminosityOpacity="0.6" FallbackColor="#101B2A" />
                     <LinearGradientBrush x:Key="HomeBgBrush" StartPoint="0,0" EndPoint="1,1">
                         <GradientStop Color="#101B2A" Offset="0" />
                         <GradientStop Color="#14263F" Offset="0.55" />
                         <GradientStop Color="#101B2A" Offset="1" />
                     </LinearGradientBrush>
                     <RadialGradientBrush x:Key="HomeGlowBrush">
-                        <GradientStop Color="#335E96E8" Offset="0" />
+                        <GradientStop Color="#4D5E96E8" Offset="0" />
                         <GradientStop Color="#005E96E8" Offset="1" />
                     </RadialGradientBrush>
                     <SolidColorBrush x:Key="SegmentTrackBrush" Color="#1E3049" />
