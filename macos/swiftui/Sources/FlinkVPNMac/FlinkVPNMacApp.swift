@@ -108,11 +108,15 @@ struct FlinkVPNApp: App {
                 // the original logo, also aspect-fit, never a
                 // typeset letter.
                 if let icon = menuBarIconImage() {
+                    // No explicit foregroundStyle: template
+                    // tinting must come from the menu bar itself
+                    // (pure black/white like the system icons;
+                    // Color.primary rendered grey on dark bars
+                    // in the 2026-12-25 on-Mac render check).
                     Image(nsImage: icon).resizable()
                         .renderingMode(.template)
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
-                        .foregroundStyle(Color.primary)
                         .frame(width: 18, height: 18)
                 } else if let logo = logoImage() {
                     Image(nsImage: logo).resizable()
