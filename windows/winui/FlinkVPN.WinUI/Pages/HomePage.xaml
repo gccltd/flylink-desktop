@@ -205,7 +205,7 @@
                     <Border Height="1" Background="{ThemeResource DividerBrush}" />
                     <Grid ColumnDefinitions="*,Auto"><TextBlock Text="延迟" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="LatencyText2" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
                     <Border Height="1" Background="{ThemeResource DividerBrush}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="剩余" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" /><TextBlock x:Name="TrafficText" Text="—" VerticalAlignment="Center" /></StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"><TextBlock Text="剩余" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" /><TextBlock x:Name="TrafficText" Grid.Column="1" Text="—" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></Grid>
                     <ProgressBar x:Name="TrafficBar" Height="8" CornerRadius="4" Minimum="0" Maximum="100" Background="{ThemeResource DividerBrush}"><ProgressBar.Foreground><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#286CF6" Offset="0" /><GradientStop Color="#72A9FF" Offset="1" /></LinearGradientBrush></ProgressBar.Foreground></ProgressBar>
                 </StackPanel>
             </Border>
