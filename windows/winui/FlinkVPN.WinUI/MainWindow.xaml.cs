@@ -429,7 +429,13 @@ public sealed partial class MainWindow : Window
                 System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(pixels));
             await encoder.FlushAsync();
         }
-        catch { /* capture is best-effort */ }
+        catch (Exception ex)
+        {
+            // Capture is best-effort, but leave the reason next
+            // to the (possibly 0-byte) PNG for CI/lucky triage.
+            try { File.WriteAllText(path + ".err", ex.ToString()); }
+            catch { }
+        }
         // Exit AFTER the using-stream above has disposed and
         // flushed: exiting from a finally raced the file flush
         // and left 0-byte PNGs at larger window sizes on lucky.
