@@ -122,10 +122,11 @@
                         <GradientStop Color="#E8F2FF" Offset="0.45" />
                         <GradientStop Color="#BFD7FF" Offset="1" />
                     </LinearGradientBrush>
-                    <AcrylicBrush x:Key="PanelBrush" TintColor="#CFE3FF" TintOpacity="0.30" TintLuminosityOpacity="0.52" FallbackColor="#DFECFF" />
+                    <!-- Milky white (Yi 2026-12-25): acrylic luminosity desaturated the blue backdrop into grey-white cards; translucent white gradient lets the light-blue atmosphere show through, matching Mac/Coins. -->
+                    <LinearGradientBrush x:Key="PanelBrush" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#73FFFFFF" Offset="0" /><GradientStop Color="#4DEAF3FF" Offset="1" /></LinearGradientBrush>
                     <SolidColorBrush x:Key="CardBrush" Color="#99FFFFFF" />
-                    <SolidColorBrush x:Key="TileBrush" Color="#CCEBF3FF" />
-                    <SolidColorBrush x:Key="SubtleBrush" Color="#7AFFFFFF" />
+                    <SolidColorBrush x:Key="TileBrush" Color="#8CFFFFFF" />
+                    <SolidColorBrush x:Key="SubtleBrush" Color="#59FFFFFF" />
                     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#202938" />
                     <SolidColorBrush x:Key="TextSecondaryBrush" Color="#8993A3" />
                     <SolidColorBrush x:Key="DividerBrush" Color="#E7ECF3" />
@@ -140,8 +141,8 @@
                     <!-- Round17 concept home: translucent cards over a
                          soft blue-white gradient glow (no dotted map). -->
                     <!-- WinUI3 AcrylicBrush blurs in-app content behind the card; frost was invisible on Yi real machine because tint/luminosity were near-opaque over a near-white backdrop, hence lower tint + stronger colour pools behind cards. -->
-                    <AcrylicBrush x:Key="CardPanelBrush" TintColor="#FFFFFF" TintOpacity="0.36" TintLuminosityOpacity="0.48" FallbackColor="#EDF5FF" />
-                    <AcrylicBrush x:Key="HomeFrostBrush" TintColor="#DCEBFF" TintOpacity="0.10" TintLuminosityOpacity="0.52" FallbackColor="#E3EFFF" />
+                    <LinearGradientBrush x:Key="CardPanelBrush" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#A6FFFFFF" Offset="0" /><GradientStop Color="#73F2F8FF" Offset="1" /></LinearGradientBrush>
+                    <SolidColorBrush x:Key="HomeFrostBrush" Color="#14FFFFFF" />
                     <LinearGradientBrush x:Key="HomeBgBrush" StartPoint="0,0" EndPoint="1,1">
                         <GradientStop Color="#B9D4FF" Offset="0" />
                         <GradientStop Color="#A3C4FF" Offset="0.55" />
@@ -151,11 +152,11 @@
                         <GradientStop Color="#B37FB8FF" Offset="0" />
                         <GradientStop Color="#007FB8FF" Offset="1" />
                     </RadialGradientBrush>
-                    <SolidColorBrush x:Key="SegmentTrackBrush" Color="#EDF1F7" />
+                    <SolidColorBrush x:Key="SegmentTrackBrush" Color="#66FFFFFF" />
                     <SolidColorBrush x:Key="ChipBlueBgBrush" Color="#E3EEFF" />
                     <SolidColorBrush x:Key="ChipPurpleBgBrush" Color="#F3E8FF" />
                     <SolidColorBrush x:Key="ChipGreenBgBrush" Color="#E0F5EC" />
-                    <SolidColorBrush x:Key="ChipGreyBgBrush" Color="#EEF1F6" />
+                    <SolidColorBrush x:Key="ChipGreyBgBrush" Color="#80EAF2FF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="0,1">
