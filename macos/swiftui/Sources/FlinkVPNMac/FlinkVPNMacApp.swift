@@ -44,6 +44,11 @@ struct FlinkVPNMacMain {
             print("APPEARANCE_SELFTEST", ok && ok2 ? "PASS" : "FAIL")
             exit(ok && ok2 ? 0 : 3)
         }
+        if args.contains("--updater-selftest") {
+            let ok = AppUpdater.selfTest()
+            print("UPDATER_SELFTEST", ok ? "PASS" : "FAIL")
+            exit(ok ? 0 : 3)
+        }
         if args.contains("--srp-selftest") {
             print("SRP_SELFTEST", SRP.selfTest() ? "PASS" : "FAIL")
             exit(SRP.selfTest() ? 0 : 3)
@@ -733,7 +738,9 @@ struct ContentView: View {
                     HStack(spacing: 5) {
                         Circle().fill(engine.connected ? .green : .gray).frame(width: 7, height: 7)
                         Text(engine.connected ? tr("已连接", "Connected") : tr("未连接", "Not connected")).font(.caption2).foregroundStyle(.secondary)
-                        Text(tr("· 版本 0.2.4", "· v0.2.4")).font(.caption2).foregroundStyle(.secondary)
+                        Text(tr("· 版本 \(AppVersion.current)",
+                                "· v\(AppVersion.current)"))
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 0)
@@ -2202,7 +2209,7 @@ struct SettingsView: View {
     @AppStorage("autoConnect") private var autoConnect = false
     @AppStorage("closeToMenuBar") private var closeToMenuBar = true
     @AppStorage("syncInterval") private var syncInterval = 0
-    @State private var updateText = "检查更新"
+    @ObservedObject private var updater = AppUpdater.shared
     var body: some View {
         IntegratedPage {
             VStack(alignment: .leading, spacing: 0) {
@@ -2284,10 +2291,21 @@ struct SettingsView: View {
                 .padding(.vertical, 14)
                 Divider()
                 settingRow(icon: "arrow.down.circle",
-                           title: tr("版本 0.2.4 · Mac 原生版",
-                                     "Version 0.2.4 · Native Mac app"),
-                           sub: nil) {
-                    PillButton(title: localized(updateText)) { checkUpdate() }
+                           title: tr("版本 \(AppVersion.current) · Mac 原生版",
+                                     "Version \(AppVersion.current) · Native Mac app"),
+                           sub: updateStatusText) {
+                    HStack(spacing: 8) {
+                        if updateShowsManual {
+                            PillButton(title: tr("手动下载",
+                                                 "Manual download")) {
+                                openURL("https://flinkvpn.com")
+                            }
+                        }
+                        PillButton(title: updateButtonTitle,
+                                   disabled: updateButtonDisabled) {
+                            updateButtonAction()
+                        }
+                    }
                 }
                 .padding(.vertical, 14)
                 }
@@ -2306,17 +2324,68 @@ struct SettingsView: View {
             accessory()
         }
     }
-    private func checkUpdate() {
-        updateText = "检查中…"
-        Task {
-            var req = URLRequest(url: URL(string:
-                "https://api.github.com/repos/gccltd/flylink-desktop/releases/latest")!)
-            req.setValue("FlinkVPN/0.2.4", forHTTPHeaderField: "User-Agent")
-            if let (data, _) = try? await URLSession.shared.data(for: req),
-               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-               let tag = obj["tag_name"] as? String {
-                updateText = tag == "v0.2.4" ? "已是最新版本" : "发现新版本 \(tag)"
-            } else { updateText = "检查失败，点重试" }
+    // Update row is driven by AppUpdater's phase: check ->
+    // download (real percent) -> verify -> restart & install.
+    // Failures show a plain-language reason plus manual download.
+    private var updateButtonTitle: String {
+        switch updater.phase {
+        case .idle: return tr("检查更新", "Check for updates")
+        case .checking: return tr("检查中…", "Checking…")
+        case .upToDate: return tr("已是最新版本", "You're on the latest version")
+        case .available(let v):
+            return tr("下载并安装 v\(v)", "Download & install v\(v)")
+        case .downloading(_, let percent):
+            return tr("下载中 \(percent)%", "Downloading \(percent)%")
+        case .verifying: return tr("校验中…", "Verifying…")
+        case .ready: return tr("重启并安装", "Restart & install")
+        case .installing: return tr("正在重启…", "Restarting…")
+        case .failed: return tr("重试", "Retry")
+        }
+    }
+    private var updateButtonDisabled: Bool {
+        switch updater.phase {
+        case .checking, .downloading, .verifying, .installing:
+            return true
+        default: return false
+        }
+    }
+    private var updateShowsManual: Bool {
+        if case .failed = updater.phase { return true }
+        return false
+    }
+    private var updateStatusText: String? {
+        switch updater.phase {
+        case .available(let v):
+            return tr("发现新版本 v\(v)，点右侧按钮下载安装。",
+                      "Version v\(v) is available. Use the button to download and install it.")
+        case .downloading(let v, _):
+            return tr("正在下载 v\(v)，请不要关闭应用。",
+                      "Downloading v\(v). Please keep the app open.")
+        case .verifying(let v):
+            return tr("正在校验 v\(v) 安装包…",
+                      "Verifying the v\(v) package…")
+        case .ready(let v):
+            return tr("v\(v) 已下载并校验通过，点「重启并安装」完成更新，安装时会自动断开连接。",
+                      "v\(v) is downloaded and verified. Choose Restart & install to finish; the connection will drop during install.")
+        case .failed(let zh, let en, _):
+            return tr(zh, en)
+        default:
+            return nil
+        }
+    }
+    private func updateButtonAction() {
+        switch updater.phase {
+        case .idle, .upToDate:
+            updater.check()
+        case .available:
+            updater.downloadAndPrepare()
+        case .ready:
+            updater.installAndRelaunch()
+        case .failed(_, _, let retryDownload):
+            if retryDownload { updater.downloadAndPrepare() }
+            else { updater.check() }
+        case .checking, .downloading, .verifying, .installing:
+            break
         }
     }
 }
