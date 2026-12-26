@@ -306,6 +306,7 @@ public static class AccountSync
         var s = AppState.Current;
         s.Email = null;
         s.AccessToken = null;
+        _accessTokenExpiresAt = null;
         s.RefreshToken = null;
         s.AccountId = null;
         SubLinkLocal.Clear();
@@ -537,6 +538,11 @@ public static class AccountSync
             refresh == null || !WebRefreshPattern.IsMatch(refresh) ||
             expires <= 0 || expires > 20 * 60)
             throw Protocol();
+        // Opaque fldt_ token: remember when it dies so the
+        // connect chain can refresh before presenting it
+        // (Yi 2026-12-26 login-expired on connect).
+        _accessTokenExpiresAt =
+            DateTimeOffset.UtcNow.AddSeconds(expires);
         return (access, refresh);
     }
 
@@ -656,6 +662,7 @@ public static class AccountSync
             var previousRefresh = AppState.Current.RefreshToken;
             AppState.Current.Email = email;
             AppState.Current.AccessToken = access;
+            _accessTokenExpiresAt = JwtExpiry(access);
             AppState.Current.RefreshToken = refresh;
             AppState.Current.AuthKind = "cognito";
             var accountId = await AccountIdAsync(access, ct);
@@ -854,7 +861,25 @@ public static class AccountSync
             "538282c4354742d7cbbde2359fcf67f9f5b3a6b08791e5011b43b8a5b66d9ee6"
         && PadHex("007f") == "007f"
         && PadHex("ff") == "00ff"
-        && WebLoginSelfTest();
+        && WebLoginSelfTest()
+        && TokenFreshnessSelfTest();
+
+    /// <summary>Offline check for connect-chain token freshness:
+    /// JWT exp parsing and the refresh-early window. No network.</summary>
+    private static bool TokenFreshnessSelfTest()
+    {
+        // {"exp":1893456000} = 2030-01-01T00:00:00Z
+        var jwt = "e30.eyJleHAiOjE4OTM0NTYwMDB9.sig";
+        if (JwtExpiry(jwt) !=
+            DateTimeOffset.FromUnixTimeSeconds(1893456000))
+            return false;
+        if (JwtExpiry("fldt_opaque") != null) return false;
+        if (JwtExpiry(null) != null) return false;
+        var now = DateTimeOffset.FromUnixTimeSeconds(1893456000);
+        return AccessTokenNeedsRefresh(null, now)
+            && AccessTokenNeedsRefresh(now.AddSeconds(30), now)
+            && !AccessTokenNeedsRefresh(now.AddMinutes(10), now);
+    }
 
     /// <summary>Offline known-answer check for the web-login
     /// port: RFC 7636 S256 vector, base64url length, token
@@ -957,7 +982,19 @@ public static class AccountSync
         throw new SessionExpiredException();
     }
 
+    // Serializes refresh across sync, restore and the connect
+    // chain: refresh tokens rotate, and two concurrent refreshes
+    // presenting the same token look like reuse to the backend.
+    private static readonly SemaphoreSlim RefreshGate = new(1, 1);
+
     private static async Task RefreshAsync(CancellationToken ct)
+    {
+        await RefreshGate.WaitAsync(ct);
+        try { await RefreshLockedAsync(ct); }
+        finally { RefreshGate.Release(); }
+    }
+
+    private static async Task RefreshLockedAsync(CancellationToken ct)
     {
         var state = AppState.Current;
         if (state.AuthKind == "web")
@@ -984,9 +1021,91 @@ public static class AccountSync
         if (!response.TryGetProperty("AuthenticationResult", out var auth))
             throw LoginFailure(response, true);
         state.AccessToken = GetStr(auth, "AccessToken") ?? throw Protocol();
+        _accessTokenExpiresAt = JwtExpiry(state.AccessToken);
         state.RefreshToken = GetStr(auth, "RefreshToken") ?? state.RefreshToken;
         if (state.Email != null && state.AccountId != null)
             SaveSession(state.Email, state.AccountId, state.RefreshToken, "cognito");
+    }
+
+    // When the in-memory access token dies (web: expiresInSeconds
+    // at issue; Cognito: JWT exp). Null = unknown, treated as
+    // stale so the connect chain refreshes instead of presenting
+    // a dead token (Yi 2026-12-26: app left open, access token
+    // expired in memory, connect answered unauthorized while
+    // account sync kept working because only sync refreshed).
+    private static DateTimeOffset? _accessTokenExpiresAt;
+
+    internal static bool AccessTokenNeedsRefresh(
+        DateTimeOffset? expiresAt, DateTimeOffset now) =>
+        expiresAt == null || expiresAt <= now.AddSeconds(60);
+
+    /// <summary>Best-effort JWT exp read (no signature check;
+    /// only decides whether to refresh early). Null on any
+    /// non-JWT token.</summary>
+    internal static DateTimeOffset? JwtExpiry(string? token)
+    {
+        try
+        {
+            var parts = token?.Split('.');
+            if (parts is not { Length: 3 }) return null;
+            var payload = parts[1].Replace('-', '+').Replace('_', '/');
+            switch (payload.Length % 4)
+            {
+                case 2: payload += "=="; break;
+                case 3: payload += "="; break;
+                case 1: return null;
+            }
+            var root = JsonDocument.Parse(
+                Convert.FromBase64String(payload)).RootElement;
+            return root.TryGetProperty("exp", out var exp) &&
+                   exp.TryGetInt64(out var seconds)
+                ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+                : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Refresh the access token if it is expired or
+    /// about to expire. Returns false only when the refresh
+    /// credential itself is dead (caller then asks the user to
+    /// sign in again); network/service failures throw so they
+    /// are not misreported as an expired login. With no refresh
+    /// token there is nothing to do and the caller proceeds
+    /// with whatever token it has.</summary>
+    public static async Task<bool> EnsureAccessTokenFreshAsync(
+        CancellationToken ct = default)
+    {
+        var state = AppState.Current;
+        if (string.IsNullOrEmpty(state.RefreshToken)) return true;
+        var expiresAt = _accessTokenExpiresAt ??
+            JwtExpiry(state.AccessToken);
+        if (!string.IsNullOrEmpty(state.AccessToken) &&
+            !AccessTokenNeedsRefresh(expiresAt, DateTimeOffset.UtcNow))
+            return true;
+        return await TryRefreshAccessTokenAsync(ct);
+    }
+
+    /// <summary>One refresh attempt for the connect chain's
+    /// 401 retry. Same false/throw contract as
+    /// <see cref="EnsureAccessTokenFreshAsync"/>.</summary>
+    public static async Task<bool> TryRefreshAccessTokenAsync(
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(AppState.Current.RefreshToken))
+            return false;
+        try
+        {
+            await RefreshAsync(ct);
+            return true;
+        }
+        catch (SessionExpiredException) { return false; }
+        catch (InvalidOperationException ex) when (
+            ex.Message.Contains("登录已过期") ||
+            ex.Message.Contains("sign-in has expired"))
+        {
+            // Cognito refresh rejected: refresh credential dead.
+            return false;
+        }
     }
 
     private static async Task<string> GetAsync(string path, string token, CancellationToken ct)
@@ -1731,6 +1850,7 @@ public static class AccountSync
         SubLinkLocal.Clear();
         var s = AppState.Current;
         s.Email = null; s.AccessToken = null; s.RefreshToken = null; s.AccountId = null;
+        _accessTokenExpiresAt = null;
         s.Nodes.Clear(); s.SyncState = "未同步"; s.LastSync = null;
         s.SelectedNodeId = ""; s.SelectedNodeName = "自动推荐";
         s.SelectedProtocol = "";

@@ -82,7 +82,8 @@ public static class GrantConnect
     private static bool IsSwitchable(Exception ex)
     {
         var m = ex.Message;
-        return !(m.Contains("NOT_SIGNED_IN") || m.Contains("SPLIT_MODE")
+        return !(m.Contains("NOT_SIGNED_IN") || m.Contains("登录已过期")
+            || m.Contains("SPLIT_MODE")
             || m.Contains("KILL_SWITCH") || m.Contains("OTHER_TUN")
             || m.Contains("ENGINE_BINARY") || m.Contains("NO_NODE")
             || m.Contains("LOCAL_NODE_VANISHED"));
@@ -122,8 +123,19 @@ public static class GrantConnect
         if (state.AuthKind == "sublink")
             return await ConnectLocalLockedAsync(ipc, ct);
 
-        if (string.IsNullOrEmpty(state.AccessToken))
+        if (string.IsNullOrEmpty(state.AccessToken) &&
+            string.IsNullOrEmpty(state.RefreshToken))
             throw new InvalidOperationException("还不能连接：请先登录。(NOT_SIGNED_IN)");
+        // The access token lives only in memory and dies in
+        // minutes (web 15min); account sync refreshes it, the
+        // connect chain used to present it dead and surface
+        // "登录已过期 (unauthorized)" (Yi 2026-12-26). Refresh
+        // first when expired/near expiry; only a dead refresh
+        // credential asks for a fresh sign-in.
+        if (!await AccountSync.EnsureAccessTokenFreshAsync(ct) ||
+            string.IsNullOrEmpty(state.AccessToken))
+            throw new InvalidOperationException(
+                "还不能连接：登录已过期，请重新登录。(unauthorized)");
         var node = state.Nodes.FirstOrDefault(n => n.Id == state.SelectedNodeId)
             ?? state.Nodes.FirstOrDefault(n => !n.Info);
         if (node == null || node.Info)
@@ -146,7 +158,15 @@ public static class GrantConnect
 
         var key = EnsureKey();
         var deviceId = LoadDeviceId(key.Fingerprint);
-        for (var attempt = 0; attempt < 2; attempt++)
+        // One retry each, never a loop: re-register an unknown
+        // device, and refresh-and-retry once on 401 (token died
+        // between the freshness check and the grant call, or
+        // the server revoked it early). A second 401, or a dead
+        // refresh credential, surfaces the existing
+        // "登录已过期" message.
+        var deviceRetried = false;
+        var authRetried = false;
+        while (true)
         {
             try
             {
@@ -180,14 +200,21 @@ public static class GrantConnect
                 }
                 finally { CryptographicOperations.ZeroMemory(issued.Projection); }
             }
-            catch (GrantHttpException ex) when (attempt == 0 &&
+            catch (GrantHttpException ex) when (!deviceRetried &&
                 ex.Code is "DEVICE_NOT_REGISTERED" or "DEVICE_UNKNOWN" or "DEVICE_UNREGISTERED")
             {
+                deviceRetried = true;
                 ClearDeviceId();
                 deviceId = null;
             }
+            catch (GrantHttpException ex) when (!authRetried &&
+                ex.Status == 401)
+            {
+                authRetried = true;
+                if (!await AccountSync.TryRefreshAccessTokenAsync(ct))
+                    throw;
+            }
         }
-        throw new InvalidOperationException("连接失败，请重试。");
     }
 
     /// <summary>
@@ -373,8 +400,12 @@ public static class GrantConnect
         Sign(string.Join("\n", fields.Select(f => $"{f.Item1}={f.Item2}")));
 
     // ---- HTTP ----
-    private sealed class GrantHttpException(string code, string message) : Exception(message)
-    { public string Code { get; } = code; }
+    private sealed class GrantHttpException(string code, string message,
+        int status = 0) : Exception(message)
+    {
+        public string Code { get; } = code;
+        public int Status { get; } = status;
+    }
 
     private static readonly HttpClient HttpProxy = new(new SocketsHttpHandler
     { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(10) });
@@ -417,7 +448,9 @@ public static class GrantConnect
             {
                 var code = GetString(root, "error", "code") ?? GetString(root, "code")
                     ?? $"HTTP_{(int)resp.StatusCode}";
-                throw new GrantHttpException(code, MapError((int)resp.StatusCode, code));
+                throw new GrantHttpException(code,
+                    MapError((int)resp.StatusCode, code),
+                    (int)resp.StatusCode);
             }
             return root;
         }
