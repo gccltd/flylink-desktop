@@ -23,6 +23,12 @@ public sealed partial class SettingsPage : Page
         VersionText.Text = $"版本 {UpdateChecker.CurrentVersion}";
         RefreshToggleLabels();
         _loading = false;
+        // Opening settings checks once (v0.2.7): the capsule
+        // shows the real state -- update available / already
+        // latest / 检查失败，点击重试 -- without a click.
+        if (string.IsNullOrEmpty(
+                Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
+            Loaded += async (_, _) => await RefreshUpdateStateAsync();
         // Capture fixture (round15 dropdown review): open the
         // sync-interval list so CI renders the real popup.
         if (Environment.GetEnvironmentVariable("FLINK_CAPTURE_PAGE") == "dropdown"
@@ -62,29 +68,73 @@ public sealed partial class SettingsPage : Page
     private void Setting_Toggled(object sender, RoutedEventArgs e)
     { RefreshToggleLabels(); Save(); }
     private void Setting_SelectionChanged(object sender, SelectionChangedEventArgs e) => Save();
-    private async void UpdateButton_Click(object sender, RoutedEventArgs e)
+    private UpdateChecker.UpdateAsset? _availableUpdate;
+    private bool _updateBusy;
+
+    /// <summary>Check once and paint the capsule with the
+    /// three-state result. Failure shows 检查失败，点击重试
+    /// (with the reason in a toast), never 已是最新版本.</summary>
+    private async Task RefreshUpdateStateAsync()
     {
+        if (_updateBusy) return;
+        _updateBusy = true;
         UpdateButton.IsEnabled = false;
-        var original = UpdateButton.Content;
+        UpdateButtonText.Text = "正在检查更新…";
         try
         {
-            UpdateButton.Content = "正在检查更新…";
-            var asset = await UpdateChecker.CheckLatestAsync();
-            if (asset == null)
+            var result = await UpdateChecker.CheckAsync();
+            switch (result.State)
             {
-                // No newer version: no popup/toast (Yi), the
-                // capsule text is the only feedback.
-                UpdateButton.Content = "已是最新版本";
-                await Task.Delay(2000);
-                return;
+                case UpdateChecker.UpdateCheckState.Available
+                        when result.Asset != null:
+                    _availableUpdate = result.Asset;
+                    MainWindow.Instance?.ShowUpdateCard(result.Asset);
+                    UpdateButtonText.Text =
+                        $"发现新版本 v{result.Asset.Version}，点击更新";
+                    break;
+                case UpdateChecker.UpdateCheckState.UpToDate:
+                    _availableUpdate = null;
+                    UpdateButtonText.Text = "已是最新版本";
+                    break;
+                default:
+                    _availableUpdate = null;
+                    UpdateButtonText.Text = "检查失败，点击重试";
+                    if (!string.IsNullOrEmpty(result.Error))
+                        MainWindow.ShowToast(InfoBarSeverity.Warning,
+                            $"检查更新失败（{result.Error}），请稍后重试。");
+                    break;
             }
+        }
+        finally
+        {
+            _updateBusy = false;
+            UpdateButton.IsEnabled = true;
+        }
+    }
+
+    private async void UpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateBusy) return;
+        // No known update yet (first click, up-to-date, or the
+        // 检查失败，点击重试 state): check first; only an
+        // available update proceeds to install in this click.
+        if (_availableUpdate == null)
+        {
+            await RefreshUpdateStateAsync();
+            if (_availableUpdate == null) return;
+        }
+        var asset = _availableUpdate;
+        _updateBusy = true;
+        UpdateButton.IsEnabled = false;
+        try
+        {
             MainWindow.Instance?.ShowUpdateCard(asset);
             // Capsule: silent service update first (no UAC, no
             // installer window, GUI relaunched by the watchdog);
             // /passive installer only as fallback.
             void Progress(string stage, int percent) =>
                 DispatcherQueue.TryEnqueue(() =>
-                    UpdateButton.Content = percent >= 0
+                    UpdateButtonText.Text = percent >= 0
                         ? $"{stage} {percent}%" : $"{stage}…");
             if (await UpdateChecker.TrySilentUpdateAsync(asset, Progress))
             {
@@ -100,10 +150,12 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex)
         {
             MainWindow.ShowToast(InfoBarSeverity.Error, ex.Message);
+            UpdateButtonText.Text =
+                $"发现新版本 v{asset.Version}，点击更新";
         }
         finally
         {
-            UpdateButton.Content = original;
+            _updateBusy = false;
             UpdateButton.IsEnabled = true;
         }
     }

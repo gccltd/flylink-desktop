@@ -7,8 +7,12 @@ namespace FlinkVPN.WinUI.Services;
 
 /// <summary>
 /// Auto-update, C# port of the Compose shell's UpdateChecker +
-/// UpdateInstaller (Yi 2026-12-23): GitHub Releases is the channel;
-/// the settings capsule downloads the MSI asset, verifies its
+/// UpdateInstaller (Yi 2026-12-23): the official-site manifest
+/// (https://flinkvpn.com/version.json) is tried first and GitHub
+/// Releases second (v0.2.7 -- direct api.github.com access is
+/// unreliable for many users, and a swallowed failure used to
+/// misreport "already the latest"); the settings capsule
+/// downloads the MSI asset, verifies its
 /// SHA-256 against the release digest, verifies Authenticode
 /// (Valid formal certificate, or untrusted-chain status with the
 /// pinned self-signed signer thumbprint), and only then starts
@@ -33,50 +37,256 @@ public static class UpdateChecker
     public sealed record UpdateAsset(string Version, string Name, string Url,
         string? Sha256, long SizeBytes, string? Notes = null);
 
-    public static async Task<UpdateAsset?> CheckLatestAsync(
+    /// <summary>Three-state check result: a failed check is its
+    /// own state with a plain-language reason, never collapsed
+    /// into "already the latest" (the v0.2.5 misreport).</summary>
+    public enum UpdateCheckState { Available, UpToDate, Failed }
+
+    public sealed record UpdateCheckResult(UpdateCheckState State,
+        UpdateAsset? Asset = null, string? Error = null)
+    {
+        public static UpdateCheckResult Available(UpdateAsset asset) =>
+            new(UpdateCheckState.Available, asset);
+        public static readonly UpdateCheckResult UpToDate =
+            new(UpdateCheckState.UpToDate);
+        public static UpdateCheckResult Failed(string error) =>
+            new(UpdateCheckState.Failed, Error: error);
+    }
+
+    private const string WebsiteManifestUrl =
+        "https://flinkvpn.com/version.json";
+    private const string GitHubLatestUrl =
+        "https://api.github.com/repos/gccltd/flylink-desktop/releases/latest";
+    private static readonly TimeSpan MetadataTimeout =
+        TimeSpan.FromSeconds(10);
+
+    /// <summary>Check for an update: official-site manifest
+    /// first, GitHub API second, 10s each; the first source that
+    /// answers decides. Both failing is Failed with both
+    /// reasons, so the UI can say 检查失败，点击重试.</summary>
+    public static async Task<UpdateCheckResult> CheckAsync(
         CancellationToken ct = default)
     {
+        string websiteError;
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get,
-                "https://api.github.com/repos/gccltd/flylink-desktop/releases/latest");
-            req.Headers.UserAgent.ParseAdd("FlinkVPN-WinUI");
-            using var resp = await Http.SendAsync(req, ct);
-            if (!resp.IsSuccessStatusCode) return null;
-            using var doc = JsonDocument.Parse(
-                await resp.Content.ReadAsStringAsync(ct));
-            var tag = doc.RootElement.GetProperty("tag_name").GetString();
-            var latest = tag?.TrimStart('v');
-            // Semver compare: only a strictly newer release is an
-            // update (was string equality vs default 1.0.0, so it
-            // always "updated" to an older MSI).
-            if (latest == null ||
-                !Version.TryParse(latest, out var latestV) ||
-                !Version.TryParse(CurrentVersion, out var currentV) ||
-                latestV <= currentV) return null;
-            if (!doc.RootElement.TryGetProperty("assets", out var assets))
-                return null;
+            var json = await FetchMetadataAsync(WebsiteManifestUrl, ct);
+            return ParseWebsiteManifest(json, CurrentVersion);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            websiteError = Reason(ex);
+        }
+        try
+        {
+            var json = await FetchMetadataAsync(GitHubLatestUrl, ct);
+            return ParseGitHubRelease(json, CurrentVersion);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return UpdateCheckResult.Failed(
+                $"官网：{websiteError}；GitHub：{Reason(ex)}");
+        }
+    }
+
+    private static string Reason(Exception ex) => ex switch
+    {
+        TimeoutException => "连接超时",
+        HttpRequestException http when http.StatusCode != null =>
+            $"服务器返回 {(int)http.StatusCode.Value}",
+        HttpRequestException => "无法连接",
+        InvalidOperationException invalid => invalid.Message,
+        _ => "返回内容无法解析",
+    };
+
+    private static async Task<string> FetchMetadataAsync(string url,
+        CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource
+            .CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(MetadataTimeout);
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.UserAgent.ParseAdd("FlinkVPN-WinUI");
+        try
+        {
+            using var resp = await Http.SendAsync(req, timeout.Token);
+            if (!resp.IsSuccessStatusCode)
+                throw new HttpRequestException(
+                    $"HTTP {(int)resp.StatusCode}", null, resp.StatusCode);
+            return await resp.Content.ReadAsStringAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+            when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException();
+        }
+    }
+
+    /// <summary>Parse the official-site manifest (schemaVersion
+    /// 1). Throws InvalidOperationException with a plain reason
+    /// on any schema/asset problem so the caller falls back to
+    /// GitHub; a newer version without a usable Windows asset
+    /// is a failure, not "up to date". The manifest sha256 feeds
+    /// the same verification chain as the GitHub digest.</summary>
+    internal static UpdateCheckResult ParseWebsiteManifest(string json,
+        string currentVersion)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("schemaVersion", out var schema) ||
+            schema.ValueKind != JsonValueKind.Number ||
+            !schema.TryGetInt32(out var schemaVersion) ||
+            schemaVersion != 1 ||
+            !root.TryGetProperty("product", out var product) ||
+            Str(product) != "flinkvpn-desktop")
+            throw new InvalidOperationException("版本信息格式不对");
+        var latest = root.TryGetProperty("version", out var v)
+            ? Str(v)?.TrimStart('v') : null;
+        if (!IsNewer(latest, currentVersion, out var isNewer))
+            throw new InvalidOperationException("版本号无法解析");
+        if (!isNewer) return UpdateCheckResult.UpToDate;
+        if (!root.TryGetProperty("assets", out var assets) ||
+            !assets.TryGetProperty("windows", out var win))
+            throw new InvalidOperationException("缺少 Windows 安装包信息");
+        var name = Path.GetFileName(
+            win.TryGetProperty("name", out var n) ? Str(n) ?? "" : "");
+        var url = win.TryGetProperty("url", out var u)
+            ? Str(u) ?? "" : "";
+        var sha = win.TryGetProperty("sha256", out var d)
+            ? Str(d) : null;
+        var size = win.TryGetProperty("size", out var sz) &&
+                   sz.TryGetInt64(out var sizeValue) ? sizeValue : 0;
+        if (!name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps ||
+            !IsSha256(sha))
+            throw new InvalidOperationException("Windows 安装包信息不完整");
+        string? notes = null;
+        if (root.TryGetProperty("notes", out var notesEl))
+            notes = (notesEl.TryGetProperty("zh", out var zh)
+                        ? Str(zh) : null)
+                    ?? (notesEl.TryGetProperty("en", out var en)
+                        ? Str(en) : null);
+        return UpdateCheckResult.Available(
+            new UpdateAsset(latest!, name, url, sha, size, notes));
+    }
+
+    /// <summary>Parse a GitHub latest-release response (the
+    /// fallback source). Same contract as the website parser.</summary>
+    internal static UpdateCheckResult ParseGitHubRelease(string json,
+        string currentVersion)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var latest = root.TryGetProperty("tag_name", out var tag)
+            ? Str(tag)?.TrimStart('v') : null;
+        if (!IsNewer(latest, currentVersion, out var isNewer))
+            throw new InvalidOperationException("版本号无法解析");
+        if (!isNewer) return UpdateCheckResult.UpToDate;
+        if (root.TryGetProperty("assets", out var assets))
+        {
             foreach (var asset in assets.EnumerateArray())
             {
-                var name = asset.GetProperty("name").GetString() ?? "";
-                if (!name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
+                var name = Path.GetFileName(
+                    asset.TryGetProperty("name", out var n)
+                        ? Str(n) ?? "" : "");
+                if (!name.EndsWith(".msi",
+                        StringComparison.OrdinalIgnoreCase))
                     continue;
-                var url = asset.GetProperty("browser_download_url")
-                    .GetString() ?? "";
+                var url = asset.TryGetProperty("browser_download_url",
+                        out var u) ? Str(u) ?? "" : "";
                 var digest = asset.TryGetProperty("digest", out var d)
-                    ? d.GetString()?.Replace("sha256:", "") : null;
-                var size = asset.TryGetProperty("size", out var s)
-                    ? s.GetInt64() : 0;
-                var notes = doc.RootElement.TryGetProperty("body", out var b)
-                    ? b.GetString() : null;
-                return new UpdateAsset(latest, name, url, digest, size, notes);
+                    ? Str(d)?.Replace("sha256:", "") : null;
+                var size = asset.TryGetProperty("size", out var sz) &&
+                           sz.TryGetInt64(out var sizeValue)
+                    ? sizeValue : 0;
+                if (url.Length == 0 || !IsSha256(digest))
+                    throw new InvalidOperationException(
+                        "Windows 安装包信息不完整");
+                var notes = root.TryGetProperty("body", out var b)
+                    ? Str(b) : null;
+                return UpdateCheckResult.Available(
+                    new UpdateAsset(latest!, name, url, digest, size,
+                        notes));
             }
-            return null;
         }
-        catch
+        throw new InvalidOperationException("缺少 Windows 安装包信息");
+    }
+
+    private static string? Str(JsonElement element) =>
+        element.ValueKind == JsonValueKind.String
+            ? element.GetString() : null;
+
+    /// <summary>Semver compare: only a strictly newer release is
+    /// an update. False return = unparsable version.</summary>
+    private static bool IsNewer(string? latest, string currentVersion,
+        out bool isNewer)
+    {
+        isNewer = false;
+        if (latest == null ||
+            !Version.TryParse(latest, out var latestV) ||
+            !Version.TryParse(currentVersion, out var currentV))
+            return false;
+        isNewer = latestV > currentV;
+        return true;
+    }
+
+    private static bool IsSha256(string? value) =>
+        value is { Length: 64 } &&
+        value.All(c => char.IsAsciiHexDigit(c));
+
+    /// <summary>Offline parser checks (FLINK_SELFTEST): website
+    /// manifest and GitHub fixtures across the three states.</summary>
+    public static bool SelfTest()
+    {
+        var sha = new string('a', 64);
+        var manifest = $$"""
+            {"schemaVersion":1,"product":"flinkvpn-desktop",
+             "version":"0.2.7","tag":"v0.2.7",
+             "notes":{"zh":"更新说明","en":"notes"},
+             "assets":{"windows":{"name":"FlinkVPN-0.2.7.msi",
+               "url":"https://flinkvpn.com/dl/FlinkVPN-0.2.7.msi",
+               "sha256":"{{sha}}","size":123}}}
+            """;
+        var available = ParseWebsiteManifest(manifest, "0.2.6");
+        var upToDate = ParseWebsiteManifest(manifest, "0.2.7");
+        var github = $$"""
+            {"tag_name":"v0.2.7","body":"notes","assets":[
+             {"name":"FlinkVPN-0.2.7.msi",
+              "browser_download_url":"https://github.com/x/FlinkVPN-0.2.7.msi",
+              "digest":"sha256:{{sha}}","size":123}]}
+            """;
+        var ghAvailable = ParseGitHubRelease(github, "0.2.6");
+        bool Throws(Func<UpdateCheckResult> parse)
         {
-            return null;
+            try { parse(); return false; }
+            catch (InvalidOperationException) { return true; }
         }
+        return available.State == UpdateCheckState.Available
+            && available.Asset?.Version == "0.2.7"
+            && available.Asset?.Sha256 == sha
+            && available.Asset?.Notes == "更新说明"
+            && upToDate.State == UpdateCheckState.UpToDate
+            && ghAvailable.State == UpdateCheckState.Available
+            && ghAvailable.Asset?.Sha256 == sha
+            // Wrong product / missing digest / http asset URL are
+            // source failures (fallback), never "up to date".
+            && Throws(() => ParseWebsiteManifest(
+                manifest.Replace("flinkvpn-desktop", "other"), "0.2.6"))
+            && Throws(() => ParseWebsiteManifest(
+                manifest.Replace(sha, "xyz"), "0.2.6"))
+            && Throws(() => ParseWebsiteManifest(
+                manifest.Replace("https://", "http://"), "0.2.6"))
+            && Throws(() => ParseGitHubRelease(
+                "{\"tag_name\":\"v0.2.7\",\"assets\":[]}", "0.2.6"));
     }
 
     /// <summary>Download → verify → launch. Progress reports

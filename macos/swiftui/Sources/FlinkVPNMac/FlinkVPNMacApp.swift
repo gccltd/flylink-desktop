@@ -81,7 +81,7 @@ struct FlinkVPNApp: App {
                 .frame(minWidth: 1020, minHeight: 700)
                 .preferredColorScheme(appearance.theme.colorScheme)
                 .foregroundStyle(Color.primary)
-                .onAppear { state.restore() }
+                .onAppear { state.restore(); AppUpdater.shared.startAutoCheck() }
         }
         .windowStyle(.hiddenTitleBar)
         MenuBarExtra {
@@ -2337,6 +2337,9 @@ struct SettingsView: View {
                 }
             }
         }
+        // Opening Settings checks once (v0.2.7); auto-check
+        // rules keep it from disturbing an update in flight.
+        .onAppear { updater.checkOnSettingsOpen() }
     }
     private func settingRow<Accessory: View>(icon: String, title: String, sub: String?,
                                              @ViewBuilder accessory: () -> Accessory) -> some View {
@@ -2365,7 +2368,14 @@ struct SettingsView: View {
         case .verifying: return tr("校验中…", "Verifying…")
         case .ready: return tr("重启并安装", "Restart & install")
         case .installing: return tr("正在重启…", "Restarting…")
-        case .failed: return tr("重试", "Retry")
+        case .failed(_, _, let retryDownload, let retryInstall):
+            // Check failure (not download/install): say so, and
+            // that tapping retries -- never "latest version".
+            if !retryDownload && !retryInstall {
+                return tr("检查失败，点击重试",
+                          "Check failed, tap to retry")
+            }
+            return tr("重试", "Retry")
         }
     }
     private var updateButtonDisabled: Bool {

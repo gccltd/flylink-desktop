@@ -181,7 +181,7 @@
                         CornerRadius="20" Padding="28,11" FontWeight="Normal">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <controls:LucideIcon Icon="Download" Width="16" Height="16" Stroke="White" VerticalAlignment="Center" />
-                        <TextBlock Text="下载更新" VerticalAlignment="Center" />
+                        <TextBlock x:Name="UpdateButtonText" Text="下载更新" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <TextBlock x:Name="VersionText" Grid.Column="1" Text="版本 —" FontSize="12"

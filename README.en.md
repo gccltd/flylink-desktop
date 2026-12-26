@@ -8,7 +8,7 @@
 
 Desktop client for FlinkVPN · Windows / macOS released
 
-### [⬇ Download for Windows v0.2.6](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.6/FlinkVPN-0.2.6.msi)
+### [⬇ Download for Windows v0.2.7](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.7/FlinkVPN-0.2.7.msi)
 
 [All releases](https://github.com/gccltd/flylink-desktop/releases) ·
 [Website](https://flinkvpn.com) ·
@@ -17,9 +17,9 @@ Desktop client for FlinkVPN · Windows / macOS released
 
 [![Release](https://img.shields.io/github/v/release/gccltd/flylink-desktop)](https://github.com/gccltd/flylink-desktop/releases/latest)
 
-> Status: Windows v0.2.6 is available for download; a production
+> Status: Windows v0.2.7 is available for download; a production
 > account can connect to production nodes (production grant is
-> open); macOS v0.2.6 is released (ad-hoc signed, not notarized). Project license not yet declared;
+> open); macOS v0.2.7 is released (ad-hoc signed, not notarized). Project license not yet declared;
 > commercial distribution is pending license review.
 
 </div>
@@ -58,8 +58,8 @@ Launch at login, Kill Switch, system/light/dark themes, standard/large font size
 
 | Platform | Status | Download |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | v0.2.6 released | [FlinkVPN-0.2.6.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.6/FlinkVPN-0.2.6.msi) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.6)) |
-| macOS 13+ (Intel / Apple silicon) | v0.2.6 released (ad-hoc signed, not notarized, no PacketTunnel, entitlement not yet granted) | [FlinkVPN-mac-0.2.6.dmg](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.6/FlinkVPN-mac-0.2.6.dmg) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.6)) |
+| Windows 10 / 11 x64 | v0.2.7 released | [FlinkVPN-0.2.7.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.7/FlinkVPN-0.2.7.msi) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.7)) |
+| macOS 13+ (Intel / Apple silicon) | v0.2.7 released (ad-hoc signed, not notarized, no PacketTunnel, entitlement not yet granted) | [FlinkVPN-mac-0.2.7.dmg](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.7/FlinkVPN-mac-0.2.7.dmg) (with `.sha256`, see [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.7)) |
 
 The website download section links here; files are served by GitHub Releases: <https://flinkvpn.com>
 
