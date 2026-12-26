@@ -157,6 +157,15 @@
                     <SolidColorBrush x:Key="ChipPurpleBgBrush" Color="#F3E8FF" />
                     <SolidColorBrush x:Key="ChipGreenBgBrush" Color="#E0F5EC" />
                     <SolidColorBrush x:Key="ChipGreyBgBrush" Color="#80EAF2FF" />
+                    <!-- Drawer/toast overlays: near-opaque so content
+                         behind does not ghost through. Must stay
+                         theme resources - hardcoded light fills with
+                         theme-white text were unreadable in dark
+                         (Yi 2026-12-26 split-rules drawer). -->
+                    <LinearGradientBrush x:Key="DrawerBrush" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#E6FFFFFF" Offset="0" /><GradientStop Color="#CCF2F8FF" Offset="1" /></LinearGradientBrush>
+                    <LinearGradientBrush x:Key="ToastBrush" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#D9FFFFFF" Offset="0" /><GradientStop Color="#BFF2F8FF" Offset="1" /></LinearGradientBrush>
+                    <SolidColorBrush x:Key="WarningTextBrush" Color="#8A5A00" />
+                    <SolidColorBrush x:Key="WarningBorderBrush" Color="#F2D8A7" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <LinearGradientBrush x:Key="ShellBrush" StartPoint="0,0" EndPoint="0,1">
@@ -195,6 +204,10 @@
                     <SolidColorBrush x:Key="ChipPurpleBgBrush" Color="#2E2145" />
                     <SolidColorBrush x:Key="ChipGreenBgBrush" Color="#123528" />
                     <SolidColorBrush x:Key="ChipGreyBgBrush" Color="#22334A" />
+                    <LinearGradientBrush x:Key="DrawerBrush" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#F21E3049" Offset="0" /><GradientStop Color="#E614263F" Offset="1" /></LinearGradientBrush>
+                    <LinearGradientBrush x:Key="ToastBrush" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#E61E3049" Offset="0" /><GradientStop Color="#D914263F" Offset="1" /></LinearGradientBrush>
+                    <SolidColorBrush x:Key="WarningTextBrush" Color="#F2C879" />
+                    <SolidColorBrush x:Key="WarningBorderBrush" Color="#7A5E1A" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
