@@ -438,11 +438,21 @@ public sealed partial class NodesPage : Page
             viaNode => _draftFallback = viaNode ? "proxy" : "direct"));
     }
 
+    // Drawer rows are built in code, so theme colours are picked
+    // here (same pattern as the mode buttons above). Hardcoded
+    // light values left pale chips/dividers on the dark drawer.
+    private static SolidColorBrush ThemeBrush(
+        (byte R, byte G, byte B) light, (byte R, byte G, byte B) dark)
+    {
+        var c = SettingsStore.IsDark ? dark : light;
+        return new SolidColorBrush(
+            Windows.UI.Color.FromArgb(255, c.R, c.G, c.B));
+    }
+
     private static Border DrawerDivider() => new()
     {
         Height = 1,
-        Background = new SolidColorBrush(
-            Windows.UI.Color.FromArgb(255, 0xDC, 0xE6, 0xF2)),
+        Background = ThemeBrush((0xDC, 0xE6, 0xF2), (0x26, 0x36, 0x4C)),
     };
 
     private static Grid DrawerRow(int index, string label, string detail,
@@ -463,16 +473,14 @@ public sealed partial class NodesPage : Page
         var badge = new Border
         {
             Width = 26, Height = 26, CornerRadius = new CornerRadius(13),
-            Background = new SolidColorBrush(
-                Windows.UI.Color.FromArgb(255, 0xEA, 0xF2, 0xFF)),
+            Background = ThemeBrush((0xEA, 0xF2, 0xFF), (0x1D, 0x33, 0x52)),
             VerticalAlignment = VerticalAlignment.Top,
             Child = new TextBlock
             {
                 Text = index.ToString(), FontSize = 13,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = new SolidColorBrush(
-                    Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF)),
+                Foreground = ThemeBrush((0x15, 0x5C, 0xFF), (0x7F, 0xB2, 0xFF)),
             },
         };
         grid.Children.Add(badge);
@@ -489,8 +497,7 @@ public sealed partial class NodesPage : Page
             {
                 Text = detail, FontSize = 13,
                 Margin = new Thickness(0, 2, 0, 0),
-                Foreground = new SolidColorBrush(
-                    Windows.UI.Color.FromArgb(255, 0x89, 0x93, 0xA3)),
+                Foreground = ThemeBrush((0x89, 0x93, 0xA3), (0x9F, 0xB0, 0xC3)),
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
         var chipRow = new StackPanel
@@ -502,15 +509,15 @@ public sealed partial class NodesPage : Page
         {
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 2, 8, 2),
-            Background = new SolidColorBrush(direct
-                ? Windows.UI.Color.FromArgb(255, 0xE3, 0xF5, 0xEC)
-                : Windows.UI.Color.FromArgb(255, 0xEA, 0xF2, 0xFF)),
+            Background = direct
+                ? ThemeBrush((0xE3, 0xF5, 0xEC), (0x12, 0x35, 0x28))
+                : ThemeBrush((0xEA, 0xF2, 0xFF), (0x1D, 0x33, 0x52)),
             Child = new TextBlock
             {
                 Text = direct ? "直连" : "走节点", FontSize = 12,
-                Foreground = new SolidColorBrush(direct
-                    ? Windows.UI.Color.FromArgb(255, 0x00, 0x87, 0x5D)
-                    : Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF)),
+                Foreground = direct
+                    ? ThemeBrush((0x00, 0x87, 0x5D), (0x4A, 0xDE, 0x80))
+                    : ThemeBrush((0x15, 0x5C, 0xFF), (0x7F, 0xB2, 0xFF)),
             },
         });
         if (count.Length > 0)
@@ -518,8 +525,7 @@ public sealed partial class NodesPage : Page
             {
                 Text = count, FontSize = 13,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = new SolidColorBrush(
-                    Windows.UI.Color.FromArgb(255, 0x89, 0x93, 0xA3)),
+                Foreground = ThemeBrush((0x89, 0x93, 0xA3), (0x9F, 0xB0, 0xC3)),
             });
         texts.Children.Add(chipRow);
         Grid.SetColumn(texts, 1);
