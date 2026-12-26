@@ -440,7 +440,11 @@ func checkNested(node *yamlNode, depth int) error {
 	switch {
 	case node.isMap:
 		for _, key := range node.order {
-			if localDangerousKeys[key] || !localNestedKeyShape.MatchString(key) {
+			// nameserver-policy keys are domain patterns
+			// (+.lan); everything else keeps the plain shape.
+			if localDangerousKeys[key] ||
+				(!localNestedKeyShape.MatchString(key) &&
+					!localDomainPattern.MatchString(key)) {
 				return localFail("key %q not allowed", key)
 			}
 			if err := checkNested(node.fields[key], depth+1); err != nil {

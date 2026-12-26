@@ -162,9 +162,9 @@ func (p Plan) Validate() error {
 	if p.KillSwitch.TunIfIndex < 0 {
 		return errors.New("nettx: kill switch TUN interface index is negative")
 	}
-	if p.KillSwitch.DNSGuard && p.KillSwitch.TunIfIndex <= 0 {
-		return errors.New("nettx: DNS guard requires the TUN interface index")
-	}
+	// DNSGuard without TunIfIndex is not a Validate error: a
+	// journaled plan must stay recoverable, and enabling fails
+	// closed at rule construction (BuildDNSGuardRules) instead.
 	return nil
 }
 
