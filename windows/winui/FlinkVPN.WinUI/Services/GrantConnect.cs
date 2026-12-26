@@ -20,6 +20,8 @@ public static class GrantConnect
     private const string KeyName = "FlyLink-DeviceKey-v1";
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
+
     private sealed record DeviceKey(string Grade, string X, string Y, string Fingerprint);
 
     public static async Task<string> ConnectAsync(CancellationToken ct = default)
@@ -41,7 +43,7 @@ public static class GrantConnect
                 state.ObserveEngineState("CONNECTED");
                 return "CONNECTED";
             }
-            if (hello.EngineState == "BUSY") throw new InvalidOperationException("连接服务忙，请稍后再试。(ENGINE_BUSY)");
+            if (hello.EngineState == "BUSY") throw new InvalidOperationException(Tr("连接服务忙，请稍后再试。(ENGINE_BUSY)", "The connection service is busy. Please try again later (ENGINE_BUSY)."));
         }
         else if (await ipc.StatusAsync(ct) == "CONNECTED")
         {
@@ -76,13 +78,14 @@ public static class GrantConnect
             }
         }
         state.SelectedNodeId = originalSelected;
-        throw last ?? new InvalidOperationException("连接失败，请重试。");
+        throw last ?? new InvalidOperationException(Tr("连接失败，请重试。", "Connection failed. Please try again."));
     }
 
     private static bool IsSwitchable(Exception ex)
     {
         var m = ex.Message;
         return !(m.Contains("NOT_SIGNED_IN") || m.Contains("登录已过期")
+            || m.Contains("sign-in has expired")
             || m.Contains("SPLIT_MODE")
             || m.Contains("KILL_SWITCH") || m.Contains("OTHER_TUN")
             || m.Contains("ENGINE_BINARY") || m.Contains("NO_NODE")
@@ -104,7 +107,7 @@ public static class GrantConnect
         if (selected == null)
         {
             // First connect: check availability, fastest first.
-            MainWindow.ShowProgressToast("正在检查可用节点…");
+            MainWindow.ShowProgressToast(Tr("正在检查可用节点…", "Checking available nodes…"));
             try { await LatencyProbe.ProbeAllAsync(nodes, null, ct); }
             catch { /* fall through with whatever measured */ }
             return nodes.OrderBy(LatencyMs).Take(4).ToList();
@@ -125,7 +128,7 @@ public static class GrantConnect
 
         if (string.IsNullOrEmpty(state.AccessToken) &&
             string.IsNullOrEmpty(state.RefreshToken))
-            throw new InvalidOperationException("还不能连接：请先登录。(NOT_SIGNED_IN)");
+            throw new InvalidOperationException(Tr("还不能连接：请先登录。(NOT_SIGNED_IN)", "Can't connect yet: please sign in first (NOT_SIGNED_IN)."));
         // The access token lives only in memory and dies in
         // minutes (web 15min); account sync refreshes it, the
         // connect chain used to present it dead and surface
@@ -135,17 +138,17 @@ public static class GrantConnect
         if (!await AccountSync.EnsureAccessTokenFreshAsync(ct) ||
             string.IsNullOrEmpty(state.AccessToken))
             throw new InvalidOperationException(
-                "还不能连接：登录已过期，请重新登录。(unauthorized)");
+                Tr("还不能连接：登录已过期，请重新登录。(unauthorized)", "Can't connect yet: your sign-in has expired. Please sign in again (unauthorized)."));
         var node = state.Nodes.FirstOrDefault(n => n.Id == state.SelectedNodeId)
             ?? state.Nodes.FirstOrDefault(n => !n.Info);
         if (node == null || node.Info)
-            throw new InvalidOperationException("还不能连接：没有可用的节点。(NO_NODE_SELECTED)");
+            throw new InvalidOperationException(Tr("还不能连接：没有可用的节点。(NO_NODE_SELECTED)", "Can't connect yet: no node is available (NO_NODE_SELECTED)."));
         var nodeId = string.IsNullOrEmpty(node.GrantNodeId) ? node.Id : node.GrantNodeId;
         if (string.IsNullOrEmpty(nodeId))
-            throw new InvalidOperationException("还不能连接：节点缺少授权标识。(NODE_ID_UNAVAILABLE)");
+            throw new InvalidOperationException(Tr("还不能连接：节点缺少授权标识。(NODE_ID_UNAVAILABLE)", "Can't connect yet: this node has no authorization ID (NODE_ID_UNAVAILABLE)."));
         var mode = SettingsStore.Current.Mode;
         if (mode is not ("auto" or "global" or "rule"))
-            throw new InvalidOperationException("连接失败：分流模式不识别。(SPLIT_MODE_UNKNOWN)");
+            throw new InvalidOperationException(Tr("连接失败：分流模式不识别。(SPLIT_MODE_UNKNOWN)", "Connection failed: unrecognized split-routing mode (SPLIT_MODE_UNKNOWN)."));
         // Fail-closed split check before the Grant chain (Compose
         // validateSplitIntent): edited rules must project cleanly,
         // e.g. an enabled GeoIP rule without staged geo data stops
@@ -190,7 +193,7 @@ public static class GrantConnect
                     if (st != "CONNECTED")
                     {
                         try { await ipc.StopEngineAsync(ct); } catch { }
-                        throw new InvalidOperationException("连接失败：引擎未确认连接。(START_NOT_CONNECTED)");
+                        throw new InvalidOperationException(Tr("连接失败：引擎未确认连接。(START_NOT_CONNECTED)", "Connection failed: the engine did not confirm the connection (START_NOT_CONNECTED)."));
                     }
                     state.SelectedNodeId = node.Id;
                     state.SelectedNodeName = node.Name;
@@ -237,7 +240,7 @@ public static class GrantConnect
                 n => n.Id == state.SelectedNodeId);
             if (node == null)
                 throw new InvalidOperationException(
-                    "所选节点已失效，请同步订阅后重新选择。(LOCAL_NODE_VANISHED)");
+                    Tr("所选节点已失效，请同步订阅后重新选择。(LOCAL_NODE_VANISHED)", "The selected node is no longer available. Sync your subscription and choose again (LOCAL_NODE_VANISHED)."));
         }
         else
         {
@@ -245,10 +248,10 @@ public static class GrantConnect
         }
         if (node == null)
             throw new InvalidOperationException(
-                "还不能连接：请先选择一个节点，再点连接。(NO_NODE_SELECTED)");
+                Tr("还不能连接：请先选择一个节点，再点连接。(NO_NODE_SELECTED)", "Can't connect yet: choose a node first, then tap Connect (NO_NODE_SELECTED)."));
         if (node.Info)
             throw new InvalidOperationException(
-                "这个节点暂时不能连接，请同步订阅后重试或换一个节点。(LOCAL_NODE_UNAVAILABLE)");
+                Tr("这个节点暂时不能连接，请同步订阅后重试或换一个节点。(LOCAL_NODE_UNAVAILABLE)", "This node can't connect right now. Sync your subscription and try again, or choose another node (LOCAL_NODE_UNAVAILABLE)."));
 
         var intent = await SubLinkLocal.BuildIntentAsync(
             node.Id, node.Name,
@@ -263,7 +266,7 @@ public static class GrantConnect
                 try { await ipc.StopEngineAsync(ct); } catch { }
                 state.ObserveEngineState("DISCONNECTED");
                 throw new InvalidOperationException(
-                    "连接没有成功，当前未连接，请稍后再试。(START_NOT_CONNECTED)");
+                    Tr("连接没有成功，当前未连接，请稍后再试。(START_NOT_CONNECTED)", "The connection did not succeed and you are not connected. Please try again later (START_NOT_CONNECTED)."));
             }
             state.SelectedNodeId = node.Id;
             state.SelectedNodeName = node.Name;
@@ -291,37 +294,53 @@ public static class GrantConnect
         {
             "LOCAL_CONFIG_INVALID" or "CONFIG_INVALID" or
             "CONFIG_UPLOAD_INVALID" or "CONFIG_DIGEST_MISMATCH" =>
-                "连接准备没有通过检查，当前未连接，请重新点连接。",
+                Tr("连接准备没有通过检查，当前未连接，请重新点连接。",
+                    "Connection setup did not pass its checks and you are not connected. Please tap Connect again."),
             "CONFIG_PROJECTION_INVALID" =>
-                "节点连接信息不完整（节点地址未解析），当前未连接，请同步订阅后重试。",
+                Tr("节点连接信息不完整（节点地址未解析），当前未连接，请同步订阅后重试。",
+                    "This node's connection details are incomplete (its address could not be resolved) and you are not connected. Sync your subscription and try again."),
             "ENGINE_NOT_CONFIGURED" or "ENGINE_NOT_READY" =>
-                "连接服务尚未就绪，当前未连接，请稍后再试。",
+                Tr("连接服务尚未就绪，当前未连接，请稍后再试。",
+                    "The connection service is not ready yet and you are not connected. Please try again later."),
             "KILL_SWITCH_NOT_ENABLED" =>
-                "断网保护还没有就绪，当前未连接，请稍后再试。",
+                Tr("断网保护还没有就绪，当前未连接，请稍后再试。",
+                    "Kill switch protection is not ready yet and you are not connected. Please try again later."),
             "OTHER_TUN_ACTIVE" =>
-                "检测到其他代理软件（如 Clash）接管了网络，请先关闭它的 TUN 模式再连接。",
+                Tr("检测到其他代理软件（如 Clash）接管了网络，请先关闭它的 TUN 模式再连接。",
+                    "Another proxy app (such as Clash) has taken over the network. Turn off its TUN mode, then connect."),
             "ENGINE_HEALTH_FAILED" =>
-                "连接引擎启动后没有响应，当前未连接，请稍后再试。",
+                Tr("连接引擎启动后没有响应，当前未连接，请稍后再试。",
+                    "The connection engine stopped responding after starting and you are not connected. Please try again later."),
             "ENGINE_START_FAILED" =>
-                "连接引擎启动失败，当前未连接，请稍后再试。",
+                Tr("连接引擎启动失败，当前未连接，请稍后再试。",
+                    "The connection engine failed to start and you are not connected. Please try again later."),
             "ENGINE_BINARY_MISSING" or "ENGINE_BINARY_HASH_MISMATCH" =>
-                "连接组件缺失或损坏，当前未连接，请重新安装 FlinkVPN 后再试。",
+                Tr("连接组件缺失或损坏，当前未连接，请重新安装 FlinkVPN 后再试。",
+                    "A connection component is missing or damaged and you are not connected. Reinstall FlinkVPN and try again."),
             "TUN_FAILED" or "TUN_MODE_UNSUPPORTED" =>
-                "虚拟网卡创建失败，当前未连接，请稍后再试。",
+                Tr("虚拟网卡创建失败，当前未连接，请稍后再试。",
+                    "The virtual network adapter could not be created and you are not connected. Please try again later."),
             "NETTX_FAILED" or "GATEWAY_DISCOVERY_FAILED" =>
-                "网络路由设置失败，当前未连接，请稍后再试。",
+                Tr("网络路由设置失败，当前未连接，请稍后再试。",
+                    "Network routing could not be set up and you are not connected. Please try again later."),
             "RECOVERY_REQUIRED" =>
-                "上次连接残留还没有清理完，当前未连接，请稍后再试。",
+                Tr("上次连接残留还没有清理完，当前未连接，请稍后再试。",
+                    "Cleanup from the previous connection is not finished and you are not connected. Please try again later."),
             "ENGINE_ALREADY_CONNECTED" =>
-                "已经在连接中，请稍候。",
+                Tr("已经在连接中，请稍候。",
+                    "Already connecting. Please wait."),
             "IPC_UNKNOWN_TYPE" or "IPC_VERSION_UNSUPPORTED" =>
-                "客户端版本过旧，请更新 FlinkVPN 后再试。",
+                Tr("客户端版本过旧，请更新 FlinkVPN 后再试。",
+                    "This app version is too old. Update FlinkVPN and try again."),
             "IPC_TIMEOUT" or "IPC_CLOSED" or "IPC_UNAUTHORIZED" or
             "IPC_MESSAGE_TOO_LARGE" or "ENGINE_NOT_RUNNING" =>
-                "连接服务还没有准备好，当前未连接，请稍后再试。",
-            _ => "连接失败，当前未连接，请稍后再试。",
+                Tr("连接服务还没有准备好，当前未连接，请稍后再试。",
+                    "The connection service is not ready yet and you are not connected. Please try again later."),
+            _ => Tr("连接失败，当前未连接，请稍后再试。",
+                    "Connection failed and you are not connected. Please try again later."),
         };
-        return new InvalidOperationException($"{plain}({ex.Code})");
+        return new InvalidOperationException(
+            Tr($"{plain}({ex.Code})", $"{plain} ({ex.Code})"));
     }
 
     // ---- device key (CNG, shared with the Compose shell) ----
@@ -355,7 +374,7 @@ public static class GrantConnect
             }
             catch { /* TPM unavailable: fall through to software */ }
         }
-        throw new InvalidOperationException("连接失败：设备密钥不可用。(DEVICE_KEY_UNAVAILABLE)");
+        throw new InvalidOperationException(Tr("连接失败：设备密钥不可用。(DEVICE_KEY_UNAVAILABLE)", "Connection failed: the device key is unavailable (DEVICE_KEY_UNAVAILABLE)."));
     }
 
     private static DeviceKey Export(CngKey key, string grade)
@@ -364,7 +383,7 @@ public static class GrantConnect
         {
             var blob = key.Export(CngKeyBlobFormat.EccPublicBlob);
             if (blob.Length < 72 || BitConverter.ToInt32(blob, 4) != 32)
-                throw new InvalidOperationException("设备密钥格式异常。");
+                throw new InvalidOperationException(Tr("设备密钥格式异常。", "The device key format is invalid."));
             var x = Base64Url(blob[8..40]);
             var y = Base64Url(blob[40..72]);
             return new DeviceKey(grade, x, y, Sha256Hex(Encoding.UTF8.GetBytes($"{x}.{y}")));
@@ -387,13 +406,13 @@ public static class GrantConnect
                 var sig = ecdsa.SignData(Encoding.UTF8.GetBytes(payload),
                     HashAlgorithmName.SHA256,
                     DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-                if (sig.Length != 64) throw new InvalidOperationException("签名长度异常。");
+                if (sig.Length != 64) throw new InvalidOperationException(Tr("签名长度异常。", "The signature length is invalid."));
                 return Base64Url(sig);
             }
             catch (InvalidOperationException) { throw; }
             catch { /* try next provider */ }
         }
-        throw new InvalidOperationException("连接失败：设备密钥不可用。(DEVICE_KEY_UNAVAILABLE)");
+        throw new InvalidOperationException(Tr("连接失败：设备密钥不可用。(DEVICE_KEY_UNAVAILABLE)", "Connection failed: the device key is unavailable (DEVICE_KEY_UNAVAILABLE)."));
     }
 
     private static string Proof(params (string, string)[] fields) =>
@@ -434,16 +453,16 @@ public static class GrantConnect
         {
             try { resp = await Send(HttpDirect); }
             catch { throw new GrantHttpException("GRANT_SERVICE_UNREACHABLE",
-                "连接失败：授权服务暂时无法连接。(GRANT_SERVICE_UNREACHABLE)"); }
+                Tr("连接失败：授权服务暂时无法连接。(GRANT_SERVICE_UNREACHABLE)", "Connection failed: the authorization service is temporarily unreachable (GRANT_SERVICE_UNREACHABLE).")); }
         }
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
             if (text.Length > 2_097_152)
-                throw new GrantHttpException("GRANT_RESPONSE_TOO_LARGE", "授权服务响应异常。");
+                throw new GrantHttpException("GRANT_RESPONSE_TOO_LARGE", Tr("授权服务响应异常。", "The authorization service returned an invalid response."));
             JsonElement root;
             try { root = JsonDocument.Parse(text).RootElement.Clone(); }
-            catch { throw new GrantHttpException("GRANT_BAD_RESPONSE", "授权服务响应异常。"); }
+            catch { throw new GrantHttpException("GRANT_BAD_RESPONSE", Tr("授权服务响应异常。", "The authorization service returned an invalid response.")); }
             if (!resp.IsSuccessStatusCode)
             {
                 var code = GetString(root, "error", "code") ?? GetString(root, "code")
@@ -458,19 +477,19 @@ public static class GrantConnect
 
     private static string MapError(int status, string code)
     {
-        if (status == 401) return $"还不能连接：登录已过期，请重新登录。({code})";
+        if (status == 401) return Tr($"还不能连接：登录已过期，请重新登录。({code})", $"Can't connect yet: your sign-in has expired. Please sign in again ({code}).");
         return code switch
         {
             "ENTITLEMENT_EXPIRED" or "SUBSCRIPTION_EXPIRED" or "PLAN_EXPIRED"
-                or "GRANT_ENTITLEMENT_EXPIRED" => $"还不能连接：套餐已到期。({code})",
+                or "GRANT_ENTITLEMENT_EXPIRED" => Tr($"还不能连接：套餐已到期。({code})", $"Can't connect yet: your plan has expired ({code})."),
             "TRAFFIC_EXHAUSTED" or "QUOTA_EXHAUSTED" or "ENTITLEMENT_EXHAUSTED"
-                or "GRANT_TRAFFIC_EXHAUSTED" => $"还不能连接：流量已用完。({code})",
+                or "GRANT_TRAFFIC_EXHAUSTED" => Tr($"还不能连接：流量已用完。({code})", $"Can't connect yet: your data allowance is used up ({code})."),
             "DEVICE_LIMIT_EXCEEDED" or "DEVICE_LIMIT" or "MAX_DEVICES_EXCEEDED"
-                => $"还不能连接：设备数量已达上限。({code})",
-            "ACCOUNT_DISABLED" or "ACCOUNT_SUSPENDED" => $"还不能连接：账户已被停用。({code})",
-            "NODE_NOT_ENTITLED" => $"还不能连接：当前套餐不包含这个节点。({code})",
-            _ when status >= 500 => $"连接失败：授权服务暂时不可用。({code})",
-            _ => $"连接失败，请重试。({code})",
+                => Tr($"还不能连接：设备数量已达上限。({code})", $"Can't connect yet: the device limit has been reached ({code})."),
+            "ACCOUNT_DISABLED" or "ACCOUNT_SUSPENDED" => Tr($"还不能连接：账户已被停用。({code})", $"Can't connect yet: this account has been disabled ({code})."),
+            "NODE_NOT_ENTITLED" => Tr($"还不能连接：当前套餐不包含这个节点。({code})", $"Can't connect yet: your current plan does not include this node ({code})."),
+            _ when status >= 500 => Tr($"连接失败：授权服务暂时不可用。({code})", $"Connection failed: the authorization service is temporarily unavailable ({code})."),
+            _ => Tr($"连接失败，请重试。({code})", $"Connection failed. Please try again ({code})."),
         };
     }
 
@@ -491,10 +510,10 @@ public static class GrantConnect
             client_nonce = nonce, issued_at_ms = issuedAt, proof_signature = proof,
         }, null, ct);
         var deviceId = GetString(root, "device_id") ?? GetString(root, "deviceId")
-            ?? throw new GrantHttpException("REGISTER_NO_DEVICE_ID", "设备注册失败。");
+            ?? throw new GrantHttpException("REGISTER_NO_DEVICE_ID", Tr("设备注册失败。", "Device registration failed."));
         var keyId = GetString(root, "device_key_id") ?? GetString(root, "deviceKeyId");
         if (keyId != null && keyId != key.Fingerprint)
-            throw new GrantHttpException("REGISTER_DEVICE_KEY_MISMATCH", "设备注册校验失败。");
+            throw new GrantHttpException("REGISTER_DEVICE_KEY_MISMATCH", Tr("设备注册校验失败。", "Device registration verification failed."));
         SaveDeviceId(key.Fingerprint, deviceId);
         return deviceId;
     }
@@ -522,19 +541,19 @@ public static class GrantConnect
             issued_at_ms = issuedAt, proof_signature = proof,
         }, idempotency, ct);
         var grant = GetString(root, "grant")
-            ?? throw new GrantHttpException("GRANT_MISSING", "授权响应缺少 grant。");
+            ?? throw new GrantHttpException("GRANT_MISSING", Tr("授权响应缺少 grant。", "The authorization response is missing its grant."));
         var projectionText = GetString(root, "config_projection")
             ?? GetString(root, "configProjection")
-            ?? throw new GrantHttpException("CONFIG_PROJECTION_MISSING", "授权响应缺少配置。");
+            ?? throw new GrantHttpException("CONFIG_PROJECTION_MISSING", Tr("授权响应缺少配置。", "The authorization response is missing its configuration."));
         byte[] projection;
         try { projection = Convert.FromBase64String(projectionText); }
         catch
         {
             try { projection = Base64UrlDecode(projectionText); }
-            catch { throw new GrantHttpException("CONFIG_PROJECTION_BAD_BASE64", "配置数据损坏。"); }
+            catch { throw new GrantHttpException("CONFIG_PROJECTION_BAD_BASE64", Tr("配置数据损坏。", "The configuration data is corrupted.")); }
         }
         if (projection.Length is < 1 or > 2 * 1024 * 1024)
-            throw new GrantHttpException("CONFIG_PROJECTION_SIZE", "配置数据大小异常。");
+            throw new GrantHttpException("CONFIG_PROJECTION_SIZE", Tr("配置数据大小异常。", "The configuration data has an invalid size."));
         return new Issued(grant, projection);
     }
 
@@ -547,7 +566,7 @@ public static class GrantConnect
         var challengeId = GetString(p, "challengeId");
         var nonce = GetString(p, "challengeNonce");
         if (string.IsNullOrEmpty(challengeId) || string.IsNullOrEmpty(nonce))
-            throw new InvalidOperationException("连接服务未启动。(PROVISION_NO_CHALLENGE)");
+            throw new InvalidOperationException(Tr("连接服务未启动。(PROVISION_NO_CHALLENGE)", "The connection service has not started (PROVISION_NO_CHALLENGE)."));
         var issuedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var proof = Proof(
             ("v", "1"), ("purpose", "helper-provision"), ("platform", "windows"),
@@ -564,7 +583,7 @@ public static class GrantConnect
         var rp = resp.GetProperty("payload");
         var ok = rp.TryGetProperty("provisioned", out var v) && v.ValueKind == JsonValueKind.True;
         if (!ok || GetString(rp, "deviceId") != deviceId)
-            throw new InvalidOperationException("连接服务未确认设备。(PROVISION_NOT_CONFIRMED)");
+            throw new InvalidOperationException(Tr("连接服务未确认设备。(PROVISION_NOT_CONFIRMED)", "The connection service did not confirm this device (PROVISION_NOT_CONFIRMED)."));
     }
 
     private static readonly Regex Uuid = new(
@@ -577,20 +596,20 @@ public static class GrantConnect
         var session = GetString(p, "session_id") ?? GetString(p, "sessionId") ?? ipc.SessionId;
         var id = GetString(p, "challenge_id") ?? GetString(p, "challengeId");
         var nonce = GetString(p, "challenge_nonce") ?? GetString(p, "challengeNonce");
-        if (string.IsNullOrEmpty(session)) throw new InvalidOperationException("连接服务未启动。(CHALLENGE_NO_SESSION)");
-        if (string.IsNullOrEmpty(id)) throw new InvalidOperationException("连接服务未启动。(CHALLENGE_NO_ID)");
-        if (string.IsNullOrEmpty(nonce)) throw new InvalidOperationException("连接服务未启动。(CHALLENGE_NO_NONCE)");
+        if (string.IsNullOrEmpty(session)) throw new InvalidOperationException(Tr("连接服务未启动。(CHALLENGE_NO_SESSION)", "The connection service has not started (CHALLENGE_NO_SESSION)."));
+        if (string.IsNullOrEmpty(id)) throw new InvalidOperationException(Tr("连接服务未启动。(CHALLENGE_NO_ID)", "The connection service has not started (CHALLENGE_NO_ID)."));
+        if (string.IsNullOrEmpty(nonce)) throw new InvalidOperationException(Tr("连接服务未启动。(CHALLENGE_NO_NONCE)", "The connection service has not started (CHALLENGE_NO_NONCE)."));
         if (!Uuid.IsMatch(session) || !Uuid.IsMatch(id))
-            throw new InvalidOperationException("连接服务版本过旧。(CHALLENGE_WEAK_ID)");
+            throw new InvalidOperationException(Tr("连接服务版本过旧。(CHALLENGE_WEAK_ID)", "The connection service version is too old (CHALLENGE_WEAK_ID)."));
         byte[] nonceBytes;
         try { nonceBytes = Base64UrlDecode(nonce); }
-        catch { throw new InvalidOperationException("连接服务未启动。(CHALLENGE_WEAK_NONCE)"); }
+        catch { throw new InvalidOperationException(Tr("连接服务未启动。(CHALLENGE_WEAK_NONCE)", "The connection service has not started (CHALLENGE_WEAK_NONCE).")); }
         if (nonceBytes.Length < 32)
-            throw new InvalidOperationException("连接服务未启动。(CHALLENGE_WEAK_NONCE)");
+            throw new InvalidOperationException(Tr("连接服务未启动。(CHALLENGE_WEAK_NONCE)", "The connection service has not started (CHALLENGE_WEAK_NONCE)."));
         if (!p.TryGetProperty("expires_at_ms", out var exp) || !exp.TryGetInt64(out var expMs))
-            throw new InvalidOperationException("连接服务未启动。(CHALLENGE_NO_EXPIRY)");
+            throw new InvalidOperationException(Tr("连接服务未启动。(CHALLENGE_NO_EXPIRY)", "The connection service has not started (CHALLENGE_NO_EXPIRY)."));
         if (expMs <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
-            throw new InvalidOperationException("连接验证已过期，请重试。(CHALLENGE_EXPIRED)");
+            throw new InvalidOperationException(Tr("连接验证已过期，请重试。(CHALLENGE_EXPIRED)", "Connection verification has expired. Please try again (CHALLENGE_EXPIRED)."));
         return new Challenge(session, id, nonce);
     }
 
@@ -603,7 +622,7 @@ public static class GrantConnect
             ["sha256"] = Sha256Hex(projection),
         }, ct);
         var stagingId = GetString(begin.GetProperty("payload"), "stagingId")
-            ?? throw new InvalidOperationException("配置上传失败。(CONFIG_BEGIN_NO_ID)");
+            ?? throw new InvalidOperationException(Tr("配置上传失败。(CONFIG_BEGIN_NO_ID)", "Configuration upload failed (CONFIG_BEGIN_NO_ID)."));
         try
         {
             const int chunkSize = 16 * 1024;

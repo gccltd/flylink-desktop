@@ -54,6 +54,10 @@ public sealed class FlagChip : Grid
         "MO",
     };
 
+    // Input matching keys only (region word -> ISO code); the
+    // chip displays the flag or code letters, never the word.
+    // Chinese and English names both match, so a region parsed
+    // or re-localized under either UI language still resolves.
     private static readonly Dictionary<string, string> RegionWords = new()
     {
         ["日本"] = "JP", ["新加坡"] = "SG", ["中国香港"] = "HK",
@@ -71,6 +75,29 @@ public sealed class FlagChip : Grid
         ["芬兰"] = "FI", ["挪威"] = "NO", ["丹麦"] = "DK",
         ["奥地利"] = "AT", ["葡萄牙"] = "PT", ["希腊"] = "GR",
         ["以色列"] = "IL", ["阿根廷"] = "AR", ["南非"] = "ZA",
+        ["Japan"] = "JP", ["Singapore"] = "SG",
+        ["Hong Kong"] = "HK", ["Taiwan"] = "TW",
+        ["South Korea"] = "KR", ["Korea"] = "KR",
+        ["United States"] = "US", ["USA"] = "US",
+        ["Macau"] = "MO", ["Macao"] = "MO", ["China"] = "CN",
+        ["United Kingdom"] = "GB", ["UK"] = "GB",
+        ["Germany"] = "DE", ["France"] = "FR",
+        ["Netherlands"] = "NL", ["Canada"] = "CA",
+        ["Australia"] = "AU", ["New Zealand"] = "NZ",
+        ["India"] = "IN", ["Thailand"] = "TH",
+        ["Vietnam"] = "VN", ["Malaysia"] = "MY",
+        ["Philippines"] = "PH", ["Indonesia"] = "ID",
+        ["Russia"] = "RU", ["Turkey"] = "TR",
+        ["UAE"] = "AE", ["Dubai"] = "AE",
+        ["Italy"] = "IT", ["Spain"] = "ES",
+        ["Switzerland"] = "CH", ["Sweden"] = "SE",
+        ["Poland"] = "PL", ["Brazil"] = "BR",
+        ["Mexico"] = "MX", ["Ireland"] = "IE",
+        ["Finland"] = "FI", ["Norway"] = "NO",
+        ["Denmark"] = "DK", ["Austria"] = "AT",
+        ["Portugal"] = "PT", ["Greece"] = "GR",
+        ["Israel"] = "IL", ["Argentina"] = "AR",
+        ["South Africa"] = "ZA",
     };
 
     public FlagChip()

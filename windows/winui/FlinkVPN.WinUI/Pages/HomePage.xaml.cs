@@ -14,6 +14,15 @@ namespace FlinkVPN.WinUI.Pages;
 public sealed partial class HomePage : Page
 {
     private bool _connected;
+    private bool _languageSubscribed;
+    private bool _isLoaded;
+    private string _engineState = "DISCONNECTED";
+    // Exit-IP card state, kept language-neutral so a language
+    // switch re-renders it without re-probing: kind is
+    // disconnected|loading|ok|failed, reason is a key mapped
+    // to text in ExitIpReasonText.
+    private string _exitIpKind = "disconnected";
+    private string _exitIpReasonKey = "no-response";
     private ulong _lastRx, _lastTx;
     private bool _hasSample;
     private int _exitIpGen;
@@ -85,18 +94,161 @@ public sealed partial class HomePage : Page
                 await SampleTrafficAsync();
             }
         };
+        ApplyLanguage();
         Loaded += async (_, _) =>
         {
-            ApplyAccount(); await RefreshStatusAsync(); _tick.Start();
+            _isLoaded = true;
+            if (!_languageSubscribed)
+            {
+                _languageSubscribed = true;
+                SettingsStore.LanguageChanged += ApplyLanguage;
+            }
+            ApplyLanguage();
+            await RefreshStatusAsync(); _tick.Start();
         };
-        Unloaded += (_, _) => _tick.Stop();
+        Unloaded += (_, _) =>
+        {
+            _tick.Stop();
+            if (!_languageSubscribed) return;
+            _languageSubscribed = false;
+            SettingsStore.LanguageChanged -= ApplyLanguage;
+        };
     }
+
+    private static string Tr(string zh, string en) =>
+        SettingsStore.Tr(zh, en);
+
+    /// <summary>Re-apply every visible string in the current UI
+    /// language, including the dynamic status/node/traffic/exit
+    /// -IP text, so switching language takes effect at once.</summary>
+    private void ApplyLanguage()
+    {
+        HomeTitle.Text = Tr("首页", "Home");
+        HomeSubtitle.Text = Tr("安全、快速、稳定地连接全球网络",
+            "Secure, fast, reliable access to the global network");
+        SwitchNodeButton.Content = Tr("切换节点 ›", "Switch node ›");
+        ToolTipService.SetToolTip(SwitchNodeIconButton,
+            Tr("切换节点", "Switch node"));
+        DownSpeedLabel.Text = Tr("下载速度", "Download speed");
+        UpSpeedLabel.Text = Tr("上传速度", "Upload speed");
+        ConnInfoLabel.Text = Tr("连接信息", "Connection");
+        ProtoLabel.Text = Tr("协议", "Protocol");
+        LatencyLabel.Text = Tr("延迟", "Latency");
+        RemainingLabel.Text = Tr("剩余", "Remaining");
+        ExitIpLabel.Text = Tr("出口 IP", "Exit IP");
+        ToolTipService.SetToolTip(CopyIpButton,
+            Tr("复制出口 IP", "Copy exit IP"));
+        ExitIpRetry.Content = Tr("重试", "Retry");
+        ModeLabel.Text = Tr("分流模式", "Routing mode");
+        ModeGlobalItem.Content = Tr("全局模式", "Global");
+        ModeRuleItem.Content = Tr("规则模式", "Rules");
+        ModeAutoItem.Content = Tr("自动分流", "Auto routing");
+        AutoReconnectLabel.Text = Tr("自动重连", "Auto-reconnect");
+        AutoReconnectSub.Text = Tr("启动后自动连接",
+            "Connect automatically on startup");
+        if (!_isLoaded)
+        {
+            // Pre-Loaded defaults so an English UI never flashes
+            // the XAML Chinese placeholders; Loaded re-renders
+            // everything from live state.
+            StatusCapsuleText.Text = StatusText(_engineState);
+            NodeText.Text = Tr("自动推荐", "Auto (recommended)");
+            NodeSub.Text = Tr("已选择", "Selected");
+            DownTotal.Text = Tr($"总下载 {FmtBytes(0)}",
+                $"Total downloaded {FmtBytes(0)}");
+            UpTotal.Text = Tr($"总上传 {FmtBytes(0)}",
+                $"Total uploaded {FmtBytes(0)}");
+            RenderExitIpText();
+            return;
+        }
+        // Dynamic text: re-render from current state (no
+        // re-probe, no speed/curve reset).
+        ApplyAccount();
+        StatusCapsuleText.Text = _powerBusy
+            ? _connected ? Tr("断开中…", "Disconnecting…")
+                         : Tr("连接中…", "Connecting…")
+            : StatusText(_engineState);
+        DownTotal.Text = Tr($"总下载 {FmtBytes(_lastRx)}",
+            $"Total downloaded {FmtBytes(_lastRx)}");
+        UpTotal.Text = Tr($"总上传 {FmtBytes(_lastTx)}",
+            $"Total uploaded {FmtBytes(_lastTx)}");
+        RenderExitIpText();
+    }
+
+    private static string StatusText(string state) => state switch
+    {
+        "CONNECTED" => Tr("已连接", "Connected"),
+        "BUSY" => Tr("连接中…", "Connecting…"),
+        "DISCONNECTED" => Tr("未连接", "Not connected"),
+        "ENGINE_DOWN" => Tr("引擎服务未运行",
+            "Engine service not running"),
+        _ => Tr("状态未知", "Status unknown"),
+    };
+
+    /// <summary>Latency values come from the probe service as
+    /// measured ms or a Chinese state word; map the state words
+    /// for display (node names/regions stay as served).</summary>
+    private static string LocalizeLatency(string? latency) =>
+        latency switch
+        {
+            "测试中" => Tr("测试中", "Testing…"),
+            "超时" => Tr("超时", "Timed out"),
+            null or "" => "—",
+            _ => latency,
+        };
+
+    private void RenderExitIpText()
+    {
+        switch (_exitIpKind)
+        {
+            case "loading":
+                ExitIpText.Text = Tr("获取中…", "Looking up…");
+                ExitIpSub.Text = Tr("正在查询真实出口",
+                    "Checking your actual exit address");
+                break;
+            case "failed":
+                ExitIpText.Text = Tr("获取失败", "Lookup failed");
+                ExitIpSub.Text = Tr("查询失败：", "Lookup failed: ")
+                    + ExitIpReasonText(_exitIpReasonKey);
+                break;
+            case "ok":
+                // ExitIpText holds the IP itself; only the
+                // fallback sub-line is local text.
+                var node = AppState.Current.Nodes.FirstOrDefault(
+                    n => n.Id == AppState.Current.SelectedNodeId);
+                ExitIpSub.Text = node != null
+                    ? node.DisplayName
+                    : Tr("真实出口", "Actual exit address");
+                break;
+            default:
+                ExitIpText.Text = Tr("未连接", "Not connected");
+                ExitIpSub.Text = Tr("连接后显示真实出口",
+                    "Your exit address appears once connected");
+                break;
+        }
+    }
+
+    private static string ExitIpReasonText(string key) => key switch
+    {
+        "bad-content" => Tr("返回内容异常", "unexpected response"),
+        "timeout" => Tr("连接超时", "connection timed out"),
+        "dns" => Tr("DNS 解析失败", "DNS lookup failed"),
+        "refused" => Tr("连接被拒绝", "connection refused"),
+        "unreachable" => Tr("网络不可达", "network unreachable"),
+        "request-failed" => Tr("网络请求失败", "network request failed"),
+        _ => Tr("查询无响应", "no response"),
+    };
     private void ApplyAccount()
     {
         var s = AppState.Current;
         var node = s.Nodes.FirstOrDefault(n => n.Id == s.SelectedNodeId);
-        NodeText.Text = node?.DisplayName ?? s.SelectedNodeName;
-        NodeSub.Text = string.IsNullOrEmpty(s.SelectedProtocol) ? "已选择" : $"{s.SelectedProtocol} · 已选择";
+        NodeText.Text = node?.DisplayName
+            ?? (s.SelectedNodeName == "自动推荐"
+                ? Tr("自动推荐", "Auto (recommended)")
+                : s.SelectedNodeName);
+        NodeSub.Text = string.IsNullOrEmpty(s.SelectedProtocol)
+            ? Tr("已选择", "Selected")
+            : $"{s.SelectedProtocol} · {Tr("已选择", "Selected")}";
         NodeFlag.Code = node?.Flag ?? node?.Region;
         TrafficText.Inlines.Clear();
         if (s.TotalGb > 0)
@@ -114,14 +266,16 @@ public sealed partial class HomePage : Page
         }
         else TrafficText.Inlines.Add(new Run { Text = "—" });
         TrafficBar.Value = s.TotalGb > 0 ? s.RemainingGb / s.TotalGb * 100 : 0;
-        LatencyText.Text = node?.Latency ?? "— ms";
+        LatencyText.Text = node == null ? "— ms"
+            : LocalizeLatency(node.Latency);
         PaintLatency(node?.Latency);
-        LatencyText2.Text = node?.Latency ?? "—";
+        LatencyText2.Text = LocalizeLatency(node?.Latency);
         EnsureLatency(node);
         ProtoText.Text = string.IsNullOrEmpty(s.SelectedProtocol) ? "—" : s.SelectedProtocol.ToUpperInvariant();
         AutoReconnectToggle.IsOn = SettingsStore.Current.AutoConnect;
         AutoReconnectState.Text = SettingsStore.Current.AutoConnect
-            ? "当前：已开启" : "当前：未开启";
+            ? Tr("当前：已开启", "Currently: On")
+            : Tr("当前：未开启", "Currently: Off");
         PaintMode();
     }
     // Home latency must be a real measured ms, not "—":
@@ -134,15 +288,15 @@ public sealed partial class HomePage : Page
         var key = node.Id + "|" + _connected;
         if (_latencyProbeKey == key) return;
         _latencyProbeKey = key;
-        LatencyText.Text = "测试中";
+        LatencyText.Text = Tr("测试中", "Testing…");
         _ = Task.Run(async () =>
         {
             var result = await LatencyProbe.ProbeNodeAsync(node);
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (AppState.Current.SelectedNodeId != node.Id) return;
-                LatencyText.Text = result;
-                LatencyText2.Text = result;
+                LatencyText.Text = LocalizeLatency(result);
+                LatencyText2.Text = LocalizeLatency(result);
                 PaintLatency(result);
             });
         });
@@ -160,7 +314,8 @@ public sealed partial class HomePage : Page
         }
         catch (Exception ex)
         {
-            StatusCapsuleText.Text = "引擎服务未运行";
+            _engineState = "ENGINE_DOWN";
+            StatusCapsuleText.Text = StatusText(_engineState);
             ShowInfo(InfoBarSeverity.Warning, ex.Message);
         }
     }
@@ -168,7 +323,8 @@ public sealed partial class HomePage : Page
     {
         AppState.Current.ObserveEngineState(state);
         _connected = state == "CONNECTED";
-        StatusCapsuleText.Text = state switch { "CONNECTED" => "已连接", "BUSY" => "连接中…", "DISCONNECTED" => "未连接", _ => "状态未知" };
+        _engineState = state;
+        StatusCapsuleText.Text = StatusText(state);
         StatusDot.Fill = new SolidColorBrush(_connected
             ? Windows.UI.Color.FromArgb(255, 0x16, 0xA7, 0x79)
             : state == "BUSY"
@@ -217,7 +373,7 @@ public sealed partial class HomePage : Page
                 n => n.Id == AppState.Current.SelectedNodeId));
         MainWindow.Instance?.RefreshFooter();
         if (_connected) _ = RefreshExitIpAsync();
-        else { _exitIpGen++; ExitIpText.Text = "未连接"; ExitIpSub.Text = "连接后显示真实出口"; ExitIpRetry.Visibility = Visibility.Collapsed; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); SetSpeed(DownSpeed, 0); SetSpeed(UpSpeed, 0); }
+        else { _exitIpGen++; _exitIpKind = "disconnected"; RenderExitIpText(); ExitIpRetry.Visibility = Visibility.Collapsed; _hasSample = false; DownCurve.Clear(); UpCurve.Clear(); SetSpeed(DownSpeed, 0); SetSpeed(UpSpeed, 0); }
         PowerButton.BorderBrush = new SolidColorBrush(_connected
             ? Windows.UI.Color.FromArgb(255, 0xD9, 0xF7, 0xEA)
             : Windows.UI.Color.FromArgb(255, 0xEA, 0xF4, 0xFF));
@@ -324,7 +480,9 @@ public sealed partial class HomePage : Page
         var disconnecting = _connected;
         PulsePower();
         PowerButton.IsEnabled = false;
-        StatusCapsuleText.Text = disconnecting ? "断开中…" : "连接中…";
+        StatusCapsuleText.Text = disconnecting
+            ? Tr("断开中…", "Disconnecting…")
+            : Tr("连接中…", "Connecting…");
         StatusDot.Fill = new SolidColorBrush(
             Windows.UI.Color.FromArgb(255, 0xD9, 0x7A, 0x06));
         SetRingSpinning(true);
@@ -333,7 +491,8 @@ public sealed partial class HomePage : Page
             if (disconnecting)
             {
                 ApplyState(await MainWindow.Ipc.StopEngineAsync());
-                ShowInfo(InfoBarSeverity.Informational, "已断开连接。");
+                ShowInfo(InfoBarSeverity.Informational,
+                    Tr("已断开连接。", "Disconnected."));
             }
             else
             {
@@ -342,9 +501,12 @@ public sealed partial class HomePage : Page
                 if (result == "CONNECTED")
                 {
                     PulsePower();
-                    ShowInfo(InfoBarSeverity.Success, "连接成功。");
+                    ShowInfo(InfoBarSeverity.Success,
+                        Tr("连接成功。", "Connected."));
                 }
-                else ShowInfo(InfoBarSeverity.Warning, "连接未完成，请重试。");
+                else ShowInfo(InfoBarSeverity.Warning,
+                    Tr("连接未完成，请重试。",
+                        "Connection didn't complete. Please try again."));
             }
         }
         catch (Exception ex)
@@ -373,8 +535,10 @@ public sealed partial class HomePage : Page
                 DownCurve.Push(down); UpCurve.Push(up);
             }
             _lastRx = rx; _lastTx = tx; _hasSample = true;
-            DownTotal.Text = $"总下载 {FmtBytes(rx)}";
-            UpTotal.Text = $"总上传 {FmtBytes(tx)}";
+            DownTotal.Text = Tr($"总下载 {FmtBytes(rx)}",
+                $"Total downloaded {FmtBytes(rx)}");
+            UpTotal.Text = Tr($"总上传 {FmtBytes(tx)}",
+                $"Total uploaded {FmtBytes(tx)}");
         }
         catch { /* engine not up yet; next tick retries */ }
     }
@@ -448,13 +612,13 @@ public sealed partial class HomePage : Page
     private async Task RefreshExitIpAsync()
     {
         var gen = ++_exitIpGen;
-        ExitIpText.Text = "获取中…";
-        ExitIpSub.Text = "正在查询真实出口";
+        _exitIpKind = "loading";
+        RenderExitIpText();
         ExitIpRetry.Visibility = Visibility.Collapsed;
         // Let the tunnel settle before the first probe so the
         // answer reflects the exit, not the pre-connect route.
         await Task.Delay(1200);
-        string reason = "查询无响应";
+        string reason = "no-response";
         foreach (var backoffMs in new[] { 0, 3000, 6000 })
         {
             if (!_connected || gen != _exitIpGen) return;
@@ -463,10 +627,9 @@ public sealed partial class HomePage : Page
             if (!_connected || gen != _exitIpGen) return;
             if (ip != null)
             {
+                _exitIpKind = "ok";
                 ExitIpText.Text = ip;
-                var node = AppState.Current.Nodes.FirstOrDefault(
-                    n => n.Id == AppState.Current.SelectedNodeId);
-                ExitIpSub.Text = node != null ? node.DisplayName : "真实出口";
+                RenderExitIpText();
                 ExitIpRetry.Visibility = Visibility.Collapsed;
                 return;
             }
@@ -474,8 +637,9 @@ public sealed partial class HomePage : Page
         }
         if (_connected && gen == _exitIpGen)
         {
-            ExitIpText.Text = "获取失败";
-            ExitIpSub.Text = $"查询失败：{reason}";
+            _exitIpKind = "failed";
+            _exitIpReasonKey = reason;
+            RenderExitIpText();
             ExitIpRetry.Visibility = Visibility.Visible;
         }
     }
@@ -506,7 +670,7 @@ public sealed partial class HomePage : Page
         // Most common failure category is the honest summary.
         var top = reasons.GroupBy(r => r)
             .OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
-        return (null, top ?? "查询无响应");
+        return (null, top ?? "no-response");
     }
     private static async Task<(string? Ip, string Reason)>
         ProbeExitIpAsync(HttpClient http, string url, bool trace,
@@ -528,11 +692,11 @@ public sealed partial class HomePage : Page
             else candidate = body.Trim();
             return candidate != null
                 && IPAddress.TryParse(candidate, out var parsed)
-                ? (parsed.ToString(), "") : (null, "返回内容异常");
+                ? (parsed.ToString(), "") : (null, "bad-content");
         }
         catch (OperationCanceledException)
         {
-            return (null, ct.IsCancellationRequested ? "" : "连接超时");
+            return (null, ct.IsCancellationRequested ? "" : "timeout");
         }
         catch (HttpRequestException ex)
         {
@@ -542,16 +706,16 @@ public sealed partial class HomePage : Page
                 {
                     System.Net.Sockets.SocketError.HostNotFound
                         or System.Net.Sockets.SocketError.NoData
-                        => "DNS 解析失败",
+                        => "dns",
                     System.Net.Sockets.SocketError.ConnectionRefused
-                        => "连接被拒绝",
+                        => "refused",
                     System.Net.Sockets.SocketError.TimedOut
-                        => "连接超时",
-                    _ => "网络不可达",
+                        => "timeout",
+                    _ => "unreachable",
                 }
-                : "网络请求失败");
+                : "request-failed");
         }
-        catch { return (null, "网络请求失败"); }
+        catch { return (null, "request-failed"); }
     }
     private void ExitIpRetry_Click(object sender, RoutedEventArgs e)
     {
@@ -561,13 +725,16 @@ public sealed partial class HomePage : Page
     {
         if (!IPAddress.TryParse(ExitIpText.Text, out _))
         {
-            ShowInfo(InfoBarSeverity.Warning, "暂无可复制的出口 IP");
+            ShowInfo(InfoBarSeverity.Warning,
+                Tr("暂无可复制的出口 IP",
+                    "No exit IP to copy yet"));
             return;
         }
         var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
         pkg.SetText(ExitIpText.Text);
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
-        ShowInfo(InfoBarSeverity.Success, "出口 IP 已复制");
+        ShowInfo(InfoBarSeverity.Success,
+            Tr("出口 IP 已复制", "Exit IP copied"));
     }
     private bool _paintingMode;
     private void ModeSegmented_SelectionChanged(object sender,
@@ -583,7 +750,8 @@ public sealed partial class HomePage : Page
             SettingsStore.Save();
             PaintMode();
             ShowInfo(InfoBarSeverity.Informational,
-                "分流模式已保存，下次连接生效");
+                Tr("分流模式已保存，下次连接生效",
+                    "Routing mode saved. It will apply on the next connection."));
         }
     }
     private void PaintMode()
@@ -596,9 +764,12 @@ public sealed partial class HomePage : Page
         _paintingMode = false;
         ModeSub.Text = SettingsStore.Current.Mode switch
         {
-            "global" => "全部流量走所选节点",
-            "rule" => "按规则决定直连或走节点",
-            _ => "自动选择每条连接的走向",
+            "global" => Tr("全部流量走所选节点",
+                "All traffic goes through the selected node"),
+            "rule" => Tr("按规则决定直连或走节点",
+                "Rules decide what goes direct vs. via the node"),
+            _ => Tr("自动选择每条连接的走向",
+                "Each connection is routed automatically"),
         };
     }
     private void AutoReconnect_Toggled(object sender, RoutedEventArgs e)
@@ -606,7 +777,8 @@ public sealed partial class HomePage : Page
         SettingsStore.Current.AutoConnect = AutoReconnectToggle.IsOn;
         SettingsStore.Save();
         AutoReconnectState.Text = AutoReconnectToggle.IsOn
-            ? "当前：已开启" : "当前：未开启";
+            ? Tr("当前：已开启", "Currently: On")
+            : Tr("当前：未开启", "Currently: Off");
     }
     private void SwitchNode_Click(object sender, RoutedEventArgs e) => MainWindow.Instance?.Navigate("nodes");
     private async void ManagePlan_Click(object sender, RoutedEventArgs e) =>

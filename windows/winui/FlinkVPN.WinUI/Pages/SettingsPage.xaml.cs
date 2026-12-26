@@ -7,6 +7,17 @@ namespace FlinkVPN.WinUI.Pages;
 public sealed partial class SettingsPage : Page
 {
     private bool _loading = true;
+    private bool _languageSubscribed;
+    // Dynamic-text state, re-rendered by ApplyLanguage so a
+    // language switch updates the save badge / update capsule
+    // in place instead of leaving the old language behind.
+    private int _saveBadgeState; // 0 auto-save, 1 saved, 2 failed
+    private enum UpdateCapsuleState
+    { Idle, Checking, Available, UpToDate, Failed, Progress }
+    private UpdateCapsuleState _updateState;
+    private string _updateVersion = "";
+    private string _progressStage = "";
+    private int _progressPercent = -1;
     public SettingsPage()
     {
         InitializeComponent();
@@ -20,9 +31,22 @@ public sealed partial class SettingsPage : Page
         SelectByTag(FontSizeBox, s.FontSize);
         SelectByTag(LanguageBox, s.Language);
         SelectByTag(SyncIntervalBox, s.SyncIntervalMinutes.ToString());
-        VersionText.Text = $"版本 {UpdateChecker.CurrentVersion}";
         RefreshToggleLabels();
         _loading = false;
+        ApplyLanguage();
+        Loaded += (_, _) =>
+        {
+            if (_languageSubscribed) return;
+            _languageSubscribed = true;
+            SettingsStore.LanguageChanged += ApplyLanguage;
+            ApplyLanguage();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (!_languageSubscribed) return;
+            _languageSubscribed = false;
+            SettingsStore.LanguageChanged -= ApplyLanguage;
+        };
         // Opening settings checks once (v0.2.7): the capsule
         // shows the real state -- update available / already
         // latest / 检查失败，点击重试 -- without a click.
@@ -35,6 +59,106 @@ public sealed partial class SettingsPage : Page
             && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
             Loaded += (_, _) => SyncIntervalBox.IsDropDownOpen = true;
     }
+
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
+
+    /// <summary>Re-apply every visible string in the current UI
+    /// language, including dynamic state (toggle labels, save
+    /// badge, update capsule, version). The 简体中文/English
+    /// language options themselves stay untranslated.</summary>
+    private void ApplyLanguage()
+    {
+        PageTitle.Text = Tr("系统设置", "Settings");
+        GeneralHeader.Text = Tr("通用", "General");
+        AutoStartTitle.Text = Tr("开机时启动 FlinkVPN",
+            "Launch FlinkVPN at startup");
+        AutoStartSub.Text = Tr("登录 Windows 后自动启动。",
+            "Starts automatically when you sign in to Windows.");
+        AutoConnectTitle.Text = Tr("启动后自动连接",
+            "Connect automatically on launch");
+        CloseTitle.Text = Tr("关闭窗口时", "When closing the window");
+        CloseTrayItem.Content = Tr("最小化到托盘", "Minimize to tray");
+        CloseExitItem.Content = Tr("退出应用", "Exit the app");
+        ConnectionHeader.Text = Tr("连接", "Connection");
+        KillSwitchTitle.Text = Tr("断网保护（Kill Switch）",
+            "Kill Switch");
+        KillSwitchSub.Text = Tr(
+            "开启后下次连接生效：连接意外中断时阻断网络，防止流量裸奔。",
+            "Takes effect on the next connection: if the connection "
+            + "drops unexpectedly, network traffic is blocked so "
+            + "nothing leaks outside the tunnel.");
+        SyncTitle.Text = Tr("订阅自动同步",
+            "Automatic subscription sync");
+        SyncSub.Text = Tr("按间隔自动同步订阅与套餐；节点页可随时手动刷新。",
+            "Syncs your subscription and plan on a schedule; "
+            + "you can refresh manually anytime on the Nodes page.");
+        Sync30Item.Content = Tr("每 30 分钟", "Every 30 minutes");
+        Sync360Item.Content = Tr("每 6 小时", "Every 6 hours");
+        Sync1440Item.Content = Tr("每 24 小时", "Every 24 hours");
+        AppearanceHeader.Text = Tr("外观与语言", "Appearance & language");
+        ThemeTitle.Text = Tr("应用主题", "App theme");
+        ThemeSystemItem.Content = Tr("跟随系统", "Follow system");
+        ThemeLightItem.Content = Tr("浅色", "Light");
+        ThemeDarkItem.Content = Tr("深色", "Dark");
+        FontTitle.Text = Tr("字体管理", "Font size");
+        FontStandardItem.Content = Tr("标准", "Standard");
+        FontLargeItem.Content = Tr("大字", "Large");
+        LanguageTitle.Text = Tr("界面语言", "Interface language");
+        VersionText.Text = Tr($"版本 {UpdateChecker.CurrentVersion}",
+            $"Version {UpdateChecker.CurrentVersion}");
+        RefreshToggleLabels();
+        RefreshSaveBadge();
+        RefreshUpdateButtonText();
+    }
+
+    private void RefreshSaveBadge()
+    {
+        SaveBadge.Text = _saveBadgeState switch
+        {
+            1 => Tr("●  已保存到本机", "●  Saved on this device"),
+            2 => Tr("●  保存失败，请重试",
+                "●  Save failed, please try again"),
+            _ => Tr("●  自动保存到本机",
+                "●  Saves automatically on this device"),
+        };
+    }
+
+    private void RefreshUpdateButtonText()
+    {
+        UpdateButtonText.Text = _updateState switch
+        {
+            UpdateCapsuleState.Checking =>
+                Tr("正在检查更新…", "Checking for updates…"),
+            UpdateCapsuleState.Available => Tr(
+                $"发现新版本 v{_updateVersion}，点击更新",
+                $"Update v{_updateVersion} available — click to update"),
+            UpdateCapsuleState.UpToDate =>
+                Tr("已是最新版本", "You're on the latest version"),
+            UpdateCapsuleState.Failed => Tr("检查失败，点击重试",
+                "Check failed — click to retry"),
+            UpdateCapsuleState.Progress => _progressPercent >= 0
+                ? $"{LocalizeStage(_progressStage)} {_progressPercent}%"
+                : $"{LocalizeStage(_progressStage)}…",
+            _ => Tr("下载更新", "Download update"),
+        };
+    }
+
+    /// <summary>Update-progress stage strings arrive from
+    /// UpdateChecker; map the known ones for English (already
+    /// localized or unknown stages pass through unchanged).</summary>
+    private static string LocalizeStage(string stage) =>
+        SettingsStore.IsEnglish
+            ? stage switch
+            {
+                "正在下载更新" => "Downloading update",
+                "正在校验更新" => "Verifying update",
+                "正在启动安装" => "Starting installer",
+                "正在静默安装，应用将自动重启" =>
+                    "Installing silently; the app will restart",
+                _ => stage,
+            }
+            : stage;
+
     private static void SelectByTag(ComboBox box, string tag)
     {
         foreach (var item in box.Items.OfType<ComboBoxItem>())
@@ -55,15 +179,18 @@ public sealed partial class SettingsPage : Page
         s.FontSize = TagOf(FontSizeBox);
         s.Language = TagOf(LanguageBox);
         s.SyncIntervalMinutes = int.TryParse(TagOf(SyncIntervalBox), out var mins) ? mins : 30;
-        SaveBadge.Text = SettingsStore.Save()
-            ? "●  已保存到本机" : "●  保存失败，请重试";
+        _saveBadgeState = SettingsStore.Save() ? 1 : 2;
+        RefreshSaveBadge();
         if (Application.Current is App app) app.ApplyTheme(s.Theme);
     }
     private void RefreshToggleLabels()
     {
-        AutoStartToggleLabel.Text = AutoStartToggle.IsOn ? "已开启" : "已关闭";
-        AutoConnectToggleLabel.Text = AutoConnectToggle.IsOn ? "已开启" : "已关闭";
-        KillSwitchToggleLabel.Text = KillSwitchToggle.IsOn ? "已开启" : "已关闭";
+        AutoStartToggleLabel.Text = AutoStartToggle.IsOn
+            ? Tr("已开启", "On") : Tr("已关闭", "Off");
+        AutoConnectToggleLabel.Text = AutoConnectToggle.IsOn
+            ? Tr("已开启", "On") : Tr("已关闭", "Off");
+        KillSwitchToggleLabel.Text = KillSwitchToggle.IsOn
+            ? Tr("已开启", "On") : Tr("已关闭", "Off");
     }
     private void Setting_Toggled(object sender, RoutedEventArgs e)
     { RefreshToggleLabels(); Save(); }
@@ -79,7 +206,8 @@ public sealed partial class SettingsPage : Page
         if (_updateBusy) return;
         _updateBusy = true;
         UpdateButton.IsEnabled = false;
-        UpdateButtonText.Text = "正在检查更新…";
+        _updateState = UpdateCapsuleState.Checking;
+        RefreshUpdateButtonText();
         try
         {
             var result = await UpdateChecker.CheckAsync();
@@ -89,19 +217,24 @@ public sealed partial class SettingsPage : Page
                         when result.Asset != null:
                     _availableUpdate = result.Asset;
                     MainWindow.Instance?.ShowUpdateCard(result.Asset);
-                    UpdateButtonText.Text =
-                        $"发现新版本 v{result.Asset.Version}，点击更新";
+                    _updateVersion = result.Asset.Version;
+                    _updateState = UpdateCapsuleState.Available;
+                    RefreshUpdateButtonText();
                     break;
                 case UpdateChecker.UpdateCheckState.UpToDate:
                     _availableUpdate = null;
-                    UpdateButtonText.Text = "已是最新版本";
+                    _updateState = UpdateCapsuleState.UpToDate;
+                    RefreshUpdateButtonText();
                     break;
                 default:
                     _availableUpdate = null;
-                    UpdateButtonText.Text = "检查失败，点击重试";
+                    _updateState = UpdateCapsuleState.Failed;
+                    RefreshUpdateButtonText();
                     if (!string.IsNullOrEmpty(result.Error))
-                        MainWindow.ShowToast(InfoBarSeverity.Warning,
-                            $"检查更新失败（{result.Error}），请稍后重试。");
+                        MainWindow.ShowToast(InfoBarSeverity.Warning, Tr(
+                            $"检查更新失败（{result.Error}），请稍后重试。",
+                            $"Update check failed ({result.Error}). "
+                            + "Please try again later."));
                     break;
             }
         }
@@ -134,24 +267,34 @@ public sealed partial class SettingsPage : Page
             // /passive installer only as fallback.
             void Progress(string stage, int percent) =>
                 DispatcherQueue.TryEnqueue(() =>
-                    UpdateButtonText.Text = percent >= 0
-                        ? $"{stage} {percent}%" : $"{stage}…");
+                {
+                    _progressStage = stage;
+                    _progressPercent = percent;
+                    _updateState = UpdateCapsuleState.Progress;
+                    RefreshUpdateButtonText();
+                });
             if (await UpdateChecker.TrySilentUpdateAsync(asset, Progress))
             {
-                MainWindow.ShowToast(InfoBarSeverity.Success,
-                    $"新版本 {asset.Version} 正在静默安装，完成后自动重启。");
+                MainWindow.ShowToast(InfoBarSeverity.Success, Tr(
+                    $"新版本 {asset.Version} 正在静默安装，完成后自动重启。",
+                    $"Version {asset.Version} is installing silently "
+                    + "and will restart when done."));
                 return;
             }
             await UpdateChecker.DownloadVerifyAndLaunchAsync(asset, Progress);
-            MainWindow.ShowToast(InfoBarSeverity.Success, $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。");
+            MainWindow.ShowToast(InfoBarSeverity.Success, Tr(
+                $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。",
+                $"The version {asset.Version} installer has started; "
+                + "the app will exit to finish installing."));
             await Task.Delay(800);
             MainWindow.Instance?.ExitApp();
         }
         catch (Exception ex)
         {
             MainWindow.ShowToast(InfoBarSeverity.Error, ex.Message);
-            UpdateButtonText.Text =
-                $"发现新版本 v{asset.Version}，点击更新";
+            _updateVersion = asset.Version;
+            _updateState = UpdateCapsuleState.Available;
+            RefreshUpdateButtonText();
         }
         finally
         {

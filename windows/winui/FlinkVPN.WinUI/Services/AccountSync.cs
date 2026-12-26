@@ -312,7 +312,7 @@ public static class AccountSync
         SubLinkLocal.Clear();
         s.Nodes.Clear();
         s.SelectedNodeId = "";
-        s.SelectedNodeName = "自动推荐";
+        s.SelectedNodeName = Tr("自动推荐", "Auto (recommended)");
         s.SelectedProtocol = "";
     }
 
@@ -677,7 +677,7 @@ public static class AccountSync
             SubLinkLocal.Clear();
             AppState.Current.Nodes.Clear();
             AppState.Current.SelectedNodeId = "";
-            AppState.Current.SelectedNodeName = "自动推荐";
+            AppState.Current.SelectedNodeName = Tr("自动推荐", "Auto (recommended)");
             AppState.Current.SelectedProtocol = "";
             if (previousKind == "web" &&
                 !string.IsNullOrEmpty(previousRefresh) &&
@@ -909,6 +909,10 @@ public static class AccountSync
     }
 
     // ---------- Portal sync ----------
+    // SyncState values ("已同步"/"未同步", plus AccountPage's
+    // "同步中"/"同步失败") are internal logic keys, not display
+    // text: AccountPage compares SyncState == "已同步". Keep
+    // them Chinese here; the display layer localizes the badge.
     public static async Task SyncAsync(CancellationToken ct = default)
     {
         var state = AppState.Current;
@@ -1215,10 +1219,11 @@ public static class AccountSync
         var root = JsonDocument.Parse(entitlementsBody).RootElement;
         if (!root.TryGetProperty("entitlements", out var rowsEl) ||
             rowsEl.ValueKind != JsonValueKind.Array)
-        { state.PlanName = "套餐待确认"; state.PlanState = "待确认"; return; }
+        { state.PlanName = Tr("套餐待确认", "Plan to be confirmed");
+          state.PlanState = Tr("待确认", "To be confirmed"); return; }
         var rows = rowsEl.EnumerateArray().ToList();
         if (rows.Count == 0)
-        { state.PlanName = "暂无套餐"; state.PlanState = "—"; state.TotalGb = 0; return; }
+        { state.PlanName = Tr("暂无套餐", "No plan"); state.PlanState = "—"; state.TotalGb = 0; return; }
         var now = DateTimeOffset.UtcNow;
         DateTimeOffset Until(JsonElement r) =>
             ParseDate(GetStr(r, "validUntil")) ?? DateTimeOffset.MinValue;
@@ -1233,7 +1238,9 @@ public static class AccountSync
         var planId = GetStr(row, "plan");
         state.PlanId = planId;
         var label = GetStr(row, "planLabel");
-        state.PlanName = label != null && label != planId ? label : PlanLabel(planId);
+        state.PlanName = label != null && label != planId &&
+            !(SettingsStore.IsEnglish && IsKnownPlan(planId))
+            ? label : PlanLabel(planId);
         var limit = GetLong(row, "trafficLimitBytes");
         var unlimited = limit == 0;
         long? used = null;
@@ -1259,19 +1266,30 @@ public static class AccountSync
         state.MaxDevices = (int)(GetLong(row, "maxDevices") ?? 0);
         state.UsageUpdated = usageUpdated?.ToString("yyyy-MM-dd") ?? "—";
         state.PlanState =
-            planId == null || GetStr(row, "status") == null ? "待确认" :
-            until != null && now >= until ? "已到期" :
-            from != null && now < from ? "未生效" :
-            GetStr(row, "status") != "active" ? "已停用" :
-            !unlimited && limit > 0 && used != null && used >= limit ? "流量已用完" :
-            "生效中";
+            planId == null || GetStr(row, "status") == null
+                ? Tr("待确认", "To be confirmed") :
+            until != null && now >= until ? Tr("已到期", "Expired") :
+            from != null && now < from
+                ? Tr("未生效", "Not yet active") :
+            GetStr(row, "status") != "active"
+                ? Tr("已停用", "Disabled") :
+            !unlimited && limit > 0 && used != null && used >= limit
+                ? Tr("流量已用完", "Data used up") :
+            Tr("生效中", "Active");
     }
+
+    private static bool IsKnownPlan(string? planId) => planId is
+        "yearly" or "monthly_basic" or "monthly_plus" or "trial"
+        or "monthly";
 
     private static string PlanLabel(string? planId) => planId switch
     {
-        "yearly" => "年度套餐", "monthly_basic" => "基础月付",
-        "monthly_plus" => "标准月付", "trial" => "7 天订阅",
-        "monthly" => "月付套餐", _ => "订阅套餐",
+        "yearly" => Tr("年度套餐", "Annual plan"),
+        "monthly_basic" => Tr("基础月付", "Basic monthly"),
+        "monthly_plus" => Tr("标准月付", "Standard monthly"),
+        "trial" => Tr("7 天订阅", "7-day plan"),
+        "monthly" => Tr("月付套餐", "Monthly plan"),
+        _ => Tr("订阅套餐", "Subscription plan"),
     };
 
     private static (string?, string?) ParseDelivery(string body)
@@ -1329,7 +1347,7 @@ public static class AccountSync
                 {
                     Id = Fingerprint(name, "info"),
                     GrantNodeId = subLink ? "" : name,
-                    Region = "未知地区", Flag = "🌐",
+                    Region = Tr("未知地区", "Unknown region"), Flag = "🌐",
                     Name = name, Protocol = "INFO", Info = true,
                 });
                 return;
@@ -1408,7 +1426,7 @@ public static class AccountSync
             {
                 var vmessInfo = IsInfoNodeName(vmess.Name);
                 var (vRegion, vFlag, vDisplay) = vmessInfo
-                    ? ("未知地区", "🌐", vmess.Name)
+                    ? (Tr("未知地区", "Unknown region"), "🌐", vmess.Name)
                     : RegionOf(vmess.Name);
                 nodes.Add(new AppState.NodeItem
                 {
@@ -1445,7 +1463,9 @@ public static class AccountSync
                 name = port > 0 ? $"{host}:{port}" : host;
             }
             var isInfo = IsInfoNodeName(name);
-            var (region, flag, display) = isInfo ? ("未知地区", "🌐", name) : RegionOf(name);
+            var (region, flag, display) = isInfo
+                ? (Tr("未知地区", "Unknown region"), "🌐", name)
+                : RegionOf(name);
             nodes.Add(new AppState.NodeItem
             {
                 Info = isInfo,
@@ -1685,7 +1705,8 @@ public static class AccountSync
             foreach (var (word, wordCode) in RegionWords)
                 if (name.Contains(word, StringComparison.OrdinalIgnoreCase))
                 { code = wordCode; break; }
-        if (code == null) return ("未知地区", "🌐", name);
+        if (code == null)
+            return (Tr("未知地区", "Unknown region"), "🌐", name);
 
         var region = Regions.FirstOrDefault(r => r.Code == code);
         var zh = region.Code != null ? region.Zh : code;
@@ -1716,7 +1737,7 @@ public static class AccountSync
                 break;
             }
         }
-        return (zh, FlagEmoji(code),
+        return (Tr(zh, region.En ?? zh), FlagEmoji(code),
             display.Length > 0 ? display : name);
     }
 
@@ -1726,7 +1747,7 @@ public static class AccountSync
         // Refresh must not wipe measured latency back to —:
         // carry results over by node id (same node, new item).
         var measured = state.Nodes
-            .Where(n => n.Latency is not ("—" or "测试中"))
+            .Where(n => n.Latency is not ("—" or "测试中" or "Testing"))
             .GroupBy(n => n.Id)
             .ToDictionary(g => g.Key, g => g.First().Latency);
         foreach (var node in nodes)
@@ -1746,7 +1767,7 @@ public static class AccountSync
         else
         {
             state.SelectedNodeId = "";
-            state.SelectedNodeName = "自动推荐";
+            state.SelectedNodeName = Tr("自动推荐", "Auto (recommended)");
             state.SelectedProtocol = "";
         }
     }
@@ -1797,12 +1818,12 @@ public static class AccountSync
         SaveSubLink(url.Trim(), active: true);
         var state = AppState.Current;
         state.AuthKind = "sublink";
-        state.Email = "订阅链接";
+        state.Email = Tr("订阅链接", "Subscription link");
         state.AccessToken = null;
         state.RefreshToken = null;
         state.AccountId = null;
         state.PlanId = null;
-        state.PlanName = "暂无套餐";
+        state.PlanName = Tr("暂无套餐", "No plan");
         state.PlanState = "—";
         state.TotalGb = 0;
         state.RemainingGb = 0;
@@ -1819,7 +1840,7 @@ public static class AccountSync
         if (sub is { Active: true })
         {
             AppState.Current.AuthKind = "sublink";
-            AppState.Current.Email = "订阅链接";
+            AppState.Current.Email = Tr("订阅链接", "Subscription link");
             return true;
         }
         var session = LoadSession();
@@ -1852,9 +1873,10 @@ public static class AccountSync
         s.Email = null; s.AccessToken = null; s.RefreshToken = null; s.AccountId = null;
         _accessTokenExpiresAt = null;
         s.Nodes.Clear(); s.SyncState = "未同步"; s.LastSync = null;
-        s.SelectedNodeId = ""; s.SelectedNodeName = "自动推荐";
+        s.SelectedNodeId = ""; s.SelectedNodeName = Tr("自动推荐", "Auto (recommended)");
         s.SelectedProtocol = "";
-        s.PlanName = "暂无套餐"; s.PlanState = "—"; s.TotalGb = 0; s.RemainingGb = 0;
+        s.PlanName = Tr("暂无套餐", "No plan"); s.PlanState = "—";
+        s.TotalGb = 0; s.RemainingGb = 0;
         // Local sign-out is already done; revoke is best-effort
         // and must not block it (Compose logout).
         if (kind == "web" && !string.IsNullOrEmpty(refresh))

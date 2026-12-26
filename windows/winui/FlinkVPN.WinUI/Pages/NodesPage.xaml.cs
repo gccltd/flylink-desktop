@@ -1,6 +1,7 @@
 using FlinkVPN.WinUI.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -14,13 +15,26 @@ public sealed partial class NodesPage : Page
     private List<SplitRule>? _draft;
     private string _draftFallback = "proxy";
     private bool _drawerOpen;
+    private bool _languageSubscribed;
+    private bool _isLoaded;
+    // Use-node button label kept as a (zh, en) pair so a
+    // language switch mid-action re-renders the same state.
+    private (string Zh, string En) _useNodeLabel =
+        ("使用此节点", "Use this node");
 
     public NodesPage()
     {
         InitializeComponent();
+        ApplyLanguage();
         Loaded += (_, _) => Controls.DropdownChrome.Attach(this);
         Loaded += (_, _) =>
         {
+            _isLoaded = true;
+            if (!_languageSubscribed)
+            {
+                _languageSubscribed = true;
+                SettingsStore.LanguageChanged += ApplyLanguage;
+            }
             // Capture fixture: force a mode segment for the
             // three-state indicator review (round14), drawer
             // stays shut so the segmented control is visible.
@@ -28,6 +42,7 @@ public sealed partial class NodesPage : Page
             if (!string.IsNullOrEmpty(captureMode))
                 SettingsStore.Current.Mode = captureMode;
             ApplyMode(); Bind();
+            ApplyLanguage();
             // Capture fixture: drawer open for parity review.
             if (!string.IsNullOrEmpty(
                     Environment.GetEnvironmentVariable("FLINK_CAPTURE"))
@@ -36,6 +51,77 @@ public sealed partial class NodesPage : Page
         };
         ModeTrack.SizeChanged += (_, _) => ApplyMode();
         KeyDown += NodesPage_KeyDown;
+        Unloaded += (_, _) =>
+        {
+            if (!_languageSubscribed) return;
+            _languageSubscribed = false;
+            SettingsStore.LanguageChanged -= ApplyLanguage;
+        };
+    }
+
+    private static string Tr(string zh, string en) =>
+        SettingsStore.Tr(zh, en);
+
+    /// <summary>Re-apply every visible string in the current UI
+    /// language and rebind the node list (badge/latency text
+    /// goes through NodeTextConverter), so switching language
+    /// takes effect at once, drawer included.</summary>
+    private void ApplyLanguage()
+    {
+        NodesTitle.Text = Tr("节点选择", "Nodes");
+        AllNodesTab.Text = Tr("全部节点", "All nodes");
+        ToolTipService.SetToolTip(ProbeButton,
+            Tr("测延迟", "Test latency"));
+        ToolTipService.SetToolTip(RefreshButton,
+            Tr("刷新节点", "Refresh nodes"));
+        ModeGlobal.Content = Tr("全局", "Global");
+        ModeRule.Content = Tr("规则", "Rules");
+        ModeAuto.Content = Tr("自动分流", "Auto");
+        SortDefaultItem.Content = Tr("默认排序", "Default sort");
+        SortLatencyItem.Content = Tr("延迟优先", "Lowest latency");
+        SortNameItem.Content = Tr("名称排序", "Sort by name");
+        RulesButtonText.Text = Tr("管理规则", "Manage rules");
+        ColRegion.Text = Tr("地区", "Region");
+        ColName.Text = Tr("节点名称", "Node");
+        ColProtocol.Text = Tr("协议", "Protocol");
+        ColLatency.Text = Tr("延迟", "Latency");
+        SavedLabel.Text = Tr("已保存", "Saved");
+        UseNodeButton.Content = Tr(_useNodeLabel.Zh, _useNodeLabel.En);
+        DrawerTitle.Text = Tr("分流规则", "Routing rules");
+        ToolTipService.SetToolTip(DrawerCloseButton,
+            Tr("关闭", "Close"));
+        DrawerSub.Text = Tr("按顺序匹配，首条命中的规则生效。",
+            "Rules are matched in order; the first match applies.");
+        DrawerGlobalHintText.Text = Tr(
+            "当前为全局模式，这些规则暂不应用；切到规则或自动分流后生效。",
+            "You're in Global mode, so these rules aren't applied yet. Switch to Rules or Auto routing to use them.");
+        DrawerAutoHint.Text = Tr("自动分流也会优先使用已启用的规则。",
+            "Auto routing also applies your enabled rules first.");
+        DrawerCancelButton.Content = Tr("取消", "Cancel");
+        DrawerSaveButton.Content = Tr("保存规则", "Save rules");
+        DiscardTitle.Text = Tr("放弃未保存的修改？",
+            "Discard unsaved changes?");
+        DiscardBody.Text = Tr(
+            "规则开关的修改还没有保存，关闭后将恢复为保存前的设置。",
+            "Your rule changes haven't been saved. Closing will restore the last saved settings.");
+        DiscardKeepButton.Content = Tr("继续编辑", "Keep editing");
+        DiscardConfirmButton.Content = Tr("放弃修改", "Discard changes");
+        if (!_isLoaded)
+        {
+            // Pre-Loaded default so an English UI never flashes
+            // the XAML Chinese placeholder; Bind() overwrites
+            // with the real selection on Loaded.
+            SelectedName.Text = Tr("自动推荐", "Auto (recommended)");
+            return;
+        }
+        Bind();
+        if (_drawerOpen && _draft != null) BuildDrawerRows();
+    }
+
+    private void SetUseNodeLabel(string zh, string en)
+    {
+        _useNodeLabel = (zh, en);
+        UseNodeButton.Content = Tr(zh, en);
     }
     private void Bind()
     {
@@ -46,9 +132,12 @@ public sealed partial class NodesPage : Page
             items = items.OrderBy(n => ParseLatency(n.Latency)).ToList();
         else if (SortBox.SelectedIndex == 2)
             items = items.OrderBy(n => n.DisplayName).ToList();
-        NodeList.ItemsSource = items;
-        CountText.Text = items.Count > 0 ? $"共 {items.Count} 个" : "";
         var keepId = (NodeList.SelectedItem as AppState.NodeItem)?.Id;
+        NodeList.ItemsSource = items;
+        CountText.Text = items.Count > 0
+            ? Tr($"共 {items.Count} 个",
+                items.Count == 1 ? "1 node" : $"{items.Count} nodes")
+            : "";
         var sel = s.Nodes.FirstOrDefault(n => n.Id == (keepId ?? s.SelectedNodeId));
         if (sel != null)
         {
@@ -56,7 +145,7 @@ public sealed partial class NodesPage : Page
             SelectedName.Text = sel.Name;
             NodeList.SelectedItem = items.FirstOrDefault(n => n.Id == sel.Id);
         }
-        else SelectedName.Text = "自动推荐";
+        else SelectedName.Text = Tr("自动推荐", "Auto (recommended)");
     }
     private static int ParseLatency(string v) =>
         int.TryParse(v.Replace("ms", "").Trim(), out var n) ? n : int.MaxValue;
@@ -156,7 +245,8 @@ public sealed partial class NodesPage : Page
         SettingsStore.Current.Mode = (sender as Button)?.Tag as string ?? "auto";
         SettingsStore.Save(); ApplyMode(animate: true);
         if (AppState.Current.EngineState == "CONNECTED")
-            ShowInfo("模式已保存，下次连接生效。");
+            ShowInfo(Tr("模式已保存，下次连接生效。",
+                "Mode saved. It will apply on the next connection."));
     }
     private void NodeList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -171,12 +261,13 @@ public sealed partial class NodesPage : Page
     {
         if (_usingNode) return;
         if (NodeList.SelectedItem is not AppState.NodeItem node || node.Info)
-        { ShowInfo("请先选择节点。"); return; }
+        { ShowInfo(Tr("请先选择节点。", "Select a node first.")); return; }
         _usingNode = true;
         // Yi 2026-12-24: instant visible acknowledgement on
         // the button itself, never a silent click.
         var wasConnected = AppState.Current.EngineState == "CONNECTED";
-        UseNodeButton.Content = wasConnected ? "切换中…" : "✓ 已选择";
+        if (wasConnected) SetUseNodeLabel("切换中…", "Switching…");
+        else SetUseNodeLabel("✓ 已选择", "✓ Selected");
         UseNodeButton.IsEnabled = false;
         AppState.Current.SelectedNodeId = node.Id;
         AppState.Current.SelectedNodeName = node.Name;
@@ -189,8 +280,9 @@ public sealed partial class NodesPage : Page
             {
                 await MainWindow.Ipc.StopEngineAsync();
                 AppState.Current.EngineState = await GrantConnect.ConnectAsync();
-                UseNodeButton.Content = "✓ 已切换";
-                ShowInfo($"已切换到 {node.Name}，连接已恢复。",
+                SetUseNodeLabel("✓ 已切换", "✓ Switched");
+                ShowInfo(Tr($"已切换到 {node.Name}，连接已恢复。",
+                        $"Switched to {node.Name}; connection restored."),
                     InfoBarSeverity.Success);
             }
             catch (Exception ex)
@@ -198,7 +290,7 @@ public sealed partial class NodesPage : Page
                 // Stay on this page so the error is visible; engine
                 // was stopped, so state must not claim CONNECTED.
                 AppState.Current.ObserveEngineState("DISCONNECTED");
-                UseNodeButton.Content = "切换失败，重试";
+                SetUseNodeLabel("切换失败，重试", "Switch failed — retry");
                 ShowInfo(ex.Message, InfoBarSeverity.Error);
                 UseNodeButton.IsEnabled = true;
                 _usingNode = false;
@@ -207,13 +299,14 @@ public sealed partial class NodesPage : Page
         }
         else
         {
-            ShowInfo($"已选择 {node.Name}，回首页点电源即可连接。",
+            ShowInfo(Tr($"已选择 {node.Name}，回首页点电源即可连接。",
+                    $"{node.Name} selected. Go to Home and tap the power button to connect."),
                 InfoBarSeverity.Success);
         }
         // Brief hold so the ✓ state is actually seen before
         // the page changes (Yi: no silent jumps).
         await Task.Delay(450);
-        UseNodeButton.Content = "使用此节点";
+        SetUseNodeLabel("使用此节点", "Use this node");
         UseNodeButton.IsEnabled = true;
         _usingNode = false;
         MainWindow.Instance?.Navigate("home");
@@ -234,26 +327,32 @@ public sealed partial class NodesPage : Page
         var targets = AppState.Current.Nodes.Count(n => !n.Info);
         if (targets == 0)
         {
-            ShowInfo("暂无可测节点，请先登录或导入订阅链接，再测延迟。");
+            ShowInfo(Tr(
+                "暂无可测节点，请先登录或导入订阅链接，再测延迟。",
+                "No nodes to test yet. Sign in or import a subscription link first, then test latency."));
             return;
         }
         SetBusy(true);
         var toastGen = MainWindow.BeginProgressToast(
-            $"延迟测试中 0/{targets}…");
+            Tr($"延迟测试中 0/{targets}…",
+                $"Testing latency 0/{targets}…"));
         try
         {
             var (ok, failed, total) = await LatencyProbe.ProbeAllAsync(
                 AppState.Current.Nodes,
                 (done, all) => DispatcherQueue.TryEnqueue(() =>
                     MainWindow.UpdateProgressToast(toastGen,
-                        $"延迟测试中 {done}/{all}…")));
+                        Tr($"延迟测试中 {done}/{all}…",
+                            $"Testing latency {done}/{all}…"))));
             // Completion capsule first (invalidates any queued
             // 16/16 progress item), rebind after: a Bind hiccup
             // must never leave the capsule stuck on 测试中.
             SetBusy(false);
             ShowInfo(failed == 0
-                    ? $"延迟测试完成：{ok} 个节点全部正常。"
-                    : $"延迟测试完成：{ok} 个正常，{failed} 个超时/失败（见每行结果）。",
+                    ? Tr($"延迟测试完成：{ok} 个节点全部正常。",
+                        $"Latency test complete: all {ok} nodes OK.")
+                    : Tr($"延迟测试完成：{ok} 个正常，{failed} 个超时/失败（见每行结果）。",
+                        $"Latency test complete: {ok} OK, {failed} timed out or failed (see each row)."),
                 failed == 0 ? InfoBarSeverity.Success
                             : InfoBarSeverity.Warning);
             if (SortBox.SelectedIndex == 1) Bind();
@@ -261,27 +360,31 @@ public sealed partial class NodesPage : Page
         catch (Exception ex)
         {
             SetBusy(false);
-            ShowInfo($"延迟测试失败：{ex.Message}", InfoBarSeverity.Error);
+            ShowInfo(Tr($"延迟测试失败：{ex.Message}",
+                $"Latency test failed: {ex.Message}"),
+                InfoBarSeverity.Error);
         }
     }
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
         SetBusy(true);
-        MainWindow.ShowProgressToast("同步中…");
+        MainWindow.ShowProgressToast(Tr("同步中…", "Syncing…"));
         try
         {
             await AccountSync.SyncAsync();
             Bind();
             var count = AppState.Current.Nodes.Count;
             SetBusy(false);
-            ShowInfo($"同步完成：共 {count} 个节点。",
+            ShowInfo(Tr($"同步完成：共 {count} 个节点。",
+                    $"Sync complete: {count} nodes."),
                 InfoBarSeverity.Success);
         }
         catch (Exception ex)
         {
             SetBusy(false);
-            ShowInfo($"同步失败：{ex.Message}", InfoBarSeverity.Error);
+            ShowInfo(Tr($"同步失败：{ex.Message}",
+                $"Sync failed: {ex.Message}"), InfoBarSeverity.Error);
         }
     }
     private void SortBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => Bind();
@@ -393,9 +496,12 @@ public sealed partial class NodesPage : Page
         CloseDrawer();
         ShowInfo(saved
                 ? AppState.Current.EngineState == "CONNECTED"
-                    ? "规则已保存，下次连接生效。"
-                    : "规则已保存，连接时生效。"
-                : "规则保存失败，请重试。",
+                    ? Tr("规则已保存，下次连接生效。",
+                        "Rules saved. They'll apply on the next connection.")
+                    : Tr("规则已保存，连接时生效。",
+                        "Rules saved. They'll apply when you connect.")
+                : Tr("规则保存失败，请重试。",
+                    "Couldn't save rules. Please try again."),
             saved ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
     }
 
@@ -408,18 +514,31 @@ public sealed partial class NodesPage : Page
         {
             var group = groups[i];
             if (i > 0) DrawerRows.Children.Add(DrawerDivider());
+            var rulesCount = Tr($"{group.RuleIds.Count} 条规则",
+                $"{group.RuleIds.Count} rules");
             var (label, detail, count) = group.Id switch
             {
-                "domestic" => ("国内域名与服务", "微信、支付宝、淘宝等",
-                    $"{group.RuleIds.Count} 条规则"),
+                "domestic" => (Tr("国内域名与服务",
+                        "Mainland China domains & services"),
+                    Tr("微信、支付宝、淘宝等",
+                        "WeChat, Alipay, Taobao, etc."),
+                    rulesCount),
                 "proxy-services" => ("Google · YouTube · ChatGPT",
-                    "国外常用服务", $"{group.RuleIds.Count} 条规则"),
-                "lan" => ("局域网", "本机与局域网设备",
-                    $"{group.RuleIds.Count} 个网段"),
-                "geoip-cn" => ("国内 IP 段", "需 GeoIP 数据，暂不可开启",
-                    $"{group.RuleIds.Count} 条规则"),
-                _ => ("自定义规则", "手动添加的规则",
-                    $"{group.RuleIds.Count} 条规则"),
+                    Tr("国外常用服务", "Popular overseas services"),
+                    rulesCount),
+                "lan" => (Tr("局域网", "Local network"),
+                    Tr("本机与局域网设备",
+                        "This device and LAN devices"),
+                    Tr($"{group.RuleIds.Count} 个网段",
+                        $"{group.RuleIds.Count} subnets")),
+                "geoip-cn" => (Tr("国内 IP 段",
+                        "Mainland China IP ranges"),
+                    Tr("需 GeoIP 数据，暂不可开启",
+                        "Requires GeoIP data; can't be enabled yet"),
+                    rulesCount),
+                _ => (Tr("自定义规则", "Custom rules"),
+                    Tr("手动添加的规则", "Rules you added manually"),
+                    rulesCount),
             };
             DrawerRows.Children.Add(DrawerRow(i + 1, label, detail,
                 group.Action, count, group.Enabled,
@@ -433,7 +552,9 @@ public sealed partial class NodesPage : Page
         }
         DrawerRows.Children.Add(DrawerDivider());
         DrawerRows.Children.Add(DrawerRow(groups.Count + 1,
-            "其余流量（兜底）", "未命中以上规则的流量",
+            Tr("其余流量（兜底）", "All other traffic (fallback)"),
+            Tr("未命中以上规则的流量",
+                "Traffic that matches no rule above"),
             _draftFallback, "", _draftFallback == "proxy", true,
             viaNode => _draftFallback = viaNode ? "proxy" : "direct"));
     }
@@ -514,7 +635,9 @@ public sealed partial class NodesPage : Page
                 : ThemeBrush((0xEA, 0xF2, 0xFF), (0x1D, 0x33, 0x52)),
             Child = new TextBlock
             {
-                Text = direct ? "直连" : "走节点", FontSize = 12,
+                Text = direct ? Tr("直连", "Direct")
+                              : Tr("走节点", "Via node"),
+                FontSize = 12,
                 Foreground = direct
                     ? ThemeBrush((0x00, 0x87, 0x5D), (0x4A, 0xDE, 0x80))
                     : ThemeBrush((0x15, 0x5C, 0xFF), (0x7F, 0xB2, 0xFF)),
@@ -549,4 +672,27 @@ public sealed partial class NodesPage : Page
     {
         MainWindow.ShowToast(severity, msg);
     }
+}
+
+/// <summary>Node-row badge/latency text: the values come from
+/// AppState/probe as Chinese state words （已保存/服务通知/
+/// 测试中/超时） or measured ms; map the state words to the UI
+/// language. Server-provided region/node names are bound
+/// directly and never pass through here.</summary>
+public sealed class NodeTextConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType,
+        object parameter, string language) =>
+        value as string switch
+        {
+            "已保存" => SettingsStore.Tr("已保存", "Saved"),
+            "服务通知" => SettingsStore.Tr("服务通知", "Service notice"),
+            "测试中" => SettingsStore.Tr("测试中", "Testing…"),
+            "超时" => SettingsStore.Tr("超时", "Timed out"),
+            _ => value,
+        };
+
+    public object ConvertBack(object value, Type targetType,
+        object parameter, string language) =>
+        throw new NotImplementedException();
 }

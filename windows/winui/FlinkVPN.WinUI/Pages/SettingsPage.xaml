@@ -23,7 +23,7 @@
     <ScrollViewer Padding="40,16,40,20">
         <StackPanel MaxWidth="900" HorizontalAlignment="Stretch">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="系统设置" FontSize="26" FontWeight="Normal" />
+                <TextBlock x:Name="PageTitle" Text="系统设置" FontSize="26" FontWeight="Normal" />
                 <Border Grid.Column="1" CornerRadius="12" Padding="16,7"
                         BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" Background="{ThemeResource SubtleBrush}"
                         VerticalAlignment="Center">
@@ -32,14 +32,14 @@
                 </Border>
             </Grid>
 
-            <TextBlock Text="通用" FontSize="16" FontWeight="Normal" Margin="0,9,0,2" />
+            <TextBlock x:Name="GeneralHeader" Text="通用" FontSize="16" FontWeight="Normal" Margin="0,9,0,2" />
             <Grid Padding="4,6" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Power" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="开机时启动 FlinkVPN" FontSize="15" FontWeight="Normal" />
-                    <TextBlock Text="登录 Windows 后自动启动。" FontSize="12"
+                    <TextBlock x:Name="AutoStartTitle" Text="开机时启动 FlinkVPN" FontSize="15" FontWeight="Normal" />
+                    <TextBlock x:Name="AutoStartSub" Text="登录 Windows 后自动启动。" FontSize="12"
                                Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10"
@@ -61,7 +61,7 @@
                     <controls:LucideIcon Icon="Rocket" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="启动后自动连接" FontSize="15" FontWeight="Normal" />
+                    <TextBlock x:Name="AutoConnectTitle" Text="启动后自动连接" FontSize="15" FontWeight="Normal" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10"
                             VerticalAlignment="Center">
@@ -82,23 +82,23 @@
                     <controls:LucideIcon Icon="PanelBottom" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="关闭窗口时" FontSize="15" FontWeight="Normal" />
+                    <TextBlock x:Name="CloseTitle" Text="关闭窗口时" FontSize="15" FontWeight="Normal" />
                 </StackPanel>
                 <ComboBox x:Name="CloseBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
-                    <ComboBoxItem Content="最小化到托盘" Tag="tray" />
-                    <ComboBoxItem Content="退出应用" Tag="exit" />
+                    <ComboBoxItem x:Name="CloseTrayItem" Content="最小化到托盘" Tag="tray" />
+                    <ComboBoxItem x:Name="CloseExitItem" Content="退出应用" Tag="exit" />
                 </ComboBox>
             </Grid>
 
-            <TextBlock Text="连接" FontSize="16" FontWeight="Normal" Margin="0,9,0,2" />
+            <TextBlock x:Name="ConnectionHeader" Text="连接" FontSize="16" FontWeight="Normal" Margin="0,9,0,2" />
             <Grid Padding="4,6" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Shield" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="断网保护（Kill Switch）" FontSize="15" FontWeight="Normal" />
-                    <TextBlock Text="开启后下次连接生效：连接意外中断时阻断网络，防止流量裸奔。"
+                    <TextBlock x:Name="KillSwitchTitle" Text="断网保护（Kill Switch）" FontSize="15" FontWeight="Normal" />
+                    <TextBlock x:Name="KillSwitchSub" Text="开启后下次连接生效：连接意外中断时阻断网络，防止流量裸奔。"
                                FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10"
@@ -121,30 +121,30 @@
                     <controls:LucideIcon Icon="RefreshCw" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="订阅自动同步" FontSize="15" FontWeight="Normal" />
-                    <TextBlock Text="按间隔自动同步订阅与套餐；节点页可随时手动刷新。"
+                    <TextBlock x:Name="SyncTitle" Text="订阅自动同步" FontSize="15" FontWeight="Normal" />
+                    <TextBlock x:Name="SyncSub" Text="按间隔自动同步订阅与套餐；节点页可随时手动刷新。"
                                FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <ComboBox x:Name="SyncIntervalBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
-                    <ComboBoxItem Content="每 30 分钟" Tag="30" />
-                    <ComboBoxItem Content="每 6 小时" Tag="360" />
-                    <ComboBoxItem Content="每 24 小时" Tag="1440" />
+                    <ComboBoxItem x:Name="Sync30Item" Content="每 30 分钟" Tag="30" />
+                    <ComboBoxItem x:Name="Sync360Item" Content="每 6 小时" Tag="360" />
+                    <ComboBoxItem x:Name="Sync1440Item" Content="每 24 小时" Tag="1440" />
                 </ComboBox>
             </Grid>
 
-            <TextBlock Text="外观与语言" FontSize="16" FontWeight="Normal" Margin="0,9,0,2" />
+            <TextBlock x:Name="AppearanceHeader" Text="外观与语言" FontSize="16" FontWeight="Normal" Margin="0,9,0,2" />
             <Grid Padding="4,5" ColumnDefinitions="Auto,*,Auto">
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Palette" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="应用主题" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
+                <TextBlock x:Name="ThemeTitle" Grid.Column="1" Text="应用主题" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
                 <ComboBox x:Name="ThemeBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
-                    <ComboBoxItem Content="跟随系统" Tag="system" />
-                    <ComboBoxItem Content="浅色" Tag="light" />
-                    <ComboBoxItem Content="深色" Tag="dark" />
+                    <ComboBoxItem x:Name="ThemeSystemItem" Content="跟随系统" Tag="system" />
+                    <ComboBoxItem x:Name="ThemeLightItem" Content="浅色" Tag="light" />
+                    <ComboBoxItem x:Name="ThemeDarkItem" Content="深色" Tag="dark" />
                 </ComboBox>
             </Grid>
             <Border Height="1" Background="{ThemeResource DividerBrush}" />
@@ -152,12 +152,12 @@
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Type" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="字体管理" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
+                <TextBlock x:Name="FontTitle" Grid.Column="1" Text="字体管理" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
                 <ComboBox x:Name="FontSizeBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">
-                    <ComboBoxItem Content="标准" Tag="standard" />
-                    <ComboBoxItem Content="大字" Tag="large" />
+                    <ComboBoxItem x:Name="FontStandardItem" Content="标准" Tag="standard" />
+                    <ComboBoxItem x:Name="FontLargeItem" Content="大字" Tag="large" />
                 </ComboBox>
             </Grid>
             <Border Height="1" Background="{ThemeResource DividerBrush}" />
@@ -165,7 +165,7 @@
                 <Border Width="38" Height="38" CornerRadius="10" Background="{ThemeResource TileBrush}">
                     <controls:LucideIcon Icon="Languages" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="界面语言" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
+                <TextBlock x:Name="LanguageTitle" Grid.Column="1" Text="界面语言" FontSize="15" FontWeight="Normal" Margin="16,0,0,0"
                            VerticalAlignment="Center" />
                 <ComboBox x:Name="LanguageBox" Grid.Column="2" Width="190"
                           SelectionChanged="Setting_SelectionChanged">

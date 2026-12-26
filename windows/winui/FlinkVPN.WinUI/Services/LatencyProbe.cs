@@ -41,6 +41,8 @@ namespace FlinkVPN.WinUI.Services;
 /// </summary>
 public static class LatencyProbe
 {
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
+
     private const int AttemptBudgetMs = 5000;
     private const int RaceBudgetMs = 7000;
     private const int ResolveBudgetMs = 4000;
@@ -118,15 +120,15 @@ public static class LatencyProbe
             await sem.WaitAsync(ct);
             try
             {
-                node.Latency = "测试中";
+                node.Latency = Tr("测试中", "Testing");
                 string result;
                 try
                 {
                     result = await ProbeOneAsync(node, ct)
                         .WaitAsync(TimeSpan.FromSeconds(15), ct);
                 }
-                catch (TimeoutException) { result = "超时"; }
-                catch { result = "超时"; }
+                catch (TimeoutException) { result = Tr("超时", "Timed out"); }
+                catch { result = Tr("超时", "Timed out"); }
                 node.Latency = result;
                 if (result.EndsWith(" ms")) Interlocked.Increment(ref ok);
             }
@@ -153,7 +155,7 @@ public static class LatencyProbe
             result = await ProbeOneAsync(node, ct)
                 .WaitAsync(TimeSpan.FromSeconds(15), ct);
         }
-        catch { result = "超时"; }
+        catch { result = Tr("超时", "Timed out"); }
         node.Latency = result;
         return result;
     }
@@ -168,8 +170,8 @@ public static class LatencyProbe
     private static async Task<string> ProbeOneAsync(AppState.NodeItem node,
         CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(node.Host) || node.Port <= 0) return "无地址";
-        if (IsNonPublicLiteral(node.Host)) return "不可达";
+        if (string.IsNullOrEmpty(node.Host) || node.Port <= 0) return Tr("无地址", "No address");
+        if (IsNonPublicLiteral(node.Host)) return Tr("不可达", "Unreachable");
         var tunnelActive = TunnelActive();
         var addresses = (await ResolveMergedAsync(node.Host, ct))
             .Where(IsPublicUnicast)
@@ -201,10 +203,10 @@ public static class LatencyProbe
         var result = await RaceAsync(attempts, ct);
         return result.Ms is { } ms ? $"{ms} ms" : result.Fail switch
         {
-            Fail.Refused => "拒绝",
-            Fail.Dns => "DNS失败",
-            Fail.NoDirectPath or Fail.Unreachable => "不可达",
-            _ => "超时",
+            Fail.Refused => Tr("拒绝", "Refused"),
+            Fail.Dns => Tr("DNS失败", "DNS failed"),
+            Fail.NoDirectPath or Fail.Unreachable => Tr("不可达", "Unreachable"),
+            _ => Tr("超时", "Timed out"),
         };
     }
 
