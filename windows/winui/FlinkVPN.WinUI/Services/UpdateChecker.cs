@@ -254,7 +254,9 @@ public static class UpdateChecker
              "notes":{"zh":"更新说明","en":"notes"},
              "assets":{"windows":{"name":"FlinkVPN-0.2.7.msi",
                "url":"https://flinkvpn.com/dl/FlinkVPN-0.2.7.msi",
-               "sha256":"{{sha}}","size":123}}}
+               "sha256":"{{sha}}","size":123}
+              }
+             }
             """;
         var available = ParseWebsiteManifest(manifest, "0.2.6");
         var upToDate = ParseWebsiteManifest(manifest, "0.2.7");
