@@ -204,10 +204,8 @@
         <Border x:Name="ToastCapsule" Visibility="Collapsed" Opacity="0"
                 HorizontalAlignment="Center" VerticalAlignment="Top"
                 Margin="0,54,0,0" CornerRadius="22" Padding="18,10,10,10"
+                Background="{ThemeResource ToastBrush}"
                 BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" MaxWidth="680">
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#D9FFFFFF" Offset="0" /><GradientStop Color="#BFF2F8FF" Offset="1" /></LinearGradientBrush>
-            </Border.Background>
             <StackPanel Orientation="Horizontal" Spacing="10">
                 <Ellipse x:Name="ToastDot" Width="10" Height="10"
                          Fill="#16A779" VerticalAlignment="Center" />
@@ -217,7 +215,7 @@
                         Width="16" Height="16" Stroke="#155CFF" StrokeWidth="2.2"
                         Visibility="Collapsed" VerticalAlignment="Center"
                         RenderTransformOrigin="0.5,0.5" />
-                <TextBlock x:Name="ToastText" FontSize="14" Foreground="#202938" MaxWidth="560"
+                <TextBlock x:Name="ToastText" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" MaxWidth="560"
                            TextWrapping="Wrap" VerticalAlignment="Center" />
                 <Button x:Name="ToastClose" FontFamily="{StaticResource FlinkFontFamily}" Content="✕"
                         Click="ToastClose_Click" Background="Transparent"
