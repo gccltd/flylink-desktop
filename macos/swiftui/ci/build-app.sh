@@ -3,7 +3,7 @@
 # No Developer ID / notarization yet: Gatekeeper will warn on first open.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${VERSION:-0.2.5}"
+VERSION="${VERSION:-0.2.6}"
 OUT="dist"
 rm -rf "$OUT" .build
 swift build -c release --arch arm64 --arch x86_64

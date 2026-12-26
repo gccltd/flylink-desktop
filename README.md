@@ -8,7 +8,7 @@
 
 飞连 VPN 桌面客户端 · Windows / macOS 已发布
 
-### [⬇ 下载 Windows 版 v0.2.5](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.5/FlinkVPN-0.2.5.msi)
+### [⬇ 下载 Windows 版 v0.2.6](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.6/FlinkVPN-0.2.6.msi)
 
 [全部版本](https://github.com/gccltd/flylink-desktop/releases) ·
 [官网](https://flinkvpn.com) ·
@@ -17,8 +17,8 @@
 
 [![Release](https://img.shields.io/github/v/release/gccltd/flylink-desktop)](https://github.com/gccltd/flylink-desktop/releases/latest)
 
-> 项目状态：Windows v0.2.5 已发布下载；正式账号可连接正式节点（生产签发已开通）；
-> macOS v0.2.5 已发布（私签未公证）。项目许可证尚未正式声明，商业分发待许可证审查。
+> 项目状态：Windows v0.2.6 已发布下载；正式账号可连接正式节点（生产签发已开通）；
+> macOS v0.2.6 已发布（私签未公证）。项目许可证尚未正式声明，商业分发待许可证审查。
 
 </div>
 
@@ -56,8 +56,8 @@
 
 | 平台 | 状态 | 下载 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | v0.2.5 已发布 | [FlinkVPN-0.2.5.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.5/FlinkVPN-0.2.5.msi)（含 `.sha256` 校验文件，见 [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.5)） |
-| macOS 13+（Intel / Apple 芯片） | v0.2.5 已发布（私签未公证、无 PacketTunnel、entitlement 未获批） | [FlinkVPN-mac-0.2.5.dmg](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.5/FlinkVPN-mac-0.2.5.dmg)（含 `.sha256`，见 [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.5)） |
+| Windows 10 / 11 x64 | v0.2.6 已发布 | [FlinkVPN-0.2.6.msi](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.6/FlinkVPN-0.2.6.msi)（含 `.sha256` 校验文件，见 [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.6)） |
+| macOS 13+（Intel / Apple 芯片） | v0.2.6 已发布（私签未公证、无 PacketTunnel、entitlement 未获批） | [FlinkVPN-mac-0.2.6.dmg](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.6/FlinkVPN-mac-0.2.6.dmg)（含 `.sha256`，见 [Release](https://github.com/gccltd/flylink-desktop/releases/tag/v0.2.6)） |
 
 官网下载区同步提供入口，实际文件由 GitHub Release 提供：<https://flinkvpn.com>
 
