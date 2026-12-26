@@ -1,0 +1,39 @@
+name: Telegram notice diagnostics
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check bot and chat reachability (no message sent)
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_NOTICE_CHAT_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          token = os.environ["BOT_TOKEN"]; chat = os.environ["CHAT_ID"]
+          print("chat_id length:", len(chat), "starts with -100:", chat.startswith("-100"), "is digits:", chat.lstrip("-").isdigit())
+          def call(method, payload=None):
+              req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}",
+                  data=json.dumps(payload).encode() if payload else None,
+                  headers={"Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return json.loads(r.read())
+              except urllib.error.HTTPError as e:
+                  return json.loads(e.read())
+          me = call("getMe")
+          print("getMe ok:", me.get("ok"), "username:", (me.get("result") or {}).get("username"), "error:", me.get("description"))
+          if me.get("ok"):
+              bot_id = me["result"]["id"]
+              gc = call("getChat", {"chat_id": chat})
+              print("getChat ok:", gc.get("ok"), "type:", (gc.get("result") or {}).get("type"), "title:", (gc.get("result") or {}).get("title"), "error:", gc.get("description"))
+              gm = call("getChatMember", {"chat_id": chat, "user_id": bot_id})
+              print("getChatMember ok:", gm.get("ok"), "status:", (gm.get("result") or {}).get("status"), "error:", gm.get("description"))
+          PY
