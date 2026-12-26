@@ -514,7 +514,7 @@ func scalarList(node *yamlNode) ([]string, bool) {
 }
 
 var localDomainPattern = regexp.MustCompile(
-	`^(\+\.|\*\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$`)
+	`^(\+\.|\*\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 
 // validateLocalDNSBlock pins the value shapes of the parity DNS
 // keys. direct-nameserver / nameserver-policy resolvers must be
