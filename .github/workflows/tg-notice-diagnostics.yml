@@ -36,4 +36,7 @@ jobs:
               print("getChat ok:", gc.get("ok"), "type:", (gc.get("result") or {}).get("type"), "title:", (gc.get("result") or {}).get("title"), "error:", gc.get("description"))
               gm = call("getChatMember", {"chat_id": chat, "user_id": bot_id})
               print("getChatMember ok:", gm.get("ok"), "status:", (gm.get("result") or {}).get("status"), "error:", gm.get("description"))
+              for alt in ["@flylinevpn", chat.strip()]:
+                  gc2 = call("getChat", {"chat_id": alt})
+                  print("alt getChat len", len(alt), "ok:", gc2.get("ok"), "type:", (gc2.get("result") or {}).get("type"), "id:", (gc2.get("result") or {}).get("id"), "error:", gc2.get("description"))
           PY
