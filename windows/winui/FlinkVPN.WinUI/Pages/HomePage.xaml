@@ -116,8 +116,8 @@
                 Background="{ThemeResource HomeFrostBrush}" IsHitTestVisible="False" />
         <Grid ColumnDefinitions="*,Auto">
             <StackPanel Spacing="2">
-                <TextBlock Text="首页" FontSize="27" FontWeight="SemiBold" />
-                <TextBlock Text="安全、快速、稳定地连接全球网络" FontSize="13"
+                <TextBlock x:Name="HomeTitle" Text="首页" FontSize="27" FontWeight="SemiBold" />
+                <TextBlock x:Name="HomeSubtitle" Text="安全、快速、稳定地连接全球网络" FontSize="13"
                            Foreground="{ThemeResource TextSecondaryBrush}" />
             </StackPanel>
             <Border Grid.Column="1" CornerRadius="20" Padding="16,8"
@@ -175,9 +175,9 @@
                         <TextBlock x:Name="LatencyText" Text="— ms" FontSize="14" FontWeight="SemiBold" Foreground="#0B8A5F" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
-                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="3" Content="切换节点 ›" Click="SwitchNode_Click" FontWeight="SemiBold"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="SwitchNodeButton" Grid.Column="3" Content="切换节点 ›" Click="SwitchNode_Click" FontWeight="SemiBold"
                         Background="Transparent" BorderThickness="0" Foreground="{StaticResource BrandPrimaryBrush}" VerticalAlignment="Center" />
-                <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="4" Click="SwitchNode_Click" Width="34" Height="34" CornerRadius="17" Padding="0"
+                <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="SwitchNodeIconButton" Grid.Column="4" Click="SwitchNode_Click" Width="34" Height="34" CornerRadius="17" Padding="0"
                         Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
                         VerticalAlignment="Center" Margin="8,0,0,0" ToolTipService.ToolTip="切换节点">
                     <controls:LucideIcon Icon="ChevronRight" Width="16" Height="16" Stroke="{ThemeResource TextSecondaryBrush}" StrokeWidth="2.2" />
@@ -188,7 +188,7 @@
         <Grid Grid.Row="4" ColumnDefinitions="*,*,*" ColumnSpacing="14">
             <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
                 <StackPanel Spacing="5" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Download" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="下载速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Download" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock x:Name="DownSpeedLabel" Text="下载速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <TextBlock x:Name="DownSpeed" Text="0 KB/s" FontSize="26" FontWeight="SemiBold" />
                     <controls:SpeedCurve x:Name="DownCurve" Height="34" />
                     <TextBlock x:Name="DownTotal" Text="总下载 0 B" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
@@ -196,7 +196,7 @@
             </Border>
             <Border Grid.Column="1" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
                 <StackPanel Spacing="5" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipPurpleBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Upload" Width="15" Height="15" Stroke="#9B5CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="上传速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipPurpleBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Upload" Width="15" Height="15" Stroke="#9B5CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock x:Name="UpSpeedLabel" Text="上传速度" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <TextBlock x:Name="UpSpeed" Text="0 KB/s" FontSize="26" FontWeight="SemiBold" />
                     <controls:SpeedCurve x:Name="UpCurve" Height="34" />
                     <TextBlock x:Name="UpTotal" Text="总上传 0 B" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
@@ -204,12 +204,12 @@
             </Border>
             <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
                 <StackPanel Spacing="5" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreenBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Shield" Width="15" Height="15" Stroke="#12A150" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="连接信息" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
-                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="协议" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="ProtoText" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreenBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Shield" Width="15" Height="15" Stroke="#12A150" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock x:Name="ConnInfoLabel" Text="连接信息" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock x:Name="ProtoLabel" Text="协议" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="ProtoText" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
                     <Border Height="1" Background="{ThemeResource DividerBrush}" />
-                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="延迟" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="LatencyText2" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock x:Name="LatencyLabel" Text="延迟" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" /><TextBlock x:Name="LatencyText2" Grid.Column="1" Text="—" FontSize="14" FontWeight="Medium" /></Grid>
                     <Border Height="1" Background="{ThemeResource DividerBrush}" />
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"><TextBlock Text="剩余" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" /><TextBlock x:Name="TrafficText" Grid.Column="1" Text="—" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></Grid>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"><TextBlock x:Name="RemainingLabel" Text="剩余" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" /><TextBlock x:Name="TrafficText" Grid.Column="1" Text="—" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></Grid>
                     <ProgressBar x:Name="TrafficBar" Height="8" CornerRadius="4" Minimum="0" Maximum="100" Background="{ThemeResource DividerBrush}"><ProgressBar.Foreground><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#286CF6" Offset="0" /><GradientStop Color="#72A9FF" Offset="1" /></LinearGradientBrush></ProgressBar.Foreground></ProgressBar>
                 </StackPanel>
             </Border>
@@ -218,10 +218,10 @@
         <Grid Grid.Row="6" ColumnDefinitions="*,1.2*,*" ColumnSpacing="14">
             <Border Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
                 <StackPanel Spacing="3" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Globe" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="出口 IP" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Globe" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock x:Name="ExitIpLabel" Text="出口 IP" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <Grid ColumnDefinitions="*,Auto">
                         <TextBlock x:Name="ExitIpText" Text="未连接" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Button FontFamily="{StaticResource FlinkFontFamily}" Grid.Column="1" Click="CopyIp_Click" Width="28" Height="28" CornerRadius="14" Padding="0"
+                        <Button FontFamily="{StaticResource FlinkFontFamily}" x:Name="CopyIpButton" Grid.Column="1" Click="CopyIp_Click" Width="28" Height="28" CornerRadius="14" Padding="0"
                                 Background="{ThemeResource SubtleBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1"
                                 ToolTipService.ToolTip="复制出口 IP">
                             <controls:LucideIcon Icon="Copy" Width="15" Height="15" Stroke="{ThemeResource TextSecondaryBrush}" StrokeWidth="2" />
@@ -237,14 +237,14 @@
             </Border>
             <Border Grid.Column="1" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
                 <StackPanel Spacing="4" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreyBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Layers" Width="15" Height="15" Stroke="#3A4658" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="分流模式" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipGreyBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Layers" Width="15" Height="15" Stroke="#3A4658" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock x:Name="ModeLabel" Text="分流模式" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
                     <!-- .NET Foundation Community Toolkit Segmented
                          (official toolkit control, Yi 2026-12-24). -->
                     <toolkit:Segmented x:Name="ModeSegmented" HorizontalAlignment="Stretch"
                                        SelectionChanged="ModeSegmented_SelectionChanged">
-                        <toolkit:SegmentedItem Content="全局模式" Tag="global" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
-                        <toolkit:SegmentedItem Content="规则模式" Tag="rule" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
-                        <toolkit:SegmentedItem Content="自动分流" Tag="auto" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
+                        <toolkit:SegmentedItem x:Name="ModeGlobalItem" Content="全局模式" Tag="global" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
+                        <toolkit:SegmentedItem x:Name="ModeRuleItem" Content="规则模式" Tag="rule" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
+                        <toolkit:SegmentedItem x:Name="ModeAutoItem" Content="自动分流" Tag="auto" FontFamily="{StaticResource FlinkFontFamily}" FontSize="13" />
                     </toolkit:Segmented>
                     <TextBlock x:Name="ModeSub" Text="" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
@@ -252,8 +252,8 @@
             <Border Grid.Column="2" Background="{ThemeResource CardPanelBrush}" BorderBrush="{ThemeResource SoftBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="18,8">
                 <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Spacing="4" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Info" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="自动重连" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
-                        <TextBlock Text="启动后自动连接" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" Margin="34,0,0,0" />
+                        <StackPanel Orientation="Horizontal" Spacing="8"><Border Width="26" Height="26" CornerRadius="8" Background="{ThemeResource ChipBlueBgBrush}" VerticalAlignment="Center"><controls:LucideIcon Icon="Info" Width="15" Height="15" Stroke="#2F7CF6" StrokeWidth="2.1" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock x:Name="AutoReconnectLabel" Text="自动重连" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel>
+                        <TextBlock x:Name="AutoReconnectSub" Text="启动后自动连接" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" Margin="34,0,0,0" />
                         <TextBlock x:Name="AutoReconnectState" Text="" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" Margin="34,0,0,0" />
                     </StackPanel>
                     <ToggleSwitch x:Name="AutoReconnectToggle" OnContent="" OffContent="" MinWidth="0" Grid.Column="1" VerticalAlignment="Center" Toggled="AutoReconnect_Toggled">

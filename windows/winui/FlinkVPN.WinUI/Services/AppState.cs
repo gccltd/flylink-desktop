@@ -16,10 +16,23 @@ public sealed class AppState
     public string AuthKind { get; set; } = "cognito";
     public string? AccountId { get; set; }
     public DateTimeOffset? LastSync { get; set; }
+    /// <summary>Chinese logic key ("未同步"/"已同步"/"同步中"/
+    /// "同步失败", AccountSync contract): compared as a key, so
+    /// it is never localized here; display layers map it.</summary>
     public string SyncState { get; set; } = "未同步";
     public string? PlanId { get; set; }
-    public string PlanName { get; set; } = "暂无套餐";
-    public string PlanState { get; set; } = "—";
+    private string _planName = "暂无套餐";
+    public string PlanName
+    {
+        get => LocalizeKnown(_planName);
+        set => _planName = value;
+    }
+    private string _planState = "—";
+    public string PlanState
+    {
+        get => LocalizeKnown(_planState);
+        set => _planState = value;
+    }
     public double RemainingGb { get; set; }
     public double TotalGb { get; set; }
     public string Expiry { get; set; } = "—";
@@ -44,7 +57,82 @@ public sealed class AppState
             ? (DateTimeOffset.Now - since).ToString(@"hh\:mm\:ss")
             : "";
     public string SelectedNodeId { get; set; } = "";
-    public string SelectedNodeName { get; set; } = "自动推荐";
+    private string _selectedNodeName = "自动推荐";
+    public string SelectedNodeName
+    {
+        get => LocalizeKnown(_selectedNodeName);
+        set => _selectedNodeName = value;
+    }
+
+    // Display strings the shell itself produces (plan names and
+    // states from AccountSync, the auto-select label), in both
+    // languages. A value matching either side displays in the
+    // current UI language; anything else (a server-provided plan
+    // label or node name) is returned unchanged.
+    private static readonly (string Zh, string En)[] KnownText =
+    {
+        ("暂无套餐", "No plan"),
+        ("套餐待确认", "Plan to be confirmed"),
+        ("年度套餐", "Annual plan"),
+        ("基础月付", "Basic monthly"),
+        ("标准月付", "Standard monthly"),
+        ("7 天订阅", "7-day plan"),
+        ("月付套餐", "Monthly plan"),
+        ("订阅套餐", "Subscription plan"),
+        ("待确认", "To be confirmed"),
+        ("生效中", "Active"),
+        ("已到期", "Expired"),
+        ("未生效", "Not yet active"),
+        ("已停用", "Disabled"),
+        ("流量已用完", "Data used up"),
+        ("自动推荐", "Auto (recommended)"),
+        ("渲染夹具套餐", "Capture fixture plan"),
+    };
+
+    // Region names AccountSync.RegionOf produces (same table),
+    // so nodes parsed under one language redraw in the other.
+    private static readonly (string Zh, string En)[] KnownRegions =
+    {
+        ("未知地区", "Unknown region"),
+        ("中国香港", "Hong Kong"), ("香港", "Hong Kong"),
+        ("台湾", "Taiwan"), ("日本", "Japan"),
+        ("新加坡", "Singapore"), ("韩国", "South Korea"),
+        ("美国", "United States"), ("英国", "United Kingdom"),
+        ("德国", "Germany"), ("法国", "France"),
+        ("荷兰", "Netherlands"), ("加拿大", "Canada"),
+        ("澳大利亚", "Australia"), ("澳洲", "Australia"),
+        ("中国", "China"), ("印度", "India"),
+        ("泰国", "Thailand"), ("越南", "Vietnam"),
+        ("马来西亚", "Malaysia"), ("菲律宾", "Philippines"),
+        ("印度尼西亚", "Indonesia"), ("印尼", "Indonesia"),
+        ("俄罗斯", "Russia"), ("土耳其", "Turkey"),
+        ("阿联酋", "UAE"), ("迪拜", "UAE"),
+        ("意大利", "Italy"), ("西班牙", "Spain"),
+        ("瑞士", "Switzerland"), ("瑞典", "Sweden"),
+        ("波兰", "Poland"), ("巴西", "Brazil"),
+        ("墨西哥", "Mexico"), ("新西兰", "New Zealand"),
+        ("爱尔兰", "Ireland"), ("芬兰", "Finland"),
+        ("挪威", "Norway"), ("丹麦", "Denmark"),
+        ("奥地利", "Austria"), ("葡萄牙", "Portugal"),
+        ("希腊", "Greece"), ("以色列", "Israel"),
+        ("阿根廷", "Argentina"), ("南非", "South Africa"),
+        ("澳门", "Macau"),
+    };
+
+    private static string LocalizeKnown(string value) =>
+        LocalizeFrom(KnownText, value);
+
+    internal static string LocalizeRegion(string value) =>
+        LocalizeFrom(KnownRegions, value);
+
+    private static string LocalizeFrom(
+        (string Zh, string En)[] pairs, string value)
+    {
+        foreach (var (zh, en) in pairs)
+            if (value == zh || value == en)
+                return SettingsStore.Tr(zh, en);
+        return value;
+    }
     public string SelectedProtocol { get; set; } = "";
     public string Mode { get; set; } = "auto"; // auto|global|rule
     public List<NodeItem> Nodes { get; } = new();
@@ -55,7 +143,12 @@ public sealed class AppState
         public event PropertyChangedEventHandler? PropertyChanged;
         public string Id { get; set; } = "";
         public string GrantNodeId { get; set; } = "";
-        public string Region { get; set; } = "";
+        private string _region = "";
+        public string Region
+        {
+            get => LocalizeRegion(_region);
+            set => _region = value;
+        }
         public string Name { get; set; } = "";
         public string Protocol { get; set; } = "";
         public string Host { get; set; } = "";
@@ -84,7 +177,7 @@ public sealed class AppState
                 ? ms < 200 ? Windows.UI.Color.FromArgb(255, 0x00, 0x87, 0x5D)
                 : ms < 400 ? Windows.UI.Color.FromArgb(255, 0xB2, 0x6A, 0x00)
                 : Windows.UI.Color.FromArgb(255, 0xCA, 0x45, 0x3F)
-            : _latency == "测试中"
+            : _latency is "测试中" or "Testing"
                 ? Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF)
             : _latency == "—"
                 ? Windows.UI.Color.FromArgb(255, 0x89, 0x93, 0xA3)
@@ -93,7 +186,8 @@ public sealed class AppState
         public string DisplayName => string.IsNullOrEmpty(Region) ? Name : $"{Region} · {Name}";
         public bool Info { get; set; }
         public bool IsSaved => !Info && Id == Current.SelectedNodeId;
-        public string Badge => Info ? "服务通知" : IsSaved ? "已保存" : "";
+        public string Badge => Info ? SettingsStore.Tr("服务通知", "Service notice")
+            : IsSaved ? SettingsStore.Tr("已保存", "Saved") : "";
         public Visibility BadgeVisibility =>
             Badge.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Brush NameBrush => new SolidColorBrush(IsSaved

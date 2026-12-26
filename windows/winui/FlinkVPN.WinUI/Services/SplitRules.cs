@@ -5,7 +5,16 @@ namespace FlinkVPN.WinUI.Services;
 public sealed class SplitRule
 {
     public string Id { get; set; } = "";
-    public string Label { get; set; } = "";
+    private string _label = "";
+    /// <summary>Display label. Built-in labels localize on read,
+    /// so a rule list saved under one UI language still displays
+    /// in the current one; custom labels pass through. Matching
+    /// never uses Label (Id/Type/Value carry the logic).</summary>
+    public string Label
+    {
+        get => SplitRules.LocalizeLabel(_label);
+        set => _label = value;
+    }
     /// <summary>domain|domain-suffix|domain-keyword|ip-cidr|geoip|
     /// geosite|process-name</summary>
     public string Type { get; set; } = "domain-suffix";
@@ -36,21 +45,54 @@ public sealed class SplitRule
 /// </summary>
 public static class SplitRules
 {
-    private static readonly (string Suffix, string Label)[] Domestic =
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
+
+    private static readonly (string Suffix, string Zh, string En)[] Domestic =
     {
-        ("cn", "国内域名（*.cn）"), ("qq.com", "微信 / QQ"),
-        ("tencent.com", "腾讯"), ("alipay.com", "支付宝"),
-        ("aliyun.com", "阿里云"), ("taobao.com", "淘宝"),
-        ("tmall.com", "天猫"), ("jd.com", "京东"),
-        ("baidu.com", "百度"), ("bilibili.com", "哔哩哔哩"),
-        ("douyin.com", "抖音"), ("kuaishou.com", "快手"),
-        ("weibo.com", "微博"), ("zhihu.com", "知乎"),
-        ("netease.com", "网易"), ("163.com", "网易邮箱"),
-        ("sina.com", "新浪"), ("xiaomi.com", "小米"),
-        ("huawei.com", "华为"), ("pinduoduo.com", "拼多多"),
-        ("meituan.com", "美团"), ("ctrip.com", "携程"),
-        ("iqiyi.com", "爱奇艺"), ("youku.com", "优酷"),
+        ("cn", "国内域名（*.cn）", "China domains (*.cn)"),
+        ("qq.com", "微信 / QQ", "WeChat / QQ"),
+        ("tencent.com", "腾讯", "Tencent"),
+        ("alipay.com", "支付宝", "Alipay"),
+        ("aliyun.com", "阿里云", "Alibaba Cloud"),
+        ("taobao.com", "淘宝", "Taobao"),
+        ("tmall.com", "天猫", "Tmall"),
+        ("jd.com", "京东", "JD.com"),
+        ("baidu.com", "百度", "Baidu"),
+        ("bilibili.com", "哔哩哔哩", "Bilibili"),
+        ("douyin.com", "抖音", "Douyin"),
+        ("kuaishou.com", "快手", "Kuaishou"),
+        ("weibo.com", "微博", "Weibo"),
+        ("zhihu.com", "知乎", "Zhihu"),
+        ("netease.com", "网易", "NetEase"),
+        ("163.com", "网易邮箱", "NetEase Mail"),
+        ("sina.com", "新浪", "Sina"),
+        ("xiaomi.com", "小米", "Xiaomi"),
+        ("huawei.com", "华为", "Huawei"),
+        ("pinduoduo.com", "拼多多", "Pinduoduo"),
+        ("meituan.com", "美团", "Meituan"),
+        ("ctrip.com", "携程", "Ctrip"),
+        ("iqiyi.com", "爱奇艺", "iQIYI"),
+        ("youku.com", "优酷", "Youku"),
     };
+
+    private const string GeoIpZh = "国内 IP 段（需 GeoIP 数据）";
+    private const string GeoIpEn = "China IP ranges (GeoIP data required)";
+
+    /// <summary>Built-in label in the current UI language,
+    /// whichever language it was saved in; anything else (custom
+    /// rules) is returned unchanged.</summary>
+    internal static string LocalizeLabel(string? label)
+    {
+        if (string.IsNullOrEmpty(label)) return label ?? "";
+        if (label.StartsWith("局域网 "))
+            return Tr(label, "Local network " + label["局域网 ".Length..]);
+        if (label.StartsWith("Local network "))
+            return Tr("局域网 " + label["Local network ".Length..], label);
+        if (label is GeoIpZh or GeoIpEn) return Tr(GeoIpZh, GeoIpEn);
+        foreach (var (_, zh, en) in Domestic)
+            if (label == zh || label == en) return Tr(zh, en);
+        return label;
+    }
 
     private static readonly string[] LanCidrs =
     {
@@ -63,18 +105,18 @@ public static class SplitRules
     public static List<SplitRule> DefaultRules()
     {
         var rules = new List<SplitRule>();
-        foreach (var (suffix, label) in Domestic)
+        foreach (var (suffix, zh, en) in Domestic)
             rules.Add(new SplitRule
             {
                 Id = "builtin-cn-" + suffix.Replace('.', '-'),
-                Label = label, Type = "domain-suffix", Value = suffix,
+                Label = Tr(zh, en), Type = "domain-suffix", Value = suffix,
                 Action = "direct", Builtin = true,
             });
         // GeoIP row ships disabled: no geo data is staged, and
         // enabling it fails projection loudly (drawer locks it off).
         rules.Add(new SplitRule
         {
-            Id = "geoip-cn", Label = "国内 IP 段（需 GeoIP 数据）",
+            Id = "geoip-cn", Label = Tr(GeoIpZh, GeoIpEn),
             Type = "geoip", Value = "CN", Action = "direct",
             Enabled = false,
         });
@@ -98,7 +140,8 @@ public static class SplitRules
         {
             Id = "builtin-lan-" + System.Text.RegularExpressions.Regex
                 .Replace(cidr, "[^a-z0-9]+", "-").Trim('-'),
-            Label = $"局域网 {cidr}", Type = "ip-cidr", Value = cidr,
+            Label = Tr($"局域网 {cidr}", $"Local network {cidr}"),
+            Type = "ip-cidr", Value = cidr,
             Action = "direct", Builtin = true,
         }).ToList();
 
@@ -163,9 +206,10 @@ public static class SplitRules
         var user = rules.Where(r => r.Enabled).ToList();
         var geo = user.Where(r => r.Type is "geoip" or "geosite").ToList();
         if (mode != "global" && geo.Count > 0)
-            throw new InvalidOperationException(
+            throw new InvalidOperationException(Tr(
                 "分流规则有问题，当前未连接：国内 IP 段规则需要 GeoIP 数据，" +
-                "暂不可开启，请在节点页管理规则里关闭后重试。(SPLIT_RULES_INVALID)");
+                "暂不可开启，请在节点页管理规则里关闭后重试。(SPLIT_RULES_INVALID)",
+                "There is a problem with the split-routing rules and you are not connected: the China IP ranges rule needs GeoIP data and cannot be enabled yet. Turn it off under Manage rules on the Nodes page and try again (SPLIT_RULES_INVALID)."));
         List<SplitRule> composed = mode switch
         {
             "global" => new List<SplitRule>(),
@@ -201,12 +245,12 @@ public static class SplitRules
         composed.AddRange(LanRules());
         composed.AddRange(user);
         var userKeys = user.Select(MatchKey).ToHashSet();
-        foreach (var (suffix, label) in Domestic)
+        foreach (var (suffix, zh, en) in Domestic)
         {
             var rule = new SplitRule
             {
                 Id = "builtin-cn-" + suffix.Replace('.', '-'),
-                Label = label, Type = "domain-suffix", Value = suffix,
+                Label = Tr(zh, en), Type = "domain-suffix", Value = suffix,
                 Action = "direct", Builtin = true,
             };
             if (!userKeys.Contains(MatchKey(rule))) composed.Add(rule);
@@ -241,8 +285,9 @@ public static class SplitRules
         IReadOnlyList<SplitRule> rules, string fallbackAction)
     {
         if (mode is not ("auto" or "global" or "rule"))
-            throw new InvalidOperationException(
-                "连接失败：分流模式不识别，当前未连接，请在节点页重新选择分流模式。(SPLIT_MODE_UNKNOWN)");
+            throw new InvalidOperationException(Tr(
+                "连接失败：分流模式不识别，当前未连接，请在节点页重新选择分流模式。(SPLIT_MODE_UNKNOWN)",
+                "Connection failed: unrecognized split-routing mode, and you are not connected. Choose the split-routing mode again on the Nodes page (SPLIT_MODE_UNKNOWN)."));
         ComposeLines(mode, rules, fallbackAction);
     }
 }

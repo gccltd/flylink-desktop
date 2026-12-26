@@ -187,7 +187,8 @@ public sealed partial class MainWindow : Window
         var max = AppWindow.Presenter is OverlappedPresenter p
             && p.State == OverlappedPresenterState.Maximized;
         CaptionMax.Content = max ? "\uE923" : "\uE922";
-        ToolTipService.SetToolTip(CaptionMax, max ? "还原" : "最大化");
+        ToolTipService.SetToolTip(CaptionMax, max
+            ? Tr("还原", "Restore") : Tr("最大化", "Maximize"));
     }
 
     private void CaptionMin_Click(object sender, RoutedEventArgs e)
@@ -252,13 +253,46 @@ public sealed partial class MainWindow : Window
         b.ClearValue(Button.ForegroundProperty);
     }
 
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
+
+    /// <summary>Re-apply every shell string in the current UI
+    /// language: nav, update card, account footer, upgrade
+    /// entry, and the icon/caption tooltips. Dynamic footer and
+    /// update-card state re-render from their current values.</summary>
     private void ApplyLanguage()
     {
-        NavHome.Content = SettingsStore.Tr("首页", "Home");
-        NavNodes.Content = SettingsStore.Tr("节点", "Nodes");
-        NavAccount.Content = SettingsStore.Tr("账户", "Account");
-        NavSettings.Content = SettingsStore.Tr("设置", "Settings");
+        NavHome.Content = Tr("首页", "Home");
+        NavNodes.Content = Tr("节点", "Nodes");
+        NavAccount.Content = Tr("账户", "Account");
+        NavSettings.Content = Tr("设置", "Settings");
+        UpdateCardTitle.Text = Tr("发现新版本", "Update available");
+        UpdateCardButton.Content = Tr("立即更新 ›", "Update now ›");
+        UpgradeButton.Content = Tr("升级 Pro ›", "Upgrade to Pro ›");
+        ToolTipService.SetToolTip(MessagesButton,
+            Tr("消息通知", "Notifications"));
+        ToolTipService.SetToolTip(CaptionMin, Tr("最小化", "Minimize"));
+        ToolTipService.SetToolTip(CaptionClose, Tr("关闭", "Close"));
+        UpdateMaxGlyph();
+        RefreshFooter();
+        if (_pendingUpdate != null) RefreshUpdateCardVersion();
     }
+
+    /// <summary>Update-progress stage strings arrive from
+    /// UpdateChecker; map the known ones for English (already
+    /// localized or unknown stages pass through unchanged).</summary>
+    private static string LocalizeStage(string stage) =>
+        SettingsStore.IsEnglish
+            ? stage switch
+            {
+                "正在下载更新" => "Downloading update",
+                "正在校验更新" => "Verifying update",
+                "正在启动安装" => "Starting installer",
+                "正在静默安装，应用将自动重启" =>
+                    "Installing silently; the app will restart",
+                _ => stage,
+            }
+            : stage;
+
     public MainWindow()
     {
         Instance = this;
@@ -355,10 +389,12 @@ public sealed partial class MainWindow : Window
 
         if (!string.IsNullOrEmpty(capture) && capturePage is "home" or "nodes")
             if (capturePage == "home")
-                ShowToastCore(InfoBarSeverity.Success, "同步完成。");
+                ShowToastCore(InfoBarSeverity.Success,
+                    Tr("同步完成。", "Sync complete."));
             else
                 ShowToastCore(InfoBarSeverity.Informational,
-                    "延迟测试中 12/16…", progress: true);
+                    Tr("延迟测试中 12/16…", "Testing latency 12/16…"),
+                    progress: true);
         if (!string.IsNullOrEmpty(capture))
             _ = CaptureAsync(capture, capturePage == "tray" ? _trayPopup!.Content : Content);
     }
@@ -795,8 +831,14 @@ public sealed partial class MainWindow : Window
         // footer; only the account block (real plan name, never
         // a fake 免费版) plus the update card when a strictly
         // newer version exists (ShowUpdateCard).
-        FooterPlan.Text = s.IsSignedIn ? s.PlanName : "未登录";
-        FooterEmail.Text = s.Email ?? "点击登录 · 个人账户";
+        // PlanName is account data; only the local no-plan
+        // placeholder is translated.
+        FooterPlan.Text = s.IsSignedIn
+            ? SettingsStore.IsEnglish && s.PlanName == "暂无套餐"
+                ? "No plan" : s.PlanName
+            : Tr("未登录", "Not signed in");
+        FooterEmail.Text = s.Email
+            ?? Tr("点击登录 · 个人账户", "Click to sign in · Personal account");
         FooterAvatarText.Text = string.IsNullOrEmpty(s.Email)
             ? "F" : char.ToUpperInvariant(s.Email[0]).ToString();
         UpgradeButton.Visibility = s.IsSignedIn
@@ -817,9 +859,16 @@ public sealed partial class MainWindow : Window
     public void ShowUpdateCard(UpdateChecker.UpdateAsset asset)
     {
         _pendingUpdate = asset;
-        UpdateCardVersion.Text =
-            $"v{asset.Version} 可用（当前 v{UpdateChecker.CurrentVersion}）";
+        RefreshUpdateCardVersion();
         UpdateCard.Visibility = Visibility.Visible;
+    }
+
+    private void RefreshUpdateCardVersion()
+    {
+        if (_pendingUpdate is not { } asset) return;
+        UpdateCardVersion.Text = Tr(
+            $"v{asset.Version} 可用（当前 v{UpdateChecker.CurrentVersion}）",
+            $"v{asset.Version} available (current v{UpdateChecker.CurrentVersion})");
     }
 
     private async void UpdateCard_Click(object sender, RoutedEventArgs e)
@@ -847,7 +896,9 @@ public sealed partial class MainWindow : Window
             var body = new StackPanel { Spacing = 8, MaxWidth = 420 };
             body.Children.Add(new TextBlock
             {
-                Text = $"新版本 v{asset.Version}（当前 v{UpdateChecker.CurrentVersion}）",
+                Text = Tr(
+                    $"新版本 v{asset.Version}（当前 v{UpdateChecker.CurrentVersion}）",
+                    $"Version v{asset.Version} (current v{UpdateChecker.CurrentVersion})"),
                 FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
             });
@@ -861,10 +912,10 @@ public sealed partial class MainWindow : Window
                 });
             var dialog = new ContentDialog
             {
-                Title = "发现新版本",
+                Title = Tr("发现新版本", "Update available"),
                 Content = body,
-                PrimaryButtonText = "立即更新",
-                CloseButtonText = "稍后",
+                PrimaryButtonText = Tr("立即更新", "Update now"),
+                CloseButtonText = Tr("稍后", "Later"),
                 DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = Content.XamlRoot,
             };
@@ -893,19 +944,26 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var gen = BeginProgressToast("正在下载更新…");
+            var gen = BeginProgressToast(
+                Tr("正在下载更新…", "Downloading update…"));
             void Progress(string stage, int percent) =>
                 DispatcherQueue.TryEnqueue(() => UpdateProgressToast(gen,
-                    percent >= 0 ? $"{stage} {percent}%…" : $"{stage}…"));
+                    percent >= 0
+                        ? $"{LocalizeStage(stage)} {percent}%…"
+                        : $"{LocalizeStage(stage)}…"));
             if (await UpdateChecker.TrySilentUpdateAsync(asset, Progress))
             {
-                ShowToast(InfoBarSeverity.Success,
-                    $"新版本 {asset.Version} 正在静默安装，完成后自动重启。");
+                ShowToast(InfoBarSeverity.Success, Tr(
+                    $"新版本 {asset.Version} 正在静默安装，完成后自动重启。",
+                    $"Version {asset.Version} is installing silently "
+                    + "and will restart when done."));
                 return;
             }
             await UpdateChecker.DownloadVerifyAndLaunchAsync(asset, Progress);
-            ShowToast(InfoBarSeverity.Success,
-                $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。");
+            ShowToast(InfoBarSeverity.Success, Tr(
+                $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。",
+                $"The version {asset.Version} installer has started; "
+                + "the app will exit to finish installing."));
             await Task.Delay(800);
             ExitApp();
         }

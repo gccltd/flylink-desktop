@@ -90,7 +90,12 @@ public sealed partial class TrayPopupWindow : Window
             p.SetBorderAndTitleBar(true, false);
         }
         AppWindow.Closing += (_, e) => { e.Cancel = true; HidePopup(); };
-        Refresh();
+        // One popup instance lives for the app's lifetime (hide,
+        // never close); unsubscribe if it ever truly closes.
+        SettingsStore.LanguageChanged += ApplyLanguage;
+        Closed += (_, _) =>
+            SettingsStore.LanguageChanged -= ApplyLanguage;
+        ApplyLanguage();
         FitHeightToContent();
         WindowChrome.ResizeLogical(this, LogicalWidth, LogicalHeight);
         Activated += (_, e) =>
@@ -100,17 +105,38 @@ public sealed partial class TrayPopupWindow : Window
         };
     }
 
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
+
+    /// <summary>Re-apply every popup string in the current UI
+    /// language; Refresh() re-renders the dynamic status/node
+    /// lines from current state.</summary>
+    private void ApplyLanguage()
+    {
+        TrafficLabel.Text = Tr("剩余流量", "Remaining data");
+        OpenMainText.Text = Tr("打开主窗口", "Open main window");
+        ExitText.Text = Tr("退出", "Exit");
+        Refresh();
+    }
+
     public void Refresh()
     {
         var s = AppState.Current;
         var connected = s.EngineState == "CONNECTED";
-        StatusText.Text = connected ? "已连接" : s.EngineState == "BUSY" ? "连接中…" : "未连接";
+        StatusText.Text = connected ? Tr("已连接", "Connected")
+            : s.EngineState == "BUSY" ? Tr("连接中…", "Connecting…")
+            : Tr("未连接", "Not connected");
         PowerButton.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
             connected ? Windows.UI.Color.FromArgb(255, 0x12, 0xB9, 0x81)
                       : Windows.UI.Color.FromArgb(255, 0x15, 0x5C, 0xFF));
+        // SelectedNodeName is node data; only the local
+        // auto-recommend placeholder is translated.
         NodeName.Text = string.IsNullOrEmpty(s.SelectedNodeName)
-            ? "自动推荐" : $"{(string.IsNullOrEmpty(s.Nodes.FirstOrDefault(n => n.Id == s.SelectedNodeId)?.Region) ? "" : s.Nodes.First(n => n.Id == s.SelectedNodeId).Region + " · ")}{s.SelectedNodeName}";
-        NodeSub.Text = connected ? "已连接节点" : "已选择节点";
+                || s.SelectedNodeName == "自动推荐"
+            ? Tr("自动推荐", "Auto (recommended)")
+            : $"{(string.IsNullOrEmpty(s.Nodes.FirstOrDefault(n => n.Id == s.SelectedNodeId)?.Region) ? "" : s.Nodes.First(n => n.Id == s.SelectedNodeId).Region + " · ")}{s.SelectedNodeName}";
+        NodeSub.Text = connected
+            ? Tr("已连接节点", "Connected node")
+            : Tr("已选择节点", "Selected node");
         var node = s.Nodes.FirstOrDefault(n => n.Id == s.SelectedNodeId);
         NodeFlag.Code = node?.Flag ?? node?.Region;
         StatusShield.Visibility = connected

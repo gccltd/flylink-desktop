@@ -26,6 +26,8 @@ namespace FlinkVPN.WinUI.Services;
 /// </summary>
 public static class SubLinkLocal
 {
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
+
     /// <summary>Connect payload for one subscription node. The
     /// projection carries credentials: wipe it after staging.</summary>
     public sealed class LocalIntent
@@ -226,18 +228,21 @@ public static class SubLinkLocal
             // Legacy pre-split-routing value reads as auto
             // (shared-core SplitMode.fromWire parity).
             "auto" or "default" => "auto",
-            _ => throw new InvalidOperationException(
-                "连接失败：分流模式不识别，当前未连接，请在节点页重新选择分流模式。(SPLIT_MODE_UNKNOWN)"),
+            _ => throw new InvalidOperationException(Tr(
+                "连接失败：分流模式不识别，当前未连接，请在节点页重新选择分流模式。(SPLIT_MODE_UNKNOWN)",
+                "Connection failed: unrecognized split-routing mode, and you are not connected. Choose the split-routing mode again on the Nodes page (SPLIT_MODE_UNKNOWN).")),
         };
         RawProxy? raw = null;
         lock (Gate) _rawByNodeId.TryGetValue(nodeId, out raw);
         if (raw == null)
-            throw new InvalidOperationException(
-                "这个节点暂时不能连接，请同步订阅后重试或换一个节点。(LOCAL_NODE_UNAVAILABLE)");
+            throw new InvalidOperationException(Tr(
+                "这个节点暂时不能连接，请同步订阅后重试或换一个节点。(LOCAL_NODE_UNAVAILABLE)",
+                "This node can't connect right now. Sync your subscription and try again, or choose another node (LOCAL_NODE_UNAVAILABLE)."));
         var endpoint = await ResolvePublicEndpointAsync(raw.Server, ct);
         if (endpoint == null)
-            throw new InvalidOperationException(
-                "连不上所选节点（地址解析失败），请换一个节点或稍后重试。(LOCAL_ENDPOINT_UNRESOLVED)");
+            throw new InvalidOperationException(Tr(
+                "连不上所选节点（地址解析失败），请换一个节点或稍后重试。(LOCAL_ENDPOINT_UNRESOLVED)",
+                "Could not reach the selected node (its address could not be resolved). Choose another node or try again later (LOCAL_ENDPOINT_UNRESOLVED)."));
         var projection = BuildProjection(raw, endpoint, splitMode, killSwitch);
         return new LocalIntent(nodeName, Encoding.UTF8.GetBytes(projection));
     }

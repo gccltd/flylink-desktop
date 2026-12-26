@@ -21,6 +21,8 @@ namespace FlinkVPN.WinUI.Services;
 /// </summary>
 public static class UpdateChecker
 {
+    private static string Tr(string zh, string en) => SettingsStore.Tr(zh, en);
+
     public static string CurrentVersion =>
         typeof(UpdateChecker).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
@@ -93,18 +95,20 @@ public static class UpdateChecker
         catch (Exception ex)
         {
             return UpdateCheckResult.Failed(
-                $"官网：{websiteError}；GitHub：{Reason(ex)}");
+                Tr($"官网：{websiteError}；GitHub：{Reason(ex)}",
+                    $"Website: {websiteError}; GitHub: {Reason(ex)}"));
         }
     }
 
     private static string Reason(Exception ex) => ex switch
     {
-        TimeoutException => "连接超时",
+        TimeoutException => Tr("连接超时", "Connection timed out"),
         HttpRequestException http when http.StatusCode != null =>
-            $"服务器返回 {(int)http.StatusCode.Value}",
-        HttpRequestException => "无法连接",
+            Tr($"服务器返回 {(int)http.StatusCode.Value}",
+                $"Server returned {(int)http.StatusCode.Value}"),
+        HttpRequestException => Tr("无法连接", "Could not connect"),
         InvalidOperationException invalid => invalid.Message,
-        _ => "返回内容无法解析",
+        _ => Tr("返回内容无法解析", "Response could not be parsed"),
     };
 
     private static async Task<string> FetchMetadataAsync(string url,
@@ -147,15 +151,15 @@ public static class UpdateChecker
             schemaVersion != 1 ||
             !root.TryGetProperty("product", out var product) ||
             Str(product) != "flinkvpn-desktop")
-            throw new InvalidOperationException("版本信息格式不对");
+            throw new InvalidOperationException(Tr("版本信息格式不对", "Invalid version information format"));
         var latest = root.TryGetProperty("version", out var v)
             ? Str(v)?.TrimStart('v') : null;
         if (!IsNewer(latest, currentVersion, out var isNewer))
-            throw new InvalidOperationException("版本号无法解析");
+            throw new InvalidOperationException(Tr("版本号无法解析", "Version number could not be parsed"));
         if (!isNewer) return UpdateCheckResult.UpToDate;
         if (!root.TryGetProperty("assets", out var assets) ||
             !assets.TryGetProperty("windows", out var win))
-            throw new InvalidOperationException("缺少 Windows 安装包信息");
+            throw new InvalidOperationException(Tr("缺少 Windows 安装包信息", "Missing Windows installer information"));
         var name = Path.GetFileName(
             win.TryGetProperty("name", out var n) ? Str(n) ?? "" : "");
         var url = win.TryGetProperty("url", out var u)
@@ -168,13 +172,17 @@ public static class UpdateChecker
             !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             uri.Scheme != Uri.UriSchemeHttps ||
             !IsSha256(sha))
-            throw new InvalidOperationException("Windows 安装包信息不完整");
+            throw new InvalidOperationException(Tr("Windows 安装包信息不完整", "Incomplete Windows installer information"));
         string? notes = null;
         if (root.TryGetProperty("notes", out var notesEl))
-            notes = (notesEl.TryGetProperty("zh", out var zh)
-                        ? Str(zh) : null)
-                    ?? (notesEl.TryGetProperty("en", out var en)
-                        ? Str(en) : null);
+        {
+            var zhNotes = notesEl.TryGetProperty("zh", out var zh)
+                ? Str(zh) : null;
+            var enNotes = notesEl.TryGetProperty("en", out var en)
+                ? Str(en) : null;
+            notes = SettingsStore.IsEnglish
+                ? enNotes ?? zhNotes : zhNotes ?? enNotes;
+        }
         return UpdateCheckResult.Available(
             new UpdateAsset(latest!, name, url, sha, size, notes));
     }
@@ -189,7 +197,7 @@ public static class UpdateChecker
         var latest = root.TryGetProperty("tag_name", out var tag)
             ? Str(tag)?.TrimStart('v') : null;
         if (!IsNewer(latest, currentVersion, out var isNewer))
-            throw new InvalidOperationException("版本号无法解析");
+            throw new InvalidOperationException(Tr("版本号无法解析", "Version number could not be parsed"));
         if (!isNewer) return UpdateCheckResult.UpToDate;
         if (root.TryGetProperty("assets", out var assets))
         {
@@ -210,7 +218,7 @@ public static class UpdateChecker
                     ? sizeValue : 0;
                 if (url.Length == 0 || !IsSha256(digest))
                     throw new InvalidOperationException(
-                        "Windows 安装包信息不完整");
+                        Tr("Windows 安装包信息不完整", "Incomplete Windows installer information"));
                 var notes = root.TryGetProperty("body", out var b)
                     ? Str(b) : null;
                 return UpdateCheckResult.Available(
@@ -218,7 +226,7 @@ public static class UpdateChecker
                         notes));
             }
         }
-        throw new InvalidOperationException("缺少 Windows 安装包信息");
+        throw new InvalidOperationException(Tr("缺少 Windows 安装包信息", "Missing Windows installer information"));
     }
 
     private static string? Str(JsonElement element) =>
@@ -275,7 +283,7 @@ public static class UpdateChecker
         return available.State == UpdateCheckState.Available
             && available.Asset?.Version == "0.2.7"
             && available.Asset?.Sha256 == sha
-            && available.Asset?.Notes == "更新说明"
+            && available.Asset?.Notes == Tr("更新说明", "notes")
             && upToDate.State == UpdateCheckState.UpToDate
             && ghAvailable.State == UpdateCheckState.Available
             && ghAvailable.Asset?.Sha256 == sha
@@ -299,13 +307,14 @@ public static class UpdateChecker
     {
         if (string.IsNullOrEmpty(asset.Sha256))
             throw new InvalidOperationException(
-                "发布资产缺少 SHA-256 摘要，更新未安装，请从官网手动下载安装");
+                Tr("发布资产缺少 SHA-256 摘要，更新未安装，请从官网手动下载安装",
+                    "The release asset has no SHA-256 digest, so the update was not installed. Please download it manually from the official website."));
         var dir = Path.Combine(Path.GetTempPath(), "flylink-update");
         Directory.CreateDirectory(dir);
         var target = Path.Combine(dir, asset.Name);
         try
         {
-            progress("正在下载更新", 0);
+            progress(Tr("正在下载更新", "Downloading update"), 0);
             using (var resp = await Http.GetAsync(asset.Url,
                        HttpCompletionOption.ResponseHeadersRead, ct))
             {
@@ -322,21 +331,22 @@ public static class UpdateChecker
                 {
                     await output.WriteAsync(buffer.AsMemory(0, read), ct);
                     done += read;
-                    progress("正在下载更新",
+                    progress(Tr("正在下载更新", "Downloading update"),
                         total > 0 ? (int)(done * 100 / total) : -1);
                 }
             }
-            progress("正在校验更新", -1);
+            progress(Tr("正在校验更新", "Verifying update"), -1);
             var actual = await Sha256HexAsync(target, ct);
             if (!actual.Equals(asset.Sha256,
                     StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(
-                    "下载文件 SHA-256 与发布摘要不一致，已删除，请重试");
+                    Tr("下载文件 SHA-256 与发布摘要不一致，已删除，请重试",
+                        "The downloaded file's SHA-256 does not match the release digest. It has been deleted; please try again."));
             var signature = AuthenticodeInfo(target);
             if (!SignatureAccepted(signature))
                 throw new InvalidOperationException(
                     SignatureFailureMessage(signature));
-            progress("正在启动安装", -1);
+            progress(Tr("正在启动安装", "Starting installation"), -1);
             Process.Start(new ProcessStartInfo("msiexec.exe",
                 $"/i \"{target}\" /passive /norestart")
             {
@@ -379,11 +389,12 @@ public static class UpdateChecker
                 switch (state)
                 {
                     case "downloading":
-                        progress("正在下载更新", percent); break;
+                        progress(Tr("正在下载更新", "Downloading update"), percent); break;
                     case "verifying":
-                        progress("正在校验更新", -1); break;
+                        progress(Tr("正在校验更新", "Verifying update"), -1); break;
                     case "installing":
-                        progress("正在静默安装，应用将自动重启", -1);
+                        progress(Tr("正在静默安装，应用将自动重启",
+                            "Installing silently; the app will restart automatically"), -1);
                         return true; // MSI closes + watchdog relaunches us
                     case "done":
                         return true;
@@ -465,14 +476,17 @@ public static class UpdateChecker
     private static string SignatureFailureMessage(SignatureInfo? info) =>
         info?.Status?.Trim() switch
         {
-            "HashMismatch" =>
+            "HashMismatch" => Tr(
                 "签名校验未通过：文件内容与签名不一致（可能已损坏），" +
                 "更新未安装，请重新下载或从官网手动安装",
-            "NotSigned" =>
+                "Signature verification failed: the file does not match its signature (it may be corrupted). The update was not installed; please download it again or install manually from the official website."),
+            "NotSigned" => Tr(
                 "签名校验未通过：安装包没有签名，更新未安装，" +
                 "请从官网手动下载安装",
-            _ =>
+                "Signature verification failed: the installer is not signed. The update was not installed; please download and install it manually from the official website."),
+            _ => Tr(
                 "签名校验未通过：无法确认安装包签名，更新未安装，" +
                 "请重试或从官网手动下载安装",
+                "Signature verification failed: the installer signature could not be verified. The update was not installed; please try again or install manually from the official website."),
         };
 }
