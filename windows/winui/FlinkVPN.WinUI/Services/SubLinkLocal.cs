@@ -1511,7 +1511,7 @@ public static class SubLinkLocal
         yaml.Append("  stack: mixed\n");
         yaml.Append("  auto-route: false\n");
         yaml.Append("  auto-detect-interface: false\n");
-        yaml.Append("  dns-hijack: ['any:53']\n");
+        yaml.Append("  dns-hijack: ['any:53', 'tcp://any:53']\n");
         yaml.Append("  strict-route: false\n");
         yaml.Append("  mtu: 1400\n");
         yaml.Append("dns:\n");
@@ -1521,6 +1521,39 @@ public static class SubLinkLocal
         yaml.Append("  fake-ip-range: 198.18.0.1/16\n");
         yaml.Append("  default-nameserver: ['1.1.1.1', '8.8.8.8']\n");
         yaml.Append("  nameserver: ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query']\n");
+        // Backend-projection parity (A2/B5): DIRECT-matched
+        // domestic domains resolve via domestic resolvers (the DoH
+        // nameservers are unreachable direct from CN networks);
+        // intranet names are filtered out of fake-ip and refused
+        // so they neither leak to public DoH nor get fake answers.
+        yaml.Append("  direct-nameserver: ['223.5.5.5', '119.29.29.29']\n");
+        yaml.Append("  direct-nameserver-follow-policy: true\n");
+        yaml.Append("  fake-ip-filter:\n");
+        yaml.Append("    - '+.lan'\n");
+        yaml.Append("    - '+.local'\n");
+        yaml.Append("    - '+.home.arpa'\n");
+        yaml.Append("  nameserver-policy:\n");
+        yaml.Append("    '+.lan':\n");
+        yaml.Append("      - rcode://refused\n");
+        yaml.Append("    '+.local':\n");
+        yaml.Append("      - rcode://refused\n");
+        yaml.Append("    '+.home.arpa':\n");
+        yaml.Append("      - rcode://refused\n");
+        // Sniffer parity: recover the domain from SNI/Host/QUIC
+        // for cached-real-IP reconnects; never sniff LAN targets.
+        yaml.Append("sniffer:\n");
+        yaml.Append("  enable: true\n");
+        yaml.Append("  parse-pure-ip: true\n");
+        yaml.Append("  force-dns-mapping: true\n");
+        yaml.Append("  override-destination: true\n");
+        yaml.Append("  skip-dst-address: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 224.0.0.0/4]\n");
+        yaml.Append("  sniff:\n");
+        yaml.Append("    HTTP:\n");
+        yaml.Append("      ports: [80, 8080-8880]\n");
+        yaml.Append("    TLS:\n");
+        yaml.Append("      ports: [443, 8443]\n");
+        yaml.Append("    QUIC:\n");
+        yaml.Append("      ports: [443, 8443]\n");
         yaml.Append("proxies:\n");
         // Single proxy, indented as a list item mapping.
         var proxyYaml = new StringBuilder();

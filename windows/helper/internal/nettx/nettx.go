@@ -65,7 +65,19 @@ type KillSwitch struct {
 	// required by Plan.Validate so a journal written by an older
 	// build (which never enabled the switch) can still be recovered.
 	TunIfIndex int `json:"tunIfIndex,omitempty"`
+	// DNSGuard arms only the DNS leak guard (BuildDNSGuardRules:
+	// block DNS outside the tunnel, permit TUN/loopback/fixed
+	// resolvers) without the kill switch's block-all. BuildPlan
+	// sets it for every connection, independent of Enabled: it is
+	// split-routing correctness (the LAN gateway resolver must not
+	// win Windows' parallel resolution race), not drop protection.
+	// Absent in journals from older builds, which recover as before.
+	DNSGuard bool `json:"dnsGuard,omitempty"`
 }
+
+// Armed reports whether any WFP plan (kill switch or DNS guard)
+// must be installed for this plan.
+func (ks KillSwitch) Armed() bool { return ks.Enabled || ks.DNSGuard }
 
 // Plan is a complete, self-describing network transaction. It is JSON
 // serialisable so the journal can persist it verbatim for recovery.
@@ -150,6 +162,9 @@ func (p Plan) Validate() error {
 	if p.KillSwitch.TunIfIndex < 0 {
 		return errors.New("nettx: kill switch TUN interface index is negative")
 	}
+	if p.KillSwitch.DNSGuard && p.KillSwitch.TunIfIndex <= 0 {
+		return errors.New("nettx: DNS guard requires the TUN interface index")
+	}
 	return nil
 }
 
@@ -209,7 +224,7 @@ func BuildPlan(endpoint, origGateway netip.Addr, origIfIndex int,
 		DNSIfIndex:   tunIfIndex,
 		DNSServers:   dnsServers,
 		KillSwitch: KillSwitch{Enabled: killSwitch, AllowEndpoint: endpoint,
-			AllowLAN: true, TunIfIndex: tunIfIndex},
+			AllowLAN: true, TunIfIndex: tunIfIndex, DNSGuard: true},
 	}
 }
 
@@ -222,8 +237,12 @@ type Backend interface {
 	AddRoute(ctx context.Context, r Route) error
 	DeleteRoute(ctx context.Context, r Route) error
 	// SetDNS sets servers on the interface and returns the previous
-	// servers so the transaction can restore them exactly.
-	SetDNS(ctx context.Context, ifIndex int, servers []netip.Addr) (previous []netip.Addr, err error)
+	// servers so the transaction can restore them exactly. apply
+	// distinguishes the connect path (must succeed and read back
+	// verified — a silently unset TUN DNS leaks system resolution
+	// to the LAN gateway) from revert/recovery (a vanished adapter
+	// is already clean and must not strand the journal).
+	SetDNS(ctx context.Context, ifIndex int, servers []netip.Addr, apply bool) (previous []netip.Addr, err error)
 	EnableKillSwitch(ctx context.Context, ks KillSwitch) error
 	DisableKillSwitch(ctx context.Context) error
 }
@@ -316,14 +335,14 @@ func (t *Tx) Apply(ctx context.Context) error {
 			if len(t.plan.DNSServers) == 0 {
 				return nil
 			}
-			prev, err := t.backend.SetDNS(ctx, t.plan.DNSIfIndex, t.plan.DNSServers)
+			prev, err := t.backend.SetDNS(ctx, t.plan.DNSIfIndex, t.plan.DNSServers, true)
 			if err == nil {
 				t.state.PreviousDNS = prev
 			}
 			return err
 		}},
 		{StepKillSwitch, func(ctx context.Context) error {
-			if !t.plan.KillSwitch.Enabled {
+			if !t.plan.KillSwitch.Armed() {
 				return nil
 			}
 			return t.backend.EnableKillSwitch(ctx, t.plan.KillSwitch)
@@ -395,13 +414,13 @@ func (t *Tx) revert(ctx context.Context) error {
 	var errs []error
 	// Reverse order: kill switch first (so teardown traffic is not
 	// blocked), then DNS, tunnel routes, bypass route last.
-	if t.applied(StepKillSwitch) && t.plan.KillSwitch.Enabled {
+	if t.applied(StepKillSwitch) && t.plan.KillSwitch.Armed() {
 		if err := t.backend.DisableKillSwitch(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("nettx: disable kill switch: %w", err))
 		}
 	}
 	if t.applied(StepDNS) && len(t.plan.DNSServers) > 0 {
-		if _, err := t.backend.SetDNS(ctx, t.plan.DNSIfIndex, t.state.PreviousDNS); err != nil {
+		if _, err := t.backend.SetDNS(ctx, t.plan.DNSIfIndex, t.state.PreviousDNS, false); err != nil {
 			errs = append(errs, fmt.Errorf("nettx: restore DNS: %w", err))
 		}
 	}

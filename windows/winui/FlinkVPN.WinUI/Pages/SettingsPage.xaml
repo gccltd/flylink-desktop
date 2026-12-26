@@ -98,7 +98,7 @@
                 </Border>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock x:Name="KillSwitchTitle" Text="断网保护（Kill Switch）" FontSize="15" FontWeight="Normal" />
-                    <TextBlock x:Name="KillSwitchSub" Text="开启后下次连接生效：连接意外中断时阻断网络，防止流量裸奔。"
+                    <TextBlock x:Name="KillSwitchSub" Text="开启后下次连接生效（当前仅订阅链接模式；账号模式待接入）：连接意外中断时阻断网络，防止流量裸奔。连接期间 DNS 防泄漏始终开启，不受此开关影响。"
                                FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10"

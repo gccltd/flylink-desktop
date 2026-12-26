@@ -37,3 +37,28 @@ func ParseDNSList(s string) ([]netip.Addr, error) {
 	}
 	return out, nil
 }
+
+// DNSSetsEqual compares two DNS server lists as normalized sets:
+// order-insensitive, duplicates ignored, IPv4-in-IPv6 forms
+// unmapped. Windows may return the servers in a different order
+// than they were set; the apply-path readback check must not fail
+// a good set over ordering.
+func DNSSetsEqual(a, b []netip.Addr) bool {
+	set := func(list []netip.Addr) map[netip.Addr]bool {
+		out := make(map[netip.Addr]bool, len(list))
+		for _, addr := range list {
+			out[addr.Unmap()] = true
+		}
+		return out
+	}
+	sa, sb := set(a), set(b)
+	if len(sa) != len(sb) {
+		return false
+	}
+	for addr := range sa {
+		if !sb[addr] {
+			return false
+		}
+	}
+	return true
+}

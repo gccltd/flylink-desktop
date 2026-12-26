@@ -68,7 +68,7 @@ func (b *e2eBackend) DeleteRoute(ctx context.Context, r nettx.Route) error {
 	b.routes--
 	return nil
 }
-func (b *e2eBackend) SetDNS(ctx context.Context, ifIndex int, servers []netip.Addr) ([]netip.Addr, error) {
+func (b *e2eBackend) SetDNS(ctx context.Context, ifIndex int, servers []netip.Addr, apply bool) ([]netip.Addr, error) {
 	return []netip.Addr{netip.MustParseAddr("192.168.1.1")}, nil
 }
 func (b *e2eBackend) EnableKillSwitch(ctx context.Context, ks nettx.KillSwitch) error {

@@ -28,7 +28,10 @@ var ErrKillSwitchUnsupported = errors.New("nettx: kill switch backend (WFP) not 
 //	14 permit TUN interface — everything already routed into the tunnel
 //	13 permit loopback — local IPC, never leaves the machine
 //	12 permit DHCP / NDP infrastructure — keep the physical lease and
-//	   IPv6 neighbour discovery alive or the endpoint route dies too
+//	   IPv6 neighbour discovery alive or the endpoint route dies too;
+//	   also permit the fixed public resolvers on port 53 only (see
+//	   fixedResolverPermits) so Mihomo's own direct-nameserver /
+//	   default-nameserver egress is not plugged by the DNS block
 //	11 block DNS (UDP/TCP 53, 853) — plugs the LAN-DNS leak: DNS via
 //	   the TUN (14), to loopback (13) or to the endpoint (15) already
 //	   matched a higher permit, so what reaches here is DNS leaving
@@ -91,6 +94,7 @@ const (
 	ksWeightTun      = 14
 	ksWeightLoopback = 13
 	ksWeightInfra    = 12
+	ksWeightResolver = 12
 	ksWeightDNSBlock = 11
 	ksWeightLAN      = 10
 	ksWeightBlockAll = 0
@@ -117,6 +121,170 @@ var (
 		netip.MustParsePrefix("ff00::/8"),
 	}
 )
+
+
+// fixedResolverPermits are the only public DNS servers reachable
+// outside the tunnel while the DNS block is armed: the projection's
+// direct-nameserver (223.5.5.5, 119.29.29.29 — DIRECT-matched
+// domestic domains resolve through them on the physical interface)
+// and default-nameserver (1.1.1.1, 8.8.8.8 bootstrap). Without this
+// permit the weight-11 DNS block plugs Mihomo's own resolver egress
+// and domestic DIRECT resolution dies with it. Port 53 only, never
+// 853. Accepted cost: any app may also query these four resolvers
+// directly; they are trusted public resolvers, the query exposure
+// is the same class as direct-nameserver already has, and a
+// poisoned answer for a foreign name cannot enter the fake-ip
+// mapping — the connection still follows the domain rules.
+// MagicDNS (100.100.100.100) is deliberately NOT permitted: it
+// forwards public queries upstream, so permitting it would reopen
+// a leak channel; tailnet peer IPs stay reachable, MagicDNS names
+// do not resolve while connected (documented, pending product call).
+var fixedResolverPermits = []netip.Addr{
+	netip.MustParseAddr("223.5.5.5"),
+	netip.MustParseAddr("119.29.29.29"),
+	netip.MustParseAddr("1.1.1.1"),
+	netip.MustParseAddr("8.8.8.8"),
+}
+
+func resolverPermitRules() []KillSwitchRule {
+	var rules []KillSwitchRule
+	for _, addr := range fixedResolverPermits {
+		for _, proto := range []struct {
+			name string
+			num  uint8
+		}{{"udp", ksProtoUDP}, {"tcp", ksProtoTCP}} {
+			rules = append(rules, KillSwitchRule{
+				Name:   fmt.Sprintf("permit-resolver-%s-%s53", addr, proto.name),
+				Permit: true, Weight: ksWeightResolver,
+				Conditions: []KillSwitchCondition{
+					{Kind: CondRemotePrefix, Prefix: netip.PrefixFrom(addr, 32)},
+					{Kind: CondProtocol, Protocol: proto.num},
+					{Kind: CondRemotePort, Port: 53},
+				},
+			})
+		}
+	}
+	return rules
+}
+
+// dnsBlockRules plugs DNS leaving outside the tunnel (53/853, both
+// protocols, both families). DNS via the TUN, to loopback, or to a
+// fixed permitted resolver already matched a higher permit.
+func dnsBlockRules() []KillSwitchRule {
+	var rules []KillSwitchRule
+	for _, fam := range []struct {
+		suffix string
+		ipv6   bool
+	}{{"v4", false}, {"v6", true}} {
+		for _, proto := range []struct {
+			name string
+			num  uint8
+		}{{"udp", ksProtoUDP}, {"tcp", ksProtoTCP}} {
+			for _, port := range []uint16{53, 853} {
+				rules = append(rules, KillSwitchRule{
+					Name:   fmt.Sprintf("block-dns-%s%d-%s", proto.name, port, fam.suffix),
+					IPv6:   fam.ipv6,
+					Permit: false,
+					Weight: ksWeightDNSBlock,
+					Conditions: []KillSwitchCondition{
+						{Kind: CondProtocol, Protocol: proto.num},
+						{Kind: CondRemotePort, Port: port},
+					},
+				})
+			}
+		}
+	}
+	return rules
+}
+
+func tunAndLoopbackPermitRules() []KillSwitchRule {
+	remote := func(p netip.Prefix) []KillSwitchCondition {
+		return []KillSwitchCondition{{Kind: CondRemotePrefix, Prefix: p}}
+	}
+	return []KillSwitchRule{
+		{Name: "permit-tun-v4", Permit: true, Weight: ksWeightTun,
+			Conditions: []KillSwitchCondition{{Kind: CondTunInterface}}},
+		{Name: "permit-tun-v6", IPv6: true, Permit: true, Weight: ksWeightTun,
+			Conditions: []KillSwitchCondition{{Kind: CondTunInterface}}},
+		// Loopback never leaves the machine. A system resolver
+		// pointed at a local forwarder (e.g. another client's
+		// 127.0.0.1:53) is therefore outside the DNS guard's
+		// jurisdiction — documented behaviour, not a silent gap.
+		{Name: "permit-loopback-v4", Permit: true, Weight: ksWeightLoopback,
+			Conditions: remote(netip.MustParsePrefix("127.0.0.0/8"))},
+		{Name: "permit-loopback-v6", IPv6: true, Permit: true, Weight: ksWeightLoopback,
+			Conditions: remote(netip.MustParsePrefix("::1/128"))},
+	}
+}
+
+// BuildDNSGuardRules returns the always-on DNS leak guard plan:
+// the DNS block plus the permits that must beat it (TUN, loopback,
+// fixed resolvers), without the kill switch's block-all. It is
+// armed for every connection regardless of the kill-switch toggle:
+// with the physical adapter's DHCP DNS (the LAN gateway) still
+// configured, Windows resolves in parallel on all interfaces and
+// the gateway's answer — unreachable by TUN dns-hijack, which only
+// sees packets routed into the TUN — wins the race and can be
+// poisoned. Blocking DNS outside the tunnel leaves the TUN fake-ip
+// path as the only system resolver that can answer. It performs
+// no I/O and fails closed without a TUN interface to permit.
+func BuildDNSGuardRules(ks KillSwitch) ([]KillSwitchRule, error) {
+	if ks.TunIfIndex <= 0 {
+		return nil, errors.New("nettx: DNS guard requires the TUN interface index (TunIfIndex) to permit tunnel DNS")
+	}
+	rules := tunAndLoopbackPermitRules()
+	rules = append(rules, resolverPermitRules()...)
+	rules = append(rules, dnsBlockRules()...)
+	if err := validateDNSGuardRules(rules); err != nil {
+		return nil, err
+	}
+	return rules, nil
+}
+
+func validateDNSGuardRules(rules []KillSwitchRule) error {
+	names := map[string]bool{}
+	var tun4, tun6 bool
+	blocks := 0
+	for _, r := range rules {
+		if r.Name == "" || names[r.Name] {
+			return fmt.Errorf("nettx: DNS guard rule name %q is empty or duplicated", r.Name)
+		}
+		names[r.Name] = true
+		if r.Weight > 15 {
+			return fmt.Errorf("nettx: DNS guard rule %s weight %d outside UINT8 range 0-15", r.Name, r.Weight)
+		}
+		if !r.Permit && len(r.Conditions) == 0 {
+			return fmt.Errorf("nettx: DNS guard must not contain a block-all (%s); that is the kill switch", r.Name)
+		}
+		if !r.Permit {
+			blocks++
+			if r.Weight != ksWeightDNSBlock {
+				return fmt.Errorf("nettx: DNS guard block %s must have weight %d", r.Name, ksWeightDNSBlock)
+			}
+		}
+		for _, c := range r.Conditions {
+			if c.Kind == CondTunInterface && r.Permit {
+				if r.IPv6 {
+					tun6 = true
+				} else {
+					tun4 = true
+				}
+			}
+			if c.Kind == CondRemotePrefix &&
+				(!c.Prefix.IsValid() || c.Prefix != c.Prefix.Masked() ||
+					c.Prefix.Addr().Is6() != r.IPv6) {
+				return fmt.Errorf("nettx: DNS guard rule %s remote prefix %s invalid for its layer", r.Name, c.Prefix)
+			}
+		}
+	}
+	if !tun4 || !tun6 {
+		return errors.New("nettx: DNS guard plan must permit the TUN interface in both families")
+	}
+	if blocks != 8 {
+		return fmt.Errorf("nettx: DNS guard plan needs 8 DNS blocks (53/853 x udp/tcp x v4/v6), got %d", blocks)
+	}
+	return nil
+}
 
 // BuildKillSwitchRules validates ks and returns the complete rule
 // plan. It performs no I/O. A plan that cannot protect the tunnel
@@ -193,31 +361,13 @@ func BuildKillSwitchRules(ks KillSwitch) ([]KillSwitchRule, error) {
 			}},
 	}
 
+	// Fixed-resolver permits must beat the DNS block or Mihomo's
+	// own direct-nameserver egress dies (see fixedResolverPermits).
+	rules = append(rules, resolverPermitRules()...)
 	// DNS outside the tunnel (see the weight table above). 853 is
 	// DNS-over-TLS; plain DNS on other ports and DoH over 443 cannot
 	// be distinguished here and remain subject to block-all/LAN.
-	for _, fam := range []struct {
-		suffix string
-		ipv6   bool
-	}{{"v4", false}, {"v6", true}} {
-		for _, proto := range []struct {
-			name string
-			num  uint8
-		}{{"udp", ksProtoUDP}, {"tcp", ksProtoTCP}} {
-			for _, port := range []uint16{53, 853} {
-				rules = append(rules, KillSwitchRule{
-					Name:   fmt.Sprintf("block-dns-%s%d-%s", proto.name, port, fam.suffix),
-					IPv6:   fam.ipv6,
-					Permit: false,
-					Weight: ksWeightDNSBlock,
-					Conditions: []KillSwitchCondition{
-						{Kind: CondProtocol, Protocol: proto.num},
-						{Kind: CondRemotePort, Port: port},
-					},
-				})
-			}
-		}
-	}
+	rules = append(rules, dnsBlockRules()...)
 
 	if ks.AllowLAN {
 		for _, p := range lanPrefixes4 {

@@ -8,7 +8,11 @@ import "context"
 // Windows only. On other architectures the kill switch fails closed
 // (Apply rolls back) instead of risking a corrupt FWPM_FILTER0.
 func (WindowsBackend) EnableKillSwitch(_ context.Context, ks KillSwitch) error {
-	if _, err := BuildKillSwitchRules(ks); err != nil {
+	build := BuildDNSGuardRules
+	if ks.Enabled {
+		build = BuildKillSwitchRules
+	}
+	if _, err := build(ks); err != nil {
 		return err
 	}
 	return ErrKillSwitchUnsupported

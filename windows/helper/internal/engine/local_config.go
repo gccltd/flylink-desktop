@@ -30,7 +30,7 @@ const CatEngineNotConfigured = "ENGINE_NOT_CONFIGURED"
 var localTopKeys = map[string]bool{
 	"mode": true, "log-level": true, "ipv6": true, "tun": true,
 	"dns": true, "proxies": true, "proxy-groups": true, "rules": true,
-	"find-process-mode": true,
+	"find-process-mode": true, "sniffer": true,
 }
 
 var localProxyTypes = map[string]bool{
@@ -74,6 +74,25 @@ var localDnsKeys = map[string]bool{
 	"nameserver": true, "fallback": true,
 	"proxy-server-nameserver": true, "respect-rules": true,
 	"use-hosts": true, "use-system-hosts": true,
+	// Backend-projection parity (B5). Each is value-validated in
+	// validateLocalDNSBlock: these keys steer resolution, so a
+	// hostile subscription must not point them at LAN resolvers
+	// (intranet DNS probing / rebinding) or unbounded lists.
+	"direct-nameserver": true,
+	"direct-nameserver-follow-policy": true,
+	"fake-ip-filter": true, "fake-ip-filter-mode": true,
+	"nameserver-policy": true,
+}
+
+var localSnifferKeys = map[string]bool{
+	"enable": true, "parse-pure-ip": true,
+	"force-dns-mapping": true, "override-destination": true,
+	"skip-domain": true, "skip-dst-address": true,
+	"skip-src-address": true, "sniff": true,
+}
+
+var localSniffProtocolKeys = map[string]bool{
+	"HTTP": true, "TLS": true, "QUIC": true,
 }
 
 // Rejected at any depth, even inside *-opts maps.
@@ -468,6 +487,180 @@ func isPublicAddr(addr netip.Addr) bool {
 		!addr.IsLinkLocalMulticast() && !addr.IsMulticast()
 }
 
+
+// scalarList flattens a yaml seq node (or a lone scalar) to strings.
+func scalarList(node *yamlNode) ([]string, bool) {
+	if node == nil {
+		return nil, false
+	}
+	if node.isSeq {
+		out := make([]string, 0, len(node.items))
+		for _, item := range node.items {
+			if item.isMap || item.isSeq {
+				return nil, false
+			}
+			out = append(out, item.scalar)
+		}
+		return out, true
+	}
+	if node.isMap {
+		return nil, false
+	}
+	return []string{node.scalar}, true
+}
+
+var localDomainPattern = regexp.MustCompile(
+	`^(\+\.|\*\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$`)
+
+// validateLocalDNSBlock pins the value shapes of the parity DNS
+// keys. direct-nameserver / nameserver-policy resolvers must be
+// public IP literals (or rcode://refused in policy): a hostname
+// would need bootstrap resolution, and a private/loopback address
+// would let a hostile subscription make Mihomo probe intranet DNS.
+func validateLocalDNSBlock(dns *yamlNode) error {
+	if node, ok := dns.fields["direct-nameserver"]; ok {
+		servers, ok := scalarList(node)
+		if !ok || len(servers) == 0 || len(servers) > 4 {
+			return localFail("dns.direct-nameserver must be 1-4 public IP literals")
+		}
+		for _, server := range servers {
+			addr, err := netip.ParseAddr(server)
+			if err != nil || !isPublicAddr(addr) {
+				return localFail("dns.direct-nameserver must be public IP literals only")
+			}
+		}
+	}
+	if v, ok := scalarOf(dns, "direct-nameserver-follow-policy"); ok &&
+		v != "true" && v != "false" {
+		return localFail("dns.direct-nameserver-follow-policy must be boolean")
+	}
+	if v, ok := scalarOf(dns, "fake-ip-filter-mode"); ok &&
+		v != "blacklist" && v != "whitelist" && v != "rule" {
+		return localFail("dns.fake-ip-filter-mode %q not allowed", v)
+	}
+	if node, ok := dns.fields["fake-ip-filter"]; ok {
+		patterns, ok := scalarList(node)
+		if !ok || len(patterns) > 32 {
+			return localFail("dns.fake-ip-filter must be a list of at most 32 patterns")
+		}
+		for _, pattern := range patterns {
+			if len(pattern) > 128 || !localDomainPattern.MatchString(pattern) {
+				return localFail("dns.fake-ip-filter pattern not allowed")
+			}
+		}
+	}
+	if node, ok := dns.fields["nameserver-policy"]; ok {
+		if !node.isMap || len(node.order) > 32 {
+			return localFail("dns.nameserver-policy must be a map of at most 32 entries")
+		}
+		for _, key := range node.order {
+			if len(key) > 128 || !localDomainPattern.MatchString(key) {
+				return localFail("dns.nameserver-policy key not allowed")
+			}
+			servers, ok := scalarList(node.fields[key])
+			if !ok || len(servers) == 0 || len(servers) > 4 {
+				return localFail("dns.nameserver-policy values must be 1-4 resolvers")
+			}
+			for _, server := range servers {
+				if server == "rcode://refused" {
+					continue
+				}
+				addr, err := netip.ParseAddr(server)
+				if err != nil || !isPublicAddr(addr) {
+					return localFail(
+						"dns.nameserver-policy resolvers must be public IP literals or rcode://refused")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateLocalSniffer(sniffer *yamlNode) error {
+	for _, key := range []string{
+		"enable", "parse-pure-ip", "force-dns-mapping", "override-destination",
+	} {
+		if v, ok := scalarOf(sniffer, key); ok && v != "true" && v != "false" {
+			return localFail("sniffer.%s must be boolean", key)
+		}
+	}
+	if node, ok := sniffer.fields["skip-domain"]; ok {
+		patterns, ok := scalarList(node)
+		if !ok || len(patterns) > 32 {
+			return localFail("sniffer.skip-domain must be a list of at most 32 patterns")
+		}
+		for _, pattern := range patterns {
+			if len(pattern) > 128 || !localDomainPattern.MatchString(pattern) {
+				return localFail("sniffer.skip-domain pattern not allowed")
+			}
+		}
+	}
+	for _, key := range []string{"skip-dst-address", "skip-src-address"} {
+		node, ok := sniffer.fields[key]
+		if !ok {
+			continue
+		}
+		prefixes, ok := scalarList(node)
+		if !ok || len(prefixes) > 32 {
+			return localFail("sniffer.%s must be a list of at most 32 prefixes", key)
+		}
+		for _, text := range prefixes {
+			if _, err := netip.ParsePrefix(text); err != nil {
+				if _, err := netip.ParseAddr(text); err != nil {
+					return localFail("sniffer.%s entry must be an IP or prefix", key)
+				}
+			}
+		}
+	}
+	if node, ok := sniffer.fields["sniff"]; ok {
+		if !node.isMap {
+			return localFail("sniffer.sniff must be a map")
+		}
+		for _, proto := range node.order {
+			if !localSniffProtocolKeys[proto] {
+				return localFail("sniffer.sniff protocol %q not allowed", proto)
+			}
+			entry := node.fields[proto]
+			if !entry.isMap {
+				return localFail("sniffer.sniff.%s must be a map", proto)
+			}
+			for _, key := range entry.order {
+				if key != "ports" && key != "override-destination" {
+					return localFail("sniffer.sniff.%s key %q not allowed", proto, key)
+				}
+			}
+			if portsNode, ok := entry.fields["ports"]; ok {
+				ports, ok := scalarList(portsNode)
+				if !ok || len(ports) == 0 || len(ports) > 8 {
+					return localFail("sniffer.sniff.%s ports must be 1-8 entries", proto)
+				}
+				for _, port := range ports {
+					if !validPortOrRange(port) {
+						return localFail("sniffer.sniff.%s port %q not allowed", proto, port)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validPortOrRange(text string) bool {
+	parts := strings.Split(text, "-")
+	if len(parts) > 2 {
+		return false
+	}
+	prev := 0
+	for _, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 1 || n > 65535 || n < prev {
+			return false
+		}
+		prev = n
+	}
+	return true
+}
+
 // ValidateLocalProjection enforces the startLocal shape on top of
 // ParseProjection's generic checks. It never logs config content;
 // error details name keys only, never values with credentials.
@@ -568,6 +761,19 @@ func ValidateLocalProjection(p Projection) error {
 		if v, ok := scalarOf(dns, "enhanced-mode"); ok &&
 			v != "fake-ip" && v != "redir-host" && v != "normal" {
 			return localFail("dns.enhanced-mode %q not allowed", v)
+		}
+		if err := validateLocalDNSBlock(dns); err != nil {
+			return err
+		}
+	}
+	// sniffer (backend parity): shape-pinned, no listener/control
+	// surface; skip lists are capped and entries shape-checked.
+	if sniffer := root.fields["sniffer"]; sniffer != nil {
+		if err := checkSectionKeys(sniffer, localSnifferKeys, "sniffer"); err != nil {
+			return err
+		}
+		if err := validateLocalSniffer(sniffer); err != nil {
+			return err
 		}
 	}
 	// proxies: exactly one, whitelisted type/keys, pinned server.

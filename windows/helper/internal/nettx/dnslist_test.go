@@ -36,3 +36,23 @@ func TestDNSListRoundTrip(t *testing.T) {
 		t.Fatal("ParseDNSList(invalid) must error")
 	}
 }
+
+// Readback comparison is order-insensitive and duplicate-tolerant:
+// Windows may return the set in a different order than it was set.
+func TestDNSSetsEqualNormalized(t *testing.T) {
+	a := []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}
+	b := []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1"),
+		netip.MustParseAddr("8.8.8.8")}
+	if !DNSSetsEqual(a, b) {
+		t.Fatal("reordered/duplicated set must compare equal")
+	}
+	if DNSSetsEqual(a, []netip.Addr{netip.MustParseAddr("1.1.1.1")}) {
+		t.Fatal("subset must not compare equal")
+	}
+	if DNSSetsEqual(a, nil) {
+		t.Fatal("non-empty vs empty must not compare equal")
+	}
+	if !DNSSetsEqual(nil, nil) {
+		t.Fatal("empty vs empty must compare equal")
+	}
+}

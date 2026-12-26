@@ -33,7 +33,7 @@ func (f *fakeBackend) AddRoute(_ context.Context, r Route) error {
 func (f *fakeBackend) DeleteRoute(_ context.Context, r Route) error {
 	return f.record("del " + r.Dst.String())
 }
-func (f *fakeBackend) SetDNS(_ context.Context, ifIndex int, servers []netip.Addr) ([]netip.Addr, error) {
+func (f *fakeBackend) SetDNS(_ context.Context, ifIndex int, servers []netip.Addr, apply bool) ([]netip.Addr, error) {
 	label := "dns"
 	for _, s := range servers {
 		label += " " + s.String()
@@ -217,5 +217,50 @@ func TestRecoverRejectsCorruptJournal(t *testing.T) {
 	}
 	if err := Recover(context.Background(), &fakeBackend{}, journal); err == nil {
 		t.Fatal("corrupt journal must error, not silently pass")
+	}
+}
+
+// DNS guard is armed for every connection, kill switch or not:
+// BuildPlan sets it, Apply installs the WFP plan, Revert removes it.
+func TestDNSGuardArmedWithoutKillSwitch(t *testing.T) {
+	plan := BuildPlan(
+		netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("192.168.1.1"), 7,
+		netip.MustParseAddr("10.8.0.1"), netip.Addr{}, 42,
+		[]netip.Addr{netip.MustParseAddr("1.1.1.1")}, false)
+	if plan.KillSwitch.Enabled {
+		t.Fatal("kill switch must stay off when not requested")
+	}
+	if !plan.KillSwitch.DNSGuard || !plan.KillSwitch.Armed() {
+		t.Fatal("DNS guard must be armed by default")
+	}
+	b := &fakeBackend{}
+	tx, err := New(b, nil, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range b.calls {
+		if c == "ks on" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("apply did not install WFP plan: %v", b.calls)
+	}
+	b.calls = nil
+	if err := tx.Revert(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	found = false
+	for _, c := range b.calls {
+		if c == "ks off" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("revert did not remove WFP plan: %v", b.calls)
 	}
 }

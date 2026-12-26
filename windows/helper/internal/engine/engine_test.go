@@ -128,7 +128,7 @@ func (b *fakeBackend) DeleteRoute(ctx context.Context, r nettx.Route) error {
 	delete(b.routes, r.String())
 	return nil
 }
-func (b *fakeBackend) SetDNS(ctx context.Context, ifIndex int, servers []netip.Addr) ([]netip.Addr, error) {
+func (b *fakeBackend) SetDNS(ctx context.Context, ifIndex int, servers []netip.Addr, apply bool) ([]netip.Addr, error) {
 	b.ev.add("dns.set")
 	if b.failOn == "dns" {
 		return nil, errors.New("injected dns failure")

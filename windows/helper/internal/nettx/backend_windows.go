@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strconv"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -19,7 +20,17 @@ import (
 // switch via WFP dynamic-session filters (wfp_windows.go; Windows
 // Firewall block rules cannot express "block all except endpoint",
 // because block wins over allow there).
-type WindowsBackend struct{}
+type WindowsBackend struct {
+	// Log receives operational lines (DNS step outcome) for
+	// service.log; nil discards. Never carries config content.
+	Log func(string)
+}
+
+func (b WindowsBackend) logf(format string, args ...any) {
+	if b.Log != nil {
+		b.Log(fmt.Sprintf(format, args...))
+	}
+}
 
 var (
 	iphlpapi = syscall.NewLazyDLL("iphlpapi.dll")
@@ -252,17 +263,49 @@ func utf16Slice(p *uint16) []uint16 {
 
 // SetDNS sets static servers on the interface (empty restores DHCP
 // automatic) and returns the previous servers for exact restore.
-// If the interface no longer exists (adapter closed during crash
-// recovery), its DNS is already gone, so that is success with no
-// previous value rather than a stranded journal.
-func (b WindowsBackend) SetDNS(_ context.Context, ifIndex int, servers []netip.Addr) ([]netip.Addr, error) {
-	previous, err := b.GetDNS(ifIndex)
-	if err != nil {
+//
+// apply=true (connect path) fails closed: the TUN adapter may still
+// be registering when the transaction runs, and the old behaviour —
+// GetInterfaceDnsSettings ERROR_NOT_FOUND silently treated as
+// success — left system DNS on the LAN gateway with a healthy-
+// looking connection (lucky split test 2026-12-26: auto/global
+// resolved via the gateway, answers poisoned). Apply therefore
+// retries not-found with a capped budget (100ms x 20) and reads the
+// setting back, comparing as a normalized set; any mismatch fails
+// the transaction and rolls back rather than leaking silently.
+//
+// apply=false (revert/recovery) keeps the tolerant semantics: if
+// the interface no longer exists its DNS is already gone, so that
+// is success with no previous value rather than a stranded journal.
+func (b WindowsBackend) SetDNS(ctx context.Context, ifIndex int, servers []netip.Addr, apply bool) ([]netip.Addr, error) {
+	const maxAttempts = 20
+	var previous []netip.Addr
+	attempts := 1
+	if apply {
+		attempts = maxAttempts
+	}
+	for attempt := 1; ; attempt++ {
+		prev, err := b.GetDNS(ifIndex)
+		if err == nil {
+			previous = prev
+			break
+		}
 		var errno syscall.Errno
-		if errors.As(err, &errno) && uintptr(errno) == errorNotFound {
+		notFound := errors.As(err, &errno) && uintptr(errno) == errorNotFound
+		if notFound && !apply {
 			return nil, nil
 		}
-		return nil, err
+		if !notFound || attempt >= attempts {
+			if apply {
+				b.logf("nettx dns apply if=%d failed after %d attempt(s): %v", ifIndex, attempt, err)
+			}
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 	g, err := interfaceGUID(ifIndex)
 	if err != nil {
@@ -282,6 +325,31 @@ func (b WindowsBackend) SetDNS(_ context.Context, ifIndex int, servers []netip.A
 		uintptr(unsafe.Pointer(&settings)))
 	if code != errorSuccess {
 		return nil, winErr("SetInterfaceDnsSettings", code)
+	}
+	if apply {
+		// Read back and verify: a set that did not stick (group
+		// policy, third-party DNS tools, adapter churn) must fail
+		// the connect loudly, not leak quietly.
+		var got []netip.Addr
+		for attempt := 1; ; attempt++ {
+			got, err = b.GetDNS(ifIndex)
+			if err == nil && DNSSetsEqual(got, servers) {
+				break
+			}
+			if attempt >= maxAttempts {
+				b.logf("nettx dns apply if=%d readback mismatch want=%v got=%v err=%v",
+					ifIndex, servers, got, err)
+				return nil, fmt.Errorf(
+					"nettx: DNS readback on interface %d = %v, want %v (err=%v)",
+					ifIndex, got, servers, err)
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		b.logf("nettx dns apply if=%d servers=%v readback ok", ifIndex, servers)
 	}
 	return previous, nil
 }

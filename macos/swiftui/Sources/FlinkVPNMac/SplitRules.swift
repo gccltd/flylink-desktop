@@ -28,6 +28,8 @@ enum SplitRules {
         ("huawei.com", "华为"), ("pinduoduo.com", "拼多多"),
         ("meituan.com", "美团"), ("ctrip.com", "携程"),
         ("iqiyi.com", "爱奇艺"), ("youku.com", "优酷"),
+        ("ipip.net", "IPIP 查 IP"), ("3322.net", "3322 查 IP / DDNS"),
+        ("cip.cc", "cip.cc 查 IP"), ("oray.com", "花生壳 / Oray"),
     ]
     static let lanCidrs = [
         "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",

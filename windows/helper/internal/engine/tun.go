@@ -15,8 +15,13 @@ import (
 // isolation tests.
 type EngineTunDevice struct {
 	Lookup  func(name string) (int, error) // nil = net.InterfaceByName
-	Timeout time.Duration                  // nil = 10s
-	Poll    time.Duration                  // nil = 100ms
+	// HasIPv4 reports whether the named interface already carries
+	// an IPv4 address. nil = real interface check, but only when
+	// Lookup is also nil (test doubles that inject Lookup alone
+	// keep the old appear-only semantics).
+	HasIPv4 func(name string) bool
+	Timeout time.Duration // nil = 10s
+	Poll    time.Duration // nil = 100ms
 
 	name    string
 	ifIndex int
@@ -33,6 +38,29 @@ func (d *EngineTunDevice) lookup(name string) (int, error) {
 	return iface.Index, nil
 }
 
+func (d *EngineTunDevice) hasIPv4(name string) bool {
+	if d.HasIPv4 != nil {
+		return d.HasIPv4(name)
+	}
+	if d.Lookup != nil {
+		return true
+	}
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		return false
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.To4() != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *EngineTunDevice) Open(ctx context.Context, cfg TunConfig) (int, error) {
 	timeout := d.Timeout
 	if timeout == 0 {
@@ -44,7 +72,12 @@ func (d *EngineTunDevice) Open(ctx context.Context, cfg TunConfig) (int, error) 
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		if idx, err := d.lookup(cfg.Name); err == nil && idx > 0 {
+		// Wait for the adapter to carry its IPv4 address, not just
+		// exist by name: returning at first appearance raced the
+		// nettx DNS step against adapter registration, and the
+		// resulting ERROR_NOT_FOUND was swallowed as success,
+		// leaving system DNS on the LAN gateway.
+		if idx, err := d.lookup(cfg.Name); err == nil && idx > 0 && d.hasIPv4(cfg.Name) {
 			d.name = cfg.Name
 			d.ifIndex = idx
 			return idx, nil
