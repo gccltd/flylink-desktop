@@ -28,9 +28,10 @@ func TestBuildKillSwitchRulesShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// endpoint1 + tun2 + loopback2 + dhcp2 + ndp2 + dns8 + lan9 + block2
-	if len(rules) != 28 {
-		t.Fatalf("rules = %d, want 28: %v", len(rules), rules)
+	// endpoint1 + tun2 + loopback2 + dhcp2 + ndp2 + resolver8 +
+	// dns8 + lan9 + block2
+	if len(rules) != 36 {
+		t.Fatalf("rules = %d, want 36: %v", len(rules), rules)
 	}
 	ep := ruleByName(t, rules, "permit-endpoint")
 	if !ep.Permit || ep.IPv6 || ep.Weight != ksWeightEndpoint ||
@@ -68,7 +69,8 @@ func TestBuildKillSwitchRulesShape(t *testing.T) {
 			p := c.Prefix
 			if p.Addr().IsPrivate() || p.Addr().IsLoopback() ||
 				p.Addr().IsLinkLocalUnicast() || p.Addr().IsMulticast() ||
-				p.String() == "203.0.113.10/32" || p.String() == "255.255.255.255/32" {
+				p.String() == "203.0.113.10/32" || p.String() == "255.255.255.255/32" ||
+				isFixedResolverPermit(r, p) {
 				continue
 			}
 			t.Errorf("rule %s permits unexpected public prefix %s", r.Name, p)
@@ -90,8 +92,8 @@ func TestBuildKillSwitchRulesNoLANAndIPv6Endpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rules) != 19 {
-		t.Fatalf("rules = %d, want 19 without LAN", len(rules))
+	if len(rules) != 27 {
+		t.Fatalf("rules = %d, want 27 without LAN", len(rules))
 	}
 	ep := ruleByName(t, rules, "permit-endpoint")
 	if !ep.IPv6 || ep.Conditions[0].Prefix.String() != "2001:db8::10/128" {
@@ -184,5 +186,88 @@ func TestBuildPlanCarriesTunIndexIntoKillSwitch(t *testing.T) {
 	}
 	if _, err := BuildKillSwitchRules(p.KillSwitch); err == nil {
 		t.Fatal("enabling without TUN index must fail closed")
+	}
+}
+
+func isFixedResolverPermit(r KillSwitchRule, p netip.Prefix) bool {
+	if p.Bits() != 32 || r.Weight != ksWeightResolver {
+		return false
+	}
+	for _, addr := range fixedResolverPermits {
+		if p.Addr() == addr {
+			// Port 53 only, never 853.
+			for _, c := range r.Conditions {
+				if c.Kind == CondRemotePort && c.Port == 53 {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
+// The DNS block must not plug Mihomo's own resolver egress: every
+// fixed resolver (direct-nameserver + default-nameserver) gets a
+// UDP+TCP 53 permit above the block weight, in both the full kill
+// switch and the always-on DNS guard. MagicDNS is not permitted.
+func TestResolverPermitsBeatDNSBlock(t *testing.T) {
+	plans := map[string][]KillSwitchRule{}
+	ksRules, err := BuildKillSwitchRules(ksTestSwitch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans["killswitch"] = ksRules
+	guard, err := BuildDNSGuardRules(KillSwitch{TunIfIndex: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans["dnsguard"] = guard
+	for name, rules := range plans {
+		for _, addr := range []string{"223.5.5.5", "119.29.29.29", "1.1.1.1", "8.8.8.8"} {
+			for _, proto := range []string{"udp", "tcp"} {
+				r := ruleByName(t, rules, "permit-resolver-"+addr+"-"+proto+"53")
+				if !r.Permit || r.Weight <= ksWeightDNSBlock {
+					t.Fatalf("%s %s permit = %+v, must beat DNS block weight", name, addr, r)
+				}
+			}
+		}
+		for _, r := range rules {
+			for _, c := range r.Conditions {
+				if c.Kind == CondRemotePrefix &&
+					c.Prefix.Addr().String() == "100.100.100.100" {
+					t.Fatalf("%s permits MagicDNS (%s); decided against", name, r.Name)
+				}
+				if r.Permit && c.Kind == CondRemotePort && c.Port == 853 {
+					t.Fatalf("%s permits 853 (%s); resolver permit is 53 only", name, r.Name)
+				}
+			}
+		}
+		// Loopback resolver stays outside the guard (documented).
+		lb := ruleByName(t, rules, "permit-loopback-v4")
+		if lb.Weight <= ksWeightDNSBlock {
+			t.Fatalf("%s loopback permit must beat DNS block", name)
+		}
+	}
+}
+
+// DNS guard: no block-all, TUN permitted both families, exactly the
+// 8 DNS blocks; fails closed without a TUN index.
+func TestBuildDNSGuardRulesShape(t *testing.T) {
+	rules, err := BuildDNSGuardRules(KillSwitch{TunIfIndex: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// tun2 + loopback2 + resolver8 + dns8
+	if len(rules) != 20 {
+		t.Fatalf("rules = %d, want 20: %v", len(rules), rules)
+	}
+	for _, r := range rules {
+		if !r.Permit && len(r.Conditions) == 0 {
+			t.Fatalf("DNS guard contains block-all %s", r.Name)
+		}
+	}
+	if _, err := BuildDNSGuardRules(KillSwitch{}); err == nil {
+		t.Fatal("DNS guard without TUN index must fail closed")
 	}
 }

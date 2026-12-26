@@ -5,7 +5,10 @@
 // one Wintun adapter, assigns a TEST-NET-style tunnel address,
 // applies a full nettx transaction (endpoint bypass /32 via the
 // original gateway, split-default tunnel routes, DNS on the TUN
-// interface, kill switch OFF unless FLYLINK_NETTX_KILL_SWITCH=1),
+// interface, WFP OFF unless FLYLINK_NETTX_KILL_SWITCH=1 — that
+// opt-in arms both the kill switch and the DNS leak guard; without
+// it the probe installs no WFP at all, mirroring the helper's ops
+// gate FLYLINK_ALLOW_KILL_SWITCH=0),
 // verifies every route and the DNS readback, then reverts and closes
 // the adapter. With the kill switch on it also verifies the dynamic
 // WFP session is held while applied and that no provider/sublayer
@@ -123,7 +126,7 @@ func main() {
 
 	plan := nettx.BuildPlan(endpoint, origGateway, origIfIndex,
 		netip.MustParseAddr(tunGateway), netip.Addr{}, tunIfIndex,
-		[]netip.Addr{netip.MustParseAddr("1.1.1.1")}, killSwitch)
+		[]netip.Addr{netip.MustParseAddr("1.1.1.1")}, killSwitch, killSwitch)
 	tx, err := nettx.New(backend, journal, plan)
 	if err != nil {
 		fail("plan: %v", err)

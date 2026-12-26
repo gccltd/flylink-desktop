@@ -176,6 +176,10 @@ fun domesticDirectRules(): List<SplitRule> {
         "ctrip.com" to "携程",
         "iqiyi.com" to "爱奇艺",
         "youku.com" to "优酷",
+        "ipip.net" to "IPIP 查 IP",
+        "3322.net" to "3322 查 IP / DDNS",
+        "cip.cc" to "cip.cc 查 IP",
+        "oray.com" to "花生壳 / Oray",
     )
     return suffixes.map { (suffix, label) ->
         SplitRule(

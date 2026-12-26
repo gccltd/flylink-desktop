@@ -274,6 +274,12 @@ type Status struct {
 	EngineVer   string `json:"engineVersion,omitempty"`
 	Restarts    int    `json:"restarts,omitempty"`
 	ConnectedAt int64  `json:"connectedAt,omitempty"`
+	// DNSGuardArmed reports whether the WFP DNS leak guard is part
+	// of the live plan. Always present (no omitempty): false while
+	// connected means the ops gate FLYLINK_ALLOW_KILL_SWITCH=0
+	// disabled all WFP for this connection — explicitly unguarded,
+	// never silently assumed protected.
+	DNSGuardArmed bool `json:"dnsGuardArmed"`
 }
 
 // Manager owns one tunnel session at a time.
@@ -287,11 +293,18 @@ type Manager struct {
 	journal  nettx.Journal
 	discover DiscoverGateway
 
-	// AllowKillSwitch gates actually enabling the WFP kill switch.
-	// Default false: this round must not enable it on a real machine
-	// (it blocks the 100.64/10 remote-control channel). A projection
-	// asking for the kill switch while the gate is closed is refused,
-	// never silently connected without it.
+	// AllowKillSwitch is the ops gate for ALL WFP (production wiring
+	// sets it from FLYLINK_ALLOW_KILL_SWITCH, default on; =0 is the
+	// emergency off switch). Gate open: the DNS leak guard arms for
+	// every connection regardless of the user's kill-switch toggle,
+	// and a projection asking for the kill switch gets it. Gate
+	// closed: no WFP at all — a projection asking for the kill
+	// switch is refused (never silently connected without requested
+	// drop protection), and the DNS guard stays unarmed, which is
+	// logged and reported as Status.DNSGuardArmed=false. On Windows
+	// non-amd64 (WFP backend unsupported) the closed gate is the
+	// only way to connect; with the gate open such a build fails
+	// closed at the WFP step and rolls back.
 	AllowKillSwitch bool
 	// MaxRestarts bounds Mihomo crash restarts inside one session.
 	MaxRestarts int
@@ -397,25 +410,7 @@ func (m *Manager) Challenge() (grant.Challenge, error) {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := Status{State: m.state, Category: m.category, Source: m.source, Restarts: m.restarts}
-	if m.state == StateConnected || m.state == StateConnecting {
-		st.GrantID = m.claims.GrantID
-		if m.projection != nil {
-			st.Endpoint = m.projection.Endpoint
-			st.SplitMode = m.projection.SplitMode
-		}
-		if m.tun != nil {
-			st.TunIfIndex = m.tun.IfIndex()
-		}
-		if m.proc != nil {
-			st.EnginePID = m.proc.PID()
-			st.EngineVer = m.proc.Version()
-		}
-		if !m.connectedAt.IsZero() {
-			st.ConnectedAt = m.connectedAt.Unix()
-		}
-	}
-	return st
+	return m.statusLocked()
 }
 
 // Start runs the full connection sequence. Order: parse projection ->
@@ -567,10 +562,17 @@ func (m *Manager) bringUpLocked(ctx context.Context) error {
 
 func (m *Manager) applyTxLocked(ctx context.Context) error {
 	proj := m.projection
+	if !m.AllowKillSwitch {
+		// Ops emergency gate closed: connect with no WFP at all.
+		// Say so plainly — DNS leak protection is OFF for this
+		// connection (also Status.DNSGuardArmed=false).
+		m.logf("engine dns guard NOT armed: FLYLINK_ALLOW_KILL_SWITCH=0 ops gate closed, WFP disabled, DNS leak protection off for this connection")
+	}
 	plan := nettx.BuildPlan(proj.endpoint(), m.gateway.Addr, m.gateway.IfIndex,
 		proj.tunGateway4(), proj.tunGateway6(), m.tun.IfIndex(),
-		proj.dnsAddrs(), proj.KillSwitch && m.AllowKillSwitch)
+		proj.dnsAddrs(), proj.KillSwitch && m.AllowKillSwitch, m.AllowKillSwitch)
 	plan.KillSwitch.AllowLAN = proj.AllowLAN
+	m.plan = plan // status reports this session's guard state, never a stale plan
 	tx, err := nettx.New(m.backend, m.journal, plan)
 	if err != nil {
 		return failf(CatNetTx, "plan: %v", err)
@@ -580,7 +582,6 @@ func (m *Manager) applyTxLocked(ctx context.Context) error {
 		return failf(CatNetTx, "%v", err)
 	}
 	m.tx = tx
-	m.plan = plan
 	return nil
 }
 
@@ -614,6 +615,7 @@ func (m *Manager) teardownLocked(ctx context.Context, reason string) error {
 		m.projection = nil
 	}
 	m.connectedAt = time.Time{}
+	m.plan = nettx.Plan{}
 	if len(errs) > 0 {
 		m.logf("teardown (%s) residue errors: %v", reason, errors.Join(errs...))
 		return errors.Join(errs...)
@@ -661,6 +663,7 @@ func (m *Manager) statusLocked() Status {
 		if !m.connectedAt.IsZero() {
 			st.ConnectedAt = m.connectedAt.Unix()
 		}
+		st.DNSGuardArmed = m.plan.KillSwitch.DNSGuard
 	}
 	return st
 }

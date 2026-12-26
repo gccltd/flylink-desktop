@@ -10,7 +10,9 @@ import (
 	"flylink/windows-helper/internal/nettx"
 )
 
-func platformBackend() nettx.Backend { return nettx.WindowsBackend{} }
+func platformBackend(logFn func(string)) nettx.Backend {
+	return nettx.WindowsBackend{Log: logFn}
+}
 
 func platformDiscover(ctx context.Context, endpoint netip.Addr) (engine.Gateway, error) {
 	gw, ifIndex, err := nettx.BestRoute(endpoint)

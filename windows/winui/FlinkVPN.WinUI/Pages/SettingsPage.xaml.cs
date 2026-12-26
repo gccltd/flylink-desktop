@@ -82,11 +82,17 @@ public sealed partial class SettingsPage : Page
         ConnectionHeader.Text = Tr("连接", "Connection");
         KillSwitchTitle.Text = Tr("断网保护（Kill Switch）",
             "Kill Switch");
+        // Honest interim wording: the toggle currently arms only
+        // subscription-link (local) connections; account-mode
+        // wiring is pending a protocol change. DNS leak blocking
+        // is always on while connected, independent of this toggle.
         KillSwitchSub.Text = Tr(
-            "开启后下次连接生效：连接意外中断时阻断网络，防止流量裸奔。",
-            "Takes effect on the next connection: if the connection "
+            "开启后下次连接生效（当前仅订阅链接模式；账号模式待接入）：连接意外中断时阻断网络，防止流量裸奔。连接期间 DNS 防泄漏始终开启，不受此开关影响。",
+            "Takes effect on the next connection (subscription-link "
+            + "mode for now; account mode pending): if the connection "
             + "drops unexpectedly, network traffic is blocked so "
-            + "nothing leaks outside the tunnel.");
+            + "nothing leaks outside the tunnel. DNS leak blocking "
+            + "is always on while connected.");
         SyncTitle.Text = Tr("订阅自动同步",
             "Automatic subscription sync");
         SyncSub.Text = Tr("按间隔自动同步订阅与套餐；节点页可随时手动刷新。",

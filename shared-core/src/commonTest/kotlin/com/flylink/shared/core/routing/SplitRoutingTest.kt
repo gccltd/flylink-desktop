@@ -196,7 +196,7 @@ class MihomoProjectionTest {
         // Default AUTO projection stays lean and MATCH-terminated.
         val auto = projectToMihomo(SplitSettings.default())
         assertEquals("MATCH,PROXY", auto.rules.last())
-        assertTrue(auto.rules.size <= 40, "auto rules=${auto.rules.size}")
+        assertTrue(auto.rules.size <= 44, "auto rules=${auto.rules.size}")
     }
 
     @Test

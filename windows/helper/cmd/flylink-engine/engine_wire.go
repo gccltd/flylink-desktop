@@ -221,7 +221,7 @@ func buildHelperRuntime(cfg config) (*helperRuntime, string) {
 				},
 			}
 		},
-		Backend:  platformBackend(),
+		Backend:  platformBackend(logFn),
 		Journal:  nettx.FileJournal{Path: filepath.Join(cfg.stateDir, "nettx-journal.json")},
 		Discover: platformDiscover,
 		Log:      logFn,
@@ -292,7 +292,7 @@ func startupRecover(cfg config, rt *helperRuntime) {
 		serviceLog("startup residue cleaned: %v", removed)
 	}
 	journal := nettx.FileJournal{Path: filepath.Join(cfg.stateDir, "nettx-journal.json")}
-	if backend := platformBackend(); backend == nil {
+	if backend := platformBackend(func(s string) { serviceLog("%s", s) }); backend == nil {
 		serviceLog("startup nettx recover: skipped (non-Windows build)")
 	} else if err := nettx.Recover(context.Background(), backend, journal); err != nil {
 		serviceLog("startup nettx recover FAILED category=RECOVERY_REQUIRED detail=%v (engine.start will refuse)", err)

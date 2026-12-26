@@ -73,6 +73,13 @@ public static class SplitRules
         ("ctrip.com", "携程", "Ctrip"),
         ("iqiyi.com", "爱奇艺", "iQIYI"),
         ("youku.com", "优酷", "Youku"),
+        // Domestic IP-lookup / DDNS sites: direct, so auto/rule
+        // show the local egress there (foreign lookup sites stay
+        // proxied for node-egress checks). Backend parity list.
+        ("ipip.net", "IPIP 查 IP", "IPIP IP lookup"),
+        ("3322.net", "3322 查 IP / DDNS", "3322 IP lookup / DDNS"),
+        ("cip.cc", "cip.cc 查 IP", "cip.cc IP lookup"),
+        ("oray.com", "花生壳 / Oray", "Oray DDNS"),
     };
 
     private const string GeoIpZh = "国内 IP 段（需 GeoIP 数据）";

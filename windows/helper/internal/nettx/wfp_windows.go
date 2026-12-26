@@ -269,7 +269,14 @@ func openWFPEngine(dynamic bool) (uintptr, error) {
 // a different configuration while one is active is an error and the
 // existing protection stays up.
 func (WindowsBackend) EnableKillSwitch(_ context.Context, ks KillSwitch) error {
-	rules, err := BuildKillSwitchRules(ks)
+	// Full kill switch when Enabled; otherwise the always-on DNS
+	// guard sub-plan (no block-all). Both share the fixed-resolver
+	// permits so Mihomo's direct-nameserver egress survives.
+	build := BuildDNSGuardRules
+	if ks.Enabled {
+		build = BuildKillSwitchRules
+	}
+	rules, err := build(ks)
 	if err != nil {
 		return err
 	}
