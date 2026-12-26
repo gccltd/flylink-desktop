@@ -5,9 +5,12 @@
 // selection, download directory, signature pin and msiexec
 // arguments are all fixed here and never client-supplied.
 //
-// Flow: fetch GitHub latest release -> tag must equal the
-// requested version -> download the .msi asset -> SHA-256 must
-// match the release digest -> Authenticode must be Valid or the
+// Flow: resolve the requested version's .msi asset, website
+// manifest first (https://flinkvpn.com/version.json, reachable
+// where api.github.com is not) and GitHub latest release as
+// fallback -> version must equal the requested version ->
+// download the .msi asset -> SHA-256 must match the manifest /
+// release digest -> Authenticode must be Valid or the
 // pinned self-signed thumbprint -> stop tunnel (marker written
 // first so the relaunched GUI reconnects) -> detached watchdog
 // copy runs msiexec /quiet (the service binary itself is
@@ -37,6 +40,10 @@ import (
 
 const (
 	ReleaseAPI = "https://api.github.com/repos/gccltd/flylink-desktop/releases/latest"
+	// WebsiteManifest is the official-site update manifest
+	// (schemaVersion 1), tried before GitHub: direct GitHub API
+	// access is unreliable for many users, the website is not.
+	WebsiteManifest = "https://flinkvpn.com/version.json"
 	// Pinned self-signed signer (public fingerprint, same pin as
 	// the GUI UpdateChecker / Compose shell).
 	TrustedThumbprint = "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB"
@@ -81,6 +88,8 @@ type Deps struct {
 	SpawnWatchdog func(msiPath, guiPath, dir string) error
 	HTTP          *http.Client
 	ReleaseAPIURL string // tests only
+	// WebsiteManifestURL overrides WebsiteManifest (tests only).
+	WebsiteManifestURL string
 }
 
 type Service struct {
@@ -95,6 +104,9 @@ func New(d Deps) *Service {
 	}
 	if d.ReleaseAPIURL == "" {
 		d.ReleaseAPIURL = ReleaseAPI
+	}
+	if d.WebsiteManifestURL == "" {
+		d.WebsiteManifestURL = WebsiteManifest
 	}
 	return &Service{deps: d, status: Status{State: "idle", Percent: -1}}
 }
@@ -187,18 +199,85 @@ func (s *Service) run(version string) {
 	}
 }
 
-func (s *Service) download(version string) (string, error) {
-	ctx := context.Background()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.deps.ReleaseAPIURL, nil)
+// assetInfo is the resolved .msi to download, from either the
+// website manifest or the GitHub release. Sha256 is mandatory:
+// the digest check below and the Authenticode pin in run() are
+// unchanged whichever source supplied the asset.
+type assetInfo struct {
+	Name   string
+	URL    string
+	Sha256 string
+	Size   int64
+}
+
+var sha256Re = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
+// metadataTimeout bounds each metadata fetch (website, then
+// GitHub); the asset download itself keeps the client timeout.
+const metadataTimeout = 10 * time.Second
+
+func (s *Service) fetchJSON(url string, out any) error {
+	ctx, cancel := context.WithTimeout(context.Background(),
+		metadataTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
 	req.Header.Set("User-Agent", "FlinkVPN-Engine")
 	resp, err := s.deps.HTTP.Do(req)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("UPDATE_RELEASE_HTTP_%d", resp.StatusCode)
+		return fmt.Errorf("UPDATE_METADATA_HTTP_%d", resp.StatusCode)
 	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+}
+
+// websiteAsset resolves the .msi from the official-site
+// manifest. Any schema/version/digest problem is an error so
+// the caller falls back to GitHub; a manifest for a different
+// version never installs.
+func (s *Service) websiteAsset(version string) (assetInfo, error) {
+	var man struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		Product       string `json:"product"`
+		Version       string `json:"version"`
+		Assets        struct {
+			Windows *struct {
+				Name   string `json:"name"`
+				URL    string `json:"url"`
+				Sha256 string `json:"sha256"`
+				Size   int64  `json:"size"`
+			} `json:"windows"`
+		} `json:"assets"`
+	}
+	if err := s.fetchJSON(s.deps.WebsiteManifestURL, &man); err != nil {
+		return assetInfo{}, err
+	}
+	if man.SchemaVersion != 1 || man.Product != "flinkvpn-desktop" {
+		return assetInfo{}, fmt.Errorf("UPDATE_MANIFEST_SCHEMA")
+	}
+	if strings.TrimPrefix(man.Version, "v") != version {
+		return assetInfo{}, fmt.Errorf("UPDATE_VERSION_MISMATCH")
+	}
+	w := man.Assets.Windows
+	if w == nil || w.URL == "" ||
+		!strings.HasSuffix(strings.ToLower(w.Name), ".msi") {
+		return assetInfo{}, fmt.Errorf("UPDATE_ASSET_MISSING")
+	}
+	if !sha256Re.MatchString(w.Sha256) {
+		return assetInfo{}, fmt.Errorf("UPDATE_DIGEST_MISSING")
+	}
+	return assetInfo{Name: w.Name, URL: w.URL,
+		Sha256: strings.ToLower(w.Sha256), Size: w.Size}, nil
+}
+
+// githubAsset is the original GitHub-latest resolution, kept as
+// the fallback when the website manifest cannot be used.
+func (s *Service) githubAsset(version string) (assetInfo, error) {
 	var rel struct {
 		TagName string `json:"tag_name"`
 		Assets  []struct {
@@ -208,31 +287,57 @@ func (s *Service) download(version string) (string, error) {
 			Size   int64  `json:"size"`
 		} `json:"assets"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		return "", err
+	if err := s.fetchJSON(s.deps.ReleaseAPIURL, &rel); err != nil {
+		return assetInfo{}, err
 	}
 	if strings.TrimPrefix(rel.TagName, "v") != version {
-		return "", fmt.Errorf("UPDATE_VERSION_MISMATCH")
+		return assetInfo{}, fmt.Errorf("UPDATE_VERSION_MISMATCH")
 	}
-	var asset *struct {
-		Name   string `json:"name"`
-		URL    string `json:"browser_download_url"`
-		Digest string `json:"digest"`
-		Size   int64  `json:"size"`
-	}
-	for i := range rel.Assets {
-		if strings.HasSuffix(strings.ToLower(rel.Assets[i].Name), ".msi") {
-			asset = &rel.Assets[i]
-			break
+	for _, a := range rel.Assets {
+		if !strings.HasSuffix(strings.ToLower(a.Name), ".msi") {
+			continue
 		}
+		if a.URL == "" {
+			return assetInfo{}, fmt.Errorf("UPDATE_ASSET_MISSING")
+		}
+		want := strings.TrimPrefix(a.Digest, "sha256:")
+		if !sha256Re.MatchString(want) {
+			return assetInfo{}, fmt.Errorf("UPDATE_DIGEST_MISSING")
+		}
+		return assetInfo{Name: a.Name, URL: a.URL,
+			Sha256: strings.ToLower(want), Size: a.Size}, nil
 	}
-	if asset == nil || asset.URL == "" {
-		return "", fmt.Errorf("UPDATE_ASSET_MISSING")
+	return assetInfo{}, fmt.Errorf("UPDATE_ASSET_MISSING")
+}
+
+// download tries the website asset first and the GitHub asset
+// second, for resolution and for the download+digest check
+// alike: either source alone can carry the update, and both
+// pass the same SHA-256 + Authenticode verification, so the
+// fallback never weakens the chain.
+func (s *Service) download(version string) (string, error) {
+	asset, webErr := s.websiteAsset(version)
+	if webErr == nil {
+		path, err := s.downloadAsset(version, asset)
+		if err == nil {
+			return path, nil
+		}
+		webErr = err
 	}
-	want := strings.TrimPrefix(asset.Digest, "sha256:")
-	if len(want) != 64 {
-		return "", fmt.Errorf("UPDATE_DIGEST_MISSING")
+	asset, ghErr := s.githubAsset(version)
+	if ghErr == nil {
+		path, err := s.downloadAsset(version, asset)
+		if err == nil {
+			return path, nil
+		}
+		ghErr = err
 	}
+	return "", fmt.Errorf("UPDATE_FAILED website=%v github=%v",
+		webErr, ghErr)
+}
+
+func (s *Service) downloadAsset(version string,
+	asset assetInfo) (string, error) {
 	if err := os.MkdirAll(s.deps.Dir, 0o755); err != nil {
 		return "", err
 	}
@@ -277,7 +382,7 @@ func (s *Service) download(version string) (string, error) {
 	if err := f.Close(); err != nil {
 		return "", err
 	}
-	if hex.EncodeToString(h.Sum(nil)) != strings.ToLower(want) {
+	if hex.EncodeToString(h.Sum(nil)) != asset.Sha256 {
 		_ = os.Remove(target)
 		return "", fmt.Errorf("UPDATE_DIGEST_MISMATCH")
 	}

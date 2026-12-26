@@ -20,7 +20,8 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_SELFTEST")))
-            Environment.Exit(AccountSync.SrpSelfTest() && SubLinkLocal.SelfTest() ? 0 : 3);
+            Environment.Exit(AccountSync.SrpSelfTest() && SubLinkLocal.SelfTest()
+                && UpdateChecker.SelfTest() ? 0 : 3);
         _window = new MainWindow();
         ApplyTheme(Environment.GetEnvironmentVariable("FLINK_CAPTURE_THEME")
             ?? SettingsStore.Current.Theme);
@@ -54,18 +55,24 @@ public partial class App : Application
 
     private async Task AutoCheckUpdateAsync()
     {
-        // Auto-check on launch + daily; toast only, install stays
-        // on the settings capsule click.
+        // Auto-check on launch + every 6 hours (v0.2.7; was
+        // daily); dialog/card only, install stays on the user
+        // click. A failed auto-check stays silent here -- the
+        // settings page surfaces 检查失败，点击重试 -- and is
+        // never reported as "already the latest".
         while (true)
         {
             try
             {
-                var asset = await UpdateChecker.CheckLatestAsync();
-                if (asset != null && _window != null)
-                    await _window.OfferUpdateAsync(asset, manual: false);
+                var result = await UpdateChecker.CheckAsync();
+                if (result.State ==
+                        UpdateChecker.UpdateCheckState.Available &&
+                    result.Asset != null && _window != null)
+                    await _window.OfferUpdateAsync(result.Asset,
+                        manual: false);
             }
             catch { }
-            await Task.Delay(TimeSpan.FromHours(24));
+            await Task.Delay(TimeSpan.FromHours(6));
         }
     }
 

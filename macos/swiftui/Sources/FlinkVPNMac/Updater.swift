@@ -51,7 +51,10 @@ enum AppVersion {
 
 /// In-app update chain (Yi 2026-12-25: "检查更新发现新版本无法完成
 /// 后续的安装" -- the old checkUpdate only relabelled the button).
-/// Full path: check GitHub latest release -> semantic compare ->
+/// Full path: check the official-site manifest first
+/// (https://flinkvpn.com/version.json; direct api.github.com
+/// access is unreliable for many users) with GitHub latest
+/// release as fallback -> semantic compare ->
 /// download FlinkVPN-mac-<ver>.zip + .sha256 from the release
 /// assets (browser_download_url, never a guessed URL) with real
 /// byte progress -> CryptoKit SHA-256 verify against the checksum
@@ -84,7 +87,11 @@ final class AppUpdater: ObservableObject {
         var zipURL: URL
         var zipName: String
         var zipSize: Int64
-        var shaURL: URL
+        // Website manifest carries the zip sha256 directly;
+        // GitHub path fetches the .sha256 asset instead. Either
+        // way the downloaded zip must match before unpacking.
+        var zipSha256: String?
+        var shaURL: URL?
     }
     private var release: Release?
     private var preparedApp: URL?    // verified new .app in cache
@@ -98,8 +105,40 @@ final class AppUpdater: ObservableObject {
 
     // MARK: - Check
 
-    func check() {
+    private var autoCheckStarted = false
+
+    /// Auto-check: on launch, then every 6 hours (v0.2.7).
+    /// Opening Settings also checks once (checkOnSettingsOpen).
+    /// Auto checks never disturb an update already found,
+    /// downloading, verified or installing.
+    func startAutoCheck() {
+        guard !autoCheckStarted else { return }
+        autoCheckStarted = true
+        Task { @MainActor in
+            while true {
+                check(auto: true)
+                try? await Task.sleep(
+                    nanoseconds: 6 * 60 * 60 * 1_000_000_000)
+            }
+        }
+    }
+
+    func checkOnSettingsOpen() { check(auto: true) }
+
+    func check(auto: Bool = false) {
         guard !busy else { return }
+        if auto {
+            switch phase {
+            case .available, .downloading, .verifying, .ready,
+                 .installing:
+                return
+            case .failed(_, _, let retryDownload, let retryInstall)
+                    where retryDownload || retryInstall:
+                return  // keep the download/install retry state
+            case .idle, .checking, .upToDate, .failed:
+                break
+            }
+        }
         busy = true
         phase = .checking
         Task {
@@ -140,28 +179,132 @@ final class AppUpdater: ObservableObject {
         var release: Release?   // nil until Mac assets are present
     }
 
+    /// Website manifest first, GitHub second, 10s each; the
+    /// first source that answers decides. Both failing throws
+    /// with both reasons, so the UI shows 检查失败，点击重试
+    /// -- never "already the latest".
     private func fetchLatest() async throws -> Latest {
-        var req = URLRequest(url: URL(string:
-            "https://api.github.com/repos/gccltd/flylink-desktop/releases/latest")!)
+        do {
+            let data = try await fetchMetadata(
+                "https://flinkvpn.com/version.json")
+            return try Self.parseWebsiteManifest(
+                data, currentVersion: AppVersion.current)
+        } catch let websiteError as UpdateError {
+            do {
+                let data = try await fetchMetadata(
+                    "https://api.github.com/repos/gccltd/flylink-desktop/releases/latest")
+                return try Self.parseGitHubRelease(
+                    data, currentVersion: AppVersion.current)
+            } catch let githubError as UpdateError {
+                throw UpdateError(
+                    zh: "检查失败，点击重试。官网：\(websiteError.zh) GitHub：\(githubError.zh)",
+                    en: "Check failed, tap to retry. Website: \(websiteError.en) GitHub: \(githubError.en)")
+            }
+        }
+    }
+
+    private func fetchMetadata(_ urlString: String) async throws -> Data {
+        var req = URLRequest(url: URL(string: urlString)!)
         req.setValue("FlinkVPN/\(AppVersion.current)",
                      forHTTPHeaderField: "User-Agent")
-        req.setValue("application/vnd.github+json",
-                     forHTTPHeaderField: "Accept")
-        req.timeoutInterval = 30
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200,
-              let obj = (try? JSONSerialization.jsonObject(with: data))
-                  as? [String: Any],
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.timeoutInterval = 10
+        let data: Data, resp: URLResponse
+        do {
+            (data, resp) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw UpdateError(
+                zh: "无法连接或连接超时。",
+                en: "Could not connect, or the connection timed out.")
+        }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            throw UpdateError(
+                zh: "服务器返回 \(code)。",
+                en: "The server returned \(code).")
+        }
+        return data
+    }
+
+    /// Parse the official-site manifest (schemaVersion 1).
+    /// Throws on any schema/asset problem so the caller falls
+    /// back to GitHub; a newer version without a usable Mac
+    /// asset is a failure, not "up to date" (an equal/older
+    /// version is up to date regardless of assets).
+    private static func parseWebsiteManifest(_ data: Data,
+                                     currentVersion: String)
+        throws -> Latest {
+        let bad = UpdateError(
+            zh: "版本信息格式不对。",
+            en: "The version info was not in the expected format.")
+        guard let obj = (try? JSONSerialization.jsonObject(with: data))
+                as? [String: Any],
+              (obj["schemaVersion"] as? NSNumber)?.intValue == 1,
+              obj["product"] as? String == "flinkvpn-desktop",
+              let rawVersion = obj["version"] as? String else {
+            throw bad
+        }
+        let version = AppVersion.bare(rawVersion)
+        guard AppVersion.isValidVersion(version) else { throw bad }
+        guard AppVersion.compare(version, currentVersion)
+                == .orderedDescending else {
+            return Latest(version: version, release: nil)
+        }
+        guard let assets = obj["assets"] as? [String: Any],
+              let mac = assets["macZip"] as? [String: Any],
+              let name = mac["name"] as? String,
+              name == "FlinkVPN-mac-\(version).zip",
+              let urlStr = mac["url"] as? String,
+              let url = URL(string: urlStr),
+              isAllowedDownloadURL(url) else {
+            throw UpdateError(
+                zh: "新版本 v\(version) 还没有准备好 Mac 安装包。",
+                en: "Version v\(version) has no Mac package yet.")
+        }
+        let sha = (mac["sha256"] as? String)?.lowercased()
+        let shaURL = (mac["sha256Url"] as? String)
+            .flatMap { URL(string: $0) }
+            .flatMap { isAllowedDownloadURL($0) ? $0 : nil }
+        guard (sha.map(isSha256) ?? false) || shaURL != nil else {
+            throw UpdateError(
+                zh: "新版本的校验信息不完整，为安全起见已停止。",
+                en: "The new version's checksum info is incomplete, so it was stopped for safety.")
+        }
+        return Latest(version: version,
+                      release: Release(
+                        version: version, zipURL: url,
+                        zipName: name,
+                        zipSize: (mac["size"] as? NSNumber)?
+                            .int64Value ?? 0,
+                        zipSha256: sha.flatMap {
+                            isSha256($0) ? $0 : nil },
+                        shaURL: shaURL))
+    }
+
+    private static func isSha256(_ value: String) -> Bool {
+        value.count == 64 && value.allSatisfy { $0.isHexDigit }
+    }
+
+    /// Parse a GitHub latest-release response (the fallback
+    /// source). Compare versions before demanding Mac assets:
+    /// in the release window the Windows build can land first,
+    /// and an already-current Mac must read as up to date, not
+    /// as a failed check.
+    private static func parseGitHubRelease(_ data: Data,
+                                   currentVersion: String)
+        throws -> Latest {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data))
+                as? [String: Any],
               let tag = obj["tag_name"] as? String else {
             throw UpdateError(
-                zh: "检查更新失败，服务器没有返回版本信息，请稍后重试。",
-                en: "Update check failed: no version info from the server. Try again later.")
+                zh: "服务器没有返回版本信息。",
+                en: "No version info from the server.")
         }
         let version = AppVersion.bare(tag)
         guard AppVersion.isValidVersion(version) else {
             throw UpdateError(
-                zh: "检查更新失败，服务器返回的版本号不合规，请稍后重试。",
-                en: "Update check failed: the server returned an invalid version number. Try again later.")
+                zh: "服务器返回的版本号不合规。",
+                en: "The server returned an invalid version number.")
         }
         let zipName = "FlinkVPN-mac-\(version).zip"
         let shaName = "FlinkVPN-mac-\(version).sha256"
@@ -179,19 +322,18 @@ final class AppUpdater: ObservableObject {
         guard let zip, let sha else {
             return Latest(version: version, release: nil)
         }
-        // Asset URLs come from the API response; only ever download
-        // from GitHub over https (browser_download_url for this
-        // repo is github.com/.../releases/download/...).
-        guard Self.isAllowedDownloadURL(zip.0),
-              Self.isAllowedDownloadURL(sha) else {
+        // Asset URLs come from the API response; only ever
+        // download from GitHub or the official site over https.
+        guard isAllowedDownloadURL(zip.0),
+              isAllowedDownloadURL(sha) else {
             throw UpdateError(
-                zh: "检查更新失败，下载地址不合规，为安全起见已停止，请稍后重试。",
-                en: "Update check failed: the download address is not trusted, so it was stopped for safety. Try again later.")
+                zh: "下载地址不合规，为安全起见已停止。",
+                en: "The download address is not trusted, so it was stopped for safety.")
         }
         return Latest(version: version,
                       release: Release(version: version, zipURL: zip.0,
                                        zipName: zipName, zipSize: zip.1,
-                                       shaURL: sha))
+                                       zipSha256: nil, shaURL: sha))
     }
 
     static func isAllowedDownloadURL(_ url: URL) -> Bool {
@@ -199,6 +341,8 @@ final class AppUpdater: ObservableObject {
         else { return false }
         return host == "github.com"
             || host.hasSuffix(".githubusercontent.com")
+            || host == "flinkvpn.com"
+            || host.hasSuffix(".flinkvpn.com")
     }
 
     // MARK: - Download + verify + unpack
@@ -238,20 +382,34 @@ final class AppUpdater: ObservableObject {
         try? fm.removeItem(at: dir)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        // Checksum file first (178 bytes): "<sha256>  <file name>"
-        // lines for zip and dmg; we need the zip line.
-        var shaReq = URLRequest(url: rel.shaURL)
-        shaReq.setValue("FlinkVPN/\(AppVersion.current)",
-                        forHTTPHeaderField: "User-Agent")
-        shaReq.timeoutInterval = 30
-        let (shaData, shaResp) = try await URLSession.shared.data(for: shaReq)
-        guard (shaResp as? HTTPURLResponse)?.statusCode == 200,
-              let shaText = String(data: shaData, encoding: .utf8),
-              let expected = Self.parseChecksum(shaText, fileName: rel.zipName)
-        else {
+        // Expected zip sha256: directly from the website
+        // manifest when present, else the .sha256 checksum
+        // asset ("<sha256>  <file name>" lines; we need the
+        // zip line). No expected digest = no install.
+        let expected: String
+        if let direct = rel.zipSha256 {
+            expected = direct
+        } else if let shaURL = rel.shaURL {
+            var shaReq = URLRequest(url: shaURL)
+            shaReq.setValue("FlinkVPN/\(AppVersion.current)",
+                            forHTTPHeaderField: "User-Agent")
+            shaReq.timeoutInterval = 30
+            let (shaData, shaResp) = try await URLSession.shared
+                .data(for: shaReq)
+            guard (shaResp as? HTTPURLResponse)?.statusCode == 200,
+                  let shaText = String(data: shaData, encoding: .utf8),
+                  let parsed = Self.parseChecksum(shaText,
+                                                  fileName: rel.zipName)
+            else {
+                throw UpdateError(
+                    zh: "拿不到新版本的校验文件，为安全起见已停止安装，请重试。",
+                    en: "Could not get the checksum file, so installation was stopped for safety. Please retry.")
+            }
+            expected = parsed
+        } else {
             throw UpdateError(
-                zh: "拿不到新版本的校验文件，为安全起见已停止安装，请重试。",
-                en: "Could not get the checksum file, so installation was stopped for safety. Please retry.")
+                zh: "拿不到新版本的校验信息，为安全起见已停止安装，请重试。",
+                en: "Could not get the checksum info, so installation was stopped for safety. Please retry.")
         }
 
         // Zip download with real byte progress.

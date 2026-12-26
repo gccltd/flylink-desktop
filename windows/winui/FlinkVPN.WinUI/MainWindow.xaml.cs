@@ -810,7 +810,7 @@ public sealed partial class MainWindow : Window
     private UpdateChecker.UpdateAsset? _pendingUpdate;
 
     /// <summary>Round19 (Yi): the bottom-left card appears only
-    /// for a strictly newer version (CheckLatestAsync already
+    /// for a strictly newer version (CheckAsync already
     /// enforces that); otherwise it stays collapsed and takes
     /// no space. Shown even when the auto dialog was dismissed
     /// with 稍后, so the reminder remains reachable.</summary>
