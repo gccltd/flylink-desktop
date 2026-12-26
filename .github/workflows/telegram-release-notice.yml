@@ -1,0 +1,30 @@
+name: Telegram release notice
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    if: ${{ !github.event.release.prerelease && !github.event.release.draft }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post short notice to the Telegram announcement group
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_NOTICE_CHAT_ID }}
+          TAG: ${{ github.event.release.tag_name }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+        run: |
+          set -euo pipefail
+          msg="【飞连 VPN Windows/Mac ${TAG}】新版本已发布"$'\n'
+          msg+="下载与核验：${RELEASE_URL}"$'\n'
+          msg+="详细更新说明见发布页。"$'\n'
+          msg+="使用问题请到官方群：https://t.me/flylinevpn"
+          curl -fsS "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${CHAT_ID}" \
+            --data-urlencode "text=${msg}" \
+            --data-urlencode "disable_web_page_preview=true" > /dev/null
