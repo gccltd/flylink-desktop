@@ -107,11 +107,14 @@ ES256。九步任一不过即拒并回类别（IPC error code）：
 启动 `Recover` 自愈，恢复失败则 `engine.start` 拒
 `RECOVERY_REQUIRED`。
 
-**Kill Switch 门**：投影要求 Kill Switch 但
-`FLYLINK_ALLOW_KILL_SWITCH` 未开时整单拒
-`KILL_SWITCH_NOT_ENABLED`（不烧 Challenge），绝不静默无保护连接。
-本轮不真机启用：真机启用会挡 100.64/10 远程通道，须 lucky 隔离
-窗口 + 本地恢复路径单独验证后才开门。
+**WFP 运维门**：`FLYLINK_ALLOW_KILL_SWITCH` 默认开（≠`0`），管全部
+WFP——Kill Switch 与常开 DNS 防泄漏 guard。门开时 guard 每连接武装
+（不受用户断网保护开关控制）；投影要求 Kill Switch 时一并武装。
+`=0` 是运维紧急关停：不装任何 WFP，投影要求 Kill Switch 时整单拒
+`KILL_SWITCH_NOT_ENABLED`（不烧 Challenge），guard 未武装在日志明示
+且状态 `dnsGuardArmed=false`，绝不静默假装有保护。Windows 非 amd64
+WFP 后端不支持：门开时连接在 WFP 步 fail-closed 回滚，须设 `=0`
+才能连（明确无 DNS 防泄漏）。
 
 ## 五种恢复情形
 
@@ -134,7 +137,7 @@ ES256。九步任一不过即拒并回类别（IPC error code）：
 `FLYLINK_CONFIG_VERSION`（可选）、`FLYLINK_MIHOMO_PATH`、
 `FLYLINK_MIHOMO_SHA256`（可选）、`FLYLINK_WINTUN_DLL`、
 `FLYLINK_STATE_DIR`（默认 `%ProgramData%\FlyLinkEngine`）、
-`FLYLINK_ALLOW_KILL_SWITCH=1`（默认关）。配置不全时 helper 照常
+`FLYLINK_ALLOW_KILL_SWITCH`（默认开，`=0` 关全部 WFP 含 DNS guard）。配置不全时 helper 照常
 答 hello/status，start 拒 `GRANT_NOT_CONFIGURED` 并在日志写明缺项。
 
 ## 隔离验证（lucky 窗口清单，本轮未执行）

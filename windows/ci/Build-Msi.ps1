@@ -24,7 +24,9 @@
 #
 # Kill Switch gate is on by default (verified on lucky
 # 2026-12-21); the user's Settings switch decides per
-# connection. FLYLINK_ALLOW_KILL_SWITCH=0 disables the gate.
+# connection. FLYLINK_ALLOW_KILL_SWITCH=0 disables ALL WFP
+# (kill switch + always-on DNS leak guard; logged, status
+# dnsGuardArmed=false).
 #
 # Isolated-backend grant-keys wiring (Yi approved 2026-12-20): the
 # installer may pass the public MSI property

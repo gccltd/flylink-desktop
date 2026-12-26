@@ -16,6 +16,13 @@ type fakeBackend struct {
 	failOn  string // substring of a call label that should fail once
 	failed  bool
 	dnsPrev []netip.Addr
+	// dnsApplyErr simulates SetDNS apply failing after the set
+	// landed (readback mismatch): previous is returned with error.
+	dnsApplyErr bool
+	// dnsRevertErr makes the revert/restore SetDNS fail.
+	dnsRevertErr bool
+	// ksErr simulates a WFP backend that cannot arm (non-amd64).
+	ksErr error
 }
 
 func (f *fakeBackend) record(label string) error {
@@ -41,12 +48,24 @@ func (f *fakeBackend) SetDNS(_ context.Context, ifIndex int, servers []netip.Add
 	if err := f.record(label); err != nil {
 		return nil, err
 	}
+	if apply && f.dnsApplyErr {
+		// Set landed, readback mismatched: previous + error.
+		f.dnsPrev = servers
+		return []netip.Addr{netip.MustParseAddr("192.168.1.53")},
+			errors.New("injected DNS readback mismatch")
+	}
+	if !apply && f.dnsRevertErr {
+		return nil, errors.New("injected DNS restore failure")
+	}
 	prev := f.dnsPrev
 	f.dnsPrev = servers
 	return prev, nil
 }
 func (f *fakeBackend) EnableKillSwitch(context.Context, KillSwitch) error {
-	return f.record("ks on")
+	if err := f.record("ks on"); err != nil {
+		return err
+	}
+	return f.ksErr
 }
 func (f *fakeBackend) DisableKillSwitch(context.Context) error {
 	return f.record("ks off")
@@ -56,7 +75,7 @@ func testPlan() Plan {
 	return BuildPlan(
 		netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("192.168.1.1"), 7,
 		netip.MustParseAddr("10.8.0.1"), netip.Addr{}, 42,
-		[]netip.Addr{netip.MustParseAddr("10.8.0.53")}, true)
+		[]netip.Addr{netip.MustParseAddr("10.8.0.53")}, true, true)
 }
 
 func TestApplyOrderAndRevertOrder(t *testing.T) {
@@ -157,7 +176,7 @@ func TestValidateRejectsUnsafePlans(t *testing.T) {
 
 func TestBuildPlanIPv6(t *testing.T) {
 	p := BuildPlan(netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("fe80::1"), 7,
-		netip.MustParseAddr("10.8.0.1"), netip.MustParseAddr("fd00::1"), 42, nil, false)
+		netip.MustParseAddr("10.8.0.1"), netip.MustParseAddr("fd00::1"), 42, nil, false, true)
 	if p.Bypass.Dst.String() != "2001:db8::1/128" {
 		t.Fatalf("bypass = %s", p.Bypass.Dst)
 	}
@@ -220,18 +239,19 @@ func TestRecoverRejectsCorruptJournal(t *testing.T) {
 	}
 }
 
-// DNS guard is armed for every connection, kill switch or not:
-// BuildPlan sets it, Apply installs the WFP plan, Revert removes it.
+// DNS guard is armed for every connection while the ops WFP gate
+// is open, user kill switch or not: BuildPlan carries it, Apply
+// installs the WFP plan, Revert removes it.
 func TestDNSGuardArmedWithoutKillSwitch(t *testing.T) {
 	plan := BuildPlan(
 		netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("192.168.1.1"), 7,
 		netip.MustParseAddr("10.8.0.1"), netip.Addr{}, 42,
-		[]netip.Addr{netip.MustParseAddr("1.1.1.1")}, false)
+		[]netip.Addr{netip.MustParseAddr("1.1.1.1")}, false, true)
 	if plan.KillSwitch.Enabled {
 		t.Fatal("kill switch must stay off when not requested")
 	}
 	if !plan.KillSwitch.DNSGuard || !plan.KillSwitch.Armed() {
-		t.Fatal("DNS guard must be armed by default")
+		t.Fatal("DNS guard must be armed while the ops gate is open")
 	}
 	b := &fakeBackend{}
 	tx, err := New(b, nil, plan)
@@ -262,5 +282,104 @@ func TestDNSGuardArmedWithoutKillSwitch(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("revert did not remove WFP plan: %v", b.calls)
+	}
+}
+
+// Ops gate closed (FLYLINK_ALLOW_KILL_SWITCH=0): the plan arms no
+// WFP at all, so even a backend that cannot arm WFP (Windows
+// non-amd64, ErrKillSwitchUnsupported) connects — explicitly
+// unguarded, as before the guard existed. Gate open on such a
+// backend fails closed and rolls back.
+func TestDNSGuardOpsGateOffInstallsNoWFP(t *testing.T) {
+	mk := func(dnsGuard bool) Plan {
+		return BuildPlan(
+			netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("192.168.1.1"), 7,
+			netip.MustParseAddr("10.8.0.1"), netip.Addr{}, 42,
+			[]netip.Addr{netip.MustParseAddr("1.1.1.1")}, false, dnsGuard)
+	}
+	plan := mk(false)
+	if plan.KillSwitch.DNSGuard || plan.KillSwitch.Armed() {
+		t.Fatal("ops gate closed must arm no WFP (guard included)")
+	}
+	b := &fakeBackend{ksErr: ErrKillSwitchUnsupported}
+	tx, err := New(b, nil, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Apply(context.Background()); err != nil {
+		t.Fatalf("gate-closed plan must connect without WFP: %v", err)
+	}
+	if err := tx.Revert(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range b.calls {
+		if c == "ks on" || c == "ks off" {
+			t.Fatalf("gate-closed plan touched WFP: %v", b.calls)
+		}
+	}
+	// Same unsupported backend, gate open: fail closed + rollback.
+	b2 := &fakeBackend{ksErr: ErrKillSwitchUnsupported}
+	tx2, err := New(b2, nil, mk(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx2.Apply(context.Background()); !errors.Is(err, ErrKillSwitchUnsupported) {
+		t.Fatalf("gate-open unsupported backend must fail closed, got %v", err)
+	}
+	if !strings.Contains(strings.Join(b2.calls, "|"), "del 203.0.113.10/32") {
+		t.Fatalf("fail-closed apply did not roll back: %v", b2.calls)
+	}
+}
+
+// B1 readback failure: SetDNS returns previous+error, nettx saves
+// it, and rollback restores the exact original static DNS — not
+// DHCP (bare "dns" with no servers).
+func TestDNSReadbackFailureRollsBackToPrevious(t *testing.T) {
+	b := &fakeBackend{dnsApplyErr: true}
+	tx, err := New(b, nil, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Apply(context.Background()); err == nil {
+		t.Fatal("readback mismatch must fail Apply")
+	}
+	joined := strings.Join(b.calls, "|")
+	if !strings.Contains(joined, "dns 192.168.1.53") {
+		t.Fatalf("rollback did not restore original static DNS: %v", b.calls)
+	}
+	for _, c := range b.calls {
+		if c == "dns" {
+			t.Fatalf("rollback restored DHCP instead of original: %v", b.calls)
+		}
+	}
+}
+
+// Same failure with the rollback restore also failing: the journal
+// left behind must carry PreviousDNS so Recover restores the exact
+// original.
+func TestDNSReadbackFailureJournalCarriesPrevious(t *testing.T) {
+	dir := t.TempDir()
+	journal := FileJournal{Path: filepath.Join(dir, "nettx.json")}
+	b := &fakeBackend{dnsApplyErr: true, dnsRevertErr: true}
+	tx, err := New(b, journal, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Apply(context.Background()); err == nil {
+		t.Fatal("readback mismatch must fail Apply")
+	}
+	state, ok, err := journal.Load()
+	if err != nil || !ok {
+		t.Fatalf("journal after failed rollback: ok=%v err=%v", ok, err)
+	}
+	if len(state.PreviousDNS) != 1 || state.PreviousDNS[0].String() != "192.168.1.53" {
+		t.Fatalf("journal PreviousDNS = %v, want [192.168.1.53]", state.PreviousDNS)
+	}
+	b2 := &fakeBackend{}
+	if err := Recover(context.Background(), b2, journal); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(b2.calls, "|"), "dns 192.168.1.53") {
+		t.Fatalf("recover did not restore original static DNS: %v", b2.calls)
 	}
 }

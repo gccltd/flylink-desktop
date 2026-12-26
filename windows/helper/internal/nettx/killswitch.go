@@ -122,7 +122,6 @@ var (
 	}
 )
 
-
 // fixedResolverPermits are the only public DNS servers reachable
 // outside the tunnel while the DNS block is armed: the projection's
 // direct-nameserver (223.5.5.5, 119.29.29.29 — DIRECT-matched
@@ -217,10 +216,12 @@ func tunAndLoopbackPermitRules() []KillSwitchRule {
 	}
 }
 
-// BuildDNSGuardRules returns the always-on DNS leak guard plan:
+// BuildDNSGuardRules returns the DNS leak guard plan:
 // the DNS block plus the permits that must beat it (TUN, loopback,
 // fixed resolvers), without the kill switch's block-all. It is
-// armed for every connection regardless of the kill-switch toggle:
+// armed for every connection regardless of the user's kill-switch
+// toggle (only the ops WFP gate, FLYLINK_ALLOW_KILL_SWITCH=0,
+// disarms it, together with the kill switch):
 // with the physical adapter's DHCP DNS (the LAN gateway) still
 // configured, Windows resolves in parallel on all interfaces and
 // the gateway's answer — unreachable by TUN dns-hijack, which only

@@ -277,6 +277,11 @@ func utf16Slice(p *uint16) []uint16 {
 // apply=false (revert/recovery) keeps the tolerant semantics: if
 // the interface no longer exists its DNS is already gone, so that
 // is success with no previous value rather than a stranded journal.
+//
+// Once the previous servers have been read, they are returned even
+// on failure (set error, readback mismatch, ctx cancel): the new
+// servers may already be installed, and the transaction's rollback
+// must restore the exact original, not fall back to DHCP.
 func (b WindowsBackend) SetDNS(ctx context.Context, ifIndex int, servers []netip.Addr, apply bool) ([]netip.Addr, error) {
 	const maxAttempts = 20
 	var previous []netip.Addr
@@ -307,13 +312,16 @@ func (b WindowsBackend) SetDNS(ctx context.Context, ifIndex int, servers []netip
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	// From here on previous is known: every failure returns it, so
+	// rollback restores the exact original servers even when the set
+	// landed but verification failed.
 	g, err := interfaceGUID(ifIndex)
 	if err != nil {
-		return nil, err
+		return previous, err
 	}
 	nameServer, err := syscall.UTF16PtrFromString(FormatDNSList(servers))
 	if err != nil {
-		return nil, err
+		return previous, err
 	}
 	settings := dnsInterfaceSettings{
 		Version:    dnsInterfaceSettingsVersion1,
@@ -324,7 +332,7 @@ func (b WindowsBackend) SetDNS(ctx context.Context, ifIndex int, servers []netip
 		uintptr(unsafe.Pointer(&g)),
 		uintptr(unsafe.Pointer(&settings)))
 	if code != errorSuccess {
-		return nil, winErr("SetInterfaceDnsSettings", code)
+		return previous, winErr("SetInterfaceDnsSettings", code)
 	}
 	if apply {
 		// Read back and verify: a set that did not stick (group
@@ -339,13 +347,13 @@ func (b WindowsBackend) SetDNS(ctx context.Context, ifIndex int, servers []netip
 			if attempt >= maxAttempts {
 				b.logf("nettx dns apply if=%d readback mismatch want=%v got=%v err=%v",
 					ifIndex, servers, got, err)
-				return nil, fmt.Errorf(
+				return previous, fmt.Errorf(
 					"nettx: DNS readback on interface %d = %v, want %v (err=%v)",
 					ifIndex, got, servers, err)
 			}
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return previous, ctx.Err()
 			case <-time.After(100 * time.Millisecond):
 			}
 		}

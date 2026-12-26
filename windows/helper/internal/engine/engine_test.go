@@ -630,3 +630,59 @@ func TestCrashJournalRecoverResidueZero(t *testing.T) {
 		t.Fatalf("second recover: %v", err)
 	}
 }
+
+// The DNS guard follows the ops WFP gate, not the user's
+// kill-switch toggle: gate closed (FLYLINK_ALLOW_KILL_SWITCH=0)
+// connects with no WFP, logs the guard as NOT armed, and reports
+// dnsGuardArmed=false; gate open arms the guard even with the
+// user kill switch off.
+func TestDNSGuardFollowsOpsGate(t *testing.T) {
+	h := newHarness(t) // AllowKillSwitch=false: ops gate closed
+	var logs []string
+	h.mgr.Log = func(s string) { logs = append(logs, s) }
+	st, err := h.start(false)
+	if err != nil {
+		t.Fatalf("gate-closed start must connect without WFP: %v", err)
+	}
+	if st.DNSGuardArmed {
+		t.Fatal("status must report dnsGuardArmed=false with ops gate closed")
+	}
+	if h.ev.index("ks.on") >= 0 {
+		t.Fatalf("ops gate closed still armed WFP: %v", h.ev.all())
+	}
+	found := false
+	for _, l := range logs {
+		if strings.Contains(l, "dns guard NOT armed") &&
+			strings.Contains(l, "FLYLINK_ALLOW_KILL_SWITCH=0") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("gate-closed connect did not log guard unarmed: %v", logs)
+	}
+	if err := h.mgr.Stop(context.Background(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if h.ev.index("ks.off") >= 0 {
+		t.Fatalf("gate-closed revert touched WFP: %v", h.ev.all())
+	}
+
+	h2 := newHarness(t)
+	h2.mgr.AllowKillSwitch = true // ops gate open, user KS off
+	st2, err := h2.start(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st2.DNSGuardArmed {
+		t.Fatal("status must report dnsGuardArmed=true with ops gate open")
+	}
+	if h2.ev.index("ks.on") < 0 {
+		t.Fatalf("ops gate open did not arm DNS guard: %v", h2.ev.all())
+	}
+	if err := h2.mgr.Stop(context.Background(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if r := h2.backend.residue(); r != "" {
+		t.Fatalf("residue: %s", r)
+	}
+}

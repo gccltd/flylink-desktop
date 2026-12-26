@@ -5,9 +5,12 @@
 // session (Grant nine-step verification, Mihomo subprocess, TUN,
 // route/DNS/kill-switch transaction) when grant/engine configuration
 // is present; without it engine.start refuses with
-// GRANT_NOT_CONFIGURED, never simulated. The kill switch stays gated
-// on unless FLYLINK_ALLOW_KILL_SWITCH=0 (verified on lucky
-// verification first). It runs as a console process for development or as the
+// GRANT_NOT_CONFIGURED, never simulated. All WFP (kill switch and
+// the always-on DNS leak guard) stays gated on unless
+// FLYLINK_ALLOW_KILL_SWITCH=0, the ops emergency off switch: with
+// =0 no WFP is installed, the DNS guard is explicitly unarmed
+// (logged, status dnsGuardArmed=false), and a projection asking
+// for the kill switch is refused. It runs as a console process for development or as the
 // FlyLinkEngine Windows Service (LocalSystem) via the fixed
 // `service install|uninstall|start|stop|status` verbs / SCM launch;
 // restricted-token engine process and code signing are later stages /
@@ -48,7 +51,7 @@
 //	                                   under FLYLINK_INSTALL_DIR
 //	FLYLINK_WINTUN_SHA256              wintun.dll hash pin
 //	FLYLINK_STATE_DIR                  journal/epochs/session state dir
-//	FLYLINK_ALLOW_KILL_SWITCH=0        disable WFP kill switch gate
+//	FLYLINK_ALLOW_KILL_SWITCH=0        disable ALL WFP (kill switch + DNS guard)
 package main
 
 import (

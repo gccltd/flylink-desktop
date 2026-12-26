@@ -67,11 +67,16 @@ type KillSwitch struct {
 	TunIfIndex int `json:"tunIfIndex,omitempty"`
 	// DNSGuard arms only the DNS leak guard (BuildDNSGuardRules:
 	// block DNS outside the tunnel, permit TUN/loopback/fixed
-	// resolvers) without the kill switch's block-all. BuildPlan
-	// sets it for every connection, independent of Enabled: it is
-	// split-routing correctness (the LAN gateway resolver must not
-	// win Windows' parallel resolution race), not drop protection.
-	// Absent in journals from older builds, which recover as before.
+	// resolvers) without the kill switch's block-all. It is
+	// independent of Enabled (the user's kill-switch toggle): the
+	// caller arms it for every connection unless the ops WFP gate
+	// (FLYLINK_ALLOW_KILL_SWITCH=0) is closed — that emergency
+	// switch disables ALL WFP, guard included, and the caller must
+	// say so in log/status rather than connect silently unguarded.
+	// It is split-routing correctness (the LAN gateway resolver
+	// must not win Windows' parallel resolution race), not drop
+	// protection. Absent in journals from older builds, which
+	// recover as before.
 	DNSGuard bool `json:"dnsGuard,omitempty"`
 }
 
@@ -196,9 +201,17 @@ func validateRoute(r Route) error {
 // tunGateway4/tunGateway6 are the TUN interface addresses per family;
 // pass an invalid Addr for a family the TUN does not carry, and no
 // routes for that family are produced.
+// killSwitch is the user's drop-protection toggle (already gated by
+// the caller); dnsGuard is the DNS leak guard, armed for every
+// connection while the ops WFP gate is open and false only when that
+// gate (FLYLINK_ALLOW_KILL_SWITCH=0) disables WFP entirely. With
+// both false the plan installs no WFP at all — on Windows non-amd64,
+// where the WFP backend is unsupported, that is the only way to
+// connect (explicitly unguarded); with dnsGuard true such a build
+// fails closed at the kill-switch step and rolls back.
 func BuildPlan(endpoint, origGateway netip.Addr, origIfIndex int,
 	tunGateway4, tunGateway6 netip.Addr, tunIfIndex int,
-	dnsServers []netip.Addr, killSwitch bool) Plan {
+	dnsServers []netip.Addr, killSwitch, dnsGuard bool) Plan {
 	hostBits := 32
 	if endpoint.Is6() {
 		hostBits = 128
@@ -224,7 +237,7 @@ func BuildPlan(endpoint, origGateway netip.Addr, origIfIndex int,
 		DNSIfIndex:   tunIfIndex,
 		DNSServers:   dnsServers,
 		KillSwitch: KillSwitch{Enabled: killSwitch, AllowEndpoint: endpoint,
-			AllowLAN: true, TunIfIndex: tunIfIndex, DNSGuard: true},
+			AllowLAN: true, TunIfIndex: tunIfIndex, DNSGuard: dnsGuard},
 	}
 }
 
@@ -237,7 +250,12 @@ type Backend interface {
 	AddRoute(ctx context.Context, r Route) error
 	DeleteRoute(ctx context.Context, r Route) error
 	// SetDNS sets servers on the interface and returns the previous
-	// servers so the transaction can restore them exactly. apply
+	// servers so the transaction can restore them exactly. Once the
+	// previous value has been read it MUST be returned even when a
+	// later step (set, readback verify) fails: the interface may
+	// already carry the new servers, and rollback needs the exact
+	// original (a nil previous means DHCP automatic / unknown and
+	// restores as DHCP). apply
 	// distinguishes the connect path (must succeed and read back
 	// verified — a silently unset TUN DNS leaks system resolution
 	// to the LAN gateway) from revert/recovery (a vanished adapter
@@ -336,7 +354,11 @@ func (t *Tx) Apply(ctx context.Context) error {
 				return nil
 			}
 			prev, err := t.backend.SetDNS(ctx, t.plan.DNSIfIndex, t.plan.DNSServers, true)
-			if err == nil {
+			if prev != nil {
+				// Save even on failure (readback mismatch after a
+				// successful set): rollback/recover must restore
+				// the exact original, not DHCP. A nil prev is
+				// DHCP/unknown and already restores as DHCP.
 				t.state.PreviousDNS = prev
 			}
 			return err
@@ -361,6 +383,15 @@ func (t *Tx) Apply(ctx context.Context) error {
 			return t.rollback(ctx, fmt.Errorf("nettx: journal before %s: %w", step.name, err))
 		}
 		if err := step.run(ctx); err != nil {
+			// Persist anything the failed step learned (the DNS
+			// step's PreviousDNS) before rolling back, so if the
+			// rollback itself fails — or the process dies during
+			// it — the journal Recover replays still restores the
+			// exact original instead of DHCP.
+			if serr := t.save(); serr != nil {
+				err = errors.Join(err,
+					fmt.Errorf("nettx: journal after failed %s: %w", step.name, serr))
+			}
 			return t.rollback(ctx, fmt.Errorf("nettx: apply %s: %w", step.name, err))
 		}
 		if err := t.save(); err != nil {
