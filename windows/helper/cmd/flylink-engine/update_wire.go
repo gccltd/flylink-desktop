@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"flylink/windows-helper/internal/engine"
 	"flylink/windows-helper/internal/update"
@@ -103,6 +104,12 @@ func spawnUpdateWatchdog(msiPath, guiPath, dir string) error {
 		return err
 	}
 	cmd := exec.Command(watchdog, "service", "update-watch", msiPath, guiPath)
+	// Detached + own process group: the MSI stops/restarts
+	// this service mid-install, and a watchdog left in the
+	// service's process group/job can be taken down with it
+	// before msiexec finishes -- install half-done, GUI never
+	// relaunched.
+	detachWatchdog(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -121,12 +128,32 @@ func runUpdateWatchdog(msiPath, guiPath string) error {
 	}
 	cmd := exec.Command("msiexec.exe", "/i", msiPath, "/quiet", "/norestart")
 	err := cmd.Run()
-	if guiPath != "" {
-		_ = launchGui(guiPath)
+	// Relaunch either way (success = new GUI, failure = old
+	// GUI back in front), with retries: the console session /
+	// token can lag the installer exit by a moment. A relaunch
+	// failure is reported as failed, never swallowed into
+	// "done" -- the old code ignored launchGui's error and an
+	// empty guiPath alike, so the GUI simply never came back
+	// while every status read success. The reconnect marker
+	// is kept in that case for the next manual launch.
+	var launchErr error
+	if guiPath == "" {
+		launchErr = fmt.Errorf("UPDATE_RELAUNCH_NO_GUI_PATH")
+	} else {
+		for attempt := 0; attempt < 5; attempt++ {
+			if launchErr = launchGui(guiPath); launchErr == nil {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
 	}
 	if err != nil {
 		write("failed", "UPDATE_INSTALL_FAILED")
 		return err
+	}
+	if launchErr != nil {
+		write("failed", "UPDATE_RELAUNCH_FAILED")
+		return launchErr
 	}
 	write("done", "")
 	_ = os.Remove(msiPath)

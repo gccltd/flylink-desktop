@@ -289,11 +289,13 @@ public sealed partial class SettingsPage : Page
             }
             await UpdateChecker.DownloadVerifyAndLaunchAsync(asset, Progress);
             MainWindow.ShowToast(InfoBarSeverity.Success, Tr(
-                $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。",
+                $"新版本 {asset.Version} 安装程序已启动，完成后应用将自动重启。",
                 $"The version {asset.Version} installer has started; "
-                + "the app will exit to finish installing."));
-            await Task.Delay(800);
-            MainWindow.Instance?.ExitApp();
+                + "the app will restart when it finishes."));
+            // No ExitApp here: MSI kill-gui closes us when
+            // files move and the detached relauncher brings
+            // the GUI back on success/failure/cancel alike;
+            // exiting now stranded a cancelled install.
         }
         catch (Exception ex)
         {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestVersion(t *testing.T) {
@@ -124,5 +125,115 @@ func TestDownloadWebsiteFirstGitHubFallback(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(svc.deps.Dir,
 		"FlinkVPN-0.2.7.msi")); !os.IsNotExist(err) {
 		t.Fatal("mismatched download must be removed")
+	}
+}
+
+// Reconnect-marker + watchdog-failure contract: marker is
+// timestamped, written only when a tunnel was live, stale
+// markers are cleared for a disconnected update, a watchdog
+// spawn failure persists "failed" (not a forever-installing
+// status file), and Start is idempotent across the service
+// restart an installing watchdog causes.
+func TestReconnectMarkerAndWatchdogFailure(t *testing.T) {
+	if got := ReconnectMarkerContent("0.2.10",
+		time.UnixMilli(1800000000000)); got != "0.2.10\n1800000000000\n" {
+		t.Fatalf("marker content %q", got)
+	}
+
+	msi := []byte("fake-msi-bytes")
+	sum := sha256.Sum256(msi)
+	digest := hex.EncodeToString(sum[:])
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, ".msi") {
+				_, _ = w.Write(msi)
+				return
+			}
+			fmt.Fprintf(w, `{"schemaVersion":1,`+
+				`"product":"flinkvpn-desktop","version":"0.2.7",`+
+				`"assets":{"windows":{"name":"FlinkVPN-0.2.7.msi",`+
+				`"url":%q,"sha256":%q,"size":%d}}}`,
+				"http://"+r.Host+"/FlinkVPN-0.2.7.msi",
+				digest, len(msi))
+		}))
+	defer srv.Close()
+
+	run := func(connected bool, spawnErr error) (string, Status) {
+		dir := t.TempDir()
+		// Stale marker from an earlier cycle.
+		_ = os.WriteFile(filepath.Join(dir, "update-reconnect"),
+			[]byte("0.2.6\n1\n"), 0o644)
+		svc := New(Deps{
+			CurrentVersion: "0.2.6", Dir: dir,
+			WebsiteManifestURL: srv.URL,
+			ReleaseAPIURL:      srv.URL,
+			WasConnected:       func() bool { return connected },
+			StopTunnel:         func() {},
+			SpawnWatchdog: func(string, string, string) error {
+				return spawnErr
+			},
+		})
+		if _, err := svc.Start("0.2.7"); err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			st := svc.Status()
+			if st.State == "failed" || st.State == "installing" {
+				// installing with a nil spawn error is the
+				// terminal state of run() in this test.
+				if st.State == "failed" || spawnErr == nil {
+					return dir, st
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("update never settled: %+v", svc.Status())
+		return dir, Status{}
+	}
+
+	// Connected + watchdog spawns: fresh timestamped marker.
+	dir, st := run(true, nil)
+	if st.State != "installing" {
+		t.Fatalf("state %q", st.State)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "update-reconnect"))
+	if err != nil || !strings.HasPrefix(string(b), "0.2.7\n") ||
+		len(strings.Split(strings.TrimSpace(string(b)), "\n")) != 2 {
+		t.Fatalf("marker %q err %v", b, err)
+	}
+
+	// Disconnected: stale marker cleared, never misconnect.
+	dir, _ = run(false, nil)
+	if _, err := os.Stat(filepath.Join(dir,
+		"update-reconnect")); !os.IsNotExist(err) {
+		t.Fatal("stale marker must be cleared when disconnected")
+	}
+
+	// Watchdog spawn failure: marker kept for next launch,
+	// status file says failed (not forever installing).
+	dir, st = run(true, fmt.Errorf("spawn boom"))
+	if st.State != "failed" {
+		t.Fatalf("state %q", st.State)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, "update-status.json"))
+	if !strings.Contains(string(b), `"state":"failed"`) {
+		t.Fatalf("status file %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir,
+		"update-reconnect")); err != nil {
+		t.Fatal("marker must survive watchdog failure")
+	}
+
+	// Fresh service (post-MSI restart) with an installing
+	// status file: Start returns it, never double-installs.
+	dir = t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "update-status.json"),
+		[]byte(`{"state":"installing","version":"0.2.7","percent":-1}`),
+		0o644)
+	svc := New(Deps{CurrentVersion: "0.2.6", Dir: dir})
+	st, err = svc.Start("0.2.7")
+	if err != nil || st.State != "installing" {
+		t.Fatalf("installing idempotent: %+v %v", st, err)
 	}
 }

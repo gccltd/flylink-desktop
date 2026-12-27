@@ -78,9 +78,9 @@ var localDnsKeys = map[string]bool{
 	// validateLocalDNSBlock: these keys steer resolution, so a
 	// hostile subscription must not point them at LAN resolvers
 	// (intranet DNS probing / rebinding) or unbounded lists.
-	"direct-nameserver": true,
+	"direct-nameserver":               true,
 	"direct-nameserver-follow-policy": true,
-	"fake-ip-filter": true, "fake-ip-filter-mode": true,
+	"fake-ip-filter":                  true, "fake-ip-filter-mode": true,
 	"nameserver-policy": true,
 }
 
@@ -491,7 +491,6 @@ func isPublicAddr(addr netip.Addr) bool {
 		!addr.IsLinkLocalMulticast() && !addr.IsMulticast()
 }
 
-
 // scalarList flattens a yaml seq node (or a lone scalar) to strings.
 func scalarList(node *yamlNode) ([]string, bool) {
 	if node == nil {
@@ -518,10 +517,32 @@ var localDomainPattern = regexp.MustCompile(
 
 // validateLocalDNSBlock pins the value shapes of the parity DNS
 // keys. direct-nameserver / nameserver-policy resolvers must be
-// public IP literals (or rcode://refused in policy): a hostname
-// would need bootstrap resolution, and a private/loopback address
-// would let a hostile subscription make Mihomo probe intranet DNS.
+// public IP literals (or rcode://success/refused in policy): a
+// hostname would need bootstrap resolution, and a private/
+// loopback address would let a hostile subscription make Mihomo
+// probe intranet DNS. proxy-server-nameserver (the respect-rules
+// bootstrap, backend #1185) gets the same public-IP pinning and
+// may only carry the #DIRECT pin: any other #group suffix would
+// route node bootstrap resolution through a proxy group.
 func validateLocalDNSBlock(dns *yamlNode) error {
+	if v, ok := scalarOf(dns, "respect-rules"); ok &&
+		v != "true" && v != "false" {
+		return localFail("dns.respect-rules must be boolean")
+	}
+	if node, ok := dns.fields["proxy-server-nameserver"]; ok {
+		servers, ok := scalarList(node)
+		if !ok || len(servers) == 0 || len(servers) > 4 {
+			return localFail(
+				"dns.proxy-server-nameserver must be 1-4 public IP resolvers")
+		}
+		for _, server := range servers {
+			if !validBootstrapResolver(server) {
+				return localFail(
+					"dns.proxy-server-nameserver must be public IP literals " +
+						"(optionally https://IP/dns-query) with at most a #DIRECT pin")
+			}
+		}
+	}
 	if node, ok := dns.fields["direct-nameserver"]; ok {
 		servers, ok := scalarList(node)
 		if !ok || len(servers) == 0 || len(servers) > 4 {
@@ -566,18 +587,46 @@ func validateLocalDNSBlock(dns *yamlNode) error {
 				return localFail("dns.nameserver-policy values must be 1-4 resolvers")
 			}
 			for _, server := range servers {
-				if server == "rcode://refused" {
+				// rcode://success is the generated form (empty
+				// NOERROR, #1185); refused stays accepted so an
+				// older GUI projection is not refused whole.
+				if server == "rcode://success" ||
+					server == "rcode://refused" {
 					continue
 				}
 				addr, err := netip.ParseAddr(server)
 				if err != nil || !isPublicAddr(addr) {
 					return localFail(
-						"dns.nameserver-policy resolvers must be public IP literals or rcode://refused")
+						"dns.nameserver-policy resolvers must be public IP literals or rcode://success")
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// validBootstrapResolver accepts exactly the generated
+// proxy-server-nameserver shapes: a public IP literal, or
+// https://<public IP>/dns-query, each with an optional #DIRECT
+// pin and nothing else (no hostname, no private address, no
+// other proxy-group pin, no extra path/query).
+func validBootstrapResolver(server string) bool {
+	s := strings.TrimSuffix(server, "#DIRECT")
+	if strings.Contains(s, "#") {
+		return false
+	}
+	if strings.HasPrefix(s, "https://") {
+		rest := strings.TrimPrefix(s, "https://")
+		host, found := strings.CutSuffix(rest, "/dns-query")
+		if !found {
+			return false
+		}
+		s = host
+	} else if strings.Contains(s, "://") || strings.Contains(s, "/") {
+		return false
+	}
+	addr, err := netip.ParseAddr(s)
+	return err == nil && isPublicAddr(addr)
 }
 
 func validateLocalSniffer(sniffer *yamlNode) error {

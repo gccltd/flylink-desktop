@@ -145,6 +145,14 @@ func (s *Service) Start(version string) (Status, error) {
 		!Newer(version, s.deps.CurrentVersion) {
 		return Status{}, fmt.Errorf("UPDATE_NOT_NEWER")
 	}
+	// A watchdog install survives the service restart the MSI
+	// causes: the status file still says installing while this
+	// fresh process reads idle. Starting a second update then
+	// would race the running msiexec (update loop / double
+	// install), so the file state is idempotent too.
+	if st := s.Status(); st.State == "installing" {
+		return st, nil
+	}
 	s.mu.Lock()
 	if s.status.State == "downloading" || s.status.State == "verifying" ||
 		s.status.State == "installing" {
@@ -161,6 +169,22 @@ func (s *Service) Start(version string) (Status, error) {
 func (s *Service) fail(version string, err error) {
 	s.set(Status{State: "failed", Version: version, Percent: -1,
 		Error: err.Error()})
+	// Persist the outcome: after a service restart the status
+	// file is the only record, and a stale "installing" file
+	// (spawn-watchdog failure) would otherwise read as an
+	// install that never finishes.
+	_ = os.MkdirAll(s.deps.Dir, 0o755)
+	_ = os.WriteFile(filepath.Join(s.deps.Dir, "update-status.json"),
+		[]byte(fmt.Sprintf(
+			`{"state":"failed","version":%q,"percent":-1,"error":%q}`,
+			version, err.Error())), 0o644)
+}
+
+// ReconnectMarkerContent is the marker format the GUI parses:
+// target version + unix-ms written (freshness window enforced
+// GUI-side; an undated marker could misconnect weeks later).
+func ReconnectMarkerContent(version string, now time.Time) string {
+	return fmt.Sprintf("%s\n%d\n", version, now.UnixMilli())
 }
 
 func (s *Service) run(version string) {
@@ -179,10 +203,17 @@ func (s *Service) run(version string) {
 	}
 	// Tunnel down before files move; marker first so the
 	// relaunched GUI reconnects (also on install failure).
+	// Not connected: clear any stale marker from an earlier
+	// cycle so this update can never misconnect a user who
+	// deliberately disconnected.
+	_ = os.MkdirAll(s.deps.Dir, 0o755)
+	marker := filepath.Join(s.deps.Dir, "update-reconnect")
 	if s.deps.WasConnected != nil && s.deps.WasConnected() {
-		_ = os.MkdirAll(s.deps.Dir, 0o755)
-		_ = os.WriteFile(filepath.Join(s.deps.Dir, "update-reconnect"),
-			[]byte(version), 0o644)
+		_ = os.WriteFile(marker,
+			[]byte(ReconnectMarkerContent(version, time.Now())),
+			0o644)
+	} else {
+		_ = os.Remove(marker)
 	}
 	if s.deps.StopTunnel != nil {
 		s.deps.StopTunnel()

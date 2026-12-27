@@ -296,7 +296,221 @@ public static class UpdateChecker
             && Throws(() => ParseWebsiteManifest(
                 manifest.Replace("https://", "http://"), "0.2.6"))
             && Throws(() => ParseGitHubRelease(
-                "{\"tag_name\":\"v0.2.7\",\"assets\":[]}", "0.2.6"));
+                "{\"tag_name\":\"v0.2.7\",\"assets\":[]}", "0.2.6"))
+            && ReconnectMarkerSelfTest();
+    }
+
+    // ---------- update reconnect marker ----------
+    // Written before an install that will drop a live tunnel
+    // (service silent path writes the ProgramData copy; the
+    // GUI /passive fallback writes the per-user copy because
+    // ProgramData may not be GUI-writable). Format: line 1 =
+    // target version, line 2 = unix ms written. The relaunched
+    // GUI reconnects only while the marker is fresh and its
+    // version is not already behind the running build, and
+    // deletes it only after the tunnel is back (or it goes
+    // stale): deleting before the attempt lost the state on
+    // any connect failure, and an undated marker could
+    // misconnect on an unrelated launch weeks later.
+    public static readonly TimeSpan ReconnectMarkerMaxAge =
+        TimeSpan.FromMinutes(60);
+
+    public static string ServiceReconnectMarkerPath => Path.Combine(
+        Environment.GetFolderPath(
+            Environment.SpecialFolder.CommonApplicationData),
+        "FlyLinkEngine", "update", "update-reconnect");
+
+    public static string UserReconnectMarkerPath => Path.Combine(
+        Environment.GetFolderPath(
+            Environment.SpecialFolder.ApplicationData),
+        "FlyLink", "update-reconnect");
+
+    public sealed record ReconnectMarker(
+        string Version, DateTimeOffset WrittenAt);
+
+    public enum ReconnectDecision { None, Due, Stale }
+
+    internal static ReconnectDecision EvaluateReconnectMarker(
+        string? content, DateTimeOffset fileWrittenAt,
+        DateTimeOffset now, string currentVersion,
+        out ReconnectMarker? marker)
+    {
+        marker = null;
+        if (string.IsNullOrWhiteSpace(content))
+            return ReconnectDecision.None;
+        var lines = content.Split('\n',
+            StringSplitOptions.TrimEntries |
+            StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0) return ReconnectDecision.None;
+        var version = lines[0].TrimStart('v', 'V');
+        var writtenAt = fileWrittenAt;
+        if (lines.Length > 1 &&
+            long.TryParse(lines[1], out var unixMs))
+            writtenAt = DateTimeOffset.FromUnixTimeMilliseconds(
+                unixMs);
+        marker = new ReconnectMarker(version, writtenAt);
+        if (!Version.TryParse(version, out var target) ||
+            !Version.TryParse(currentVersion, out var current))
+            return ReconnectDecision.Stale;
+        // Already running something newer than the marker's
+        // target: a leftover from a superseded update cycle.
+        if (target < current) return ReconnectDecision.Stale;
+        var age = now - writtenAt;
+        if (age < TimeSpan.FromMinutes(-5) ||
+            age > ReconnectMarkerMaxAge)
+            return ReconnectDecision.Stale;
+        return ReconnectDecision.Due;
+    }
+
+    /// <summary>Freshest due marker across both locations.
+    /// Stale markers are deleted here so they can never
+    /// misconnect later; a due marker is left in place until
+    /// the caller confirms the tunnel is back.</summary>
+    public static ReconnectMarker? ReadDueReconnectMarker()
+    {
+        ReconnectMarker? due = null;
+        foreach (var path in new[]
+                 {
+                     ServiceReconnectMarkerPath,
+                     UserReconnectMarkerPath,
+                 })
+        {
+            try
+            {
+                if (!File.Exists(path)) continue;
+                var decision = EvaluateReconnectMarker(
+                    File.ReadAllText(path),
+                    File.GetLastWriteTimeUtc(path),
+                    DateTimeOffset.UtcNow, CurrentVersion,
+                    out var marker);
+                if (decision == ReconnectDecision.Stale)
+                {
+                    try { File.Delete(path); } catch { }
+                }
+                else if (decision == ReconnectDecision.Due &&
+                         marker != null &&
+                         (due == null ||
+                          marker.WrittenAt > due.WrittenAt))
+                    due = marker;
+            }
+            catch { /* unreadable marker never blocks launch */ }
+        }
+        return due;
+    }
+
+    public static void DeleteReconnectMarkers()
+    {
+        foreach (var path in new[]
+                 {
+                     ServiceReconnectMarkerPath,
+                     UserReconnectMarkerPath,
+                 })
+            try { File.Delete(path); } catch { }
+    }
+
+    internal static string ReconnectMarkerContent(
+        string version, DateTimeOffset now) =>
+        version + "\n" +
+        now.ToUnixTimeMilliseconds().ToString() + "\n";
+
+    private static void WriteUserReconnectMarker(string version)
+    {
+        try
+        {
+            Directory.CreateDirectory(
+                Path.GetDirectoryName(UserReconnectMarkerPath)!);
+            File.WriteAllText(UserReconnectMarkerPath,
+                ReconnectMarkerContent(
+                    version, DateTimeOffset.UtcNow));
+        }
+        catch { /* best effort; AutoConnect still applies */ }
+    }
+
+    /// <summary>Detached relauncher for the /passive fallback:
+    /// waits for msiexec to exit (success, failure or user
+    /// cancel alike), then starts the GUI if none is running.
+    /// The MSI launch-gui action only fires at UILevel&gt;2 and
+    /// never on cancel, and the old flow exited the GUI right
+    /// after launching the installer, so a cancelled/failed
+    /// passive install left no GUI and no tunnel. The GUI
+    /// single-instance mutex makes a double launch harmless
+    /// when the MSI action also fires.</summary>
+    internal static string BuildRelauncherScript(
+        int installerPid, string exePath)
+    {
+        var exe = exePath.Replace("'", "''");
+        var name = Path.GetFileNameWithoutExtension(exePath)
+            .Replace("'", "''");
+        return "$ProgressPreference='SilentlyContinue';" +
+            $"$p=Get-Process -Id {installerPid} " +
+            "-ErrorAction SilentlyContinue;" +
+            "if($p){Wait-Process -Id $p.Id -Timeout 1800 " +
+            "-ErrorAction SilentlyContinue};" +
+            "Start-Sleep -Seconds 3;" +
+            $"if(-not (Get-Process -Name '{name}' " +
+            "-ErrorAction SilentlyContinue))" +
+            $"{{Start-Process -FilePath '{exe}'}}";
+    }
+
+    private static void SpawnRelauncher(
+        int installerPid, string? exePath)
+    {
+        if (string.IsNullOrEmpty(exePath)) return;
+        try
+        {
+            var script = BuildRelauncherScript(
+                installerPid, exePath);
+            Process.Start(new ProcessStartInfo("powershell.exe",
+                "-NoProfile -NonInteractive -WindowStyle Hidden " +
+                "-Command \"" +
+                script.Replace("\"", "\\\"") + "\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+        }
+        catch { /* MSI launch-gui remains as fallback */ }
+    }
+
+    private static bool ReconnectMarkerSelfTest()
+    {
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(
+            1_800_000_000_000);
+        ReconnectDecision Eval(string content,
+            DateTimeOffset mtime, string current) =>
+            EvaluateReconnectMarker(content, mtime, now,
+                current, out _);
+        var fresh = ReconnectMarkerContent("0.2.10", now);
+        var script = BuildRelauncherScript(4242,
+            @"C:\Program Files\FlyLink\FlyLink.exe");
+        return
+            // Installed build reached the target: reconnect.
+            Eval(fresh, now, "0.2.10") ==
+                ReconnectDecision.Due
+            // Install failed, still on old build: reconnect
+            // the tunnel the update dropped.
+            && Eval(fresh, now, "0.2.9") ==
+                ReconnectDecision.Due
+            // Marker behind the running build: superseded.
+            && Eval(fresh, now, "0.2.11") ==
+                ReconnectDecision.Stale
+            // Old undated marker: file mtime is the clock,
+            // fresh is due, two hours old is stale.
+            && Eval("0.2.10", now, "0.2.10") ==
+                ReconnectDecision.Due
+            && Eval("0.2.10", now.AddHours(-2), "0.2.10") ==
+                ReconnectDecision.Stale
+            && Eval(ReconnectMarkerContent(
+                    "0.2.10", now.AddHours(-2)), now, "0.2.10") ==
+                ReconnectDecision.Stale
+            && Eval("garbage", now, "0.2.10") ==
+                ReconnectDecision.Stale
+            && Eval("", now, "0.2.10") ==
+                ReconnectDecision.None
+            && script.Contains("Wait-Process -Id $p.Id")
+            && script.Contains("4242")
+            && script.Contains(
+                @"'C:\Program Files\FlyLink\FlyLink.exe'");
     }
 
     /// <summary>Download → verify → launch. Progress reports
@@ -347,11 +561,33 @@ public static class UpdateChecker
                 throw new InvalidOperationException(
                     SignatureFailureMessage(signature));
             progress(Tr("正在启动安装", "Starting installation"), -1);
-            Process.Start(new ProcessStartInfo("msiexec.exe",
-                $"/i \"{target}\" /passive /norestart")
+            // Preserve the pre-update connection state exactly
+            // like the silent path: ask the helper (not the
+            // possibly stale UI copy) and write the reconnect
+            // marker only when a tunnel is actually live, so a
+            // disconnected user is never auto-connected.
+            try
             {
-                UseShellExecute = true,
-            });
+                var ipc = MainWindow.Ipc;
+                var state = ipc.IsConnected
+                    ? await ipc.StatusAsync(ct)
+                    : (await ipc.ConnectAsync(ct)).EngineState;
+                AppState.Current.ObserveEngineState(state);
+                if (state == "CONNECTED")
+                    WriteUserReconnectMarker(asset.Version);
+                else
+                    DeleteReconnectMarkers();
+            }
+            catch { /* marker/AutoConnect best effort */ }
+            var installer = Process.Start(
+                new ProcessStartInfo("msiexec.exe",
+                    $"/i \"{target}\" /passive /norestart")
+                {
+                    UseShellExecute = true,
+                });
+            if (installer != null)
+                SpawnRelauncher(installer.Id,
+                    Environment.ProcessPath);
         }
         catch
         {

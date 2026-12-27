@@ -163,12 +163,16 @@ func TestValidateLocalProjectionAcceptsParityDNSBlock(t *testing.T) {
 	p.EngineConfig = strings.Replace(p.EngineConfig,
 		"  nameserver:\n    - 'https://1.1.1.1/dns-query'\n    - 'https://8.8.8.8/dns-query'\n",
 		"  nameserver:\n    - 'https://1.1.1.1/dns-query'\n    - 'https://8.8.8.8/dns-query'\n"+
+			"  respect-rules: true\n"+
+			"  proxy-server-nameserver:\n"+
+			"    - 'https://223.5.5.5/dns-query#DIRECT'\n"+
+			"    - '119.29.29.29#DIRECT'\n"+
 			"  direct-nameserver: ['223.5.5.5', '119.29.29.29']\n"+
 			"  direct-nameserver-follow-policy: true\n"+
 			"  fake-ip-filter:\n    - '+.lan'\n    - '+.local'\n    - '+.home.arpa'\n"+
-			"  nameserver-policy:\n    '+.lan':\n      - rcode://refused\n"+
-			"    '+.local':\n      - rcode://refused\n"+
-			"    '+.home.arpa':\n      - rcode://refused\n", 1)
+			"  nameserver-policy:\n    '+.lan':\n      - rcode://success\n"+
+			"    '+.local':\n      - rcode://success\n"+
+			"    '+.home.arpa':\n      - rcode://success\n", 1)
 	p.EngineConfig = strings.Replace(p.EngineConfig, "proxies:\n",
 		"sniffer:\n  enable: true\n  parse-pure-ip: true\n"+
 			"  force-dns-mapping: true\n  override-destination: true\n"+
@@ -218,6 +222,22 @@ func TestValidateLocalProjectionRejectsHostileParityKeys(t *testing.T) {
 			"  fake-ip-filter:\n    - 'not a domain!!'\n"),
 		"filter mode bogus": dnsInject(
 			"  fake-ip-filter-mode: bogus\n"),
+		"respect-rules non-boolean": dnsInject(
+			"  respect-rules: yes-please\n"),
+		"bootstrap private": dnsInject(
+			"  proxy-server-nameserver: ['192.168.1.1#DIRECT']\n"),
+		"bootstrap loopback doh": dnsInject(
+			"  proxy-server-nameserver: ['https://127.0.0.1/dns-query#DIRECT']\n"),
+		"bootstrap hostname": dnsInject(
+			"  proxy-server-nameserver: ['dns.example.com#DIRECT']\n"),
+		"bootstrap doh hostname": dnsInject(
+			"  proxy-server-nameserver: ['https://dns.example.com/dns-query#DIRECT']\n"),
+		"bootstrap proxy pin": dnsInject(
+			"  proxy-server-nameserver: ['223.5.5.5#PROXY']\n"),
+		"bootstrap extra path": dnsInject(
+			"  proxy-server-nameserver: ['https://223.5.5.5/other#DIRECT']\n"),
+		"policy rcode other": dnsInject(
+			"  nameserver-policy:\n    '+.lan':\n      - rcode://nxdomain\n"),
 		"sniffer unknown key": inject(
 			"sniffer:\n  enable: true\n  listen: 127.0.0.1:53\n"),
 		"sniffer bad port": inject(
