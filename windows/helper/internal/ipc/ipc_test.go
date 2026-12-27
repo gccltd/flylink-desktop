@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"flylink/windows-helper/internal/engine"
+	"flylink/windows-helper/internal/update"
 )
 
 func frame(id, typ, sess string, payload any) []byte {
@@ -297,5 +300,131 @@ func TestStartLocalChannelGuards(t *testing.T) {
 	}))
 	if r.OK == nil || *r.OK || r.Error.Code != "GRANT_INVALID" {
 		t.Fatalf("start without grant = %+v", r)
+	}
+}
+
+type fakeUpdater struct {
+	clearErr   error
+	clears     int
+	clearIfVer string
+	clearIfMs  int64
+	clearIfRet bool
+}
+
+func (f *fakeUpdater) Start(version string) (update.Status, error) {
+	return update.Status{State: "downloading", Version: version}, nil
+}
+func (f *fakeUpdater) Status() update.Status {
+	return update.Status{State: "idle", Percent: -1}
+}
+func (f *fakeUpdater) ClearReconnectMarker() error {
+	f.clears++
+	return f.clearErr
+}
+func (f *fakeUpdater) ClearReconnectMarkerIf(version string,
+	writtenAtMs int64) (bool, error) {
+	f.clearIfVer, f.clearIfMs = version, writtenAtMs
+	return f.clearIfRet, f.clearErr
+}
+
+// P1 regression: helper.clearReconnectMarker reaches the
+// updater, rejects smuggled payload fields, and reports
+// failure honestly instead of claiming cleared.
+func TestClearReconnectMarkerDispatch(t *testing.T) {
+	s := NewServer(1, Identity{SID: "S-1-5-21-1"}, 1)
+	sess := hello(t, s, "m-1")
+	fake := &fakeUpdater{}
+	s.SetUpdater(fake)
+	r, _ := s.Handle(frame("m-2", "helper.clearReconnectMarker", sess, nil))
+	if r.OK == nil || !*r.OK || fake.clears != 1 {
+		t.Fatalf("clear marker: %+v clears=%d", r, fake.clears)
+	}
+	r, _ = s.Handle(frame("m-3", "helper.clearReconnectMarker", sess,
+		map[string]any{"path": "C:\\evil"}))
+	if r.OK == nil || *r.OK || fake.clears != 1 {
+		t.Fatalf("smuggled payload must refuse: %+v clears=%d", r, fake.clears)
+	}
+	fake.clearErr = fmt.Errorf("boom")
+	r, _ = s.Handle(frame("m-4", "helper.clearReconnectMarker", sess, nil))
+	if r.OK == nil || *r.OK ||
+		r.Error.Code != "UPDATE_MARKER_CLEAR_FAILED" {
+		t.Fatalf("clear failure must surface: %+v", r)
+	}
+}
+
+// Identity clear: version+writtenAtMs reach the updater so
+// a pending retry cannot delete a newer cycle's marker.
+func TestClearReconnectMarkerIdentityDispatch(t *testing.T) {
+	s := NewServer(1, Identity{SID: "S-1-5-21-1"}, 1)
+	sess := hello(t, s, "m-1")
+	fake := &fakeUpdater{clearIfRet: false}
+	s.SetUpdater(fake)
+	r, _ := s.Handle(frame("m-2", "helper.clearReconnectMarker", sess,
+		map[string]any{"version": "0.2.7", "writtenAtMs": 12345}))
+	if r.OK == nil || !*r.OK || fake.clearIfVer != "0.2.7" ||
+		fake.clearIfMs != 12345 || fake.clears != 0 {
+		t.Fatalf("identity clear: %+v fake=%+v", r, fake)
+	}
+}
+
+// P1 regression: engine.stop clears the reconnect marker
+// only when the deliberate-disconnect flag is set; rollback /
+// node-switch stops (no flag) leave it for the pending
+// post-update reconnect.
+func TestEngineStopMarkerClearFlag(t *testing.T) {
+	s := NewServer(1, Identity{SID: "S-1-5-21-1"}, 1)
+	sess := hello(t, s, "m-1")
+	fake := &fakeUpdater{}
+	s.SetUpdater(fake)
+	r, _ := s.Handle(frame("m-2", "engine.stop", sess, nil))
+	if r.OK == nil || !*r.OK || fake.clears != 0 {
+		t.Fatalf("plain stop must not clear: %+v clears=%d", r, fake.clears)
+	}
+	r, _ = s.Handle(frame("m-3", "engine.stop", sess,
+		map[string]any{"clearReconnectMarker": true}))
+	if r.OK == nil || !*r.OK || fake.clears != 1 {
+		t.Fatalf("deliberate stop must clear: %+v clears=%d", r, fake.clears)
+	}
+	r, _ = s.Handle(frame("m-4", "engine.stop", sess,
+		map[string]any{"clearReconnectMarker": false}))
+	if r.OK == nil || !*r.OK || fake.clears != 1 {
+		t.Fatalf("explicit false must not clear: %+v clears=%d", r, fake.clears)
+	}
+	r, _ = s.Handle(frame("m-5", "engine.stop", sess,
+		map[string]any{"bogus": true}))
+	if r.OK == nil || *r.OK {
+		t.Fatalf("unknown stop field must refuse: %+v", r)
+	}
+}
+
+// P1 regression (round 3): with a real engine wired, a
+// deliberate engine.stop runs stop+clear through
+// StopDeliberate (manager lock) and still clears when the
+// tunnel is already down -- the queued stop behind a silent
+// update's marker write must not no-op the clear away. A
+// clear failure surfaces as UPDATE_MARKER_CLEAR_FAILED.
+func TestEngineStopDeliberateWithEngineWired(t *testing.T) {
+	s := NewServer(1, Identity{SID: "S-1-5-21-1"}, 1)
+	sess := hello(t, s, "m-1")
+	s.SetEngine(engine.NewManager(engine.Deps{}))
+	fake := &fakeUpdater{}
+	s.SetUpdater(fake)
+	r, _ := s.Handle(frame("m-2", "engine.stop", sess,
+		map[string]any{"clearReconnectMarker": true}))
+	if r.OK == nil || !*r.OK || fake.clears != 1 {
+		t.Fatalf("deliberate stop with engine: %+v clears=%d",
+			r, fake.clears)
+	}
+	r, _ = s.Handle(frame("m-3", "engine.stop", sess, nil))
+	if r.OK == nil || !*r.OK || fake.clears != 1 {
+		t.Fatalf("plain stop with engine must not clear: %+v clears=%d",
+			r, fake.clears)
+	}
+	fake.clearErr = fmt.Errorf("boom")
+	r, _ = s.Handle(frame("m-4", "engine.stop", sess,
+		map[string]any{"clearReconnectMarker": true}))
+	if r.OK == nil || *r.OK ||
+		r.Error.Code != "UPDATE_MARKER_CLEAR_FAILED" {
+		t.Fatalf("deliberate clear failure must surface: %+v", r)
 	}
 }

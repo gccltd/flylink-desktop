@@ -78,9 +78,9 @@ var localDnsKeys = map[string]bool{
 	// validateLocalDNSBlock: these keys steer resolution, so a
 	// hostile subscription must not point them at LAN resolvers
 	// (intranet DNS probing / rebinding) or unbounded lists.
-	"direct-nameserver": true,
+	"direct-nameserver":               true,
 	"direct-nameserver-follow-policy": true,
-	"fake-ip-filter": true, "fake-ip-filter-mode": true,
+	"fake-ip-filter":                  true, "fake-ip-filter-mode": true,
 	"nameserver-policy": true,
 }
 
@@ -433,6 +433,56 @@ func scalarOf(node *yamlNode, key string) (string, bool) {
 	return v.scalar, true
 }
 
+// scalarField distinguishes absent from present-but-not-a-
+// scalar. scalarOf alone conflates them, so a seq/map value
+// for a boolean/enum key (respect-rules: [true]) read as
+// "absent" and was waved through to Mihomo; every validated
+// scalar key must reject the non-scalar shape explicitly.
+func scalarField(node *yamlNode, key string) (value string,
+	present, isScalar bool) {
+	if node == nil || !node.isMap {
+		return "", false, false
+	}
+	v, ok := node.fields[key]
+	if !ok {
+		return "", false, false
+	}
+	if v.isMap || v.isSeq {
+		return "", true, false
+	}
+	return v.scalar, true, true
+}
+
+// checkBoolField validates an optional boolean key: absent
+// is fine, present must be the scalar true/false.
+func checkBoolField(node *yamlNode, section, key string) error {
+	v, present, isScalar := scalarField(node, key)
+	if !present {
+		return nil
+	}
+	if !isScalar || (v != "true" && v != "false") {
+		return localFail("%s.%s must be boolean", section, key)
+	}
+	return nil
+}
+
+// checkEnumField validates an optional enum key likewise.
+func checkEnumField(node *yamlNode, section, key string,
+	allowed ...string) error {
+	v, present, isScalar := scalarField(node, key)
+	if !present {
+		return nil
+	}
+	if isScalar {
+		for _, a := range allowed {
+			if v == a {
+				return nil
+			}
+		}
+	}
+	return localFail("%s.%s %q not allowed", section, key, v)
+}
+
 func checkNested(node *yamlNode, depth int) error {
 	if depth > 4 {
 		return localFail("config nesting too deep")
@@ -485,12 +535,64 @@ func checkSectionKeys(node *yamlNode, allowed map[string]bool, section string) e
 	return checkNested(node, 0)
 }
 
-func isPublicAddr(addr netip.Addr) bool {
-	return !addr.IsUnspecified() && !addr.IsLoopback() &&
-		!addr.IsPrivate() && !addr.IsLinkLocalUnicast() &&
-		!addr.IsLinkLocalMulticast() && !addr.IsMulticast()
+// nonPublicPrefixes are the special-purpose ranges that are
+// not globally reachable unicast (IANA special-purpose
+// registries): documentation TEST-NETs, benchmarking
+// 198.18/15 (also the fake-ip range -- a resolver or node
+// there is Mihomo's own synthetic space), CGNAT, protocol
+// assignments, deprecated relays, discard/documentation/
+// ORCHID/Teredo/6to4/NAT64 IPv6, and the reserved tail.
+// netip's IsPrivate/IsGlobalUnicast do not cover these, so
+// they are pinned explicitly: a hostile subscription must
+// not steer resolution or the node endpoint at anything but
+// a genuinely public address.
+var nonPublicPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2001:2::/48"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2001:10::/28"),
+	netip.MustParsePrefix("2001:20::/28"),
+	netip.MustParsePrefix("2002::/16"),
 }
 
+// isPublicAddr reports whether addr is a genuinely public
+// unicast literal: no zone (fe80::1%eth0 style scoped
+// forms), no IPv4-in-IPv6 mapped form (ambiguity between
+// validators), no private/loopback/link-local/multicast,
+// and none of the special-purpose ranges above. IPv6 must
+// additionally sit in the global unicast block 2000::/3.
+func isPublicAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" || addr.Is4In6() {
+		return false
+	}
+	if addr.IsUnspecified() || addr.IsLoopback() ||
+		addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() || addr.IsMulticast() {
+		return false
+	}
+	if addr.Is6() &&
+		!netip.MustParsePrefix("2000::/3").Contains(addr) {
+		return false
+	}
+	for _, prefix := range nonPublicPrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
+}
 
 // scalarList flattens a yaml seq node (or a lone scalar) to strings.
 func scalarList(node *yamlNode) ([]string, bool) {
@@ -518,10 +620,81 @@ var localDomainPattern = regexp.MustCompile(
 
 // validateLocalDNSBlock pins the value shapes of the parity DNS
 // keys. direct-nameserver / nameserver-policy resolvers must be
-// public IP literals (or rcode://refused in policy): a hostname
-// would need bootstrap resolution, and a private/loopback address
-// would let a hostile subscription make Mihomo probe intranet DNS.
+// public IP literals (or rcode://success/refused in policy): a
+// hostname would need bootstrap resolution, and a private/
+// loopback address would let a hostile subscription make Mihomo
+// probe intranet DNS. proxy-server-nameserver (the respect-rules
+// bootstrap, backend #1185) gets the same public-IP pinning and
+// may only carry the #DIRECT pin: any other #group suffix would
+// route node bootstrap resolution through a proxy group.
 func validateLocalDNSBlock(dns *yamlNode) error {
+	// Scalar boolean keys reject seq/map shapes like every
+	// other validated scalar (enable: [true] read as absent
+	// before and was waved through to Mihomo).
+	for _, key := range []string{
+		"enable", "ipv6", "use-hosts", "use-system-hosts",
+		"respect-rules",
+	} {
+		if err := checkBoolField(dns, "dns", key); err != nil {
+			return err
+		}
+	}
+	if node, ok := dns.fields["fake-ip-range"]; ok {
+		v, present, isScalar := scalarField(dns, "fake-ip-range")
+		_ = node
+		prefix, err := netip.ParsePrefix(v)
+		if !present || !isScalar || err != nil ||
+			!netip.MustParsePrefix("198.18.0.0/15").
+				Contains(prefix.Addr()) ||
+			prefix.Bits() < 15 {
+			return localFail(
+				"dns.fake-ip-range must be a prefix inside 198.18.0.0/15")
+		}
+	}
+	// nameserver / default-nameserver / fallback steer
+	// resolution exactly like the parity keys, so they get
+	// the same pinning: public IP literals or
+	// https://<public IP>/dns-query, at most a #DIRECT pin.
+	// A hostname would need bootstrap resolution and a
+	// private/loopback address would let a hostile
+	// subscription probe intranet DNS. The generated forms
+	// (default 1.1.1.1/8.8.8.8, nameserver DoH on those IPs)
+	// pass unchanged.
+	for _, key := range []string{
+		"default-nameserver", "nameserver", "fallback",
+	} {
+		node, ok := dns.fields[key]
+		if !ok {
+			continue
+		}
+		servers, ok := scalarList(node)
+		if !ok || len(servers) == 0 || len(servers) > 8 {
+			return localFail(
+				"dns.%s must be 1-8 public IP resolvers", key)
+		}
+		for _, server := range servers {
+			if !validBootstrapResolver(server) {
+				return localFail(
+					"dns.%s must be public IP literals "+
+						"(optionally https://IP/dns-query) "+
+						"with at most a #DIRECT pin", key)
+			}
+		}
+	}
+	if node, ok := dns.fields["proxy-server-nameserver"]; ok {
+		servers, ok := scalarList(node)
+		if !ok || len(servers) == 0 || len(servers) > 4 {
+			return localFail(
+				"dns.proxy-server-nameserver must be 1-4 public IP resolvers")
+		}
+		for _, server := range servers {
+			if !validBootstrapResolver(server) {
+				return localFail(
+					"dns.proxy-server-nameserver must be public IP literals " +
+						"(optionally https://IP/dns-query) with at most a #DIRECT pin")
+			}
+		}
+	}
 	if node, ok := dns.fields["direct-nameserver"]; ok {
 		servers, ok := scalarList(node)
 		if !ok || len(servers) == 0 || len(servers) > 4 {
@@ -534,13 +707,13 @@ func validateLocalDNSBlock(dns *yamlNode) error {
 			}
 		}
 	}
-	if v, ok := scalarOf(dns, "direct-nameserver-follow-policy"); ok &&
-		v != "true" && v != "false" {
-		return localFail("dns.direct-nameserver-follow-policy must be boolean")
+	if err := checkBoolField(dns, "dns",
+		"direct-nameserver-follow-policy"); err != nil {
+		return err
 	}
-	if v, ok := scalarOf(dns, "fake-ip-filter-mode"); ok &&
-		v != "blacklist" && v != "whitelist" && v != "rule" {
-		return localFail("dns.fake-ip-filter-mode %q not allowed", v)
+	if err := checkEnumField(dns, "dns", "fake-ip-filter-mode",
+		"blacklist", "whitelist", "rule"); err != nil {
+		return err
 	}
 	if node, ok := dns.fields["fake-ip-filter"]; ok {
 		patterns, ok := scalarList(node)
@@ -566,13 +739,17 @@ func validateLocalDNSBlock(dns *yamlNode) error {
 				return localFail("dns.nameserver-policy values must be 1-4 resolvers")
 			}
 			for _, server := range servers {
-				if server == "rcode://refused" {
+				// rcode://success is the generated form (empty
+				// NOERROR, #1185); refused stays accepted so an
+				// older GUI projection is not refused whole.
+				if server == "rcode://success" ||
+					server == "rcode://refused" {
 					continue
 				}
 				addr, err := netip.ParseAddr(server)
 				if err != nil || !isPublicAddr(addr) {
 					return localFail(
-						"dns.nameserver-policy resolvers must be public IP literals or rcode://refused")
+						"dns.nameserver-policy resolvers must be public IP literals or rcode://success")
 				}
 			}
 		}
@@ -580,12 +757,36 @@ func validateLocalDNSBlock(dns *yamlNode) error {
 	return nil
 }
 
+// validBootstrapResolver accepts exactly the generated
+// proxy-server-nameserver shapes: a public IP literal, or
+// https://<public IP>/dns-query, each with an optional #DIRECT
+// pin and nothing else (no hostname, no private address, no
+// other proxy-group pin, no extra path/query).
+func validBootstrapResolver(server string) bool {
+	s := strings.TrimSuffix(server, "#DIRECT")
+	if strings.Contains(s, "#") {
+		return false
+	}
+	if strings.HasPrefix(s, "https://") {
+		rest := strings.TrimPrefix(s, "https://")
+		host, found := strings.CutSuffix(rest, "/dns-query")
+		if !found {
+			return false
+		}
+		s = host
+	} else if strings.Contains(s, "://") || strings.Contains(s, "/") {
+		return false
+	}
+	addr, err := netip.ParseAddr(s)
+	return err == nil && isPublicAddr(addr)
+}
+
 func validateLocalSniffer(sniffer *yamlNode) error {
 	for _, key := range []string{
 		"enable", "parse-pure-ip", "force-dns-mapping", "override-destination",
 	} {
-		if v, ok := scalarOf(sniffer, key); ok && v != "true" && v != "false" {
-			return localFail("sniffer.%s must be boolean", key)
+		if err := checkBoolField(sniffer, "sniffer", key); err != nil {
+			return err
 		}
 	}
 	if node, ok := sniffer.fields["skip-domain"]; ok {
@@ -714,15 +915,16 @@ func ValidateLocalProjection(p Projection) error {
 	if mode, _ := scalarOf(root, "mode"); mode != "rule" {
 		return localFail("mode must be rule")
 	}
-	if v, ok := scalarOf(root, "find-process-mode"); ok && v != "always" {
-		return localFail("find-process-mode %q not allowed", v)
+	if err := checkBoolField(root, "config", "ipv6"); err != nil {
+		return err
 	}
-	if level, ok := scalarOf(root, "log-level"); ok {
-		switch level {
-		case "silent", "error", "warning", "info":
-		default:
-			return localFail("log-level %q not allowed", level)
-		}
+	if err := checkEnumField(root, "config", "find-process-mode",
+		"always"); err != nil {
+		return err
+	}
+	if err := checkEnumField(root, "config", "log-level",
+		"silent", "error", "warning", "info"); err != nil {
+		return err
 	}
 	// tun
 	tun := root.fields["tun"]
@@ -738,12 +940,9 @@ func ValidateLocalProjection(p Projection) error {
 	if v, _ := scalarOf(tun, "auto-route"); v != "false" {
 		return localFail("tun.auto-route must be false")
 	}
-	if v, ok := scalarOf(tun, "stack"); ok {
-		switch v {
-		case "mixed", "system", "gvisor":
-		default:
-			return localFail("tun.stack %q not allowed", v)
-		}
+	if err := checkEnumField(tun, "tun", "stack",
+		"mixed", "system", "gvisor"); err != nil {
+		return err
 	}
 	if hijack, ok := tun.fields["dns-hijack"]; ok {
 		if !hijack.isSeq {
@@ -762,9 +961,9 @@ func ValidateLocalProjection(p Projection) error {
 		if err := checkSectionKeys(dns, localDnsKeys, "dns"); err != nil {
 			return err
 		}
-		if v, ok := scalarOf(dns, "enhanced-mode"); ok &&
-			v != "fake-ip" && v != "redir-host" && v != "normal" {
-			return localFail("dns.enhanced-mode %q not allowed", v)
+		if err := checkEnumField(dns, "dns", "enhanced-mode",
+			"fake-ip", "redir-host", "normal"); err != nil {
+			return err
 		}
 		if err := validateLocalDNSBlock(dns); err != nil {
 			return err

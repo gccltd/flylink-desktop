@@ -15,6 +15,9 @@ public sealed partial class HomePage : Page
 {
     private bool _connected;
     private bool _languageSubscribed;
+    private bool _stateSubscribed;
+    private bool _appliedOnce;
+    private bool _refreshingStatus;
     private bool _isLoaded;
     private string _engineState = "DISCONNECTED";
     // Exit-IP card state, kept language-neutral so a language
@@ -93,6 +96,9 @@ public sealed partial class HomePage : Page
                 StatusTimer.Text = AppState.Current.ConnectedDurationText;
                 await SampleTrafficAsync();
             }
+            // External state changes arrive via
+            // AppState.EngineStateChanged (App-level helper
+            // poll + every connect/disconnect receipt).
         };
         ApplyLanguage();
         Loaded += async (_, _) =>
@@ -104,11 +110,27 @@ public sealed partial class HomePage : Page
                 SettingsStore.LanguageChanged += ApplyLanguage;
             }
             ApplyLanguage();
+            if (!_stateSubscribed)
+            {
+                _stateSubscribed = true;
+                AppState.Current.EngineStateChanged +=
+                    OnEngineStateChanged;
+            }
+            // Paint the already-observed state first (cold
+            // start: RestoreSession may have connected before
+            // this page loaded), then verify against helper.
+            ApplyState(AppState.Current.EngineState);
             await RefreshStatusAsync(); _tick.Start();
         };
         Unloaded += (_, _) =>
         {
             _tick.Stop();
+            if (_stateSubscribed)
+            {
+                _stateSubscribed = false;
+                AppState.Current.EngineStateChanged -=
+                    OnEngineStateChanged;
+            }
             if (!_languageSubscribed) return;
             _languageSubscribed = false;
             SettingsStore.LanguageChanged -= ApplyLanguage;
@@ -301,26 +323,76 @@ public sealed partial class HomePage : Page
             });
         });
     }
-    private async Task RefreshStatusAsync()
+    private void OnEngineStateChanged(string state)
+    {
+        // ObserveEngineState can fire from async continuations
+        // off the UI thread; marshal before touching controls.
+        // While the power button is busy its own handler owns
+        // the capsule and repaints from AppState in finally.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isLoaded && !_powerBusy) ApplyState(state);
+        });
+    }
+
+    private async Task RefreshStatusAsync(bool quiet = false)
     {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
         { ApplyState(AppState.Current.EngineState); return; }
+        if (_refreshingStatus) return;
+        _refreshingStatus = true;
         try
         {
-            var state = MainWindow.Ipc.IsConnected
-                ? await MainWindow.Ipc.StatusAsync()
-                : (await MainWindow.Ipc.ConnectAsync()).EngineState;
+            string state;
+            try
+            {
+                state = MainWindow.Ipc.IsConnected
+                    ? await MainWindow.Ipc.StatusAsync()
+                    : (await MainWindow.Ipc
+                        .EnsureConnectedAsync()).EngineState;
+            }
+            catch (IpcException ex)
+                when (ex.Code == "IPC_TIMEOUT")
+            {
+                // Helper busy (status queued behind start/stop
+                // under the manager lock), pipe kept: keep
+                // the last known state; do not hello over a
+                // live session or paint ENGINE_DOWN.
+                ApplyState(AppState.Current.EngineState);
+                return;
+            }
+            catch
+            {
+                // Stale pipe after a service restart: IsConnected
+                // can still read true on a dead session. One
+                // fresh hello distinguishes "service back, state
+                // X" from genuinely down.
+                // EnsureConnected, not a forced hello: a
+                // queued forced reconnect could tear down a
+                // session (and tunnel) another caller just
+                // established.
+                state = (await MainWindow.Ipc
+                    .EnsureConnectedAsync()).EngineState;
+            }
             ApplyState(state);
         }
         catch (Exception ex)
         {
-            _engineState = "ENGINE_DOWN";
-            StatusCapsuleText.Text = StatusText(_engineState);
-            ShowInfo(InfoBarSeverity.Warning, ex.Message);
+            ApplyState("ENGINE_DOWN");
+            if (!quiet)
+                ShowInfo(InfoBarSeverity.Warning, ex.Message);
         }
+        finally { _refreshingStatus = false; }
     }
     private void ApplyState(string state)
     {
+        // Idempotent: the poll, the state-change event and the
+        // power handler can all deliver the same state; only a
+        // real transition repaints / re-probes exit IP. The
+        // event fired by ObserveEngineState below re-enters
+        // here via the dispatcher and lands on this guard.
+        if (_appliedOnce && state == _engineState) return;
+        _appliedOnce = true;
         AppState.Current.ObserveEngineState(state);
         _connected = state == "CONNECTED";
         _engineState = state;
@@ -490,7 +562,12 @@ public sealed partial class HomePage : Page
         {
             if (disconnecting)
             {
-                ApplyState(await MainWindow.Ipc.StopEngineAsync());
+                // Deliberate disconnect: consume+clear both
+                // marker copies (pending retry on failure)
+                // before stopping, so reopening cannot
+                // auto-connect.
+                ApplyState(await UpdateChecker
+                    .DeliberateDisconnectAsync());
                 ShowInfo(InfoBarSeverity.Informational,
                     Tr("已断开连接。", "Disconnected."));
             }
@@ -519,6 +596,10 @@ public sealed partial class HomePage : Page
             SetRingSpinning(false);
             _powerBusy = false;
             PowerButton.IsEnabled = true;
+            // State changes observed while busy were not
+            // painted by the event handler; converge now.
+            ApplyState(AppState.Current.EngineState);
+            StatusCapsuleText.Text = StatusText(_engineState);
             ApplyAccount();
         }
     }

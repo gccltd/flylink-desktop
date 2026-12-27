@@ -114,6 +114,13 @@ class SubscriptionLinkTest {
         assertFalse(proj.contains("external-controller"))
         assertFalse(proj.contains("香港 Trojan"))
         assertTrue(proj.contains("MATCH,PROXY"))
+        // Backend DNS parity (#1185): respect-rules + domestic
+        // #DIRECT bootstrap + empty-NOERROR intranet policy.
+        assertTrue(proj.contains("respect-rules: true"))
+        assertTrue(proj.contains("'https://223.5.5.5/dns-query#DIRECT'"))
+        assertTrue(proj.contains("'119.29.29.29#DIRECT'"))
+        assertEquals(3, proj.split("rcode://success").size - 1)
+        assertFalse(proj.contains("rcode://refused"))
         assertTrue(proj.contains("mode: rule"))
         assertTrue(proj.contains("\"splitMode\":\"auto\""))
         assertTrue(proj.contains("auto-route: false"))

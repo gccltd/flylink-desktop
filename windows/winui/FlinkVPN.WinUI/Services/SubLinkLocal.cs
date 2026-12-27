@@ -1519,13 +1519,27 @@ public static class SubLinkLocal
         yaml.Append("  ipv6: false\n");
         yaml.Append("  enhanced-mode: fake-ip\n");
         yaml.Append("  fake-ip-range: 198.18.0.1/16\n");
+        // Backend parity (#1185): respect-rules routes the DoH
+        // nameservers below through the node (MATCH,PROXY);
+        // without it Mihomo dials them DIRECT, unreachable from
+        // CN networks, and UDP/QUIC local resolution dies.
+        // proxy-server-nameserver is the mandatory bootstrap
+        // for respect-rules, pinned #DIRECT + domestic so node
+        // resolution never loops through the tunnel.
+        yaml.Append("  respect-rules: true\n");
+        yaml.Append("  proxy-server-nameserver:\n");
+        yaml.Append("    - 'https://223.5.5.5/dns-query#DIRECT'\n");
+        yaml.Append("    - '119.29.29.29#DIRECT'\n");
         yaml.Append("  default-nameserver: ['1.1.1.1', '8.8.8.8']\n");
         yaml.Append("  nameserver: ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query']\n");
-        // Backend-projection parity (A2/B5): DIRECT-matched
+        // Backend-projection parity (A2/B5 + #1185): DIRECT-matched
         // domestic domains resolve via domestic resolvers (the DoH
         // nameservers are unreachable direct from CN networks);
-        // intranet names are filtered out of fake-ip and refused
-        // so they neither leak to public DoH nor get fake answers.
+        // intranet names are filtered out of fake-ip and answered
+        // with an empty NOERROR (rcode://success, not REFUSED --
+        // Windows retries REFUSED across servers/search suffixes,
+        // the ~12s .lan/.local slow failure) so they neither leak
+        // to public DoH nor get fake answers.
         yaml.Append("  direct-nameserver: ['223.5.5.5', '119.29.29.29']\n");
         yaml.Append("  direct-nameserver-follow-policy: true\n");
         yaml.Append("  fake-ip-filter:\n");
@@ -1534,11 +1548,11 @@ public static class SubLinkLocal
         yaml.Append("    - '+.home.arpa'\n");
         yaml.Append("  nameserver-policy:\n");
         yaml.Append("    '+.lan':\n");
-        yaml.Append("      - rcode://refused\n");
+        yaml.Append("      - rcode://success\n");
         yaml.Append("    '+.local':\n");
-        yaml.Append("      - rcode://refused\n");
+        yaml.Append("      - rcode://success\n");
         yaml.Append("    '+.home.arpa':\n");
-        yaml.Append("      - rcode://refused\n");
+        yaml.Append("      - rcode://success\n");
         // Sniffer parity: recover the domain from SNI/Host/QUIC
         // for cached-real-IP reconnects; never sniff LAN targets.
         yaml.Append("sniffer:\n");
@@ -1664,7 +1678,13 @@ public static class SubLinkLocal
                 !projection.Contains("sni: 'tj.example.com'") ||
                 projection.Contains("external-controller") ||
                 projection.Contains("dialer-proxy") ||
-                !projection.Contains("MATCH,PROXY"))
+                !projection.Contains("MATCH,PROXY") ||
+                !projection.Contains("respect-rules: true") ||
+                !projection.Contains(
+                    "'https://223.5.5.5/dns-query#DIRECT'") ||
+                !projection.Contains("'119.29.29.29#DIRECT'") ||
+                projection.Contains("rcode://refused") ||
+                projection.Split("rcode://success").Length != 4)
                 return false;
             var global = BuildProjection(
                 raw, "203.0.113.9", "global", killSwitch: false);

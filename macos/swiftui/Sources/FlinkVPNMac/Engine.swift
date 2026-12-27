@@ -51,28 +51,35 @@ final class Engine: ObservableObject {
     var engineInstalled: Bool { engineBinary != nil }
 
     func setMode(_ m: Int) {
+        let changed = m != mode
         mode = m
         UserDefaults.standard.set(m, forKey: "splitMode")
-        if connected {
-            Task { await applyModeToRunning() }
+        // The split mode is baked into the generated config's
+        // rules at connect time (buildConfig always emits
+        // mode: rule; global is a MATCH,PROXY rule), so it
+        // cannot change under a live tunnel: PATCHing the
+        // controller mode to "rule" -- the old code -- changed
+        // nothing while the UI claimed the new mode. Say so
+        // plainly instead of silently not applying. All three
+        // mode entries route through setMode, so they agree.
+        if changed && (connected || connecting) {
+            let name = m == 0 ? "全局" : m == 1 ? "规则" : "自动分流"
+            AppState.shared.notice =
+                "已保存为\(name)模式，断开重连后生效（当前连接保持原模式）。"
         }
-    }
-    private func applyModeToRunning() async {
-        let name = mode == 0 ? "global" : "rule"
-        var req = URLRequest(url: URL(string: controller + "/configs")!)
-        req.httpMethod = "PATCH"
-        req.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["mode": name])
-        _ = try? await URLSession.shared.data(for: req)
     }
 
     /// Build mihomo config: subscription proxies + TUN + DNS + rules.
-    /// fallback-filter.geoip MUST stay false: mihomo defaults it to
-    /// true, which makes startup download MMDB before the controller
-    /// listens; on a slow/blocked network that hangs past the wait
-    /// below and surfaces as 引擎启动超时 (log: MMDB invalid /
-    /// Can't find MMDB, start download; verified 2026-12-24).
+    /// DNS block mirrors the backend/Windows projection (#1185):
+    /// respect-rules routes the foreign DoH nameservers through
+    /// the node (direct dial is unreachable from CN networks and
+    /// kills UDP/QUIC local resolution), proxy-server-nameserver
+    /// is the #DIRECT domestic bootstrap respect-rules requires,
+    /// DIRECT domains resolve via domestic direct-nameserver,
+    /// and intranet names get an empty NOERROR locally. No
+    /// fallback/fallback-filter: the old domain-form fallback
+    /// needed bootstrap resolution of its own and diverged from
+    /// every other projection.
     func buildConfig(artifact: String, selectedNode: String) -> String? {
         guard let proxiesRange = artifact.range(of: "\nproxies:") ?? (artifact.hasPrefix("proxies:") ? artifact.startIndex..<artifact.index(artifact.startIndex, offsetBy: 8) : nil)
         else { return nil }
@@ -90,7 +97,11 @@ final class Engine: ObservableObject {
             }
         }
         guard proxiesLines.count > 1 else { return nil }
-        let modeName = mode == 0 ? "global" : "rule"
+        // Always mode: rule with explicit rules (global is a
+        // single MATCH,PROXY): Mihomo's native global selector
+        // would bypass the rules respect-rules matches DoH
+        // dials against, same contract as Windows/backend.
+        let modeName = "rule"
         let node = selectedNode.replacingOccurrences(of: "\"", with: "")
         let composed = (try? SplitRules.composeLines(
             mode: mode, rules: SplitRules.load())) ?? ["MATCH,PROXY"]
@@ -115,16 +126,31 @@ final class Engine: ObservableObject {
           listen: 127.0.0.1:15353
           enhanced-mode: fake-ip
           fake-ip-range: 198.18.0.1/16
+          respect-rules: true
+          proxy-server-nameserver:
+            - 'https://223.5.5.5/dns-query#DIRECT'
+            - '119.29.29.29#DIRECT'
           default-nameserver:
             - 1.1.1.1
             - 8.8.8.8
           nameserver:
             - https://1.1.1.1/dns-query
             - https://8.8.8.8/dns-query
-          fallback:
-            - https://dns.alidns.com/dns-query
-          fallback-filter:
-            geoip: false
+          direct-nameserver:
+            - 223.5.5.5
+            - 119.29.29.29
+          direct-nameserver-follow-policy: true
+          fake-ip-filter:
+            - '+.lan'
+            - '+.local'
+            - '+.home.arpa'
+          nameserver-policy:
+            '+.lan':
+              - rcode://success
+            '+.local':
+              - rcode://success
+            '+.home.arpa':
+              - rcode://success
         \(proxiesLines.joined(separator: "\n"))
         proxy-groups:
           - name: PROXY

@@ -198,7 +198,7 @@ func main() {
 		// interactive ordinary user, foreground. Return="ignore"
 		// in the MSI, so a launch failure never rolls the
 		// install back; log the outcome either way.
-		if err := launchGui(action.arg); err != nil {
+		if _, err := launchGui(action.arg); err != nil {
 			serviceLog("launch-gui error: %v", err)
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

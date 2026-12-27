@@ -624,12 +624,10 @@ func (m *Manager) teardownLocked(ctx context.Context, reason string) error {
 	return nil
 }
 
-// Stop disconnects in reverse order and is idempotent. It is also the
-// client-killed recovery path: the pipe layer calls Stop when the
-// controlling client disconnects, restoring pre-connection routing.
-func (m *Manager) Stop(ctx context.Context, reason string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// stopLocked tears the session down; caller holds m.mu. State
+// leaves CONNECTED/CONNECTING even when teardown reports residue
+// errors (they are logged inside teardownLocked).
+func (m *Manager) stopLocked(ctx context.Context, reason string) error {
 	if m.state == StateDisconnected {
 		return nil
 	}
@@ -643,6 +641,77 @@ func (m *Manager) Stop(ctx context.Context, reason string) error {
 	m.claims = grant.Claims{}
 	m.logf("engine stopped reason=%s from=%s", reason, prev)
 	return err
+}
+
+// Stop disconnects in reverse order and is idempotent. It is also the
+// client-killed recovery path: the pipe layer calls Stop when the
+// controlling client disconnects, restoring pre-connection routing.
+func (m *Manager) Stop(ctx context.Context, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stopLocked(ctx, reason)
+}
+
+// StopForUpdate atomically samples the tunnel state, runs
+// beforeStop with the verdict (the updater writes/clears
+// its reconnect marker there; an error aborts with the
+// tunnel untouched), then stops the tunnel -- all under
+// the manager lock, so no start/stop can interleave between
+// the sample and the stop. Separate Status()+Stop() calls
+// raced: a tunnel started in between was torn down with no
+// marker, and a deliberate disconnect in between left a
+// due marker that auto-connected the user afterwards.
+// beforeStop must not call back into the Manager.
+func (m *Manager) StopForUpdate(ctx context.Context,
+	beforeStop func(wasConnected bool) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	wasConnected := m.state == StateConnected ||
+		m.state == StateConnecting
+	if beforeStop != nil {
+		if err := beforeStop(wasConnected); err != nil {
+			return err
+		}
+	}
+	return m.stopLocked(ctx, "silent-update")
+}
+
+// StopDeliberate stops the tunnel and runs clearMarker (the
+// updater deleting its service reconnect marker) as one atomic
+// step under the same manager lock StopForUpdate holds while it
+// samples state and writes that marker. The two therefore
+// serialize, and neither order can leave a due marker behind a
+// deliberate disconnect:
+//
+//   - StopDeliberate first: the tunnel is down before
+//     StopForUpdate samples, so the update sees wasConnected=false
+//     and clears instead of writing a marker.
+//   - StopForUpdate first: its marker is already on disk when
+//     clearMarker runs here, so the clear deletes that exact
+//     marker (the tunnel is already down; stopLocked is a no-op
+//     but the clear still runs).
+//
+// The previous shape -- GUI clears markers, then engine.stop,
+// with the server-side clear after Stop released the lock --
+// raced: the GUI clear snapshotted before the update wrote its
+// marker, the queued stop then no-opped on the already-down
+// tunnel, and the fresh marker auto-connected a user who had
+// just deliberately disconnected. Rollback and node-switch
+// stops keep using plain Stop, so a pending post-update
+// reconnect survives those. clearMarker must not call back into
+// the Manager. The returned error is clearMarker's: teardown
+// residue is logged and state is DISCONNECTED regardless, but a
+// failed marker clear must reach the caller so it can keep its
+// consumed record and retry.
+func (m *Manager) StopDeliberate(ctx context.Context,
+	clearMarker func() error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_ = m.stopLocked(ctx, "client-stop")
+	if clearMarker == nil {
+		return nil
+	}
+	return clearMarker()
 }
 
 func (m *Manager) statusLocked() Status {

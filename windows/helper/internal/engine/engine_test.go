@@ -686,3 +686,128 @@ func TestDNSGuardFollowsOpsGate(t *testing.T) {
 		t.Fatalf("residue: %s", r)
 	}
 }
+
+// P1 regression (round 3): deliberate disconnect vs silent
+// update marker write must serialize on the manager lock in
+// BOTH orders, so no due reconnect marker survives a
+// deliberate disconnect. The old shape (GUI clear snapshot,
+// then engine.stop, server clear after the lock was released)
+// let the update write a fresh marker after the snapshot and
+// the queued stop no-op on the already-down tunnel.
+func TestStopDeliberateSerializesWithStopForUpdate(t *testing.T) {
+	ctx := context.Background()
+
+	// Order 1: update wins the lock first (marker written,
+	// tunnel stopped), deliberate disconnect queued behind
+	// it. The clear must still run -- after the marker
+	// write -- and remove that marker.
+	m := NewManager(Deps{})
+	m.state = StateConnected
+	marker := ""
+	var order []string
+	var mu sync.Mutex
+	record := func(s string) {
+		mu.Lock()
+		order = append(order, s)
+		mu.Unlock()
+	}
+	inBeforeStop := make(chan struct{})
+	release := make(chan struct{})
+	updateDone := make(chan error, 1)
+	go func() {
+		updateDone <- m.StopForUpdate(ctx,
+			func(wasConnected bool) error {
+				if !wasConnected {
+					return errors.New("update must sample connected")
+				}
+				close(inBeforeStop)
+				<-release // hold the manager lock
+				marker = "due"
+				record("marker-write")
+				return nil
+			})
+	}()
+	<-inBeforeStop
+	deliberateDone := make(chan error, 1)
+	go func() {
+		deliberateDone <- m.StopDeliberate(ctx, func() error {
+			record("marker-clear")
+			marker = ""
+			return nil
+		})
+	}()
+	// Give the deliberate stop a chance to (incorrectly)
+	// run its clear early; it must stay queued on the lock.
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	early := append([]string(nil), order...)
+	mu.Unlock()
+	if len(early) != 0 {
+		t.Fatalf("deliberate clear ran inside update's lock hold: %v", early)
+	}
+	close(release)
+	if err := <-updateDone; err != nil {
+		t.Fatalf("StopForUpdate: %v", err)
+	}
+	if err := <-deliberateDone; err != nil {
+		t.Fatalf("StopDeliberate: %v", err)
+	}
+	if marker != "" {
+		t.Fatalf("due marker survived deliberate disconnect: %q order=%v",
+			marker, order)
+	}
+	if len(order) != 2 || order[0] != "marker-write" ||
+		order[1] != "marker-clear" {
+		t.Fatalf("order = %v, want marker-write then marker-clear", order)
+	}
+	if m.Status().State != StateDisconnected {
+		t.Fatalf("state = %s", m.Status().State)
+	}
+
+	// Order 2: deliberate disconnect first (tunnel down,
+	// marker cleared under the lock); the update then
+	// samples disconnected and must clear, never write.
+	m2 := NewManager(Deps{})
+	m2.state = StateConnected
+	marker = "stale"
+	if err := m2.StopDeliberate(ctx, func() error {
+		marker = ""
+		return nil
+	}); err != nil {
+		t.Fatalf("StopDeliberate: %v", err)
+	}
+	wrote := false
+	if err := m2.StopForUpdate(ctx,
+		func(wasConnected bool) error {
+			if wasConnected {
+				wrote = true
+				marker = "due"
+			}
+			return nil
+		}); err != nil {
+		t.Fatalf("StopForUpdate after deliberate: %v", err)
+	}
+	if wrote || marker != "" {
+		t.Fatalf("update wrote marker after deliberate disconnect: wrote=%v marker=%q",
+			wrote, marker)
+	}
+
+	// Clear failure surfaces even when the tunnel was
+	// already down (the queued-stop no-op case), and plain
+	// Stop (rollback / node-switch) never clears.
+	m3 := NewManager(Deps{})
+	clearErr := errors.New("clear boom")
+	if err := m3.StopDeliberate(ctx,
+		func() error { return clearErr }); !errors.Is(err, clearErr) {
+		t.Fatalf("StopDeliberate clear error = %v", err)
+	}
+	clears := 0
+	m3.state = StateConnected
+	if err := m3.Stop(ctx, "rollback"); err != nil {
+		t.Fatalf("plain Stop: %v", err)
+	}
+	if clears != 0 {
+		t.Fatal("plain Stop cleared the marker")
+	}
+	_ = clears
+}

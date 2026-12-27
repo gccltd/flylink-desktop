@@ -171,9 +171,19 @@ public sealed partial class AccountPage : Page
         // the signed-out identity (Compose parity).
         try
         {
-            if (AppState.Current.EngineState == "CONNECTED")
+            // CONNECTING counts too: a tunnel still coming up
+            // at sign-out would otherwise finish connecting
+            // under the signed-out identity (and a due marker
+            // could auto-connect the next sign-in).
+            if (AppState.Current.EngineState is
+                    "CONNECTED" or "CONNECTING" or "DISCONNECTING")
                 AppState.Current.ObserveEngineState(
-                    await MainWindow.Ipc.StopEngineAsync());
+                    await UpdateChecker
+                        .DeliberateDisconnectAsync());
+            else
+                // Even disconnected, a due marker must not
+                // auto-connect the next sign-in.
+                await UpdateChecker.ClearReconnectMarkersAsync();
         }
         catch { /* sign-out proceeds; engine state rechecked on login */ }
         AccountSync.SignOut();

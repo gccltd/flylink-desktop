@@ -279,7 +279,21 @@ public sealed partial class SettingsPage : Page
                     _updateState = UpdateCapsuleState.Progress;
                     RefreshUpdateButtonText();
                 });
-            if (await UpdateChecker.TrySilentUpdateAsync(asset, Progress))
+            // Shared guarded flow (silent, then passive
+            // fallback): the update dialog/card may already
+            // be running one. AlreadyRunning is not a failure
+            // (no failed-version suppression).
+            var flow = await UpdateChecker
+                .RunUpdateFlowAsync(asset, Progress);
+            if (flow.AlreadyRunning)
+            {
+                MainWindow.ShowToast(
+                    InfoBarSeverity.Informational, Tr(
+                        "更新已在进行中，请稍候。",
+                        "An update is already in progress."));
+                return;
+            }
+            if (flow.Handled)
             {
                 MainWindow.ShowToast(InfoBarSeverity.Success, Tr(
                     $"新版本 {asset.Version} 正在静默安装，完成后自动重启。",
@@ -287,16 +301,20 @@ public sealed partial class SettingsPage : Page
                     + "and will restart when done."));
                 return;
             }
-            await UpdateChecker.DownloadVerifyAndLaunchAsync(asset, Progress);
             MainWindow.ShowToast(InfoBarSeverity.Success, Tr(
-                $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。",
+                $"新版本 {asset.Version} 安装程序已启动，完成后应用将自动重启。",
                 $"The version {asset.Version} installer has started; "
-                + "the app will exit to finish installing."));
-            await Task.Delay(800);
-            MainWindow.Instance?.ExitApp();
+                + "the app will restart when it finishes."));
+            // No ExitApp here: MSI kill-gui closes us when
+            // files move and the detached relauncher brings
+            // the GUI back on success/failure/cancel alike;
+            // exiting now stranded a cancelled install.
         }
         catch (Exception ex)
         {
+            SettingsStore.Current.FailedUpdateVersion =
+                asset.Version;
+            SettingsStore.Save();
             MainWindow.ShowToast(InfoBarSeverity.Error, ex.Message);
             _updateVersion = asset.Version;
             _updateState = UpdateCapsuleState.Available;

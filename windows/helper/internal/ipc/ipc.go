@@ -54,6 +54,13 @@ var Whitelist = map[string]bool{
 	// Silent update (Yi 2026-12-24): payload is only a version
 	// number; origin/asset/paths/args are fixed in internal/update.
 	"helper.update": true, "helper.updateStatus": true,
+	// Reconnect-marker clear: the marker lives in the
+	// SYSTEM-owned update dir the GUI cannot write, so the
+	// GUI asks the service to delete it once the tunnel is
+	// confirmed back / on deliberate disconnect / before a
+	// passive install that must not auto-connect. No payload:
+	// there is exactly one marker and its path is fixed here.
+	"helper.clearReconnectMarker": true,
 }
 
 // Provisioner is the shared provisioning service (one per helper
@@ -63,6 +70,9 @@ var Whitelist = map[string]bool{
 type Updater interface {
 	Start(version string) (update.Status, error)
 	Status() update.Status
+	ClearReconnectMarker() error
+	ClearReconnectMarkerIf(version string,
+		writtenAtMs int64) (bool, error)
 }
 
 type Provisioner interface {
@@ -446,9 +456,101 @@ func (s *Server) dispatch(e Envelope) Envelope {
 			return ok(e.ID, e.Type, sess, update.Status{State: "idle", Percent: -1})
 		}
 		return ok(e.ID, e.Type, sess, s.updater.Status())
+	case "helper.clearReconnectMarker":
+		// Optional identity (version + writtenAtMs): the GUI
+		// names the exact marker instance it consumed, so a
+		// pending-clear retry can never delete a newer
+		// cycle's marker. No identity = legacy unconditional
+		// clear (older GUI).
+		var p struct {
+			Version     string `json:"version"`
+			WrittenAtMs int64  `json:"writtenAtMs"`
+		}
+		if len(e.Payload) > 0 {
+			dec := json.NewDecoder(strings.NewReader(string(e.Payload)))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&p); err != nil {
+				return fail(e.ID, e.Type, sess, "IPC_BAD_REQUEST")
+			}
+		}
+		if s.updater == nil {
+			// No updater wired means no service marker can
+			// exist; clearing is trivially done.
+			return ok(e.ID, e.Type, sess, map[string]any{"cleared": true})
+		}
+		if p.Version != "" {
+			cleared, err := s.updater.ClearReconnectMarkerIf(
+				p.Version, p.WrittenAtMs)
+			if err != nil {
+				return fail(e.ID, e.Type, sess,
+					"UPDATE_MARKER_CLEAR_FAILED")
+			}
+			// cleared=false: the marker on disk is a newer
+			// cycle's; it stays, the retry is done.
+			return ok(e.ID, e.Type, sess,
+				map[string]any{"cleared": cleared})
+		}
+		if err := s.updater.ClearReconnectMarker(); err != nil {
+			// Never report cleared when the marker may
+			// still be due: the GUI keeps its consumed
+			// record and retries instead.
+			return fail(e.ID, e.Type, sess,
+				"UPDATE_MARKER_CLEAR_FAILED")
+		}
+		return ok(e.ID, e.Type, sess, map[string]any{"cleared": true})
 	case "engine.stop":
-		if s.engine != nil {
-			_ = s.engine.Stop(context.Background(), "client-stop")
+		// clearReconnectMarker is set only by deliberate
+		// user disconnect paths (power button, tray,
+		// logout): the user just chose to be disconnected,
+		// so a leftover update marker must not auto-connect
+		// them on the next GUI launch. Rollback stops after
+		// a failed connect and node-switch stops do not set
+		// it, so a pending post-update reconnect survives
+		// those.
+		var p struct {
+			ClearReconnectMarker bool `json:"clearReconnectMarker"`
+		}
+		if len(e.Payload) > 0 {
+			dec := json.NewDecoder(strings.NewReader(string(e.Payload)))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&p); err != nil {
+				return fail(e.ID, e.Type, sess, "IPC_BAD_REQUEST")
+			}
+		}
+		if p.ClearReconnectMarker && s.updater != nil &&
+			s.engine != nil {
+			// Stop + service-marker clear as one atomic
+			// step under the engine manager lock -- the
+			// same lock the silent update holds while it
+			// samples state and writes the marker
+			// (StopForUpdate). Clearing after Stop
+			// released the lock raced an update that
+			// wrote a fresh marker between the GUI's
+			// pre-stop clear snapshot and this stop: the
+			// stop no-opped on the already-down tunnel
+			// and the new marker stayed due, auto-
+			// connecting a user who had just deliberately
+			// disconnected.
+			if err := s.engine.StopDeliberate(
+				context.Background(),
+				s.updater.ClearReconnectMarker); err != nil {
+				return fail(e.ID, e.Type, sess,
+					"UPDATE_MARKER_CLEAR_FAILED")
+			}
+		} else {
+			if s.engine != nil {
+				_ = s.engine.Stop(context.Background(),
+					"client-stop")
+			}
+			if p.ClearReconnectMarker && s.updater != nil {
+				// No engine wired: no StopForUpdate can
+				// write a marker either, so a plain
+				// clear cannot race one.
+				if err := s.updater.ClearReconnectMarker(); err != nil {
+					return fail(e.ID, e.Type, sess,
+						"UPDATE_MARKER_CLEAR_FAILED")
+				}
+			}
 		}
 		return ok(e.ID, e.Type, sess, map[string]any{"state": s.state()})
 	case "engine.status", "engine.subscribe":

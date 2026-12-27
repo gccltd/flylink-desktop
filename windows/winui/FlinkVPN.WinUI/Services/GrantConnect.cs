@@ -37,7 +37,7 @@ public static class GrantConnect
         var ipc = MainWindow.Ipc;
         if (!ipc.IsConnected)
         {
-            var hello = await ipc.ConnectAsync(ct);
+            var hello = await ipc.EnsureConnectedAsync(ct);
             if (hello.EngineState == "CONNECTED")
             {
                 state.ObserveEngineState("CONNECTED");

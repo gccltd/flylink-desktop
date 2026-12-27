@@ -780,9 +780,9 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                if (!Ipc.IsConnected) await Ipc.ConnectAsync();
                 AppState.Current.ObserveEngineState(
-                    await Ipc.StopEngineAsync());
+                    await UpdateChecker
+                        .DeliberateDisconnectAsync());
             }
             catch { /* status refresh shows real state */ }
         }
@@ -884,6 +884,14 @@ public sealed partial class MainWindow : Window
     public async Task OfferUpdateAsync(UpdateChecker.UpdateAsset asset,
         bool manual)
     {
+        // Suppression before any card/dialog: a version whose
+        // install already failed is never auto-offered again
+        // (update loop); manual offers bypass. A dismissed
+        // (稍后) version keeps the card reminder, no dialog.
+        if (!manual && UpdateChecker.AutoOfferSuppressed(
+                asset.Version,
+                SettingsStore.Current.FailedUpdateVersion))
+            return;
         ShowUpdateCard(asset);
         if (_updateDialogOpen) return;
         if (!manual && SettingsStore.Current.DismissedUpdateVersion
@@ -951,7 +959,20 @@ public sealed partial class MainWindow : Window
                     percent >= 0
                         ? $"{LocalizeStage(stage)} {percent}%…"
                         : $"{LocalizeStage(stage)}…"));
-            if (await UpdateChecker.TrySilentUpdateAsync(asset, Progress))
+            // Shared guarded flow (silent, then passive
+            // fallback): the settings capsule may already be
+            // running one, and two flows must never install
+            // at once. AlreadyRunning is not a failure.
+            var flow = await UpdateChecker
+                .RunUpdateFlowAsync(asset, Progress);
+            if (flow.AlreadyRunning)
+            {
+                ShowToast(InfoBarSeverity.Informational, Tr(
+                    "更新已在进行中，请稍候。",
+                    "An update is already in progress."));
+                return;
+            }
+            if (flow.Handled)
             {
                 ShowToast(InfoBarSeverity.Success, Tr(
                     $"新版本 {asset.Version} 正在静默安装，完成后自动重启。",
@@ -959,16 +980,23 @@ public sealed partial class MainWindow : Window
                     + "and will restart when done."));
                 return;
             }
-            await UpdateChecker.DownloadVerifyAndLaunchAsync(asset, Progress);
             ShowToast(InfoBarSeverity.Success, Tr(
-                $"新版本 {asset.Version} 安装程序已启动，应用将退出以完成安装。",
+                $"新版本 {asset.Version} 安装程序已启动，完成后应用将自动重启。",
                 $"The version {asset.Version} installer has started; "
-                + "the app will exit to finish installing."));
-            await Task.Delay(800);
-            ExitApp();
+                + "the app will restart when it finishes."));
+            // No ExitApp here: MSI kill-gui closes us when
+            // files move and the detached relauncher brings
+            // the GUI back on success/failure/cancel alike;
+            // exiting now stranded a cancelled install.
         }
         catch (Exception ex)
         {
+            // In-session failure: suppress auto re-offer of
+            // this version (manual retry stays on the card /
+            // settings capsule).
+            SettingsStore.Current.FailedUpdateVersion =
+                asset.Version;
+            SettingsStore.Save();
             ShowToast(InfoBarSeverity.Error, ex.Message);
         }
     }

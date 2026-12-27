@@ -21,6 +21,7 @@ enum EngineIPC {
         "engine.diagnostics", "engine.traffic", "helper.provisionChallenge",
         "helper.provision", "helper.provisionStatus",
         "helper.update", "helper.updateStatus",
+        "helper.clearReconnectMarker",
     ]
 
     static let forbiddenKeys: Set<String> = [

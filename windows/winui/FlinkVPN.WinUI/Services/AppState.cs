@@ -38,18 +38,77 @@ public sealed class AppState
     public string Expiry { get; set; } = "—";
     public int MaxDevices { get; set; }
     public string UsageUpdated { get; set; } = "—";
-    public string EngineState { get; set; } = "DISCONNECTED";
+    private string _engineState = "DISCONNECTED";
+    /// <summary>Real engine state as last observed from the
+    /// helper (hello/status/connect receipt), never a guess.
+    /// Every change raises EngineStateChanged so pages/tray
+    /// that keep a local copy cannot drift from it: the cold-
+    /// start bug was HomePage painting its one Loaded-time
+    /// snapshot while RestoreSession's auto-connect (or an
+    /// external engine change) updated only this property,
+    /// which nothing observed.</summary>
+    public string EngineState
+    {
+        get => _engineState;
+        set
+        {
+            if (_engineState == value) return;
+            if (value == "CONNECTED")
+                ConnectedSince ??= DateTimeOffset.Now;
+            else
+                ConnectedSince = null;
+            _engineState = value;
+            EngineStateChanged?.Invoke(value);
+        }
+    }
+    public event Action<string>? EngineStateChanged;
     /// <summary>When this shell first observed CONNECTED (real
     /// local observation for the 本次连接 duration; null when
     /// disconnected or unknown).</summary>
     public DateTimeOffset? ConnectedSince { get; set; }
 
-    public void ObserveEngineState(string state)
-    {
-        if (state == "CONNECTED" && EngineState != "CONNECTED")
-            ConnectedSince ??= DateTimeOffset.Now;
-        if (state != "CONNECTED") ConnectedSince = null;
+    public void ObserveEngineState(string state) =>
         EngineState = state;
+
+    /// <summary>Offline state-machine check (FLINK_SELFTEST):
+    /// transitions notify exactly once, repeats are silent,
+    /// ConnectedSince is set on connect, kept across a repeat
+    /// CONNECTED observation, and cleared on disconnect.
+    /// Restores the previous state.</summary>
+    public static bool SelfTest()
+    {
+        var s = Current;
+        var previous = s._engineState;
+        var previousSince = s.ConnectedSince;
+        var seen = new List<string>();
+        void Handler(string state) => seen.Add(state);
+        s.EngineStateChanged += Handler;
+        try
+        {
+            s._engineState = "UNKNOWN";
+            s.ConnectedSince = null;
+            s.ObserveEngineState("DISCONNECTED");
+            s.ObserveEngineState("DISCONNECTED");
+            s.ObserveEngineState("CONNECTED");
+            var since = s.ConnectedSince;
+            s.ObserveEngineState("CONNECTED");
+            var kept = since != null && s.ConnectedSince == since;
+            s.ObserveEngineState("BUSY");
+            var cleared = s.ConnectedSince == null;
+            s.ObserveEngineState("ENGINE_DOWN");
+            s.ObserveEngineState("DISCONNECTED");
+            return kept && cleared && seen.SequenceEqual(new[]
+            {
+                "DISCONNECTED", "CONNECTED", "BUSY",
+                "ENGINE_DOWN", "DISCONNECTED",
+            });
+        }
+        finally
+        {
+            s.EngineStateChanged -= Handler;
+            s._engineState = previous;
+            s.ConnectedSince = previousSince;
+        }
     }
 
     public string ConnectedDurationText =>
