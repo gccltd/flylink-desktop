@@ -517,13 +517,39 @@ func (s *Server) dispatch(e Envelope) Envelope {
 				return fail(e.ID, e.Type, sess, "IPC_BAD_REQUEST")
 			}
 		}
-		if s.engine != nil {
-			_ = s.engine.Stop(context.Background(), "client-stop")
-		}
-		if p.ClearReconnectMarker && s.updater != nil {
-			if err := s.updater.ClearReconnectMarker(); err != nil {
+		if p.ClearReconnectMarker && s.updater != nil &&
+			s.engine != nil {
+			// Stop + service-marker clear as one atomic
+			// step under the engine manager lock -- the
+			// same lock the silent update holds while it
+			// samples state and writes the marker
+			// (StopForUpdate). Clearing after Stop
+			// released the lock raced an update that
+			// wrote a fresh marker between the GUI's
+			// pre-stop clear snapshot and this stop: the
+			// stop no-opped on the already-down tunnel
+			// and the new marker stayed due, auto-
+			// connecting a user who had just deliberately
+			// disconnected.
+			if err := s.engine.StopDeliberate(
+				context.Background(),
+				s.updater.ClearReconnectMarker); err != nil {
 				return fail(e.ID, e.Type, sess,
 					"UPDATE_MARKER_CLEAR_FAILED")
+			}
+		} else {
+			if s.engine != nil {
+				_ = s.engine.Stop(context.Background(),
+					"client-stop")
+			}
+			if p.ClearReconnectMarker && s.updater != nil {
+				// No engine wired: no StopForUpdate can
+				// write a marker either, so a plain
+				// clear cannot race one.
+				if err := s.updater.ClearReconnectMarker(); err != nil {
+					return fail(e.ID, e.Type, sess,
+						"UPDATE_MARKER_CLEAR_FAILED")
+				}
 			}
 		}
 		return ok(e.ID, e.Type, sess, map[string]any{"state": s.state()})

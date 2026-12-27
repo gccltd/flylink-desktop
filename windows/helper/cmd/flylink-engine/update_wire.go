@@ -176,8 +176,9 @@ func parseMsiName(msiPath string) (string, int64) {
 // the write happen atomically under the status lock
 // (update.WriteStatusFileGuarded); this is the pure guard.
 func watchdogMayWriteStatus(existing update.Status,
-	myVersion string, myGeneration int64) bool {
-	return update.MayWriteStatus(existing, myVersion, myGeneration)
+	myVersion string, myGeneration int64, myState string) bool {
+	return update.MayWriteStatus(existing, myVersion,
+		myGeneration, myState)
 }
 
 // confirmGuiAlive waits until the relaunched GUI is provably

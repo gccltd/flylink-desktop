@@ -23,6 +23,7 @@ package update
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -226,6 +227,16 @@ type Service struct {
 	// tunnel stop, MSI file) is generation-guarded off.
 	gen    int64
 	cancel context.CancelFunc
+	// markerMu serializes every service reconnect-marker
+	// read/write/clear in this process. Without it the
+	// identity clear's read-check-delete could delete a
+	// newer cycle's marker written between the check and
+	// the remove, and a clear could interleave a write.
+	// Lock order: engine manager lock -> markerMu (both
+	// StopForUpdate's prepareMarker and StopDeliberate's
+	// clear run under the manager lock); nothing takes
+	// markerMu and then the manager lock or s.mu.
+	markerMu sync.Mutex
 }
 
 func New(d Deps) *Service {
@@ -260,11 +271,56 @@ func (s *Service) MarkerPath() string {
 // failure is returned, never swallowed, so the caller can
 // fall back to its local consumed-marker record and retry.
 func (s *Service) ClearReconnectMarker() error {
+	s.markerMu.Lock()
+	defer s.markerMu.Unlock()
+	return s.clearReconnectMarkerLocked()
+}
+
+func (s *Service) clearReconnectMarkerLocked() error {
 	err := os.Remove(s.MarkerPath())
 	if err == nil || os.IsNotExist(err) {
 		return nil
 	}
 	return fmt.Errorf("UPDATE_MARKER_CLEAR_FAILED: %w", err)
+}
+
+// writeReconnectMarker atomically replaces the service marker
+// (temp file + sync + rename, under markerMu). The old plain
+// os.WriteFile truncated in place: a GUI read mid-write saw a
+// torn marker whose identity matched neither the consumed
+// record nor the pending-clear record, so the identity checks
+// that are supposed to protect a newer cycle's marker compared
+// against garbage. Readers now see the old marker or the new
+// one, never a half-written mix.
+func (s *Service) writeReconnectMarker(version string) error {
+	s.markerMu.Lock()
+	defer s.markerMu.Unlock()
+	dir := s.deps.Dir
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("UPDATE_MARKER_WRITE_FAILED: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, "update-reconnect-*.tmp")
+	if err != nil {
+		return fmt.Errorf("UPDATE_MARKER_WRITE_FAILED: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write([]byte(ReconnectMarkerContent(
+		version, time.Now()))); err != nil {
+		tmp.Close()
+		return fmt.Errorf("UPDATE_MARKER_WRITE_FAILED: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("UPDATE_MARKER_WRITE_FAILED: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("UPDATE_MARKER_WRITE_FAILED: %w", err)
+	}
+	if err := os.Rename(tmpName, s.MarkerPath()); err != nil {
+		return fmt.Errorf("UPDATE_MARKER_WRITE_FAILED: %w", err)
+	}
+	return nil
 }
 
 // ClearReconnectMarkerIf deletes the service marker only
@@ -276,6 +332,12 @@ func (s *Service) ClearReconnectMarker() error {
 // caller's pending record is done, the new marker stays.
 func (s *Service) ClearReconnectMarkerIf(version string,
 	writtenAtMs int64) (bool, error) {
+	// Read-check-delete under markerMu, mutually exclusive
+	// with writeReconnectMarker: a newer cycle's marker can
+	// no longer land between the identity check and the
+	// remove and be deleted by this stale retry.
+	s.markerMu.Lock()
+	defer s.markerMu.Unlock()
 	b, err := os.ReadFile(s.MarkerPath())
 	if os.IsNotExist(err) {
 		return true, nil
@@ -292,7 +354,7 @@ func (s *Service) ClearReconnectMarkerIf(version string,
 	if perr != nil || ms != writtenAtMs {
 		return false, nil
 	}
-	if err := s.ClearReconnectMarker(); err != nil {
+	if err := s.clearReconnectMarkerLocked(); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -306,22 +368,57 @@ func (s *Service) ClearReconnectMarkerIf(version string,
 // were not distinguished at all). All writers now take an
 // O_EXCL lock file and rename a temp file over the status,
 // so readers never see a torn file and guard+write is one
-// atomic step. A lock older than 5s is stolen (holder
-// died mid-write; the critical section is milliseconds).
+// atomic step. The holder heartbeats the lock file's mtime
+// while it holds it, and a lock is stolen only after 5s
+// without a heartbeat (holder died mid-write; the critical
+// section itself is milliseconds). Stealing purely on lock
+// age, as before, could take the lock from a live but slow
+// holder (disk stall inside the rename) and let two writers
+// interleave guard+write. Unlock removes the lock only when
+// it still carries this holder's token, so a holder whose
+// lock was stolen after a >5s stall cannot delete the new
+// holder's lock on its way out. Residual: a holder stalled
+// (not just slow) for over 5s between heartbeats -- e.g. the
+// whole process frozen by the installer -- can still be
+// stolen from; the token check then at least keeps its
+// unlock from compounding the damage, and writers re-check
+// the generation guard inside the lock.
 
 func lockStatusFile(dir string) (func(), error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	lockPath := filepath.Join(dir, "update-status.lock")
+	var tokenBytes [8]byte
+	_, _ = rand.Read(tokenBytes[:])
+	token := fmt.Sprintf("%d-%x", os.Getpid(), tokenBytes)
 	deadline := time.Now().Add(6 * time.Second)
 	for {
 		f, err := os.OpenFile(lockPath,
 			os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
-			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+			_, _ = fmt.Fprintf(f, "%s\n", token)
 			_ = f.Close()
-			return func() { _ = os.Remove(lockPath) }, nil
+			stop := make(chan struct{})
+			go func() {
+				ticker := time.NewTicker(time.Second)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-stop:
+						return
+					case now := <-ticker.C:
+						_ = os.Chtimes(lockPath, now, now)
+					}
+				}
+			}()
+			return func() {
+				close(stop)
+				if b, rerr := os.ReadFile(lockPath); rerr == nil &&
+					strings.TrimSpace(string(b)) == token {
+					_ = os.Remove(lockPath)
+				}
+			}, nil
 		}
 		if !os.IsExist(err) {
 			return nil, err
@@ -385,16 +482,32 @@ func WriteStatusFile(dir string, st Status) error {
 	return writeStatusLocked(dir, st)
 }
 
+func isTerminalState(state string) bool {
+	return state == "done" || state == "failed"
+}
+
 // MayWriteStatus is the generation+version guard for a
-// writer belonging to cycle (myVersion, myGeneration): a
-// status from a newer generation is never overwritten,
-// even for the same version; legacy unversioned writers
-// (generation 0) never overwrite a generation-stamped
-// cycle. Different-version active/done states keep the
-// older version guard for legacy files.
+// writer belonging to cycle (myVersion, myGeneration)
+// writing myState: a status from a newer generation is
+// never overwritten, even for the same version; legacy
+// unversioned writers (generation 0) never overwrite a
+// generation-stamped cycle. Different-version active/done
+// states keep the older version guard for legacy files.
+// A terminal state (done/failed) of the writer's own cycle
+// is sticky: the first terminal verdict wins, so a late
+// same-generation "installing" (or the opposite terminal)
+// cannot resurrect a finished cycle -- the service run
+// goroutine and the detached watchdog both write for one
+// cycle and either can finish last.
 func MayWriteStatus(existing Status, myVersion string,
-	myGeneration int64) bool {
+	myGeneration int64, myState string) bool {
 	if existing.Generation > myGeneration {
+		return false
+	}
+	if existing.Generation == myGeneration &&
+		myVersion != "" && existing.Version == myVersion &&
+		isTerminalState(existing.State) &&
+		existing.State != myState {
 		return false
 	}
 	if myVersion == "" || existing.Version == "" ||
@@ -418,7 +531,8 @@ func WriteStatusFileGuarded(dir string, st Status) (bool, error) {
 	}
 	defer unlock()
 	if existing, ok := readStatusFile(dir); ok &&
-		!MayWriteStatus(existing, st.Version, st.Generation) {
+		!MayWriteStatus(existing, st.Version, st.Generation,
+			st.State) {
 		return false, nil
 	}
 	return true, writeStatusLocked(dir, st)
@@ -501,8 +615,36 @@ func (s *Service) Status() Status {
 			// resurrect over it.
 			if st.State == "idle" ||
 				file.Generation >= st.Generation {
+				if s.status.State == "installing" &&
+					file.Generation == s.status.Generation &&
+					isTerminalState(file.State) {
+					// Adopt the watchdog's terminal
+					// verdict into memory too: leaving
+					// memory at "installing" let a
+					// later decay/claim path resurrect
+					// installing over the finished
+					// cycle.
+					s.status = file
+				}
 				return file
 			}
+		}
+	}
+	if isTerminalState(st.State) {
+		// The watchdog may have written the opposite
+		// terminal verdict for this same cycle after this
+		// process recorded its own (spawn reported failure
+		// but the watchdog had in fact started). The file
+		// is the cross-process record and its terminal
+		// state is sticky (MayWriteStatus), so it wins
+		// over the in-memory copy.
+		if file, ok := readStatusFile(s.deps.Dir); ok &&
+			file.Generation == st.Generation &&
+			file.Version == st.Version &&
+			isTerminalState(file.State) &&
+			file.State != st.State {
+			s.status = file
+			return file
 		}
 	}
 	return st
@@ -525,6 +667,15 @@ func (s *Service) setGen(gen int64, st Status) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.gen != gen {
+		return false
+	}
+	if s.status.Generation == gen &&
+		isTerminalState(s.status.State) &&
+		s.status.State != st.State {
+		// First terminal verdict of this cycle wins in
+		// memory too (mirrors MayWriteStatus for the
+		// file): a late installing/failed transition
+		// must not resurrect or flip a finished cycle.
 		return false
 	}
 	now := time.Now()
@@ -657,7 +808,26 @@ func (s *Service) failGen(gen int64, version string, err error) {
 	// the only record, and a stale installing file
 	// (spawn-watchdog failure) would otherwise read as an
 	// install that never finishes.
-	_, _ = WriteStatusFileGuarded(s.deps.Dir, st)
+	wrote, _ := WriteStatusFileGuarded(s.deps.Dir, st)
+	if !wrote {
+		// Refused: a newer cycle owns the file, or this
+		// cycle already reached a terminal verdict there
+		// (the watchdog finished first). Adopt that
+		// verdict instead of flipping memory to failed
+		// over a completed install, which sent the GUI
+		// into a passive fallback racing nothing.
+		if file, ok := readStatusFile(s.deps.Dir); ok &&
+			file.Generation == gen &&
+			file.Version == version &&
+			isTerminalState(file.State) {
+			s.mu.Lock()
+			if s.gen == gen {
+				s.status = file
+			}
+			s.mu.Unlock()
+			return
+		}
+	}
 	s.setGen(gen, st)
 }
 
@@ -713,9 +883,7 @@ func (s *Service) run(ctx context.Context, gen int64, version string) {
 			return fmt.Errorf("UPDATE_SUPERSEDED")
 		}
 		if wasConnected {
-			if err := os.WriteFile(s.MarkerPath(),
-				[]byte(ReconnectMarkerContent(
-					version, time.Now())), 0o644); err != nil {
+			if err := s.writeReconnectMarker(version); err != nil {
 				return fmt.Errorf(
 					"UPDATE_MARKER_WRITE_FAILED")
 			}
@@ -764,17 +932,38 @@ func (s *Service) run(ctx context.Context, gen int64, version string) {
 	installing := Status{State: "installing", Version: version,
 		Percent: -1, StartedAtMs: time.Now().UnixMilli(),
 		UpdatedAtMs: time.Now().UnixMilli(), Generation: gen}
-	if !s.setGen(gen, installing) {
+	// Written before spawning the watchdog, and the write
+	// result is checked: the MSI restarts this service
+	// mid-install, and the restarted process must read
+	// "installing" (fresh, timestamped) rather than idle or
+	// a stale downloading it would fail as interrupted, or
+	// the GUI would fall back to a passive install racing
+	// the running msiexec. The old unchecked write spawned
+	// the watchdog even when the status never landed. A
+	// spawn failure overwrites this with failed via
+	// failGen(); a wedged install decays via
+	// InstallingTimeout.
+	wrote, werr := WriteStatusFileGuarded(s.deps.Dir, installing)
+	if werr != nil {
+		s.failGen(gen, version,
+			fmt.Errorf("UPDATE_STATUS_WRITE_FAILED"))
 		return
 	}
-	// Written before spawning the watchdog: the MSI restarts
-	// this service mid-install, and the restarted process
-	// must read "installing" (fresh, timestamped) rather
-	// than idle, or the GUI would fall back to a passive
-	// install racing the running msiexec. A spawn failure
-	// overwrites this with failed via failGen(); a wedged
-	// install decays via InstallingTimeout.
-	_, _ = WriteStatusFileGuarded(s.deps.Dir, installing)
+	if !wrote {
+		// A newer cycle, or this cycle's terminal verdict,
+		// already owns the status file: this run must not
+		// spawn an installer over it.
+		return
+	}
+	if !s.setGen(gen, installing) {
+		// Superseded between the file write and the memory
+		// transition (decay bumped the generation; its
+		// failed verdict is terminal-sticky in the file,
+		// so the installing write above was either refused
+		// or is superseded by the newer claim). Do not
+		// spawn.
+		return
+	}
 	if s.deps.SpawnWatchdog == nil {
 		s.failGen(gen, version, fmt.Errorf("UPDATE_NOT_CONFIGURED"))
 		return

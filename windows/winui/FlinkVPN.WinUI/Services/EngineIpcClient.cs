@@ -55,7 +55,27 @@ public sealed class EngineIpcClient : IDisposable
     private readonly string _pipeName;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private NamedPipeClientStream? _pipe;
-    private StreamReader? _reader;
+    // Bounded NDJSON line reader state (replaces StreamReader,
+    // whose ReadLineAsync buffered an unbounded line before
+    // the 64 KiB cap could be checked, and whose internal
+    // buffer made a cancelled read's partial frame
+    // unrecoverable). _lineBytes survives a cancelled/timed-
+    // out read, so the late frame's remainder is reassembled
+    // and drained by id instead of desyncing the channel.
+    // Residual: bytes the OS consumed into a pipe read that
+    // is cancelled at the exact moment it completes can
+    // still be lost; the next frame then fails the id check
+    // below and the channel reconnects rather than
+    // misattributing a response.
+    private readonly byte[] _readBuffer = new byte[8192];
+    private int _readPos;
+    private int _readLen;
+    private readonly List<byte> _lineBytes = new();
+    internal const int MaxLateFramesPerRequest = 16;
+    private const int MaxAbandonedResponseIds = 8;
+
+    internal static bool LateFrameDrainExceeded(int lateFrames) =>
+        lateFrames > MaxLateFramesPerRequest;
     private long _epoch;
     private long _seq;
     private readonly HashSet<string> _seenResponseIds = new();
@@ -186,9 +206,6 @@ public sealed class EngineIpcClient : IDisposable
                     await Task.Delay(100, ct);
                 }
             }
-            _reader = new StreamReader(_pipe, Encoding.UTF8,
-                detectEncodingFromByteOrderMarks: false,
-                bufferSize: 4096, leaveOpen: true);
 
             var resp = await RequestLockedAsync("ipc.hello",
                 new Dictionary<string, object?> { ["client"] = "flylink-desktop" }, ct);
@@ -366,17 +383,19 @@ public sealed class EngineIpcClient : IDisposable
             throw new IpcException("IPC_TIMEOUT", $"no helper receipt within {timeoutMs}ms");
         }
         JsonElement root;
+        var lateFrames = 0;
         while (true)
         {
             string? raw;
             try
             {
-                raw = await _reader!.ReadLineAsync(timeout.Token);
+                raw = await ReadLineBoundedAsync(timeout.Token);
             }
             catch (OperationCanceledException)
             {
                 if (DisconnectOnReadTimeout(type) ||
-                    _abandonedResponseIds.Count > 8)
+                    _abandonedResponseIds.Count >=
+                        MaxAbandonedResponseIds)
                 {
                     DisconnectLocked();
                 }
@@ -400,16 +419,44 @@ public sealed class EngineIpcClient : IDisposable
                 throw new IpcException("IPC_CLOSED",
                     "helper closed the pipe");
             }
-            if (Encoding.UTF8.GetByteCount(raw) > MaxMessageBytes)
-                throw new IpcException("IPC_MESSAGE_TOO_LARGE",
-                    "frame exceeds 64 KiB cap");
-            using var doc = JsonDocument.Parse(raw);
-            root = doc.RootElement.Clone();
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                root = doc.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                // Residual partial frame after a cancelled
+                // read, or a peer not speaking NDJSON: the
+                // channel is desynced, reconnect cleanly
+                // instead of attributing later frames.
+                DisconnectLocked();
+                throw new IpcException("IPC_BAD_REQUEST",
+                    "unparseable frame from helper");
+            }
             var frameId = root.TryGetProperty("id", out var idEl)
                 ? idEl.GetString() : null;
             if (frameId != null &&
                 _abandonedResponseIds.Remove(frameId))
-                continue; // late frame of a timed-out request
+            {
+                // Late frame of a timed-out/cancelled request:
+                // drain, but capped -- an unbounded drain lets
+                // a flooding peer hold the IPC gate (and every
+                // queued user action) forever.
+                if (LateFrameDrainExceeded(++lateFrames))
+                {
+                    DisconnectLocked();
+                    throw new IpcException("IPC_BAD_REQUEST",
+                        "too many late frames from helper");
+                }
+                continue;
+            }
+            if (frameId != id)
+            {
+                DisconnectLocked();
+                throw new IpcException("IPC_BAD_REQUEST",
+                    $"response id mismatch: sent {id}, got {frameId}");
+            }
             break;
         }
         if (root.GetProperty("v").GetInt32() != ProtocolVersion)
@@ -421,6 +468,12 @@ public sealed class EngineIpcClient : IDisposable
             throw new IpcException("IPC_BAD_REQUEST",
                 $"response id mismatch: sent {id}, got {respId}");
         }
+        // Ids are monotonic per epoch and must equal the
+        // outstanding request id (checked above), so the
+        // seen set is a duplicate tripwire, not correctness:
+        // cap it instead of growing for the process lifetime.
+        if (_seenResponseIds.Count > 1024)
+            _seenResponseIds.Clear();
         if (!_seenResponseIds.Add(respId!))
             throw new IpcException("IPC_BAD_REQUEST", $"duplicate response id: {respId}");
         if (root.GetProperty("type").GetString() != $"{type}.result")
@@ -465,14 +518,65 @@ public sealed class EngineIpcClient : IDisposable
         }
     }
 
+    /// <summary>Read one NDJSON line, enforcing the 64 KiB
+    /// frame cap while accumulating (not after an unbounded
+    /// line is already in memory). Partial-line bytes are
+    /// kept across a cancelled/timed-out call so the late
+    /// frame can be reassembled and drained by id. Returns
+    /// null only on clean EOF with nothing buffered.</summary>
+    private async Task<string?> ReadLineBoundedAsync(
+        CancellationToken ct)
+    {
+        while (true)
+        {
+            if (_readPos >= _readLen)
+            {
+                _readPos = 0;
+                _readLen = await _pipe!.ReadAsync(
+                    _readBuffer.AsMemory(), ct);
+                if (_readLen == 0)
+                    return _lineBytes.Count == 0
+                        ? null : TakeLine();
+            }
+            var start = _readPos;
+            while (_readPos < _readLen &&
+                   _readBuffer[_readPos] != (byte)'\n')
+                _readPos++;
+            var count = _readPos - start;
+            if (_lineBytes.Count + count > MaxMessageBytes)
+            {
+                DisconnectLocked();
+                throw new IpcException("IPC_MESSAGE_TOO_LARGE",
+                    "frame exceeds 64 KiB cap");
+            }
+            for (var i = 0; i < count; i++)
+                _lineBytes.Add(_readBuffer[start + i]);
+            if (_readPos < _readLen)
+            {
+                _readPos++; // consume the newline
+                return TakeLine();
+            }
+        }
+    }
+
+    private string TakeLine()
+    {
+        var bytes = _lineBytes.ToArray();
+        _lineBytes.Clear();
+        var len = bytes.Length;
+        if (len > 0 && bytes[len - 1] == (byte)'\r') len--;
+        return Encoding.UTF8.GetString(bytes, 0, len);
+    }
+
     private void DisconnectLocked()
     {
-        try { _reader?.Dispose(); } catch { /* best effort */ }
         try { _pipe?.Dispose(); } catch { /* best effort */ }
-        _reader = null;
         _pipe = null;
         SessionId = null;
         _abandonedResponseIds.Clear();
+        _readPos = 0;
+        _readLen = 0;
+        _lineBytes.Clear();
     }
 
     public void Dispose()

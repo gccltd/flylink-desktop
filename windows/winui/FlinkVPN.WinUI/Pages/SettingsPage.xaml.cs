@@ -279,9 +279,21 @@ public sealed partial class SettingsPage : Page
                     _updateState = UpdateCapsuleState.Progress;
                     RefreshUpdateButtonText();
                 });
-            var silent = await UpdateChecker
-                .TrySilentUpdateAsync(asset, Progress);
-            if (silent.Handled)
+            // Shared guarded flow (silent, then passive
+            // fallback): the update dialog/card may already
+            // be running one. AlreadyRunning is not a failure
+            // (no failed-version suppression).
+            var flow = await UpdateChecker
+                .RunUpdateFlowAsync(asset, Progress);
+            if (flow.AlreadyRunning)
+            {
+                MainWindow.ShowToast(
+                    InfoBarSeverity.Informational, Tr(
+                        "更新已在进行中，请稍候。",
+                        "An update is already in progress."));
+                return;
+            }
+            if (flow.Handled)
             {
                 MainWindow.ShowToast(InfoBarSeverity.Success, Tr(
                     $"新版本 {asset.Version} 正在静默安装，完成后自动重启。",
@@ -289,10 +301,6 @@ public sealed partial class SettingsPage : Page
                     + "and will restart when done."));
                 return;
             }
-            await UpdateChecker.DownloadVerifyAndLaunchAsync(
-                asset, Progress,
-                preserveReconnectMarker:
-                    silent.PreserveReconnectMarker);
             MainWindow.ShowToast(InfoBarSeverity.Success, Tr(
                 $"新版本 {asset.Version} 安装程序已启动，完成后应用将自动重启。",
                 $"The version {asset.Version} installer has started; "

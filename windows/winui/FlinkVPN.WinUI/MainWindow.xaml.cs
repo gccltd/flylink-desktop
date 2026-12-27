@@ -959,9 +959,20 @@ public sealed partial class MainWindow : Window
                     percent >= 0
                         ? $"{LocalizeStage(stage)} {percent}%…"
                         : $"{LocalizeStage(stage)}…"));
-            var silent = await UpdateChecker
-                .TrySilentUpdateAsync(asset, Progress);
-            if (silent.Handled)
+            // Shared guarded flow (silent, then passive
+            // fallback): the settings capsule may already be
+            // running one, and two flows must never install
+            // at once. AlreadyRunning is not a failure.
+            var flow = await UpdateChecker
+                .RunUpdateFlowAsync(asset, Progress);
+            if (flow.AlreadyRunning)
+            {
+                ShowToast(InfoBarSeverity.Informational, Tr(
+                    "更新已在进行中，请稍候。",
+                    "An update is already in progress."));
+                return;
+            }
+            if (flow.Handled)
             {
                 ShowToast(InfoBarSeverity.Success, Tr(
                     $"新版本 {asset.Version} 正在静默安装，完成后自动重启。",
@@ -969,10 +980,6 @@ public sealed partial class MainWindow : Window
                     + "and will restart when done."));
                 return;
             }
-            await UpdateChecker.DownloadVerifyAndLaunchAsync(
-                asset, Progress,
-                preserveReconnectMarker:
-                    silent.PreserveReconnectMarker);
             ShowToast(InfoBarSeverity.Success, Tr(
                 $"新版本 {asset.Version} 安装程序已启动，完成后应用将自动重启。",
                 $"The version {asset.Version} installer has started; "

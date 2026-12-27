@@ -456,6 +456,53 @@ public static class UpdateChecker
     private sealed record MarkerFile(string Path,
         ReconnectMarker? Marker, ReconnectDecision Decision);
 
+    // Serializes every GUI-side marker mutation against the
+    // two flows that must not interleave: deliberate
+    // disconnect (consume+clear, stop, clear again) and the
+    // passive install start (sample state, write/clear the
+    // per-user marker, spawn msiexec). Without it a passive
+    // flow that sampled CONNECTED could write its marker
+    // after a deliberate disconnect had already cleared and
+    // stopped, leaving a due marker that auto-connects a
+    // user who just chose to disconnect. The silent path's
+    // service marker is serialized server-side instead
+    // (engine manager lock: StopForUpdate vs StopDeliberate).
+    private static readonly SemaphoreSlim _markerGate = new(1, 1);
+
+    /// <summary>Delete a marker file only if it is still the
+    /// exact instance the snapshot saw (version + written-at
+    /// re-read immediately before the delete). The old
+    /// unconditional File.Delete could remove a newer update
+    /// cycle's per-user marker that landed after the
+    /// snapshot, silently losing that cycle's reconnect.
+    /// Returns whether the file is gone or was replaced by a
+    /// different instance (either way this instance needs no
+    /// further clearing).</summary>
+    private static bool DeleteMarkerFileIfIdentity(
+        string path, ReconnectMarker? snapshot)
+    {
+        if (snapshot == null) return false;
+        try
+        {
+            if (!File.Exists(path)) return true;
+            EvaluateReconnectMarker(
+                File.ReadAllText(path),
+                File.GetLastWriteTimeUtc(path),
+                DateTimeOffset.UtcNow, CurrentVersion,
+                out var current);
+            if (current == null ||
+                MarkerKey(current) != MarkerKey(snapshot))
+                return true; // replaced: not ours to delete
+            File.Delete(path);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    internal static bool MarkerIdentityMatches(
+        string? snapshotKey, string? currentKey) =>
+        snapshotKey != null && snapshotKey == currentKey;
+
     private static List<MarkerFile> ReadMarkerFiles()
     {
         var files = new List<MarkerFile>();
@@ -496,7 +543,10 @@ public static class UpdateChecker
         {
             if (file.Decision == ReconnectDecision.Stale)
             {
-                try { File.Delete(file.Path); } catch { }
+                // Identity-checked: a fresh marker written
+                // after this snapshot (new update cycle) is
+                // not the stale one and must survive.
+                DeleteMarkerFileIfIdentity(file.Path, file.Marker);
             }
             else if (file.Decision == ReconnectDecision.Due &&
                      file.Marker != null &&
@@ -570,6 +620,16 @@ public static class UpdateChecker
     public static async Task<bool> ClearReconnectMarkersAsync(
         CancellationToken ct = default)
     {
+        await _markerGate.WaitAsync(ct);
+        try { return await ClearReconnectMarkersInternalAsync(ct); }
+        finally { _markerGate.Release(); }
+    }
+
+    // Caller must hold _markerGate.
+    private static async Task<bool>
+        ClearReconnectMarkersInternalAsync(
+            CancellationToken ct = default)
+    {
         var files = ReadMarkerFiles();
         var dueKeys = files
             .Where(f => f.Decision == ReconnectDecision.Due &&
@@ -578,7 +638,17 @@ public static class UpdateChecker
             .ToList();
         var persisted = dueKeys.Count == 0 ||
             PersistConsumedKeys(dueKeys);
-        try { File.Delete(UserReconnectMarkerPath); } catch { }
+        // Identity-checked delete of the per-user copy: only
+        // the instance this snapshot consumed may be removed.
+        // No snapshot instance (absent/unreadable then) means
+        // a copy that appeared since belongs to a newer cycle
+        // and stays; the deliberate-disconnect flow re-clears
+        // after its stop and consumes whatever is due then.
+        var userFile = files.FirstOrDefault(f =>
+            f.Path == UserReconnectMarkerPath);
+        if (userFile?.Marker != null)
+            DeleteMarkerFileIfIdentity(
+                UserReconnectMarkerPath, userFile.Marker);
         var serviceFile = files.FirstOrDefault(f =>
             f.Path == ServiceReconnectMarkerPath &&
             f.Marker != null);
@@ -633,6 +703,18 @@ public static class UpdateChecker
     public static async Task RetryPendingMarkerClearAsync(
         CancellationToken ct = default)
     {
+        // Never queue behind a deliberate disconnect / passive
+        // install holding the marker gate: this retry is
+        // identity-checked cleanup, safe to skip a poll tick.
+        if (!await _markerGate.WaitAsync(0, ct)) return;
+        try { await RetryPendingMarkerClearInternalAsync(ct); }
+        finally { _markerGate.Release(); }
+    }
+
+    // Caller must hold _markerGate.
+    private static async Task RetryPendingMarkerClearInternalAsync(
+        CancellationToken ct = default)
+    {
         var pending = PendingClearKeys();
         if (pending.Count == 0) return;
         // Re-persist consumed records first: if the original
@@ -669,26 +751,70 @@ public static class UpdateChecker
     }
 
     /// <summary>Deliberate user disconnect (power button,
-    /// tray, logout): consume+clear every reconnect marker
-    /// FIRST (consumed records persisted, user copy deleted,
-    /// service copy identity-cleared over IPC, pending retry
-    /// recorded on failure), then stop the tunnel. The old
-    /// paths only set the engine.stop clear flag, which
-    /// deleted just the service copy server-side: the
-    /// per-user copy stayed due, and when the service clear
-    /// failed the tunnel still stopped and the error was
-    /// swallowed with no consumed/pending record, so
-    /// reopening the GUI within 60 minutes auto-connected a
-    /// user who had deliberately disconnected. Rollback and
+    /// tray, logout), serialized against the passive install
+    /// start by the marker gate, in three steps:
+    /// 1. consume+clear every marker that exists now
+    ///    (consumed records persisted first, per-user copy
+    ///    identity-deleted, service copy identity-cleared,
+    ///    pending retry on failure);
+    /// 2. engine.stop WITH the clear flag: server-side the
+    ///    stop and the service-marker clear are one atomic
+    ///    step under the engine manager lock, the same lock
+    ///    the silent update holds while it samples state and
+    ///    writes its marker -- so either the update already
+    ///    wrote its marker and this stop clears it, or this
+    ///    stop lands first and the update then samples
+    ///    disconnected and writes no marker;
+    /// 3. consume+clear again, snapshotting after the stop,
+    ///    so any marker the update wrote before the stop won
+    ///    the lock is consumed here even if the server-side
+    ///    clear failed (pending retry then covers deletion).
+    /// The previous order (clear, then stop without the flag,
+    /// server clear after the lock) raced exactly that
+    /// update: clear snapshotted before the marker existed,
+    /// the queued stop no-opped on the already-down tunnel,
+    /// and the fresh marker auto-connected a user who had
+    /// just deliberately disconnected. Rollback and
     /// node-switch stops do NOT come through here, so a
     /// pending post-update reconnect survives those.</summary>
     public static async Task<string> DeliberateDisconnectAsync(
         CancellationToken ct = default)
     {
-        try { await MainWindow.Ipc.EnsureConnectedAsync(ct); }
-        catch { /* clear still records consumed+pending */ }
-        await ClearReconnectMarkersAsync(ct);
-        return await MainWindow.Ipc.StopEngineAsync(ct);
+        await _markerGate.WaitAsync(ct);
+        try
+        {
+            try { await MainWindow.Ipc.EnsureConnectedAsync(ct); }
+            catch { /* clear still records consumed+pending */ }
+            await ClearReconnectMarkersInternalAsync(ct);
+            string state;
+            try
+            {
+                state = await MainWindow.Ipc.StopEngineAsync(
+                    ct, clearReconnectMarker: true);
+            }
+            catch
+            {
+                // Stop timed out / pipe dropped: the queued
+                // server-side stop still clears the service
+                // marker under the manager lock when it runs,
+                // and the post-clear below consumes whatever
+                // is due now. Residual: if that queued clear
+                // itself fails, its response is a late frame
+                // nobody reads and no pending record names the
+                // marker; the consumed record from the
+                // post-clear is the backstop whenever the
+                // marker already existed at snapshot time.
+                try
+                {
+                    await ClearReconnectMarkersInternalAsync(ct);
+                }
+                catch { /* original stop error wins */ }
+                throw;
+            }
+            await ClearReconnectMarkersInternalAsync(ct);
+            return state;
+        }
+        finally { _markerGate.Release(); }
     }
 
     /// <summary>Apply failed-version suppression from the
@@ -1009,7 +1135,31 @@ public static class UpdateChecker
             && !EngineIpcClient.HelloAttemptDue(now,
                 now.AddSeconds(5))
             && EngineIpcClient.HelloAttemptDue(now,
-                now.AddSeconds(30));
+                now.AddSeconds(30))
+            // Identity-checked marker delete: only the exact
+            // snapshot instance may be deleted.
+            && MarkerIdentityMatches("0.2.10|100", "0.2.10|100")
+            && !MarkerIdentityMatches("0.2.10|100", "0.2.10|200")
+            && !MarkerIdentityMatches(null, "0.2.10|100")
+            && !MarkerIdentityMatches("0.2.10|100", null)
+            // Shared update-flow guard: second entry refused
+            // until the first exits.
+            && UpdateFlowGuardSelfTest()
+            // IPC late-frame drain is capped.
+            && !EngineIpcClient.LateFrameDrainExceeded(0)
+            && EngineIpcClient.LateFrameDrainExceeded(
+                EngineIpcClient.MaxLateFramesPerRequest + 1);
+    }
+
+    private static bool UpdateFlowGuardSelfTest()
+    {
+        var state = 0;
+        if (!TryEnterUpdateFlow(ref state)) return false;
+        if (TryEnterUpdateFlow(ref state)) return false;
+        ExitUpdateFlow(ref state);
+        if (!TryEnterUpdateFlow(ref state)) return false;
+        ExitUpdateFlow(ref state);
+        return state == 0;
     }
 
     /// <summary>Download → verify → launch. Progress reports
@@ -1067,101 +1217,115 @@ public static class UpdateChecker
                 throw new InvalidOperationException(
                     SignatureFailureMessage(signature));
             progress(Tr("正在启动安装", "Starting installation"), -1);
-            // Preserve the pre-update connection state exactly
-            // like the silent path: ask the helper (not the
-            // possibly stale UI copy), re-sampled immediately
-            // before the marker decision so the sample-to-
-            // install window is milliseconds. The marker is
-            // written BEFORE msiexec starts and consumed+
-            // cleared if the spawn fails: writing it after
-            // start raced a deliberate disconnect in between
-            // (clear ran, then the marker landed due), while
-            // write-before + clear-on-spawn-failure +
-            // deliberate-disconnect-consumes closes both
-            // directions.
-            async Task<string?> SampleStateAsync()
+            // Marker gate held across sample -> marker
+            // decision/write -> msiexec spawn, serialized
+            // against deliberate disconnect: either the
+            // disconnect completes first (this sample then
+            // sees DISCONNECTED and clears instead of
+            // writing) or this install start completes
+            // first (the disconnect then consumes+clears
+            // the marker written here and stops the
+            // tunnel). Sampling outside the gate let a
+            // CONNECTED sample write a due marker after a
+            // deliberate disconnect had already cleared
+            // and stopped.
+            await _markerGate.WaitAsync(ct);
+            try
             {
+                // Preserve the pre-update connection state exactly
+                // like the silent path: ask the helper (not the
+                // possibly stale UI copy), sampled inside the
+                // marker gate immediately before the marker
+                // decision. The marker is written BEFORE
+                // msiexec starts and consumed+cleared if the
+                // spawn fails; the gate (not timing) is what
+                // closes the deliberate-disconnect race in
+                // both directions.
+                async Task<string?> SampleStateAsync()
+                {
+                    try
+                    {
+                        var sampled = (await MainWindow.Ipc
+                            .EnsureConnectedAsync(ct)).EngineState;
+                        AppState.Current.ObserveEngineState(sampled);
+                        return sampled;
+                    }
+                    catch
+                    {
+                        // State unknown (helper unreachable):
+                        // explicit choice below -- no new marker,
+                        // and any old due marker is consumed+
+                        // cleared. Guessing "was connected" here
+                        // is how a disconnected user gets auto-
+                        // connected; losing auto-reconnect when
+                        // the helper was merely transiently
+                        // unreachable leaves the GUI relaunched
+                        // in front of the user to reconnect
+                        // manually, which is the safe failure.
+                        return null;
+                    }
+                }
+                var state = await SampleStateAsync();
+                var action = DecidePassiveMarker(state,
+                    preserveReconnectMarker,
+                    ReadDueReconnectMarker()?.Version, asset.Version);
+                markerTouched = true;
+                if (action == PassiveMarkerAction.ClearExisting)
+                    await ClearReconnectMarkersInternalAsync(ct);
+                else
+                    // WriteUserMarker, and PreserveExisting too:
+                    // refreshing the per-user copy restarts the
+                    // 60-minute freshness window at passive-
+                    // install start (the preserved service marker
+                    // was written before the silent attempt and
+                    // could age out during a long passive install,
+                    // losing the reconnect). A write failure is
+                    // safe-direction; the preserved service copy
+                    // may still be due.
+                    WriteUserReconnectMarker(asset.Version);
+                Process? installer;
                 try
                 {
-                    var sampled = (await MainWindow.Ipc
-                        .EnsureConnectedAsync(ct)).EngineState;
-                    AppState.Current.ObserveEngineState(sampled);
-                    return sampled;
+                    installer = Process.Start(
+                        new ProcessStartInfo("msiexec.exe",
+                            $"/i \"{target}\" /passive /norestart")
+                        {
+                            UseShellExecute = true,
+                        });
                 }
                 catch
                 {
-                    // State unknown (helper unreachable):
-                    // explicit choice below -- no new marker,
-                    // and any old due marker is consumed+
-                    // cleared. Guessing "was connected" here
-                    // is how a disconnected user gets auto-
-                    // connected; losing auto-reconnect when
-                    // the helper was merely transiently
-                    // unreachable leaves the GUI relaunched
-                    // in front of the user to reconnect
-                    // manually, which is the safe failure.
-                    return null;
+                    installer = null;
                 }
+                if (installer == null)
+                {
+                    // Install never started: no marker may remain
+                    // due from this attempt (including a preserved
+                    // silent-path marker -- the update attempt is
+                    // over, the tunnel state is whatever it is now
+                    // in front of the user).
+                    await ClearReconnectMarkersInternalAsync(ct);
+                    throw new InvalidOperationException(Tr(
+                        "安装程序未能启动，更新未安装，请重试或从官网手动下载安装",
+                        "The installer could not be started, so the update was not installed. Please retry or download it manually from the official website."));
+                }
+                installerStarted = true;
+                if (action == PassiveMarkerAction.ClearExisting &&
+                    await SampleStateAsync() == "CONNECTED")
+                    // A tunnel came up between the sample and the
+                    // installer start; msiexec is about to drop
+                    // it, so it needs the marker after all.
+                    WriteUserReconnectMarker(asset.Version);
+                long installerStartTicks = 0;
+                try
+                {
+                    installerStartTicks = installer.StartTime.Ticks;
+                }
+                catch { /* relauncher falls back to name check */ }
+                SpawnRelauncher(installer.Id,
+                    Environment.ProcessPath, installerStartTicks);
             }
-            var state = await SampleStateAsync();
-            var action = DecidePassiveMarker(state,
-                preserveReconnectMarker,
-                ReadDueReconnectMarker()?.Version, asset.Version);
-            markerTouched = true;
-            if (action == PassiveMarkerAction.ClearExisting)
-                await ClearReconnectMarkersAsync(ct);
-            else
-                // WriteUserMarker, and PreserveExisting too:
-                // refreshing the per-user copy restarts the
-                // 60-minute freshness window at passive-
-                // install start (the preserved service marker
-                // was written before the silent attempt and
-                // could age out during a long passive install,
-                // losing the reconnect). A write failure is
-                // safe-direction; the preserved service copy
-                // may still be due.
-                WriteUserReconnectMarker(asset.Version);
-            Process? installer;
-            try
-            {
-                installer = Process.Start(
-                    new ProcessStartInfo("msiexec.exe",
-                        $"/i \"{target}\" /passive /norestart")
-                    {
-                        UseShellExecute = true,
-                    });
-            }
-            catch
-            {
-                installer = null;
-            }
-            if (installer == null)
-            {
-                // Install never started: no marker may remain
-                // due from this attempt (including a preserved
-                // silent-path marker -- the update attempt is
-                // over, the tunnel state is whatever it is now
-                // in front of the user).
-                await ClearReconnectMarkersAsync(ct);
-                throw new InvalidOperationException(Tr(
-                    "安装程序未能启动，更新未安装，请重试或从官网手动下载安装",
-                    "The installer could not be started, so the update was not installed. Please retry or download it manually from the official website."));
-            }
-            installerStarted = true;
-            if (action == PassiveMarkerAction.ClearExisting &&
-                await SampleStateAsync() == "CONNECTED")
-                // A tunnel came up between the sample and the
-                // installer start; msiexec is about to drop
-                // it, so it needs the marker after all.
-                WriteUserReconnectMarker(asset.Version);
-            long installerStartTicks = 0;
-            try
-            {
-                installerStartTicks = installer.StartTime.Ticks;
-            }
-            catch { /* relauncher falls back to name check */ }
-            SpawnRelauncher(installer.Id,
-                Environment.ProcessPath, installerStartTicks);
+            finally { _markerGate.Release(); }
         }
         catch
         {
@@ -1269,6 +1433,53 @@ public static class UpdateChecker
             default:
                 return SilentPollAction.Continue;
         }
+    }
+
+    // Shared reentrancy guard for the whole update flow
+    // (silent attempt + passive fallback as one unit). The
+    // two entry points (update dialog/card and the settings
+    // capsule) each had only their own busy flag, so both
+    // could run at once: two silent attempts, or one flow's
+    // passive msiexec racing the other's silent install.
+    private static int _updateFlowActive;
+
+    internal static bool TryEnterUpdateFlow(ref int state) =>
+        Interlocked.CompareExchange(ref state, 1, 0) == 0;
+
+    internal static void ExitUpdateFlow(ref int state) =>
+        Volatile.Write(ref state, 0);
+
+    /// <summary>Outcome of one guarded update flow.
+    /// AlreadyRunning: another flow owns the guard; the
+    /// caller must not treat it as a failure (no failed-
+    /// version suppression). Handled: silent install is
+    /// proceeding. Neither: the passive installer was
+    /// launched.</summary>
+    public sealed record UpdateFlowResult(
+        bool Handled, bool AlreadyRunning);
+
+    /// <summary>Run the full update flow under the shared
+    /// guard: silent service update first, /passive fallback
+    /// only when the silent attempt did not confirm an
+    /// install. Throws with a plain-language message when
+    /// the passive download/verify/launch fails.</summary>
+    public static async Task<UpdateFlowResult> RunUpdateFlowAsync(
+        UpdateAsset asset, Action<string, int> progress,
+        CancellationToken ct = default)
+    {
+        if (!TryEnterUpdateFlow(ref _updateFlowActive))
+            return new UpdateFlowResult(false, true);
+        try
+        {
+            var silent = await TrySilentUpdateAsync(
+                asset, progress, ct);
+            if (silent.Handled)
+                return new UpdateFlowResult(true, false);
+            await DownloadVerifyAndLaunchAsync(asset, progress,
+                ct, silent.PreserveReconnectMarker);
+            return new UpdateFlowResult(false, false);
+        }
+        finally { ExitUpdateFlow(ref _updateFlowActive); }
     }
 
     /// <summary>True silent update: the engine service (already

@@ -570,3 +570,125 @@ func TestMarkerIdentityGuardedWriteAndRestartStates(t *testing.T) {
 		t.Fatalf("future clamp not persisted: %+v", file)
 	}
 }
+
+// P1/P2 regression (round 3): the service marker write is
+// atomic (temp + rename, no torn read, no temp residue) and
+// identity clear is mutually exclusive with writes, so a
+// stale pending clear can never delete a newer cycle's
+// marker; same-generation terminal status is sticky in file
+// and memory.
+func TestMarkerAtomicWriteIdentityClearAndTerminalSticky(t *testing.T) {
+	dir := t.TempDir()
+	svc := New(Deps{CurrentVersion: "0.2.6", Dir: dir})
+
+	if err := svc.writeReconnectMarker("0.2.7"); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+	b, err := os.ReadFile(svc.MarkerPath())
+	if err != nil {
+		t.Fatalf("read marker: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) != 2 || lines[0] != "0.2.7" {
+		t.Fatalf("marker content = %q", b)
+	}
+	firstMs := lines[1]
+	if temps, _ := filepath.Glob(filepath.Join(dir,
+		"update-reconnect-*.tmp")); len(temps) != 0 {
+		t.Fatalf("marker temp residue: %v", temps)
+	}
+
+	// A newer cycle rewrites the marker; the stale identity
+	// clear for the first instance must not delete it.
+	time.Sleep(2 * time.Millisecond)
+	if err := svc.writeReconnectMarker("0.2.8"); err != nil {
+		t.Fatalf("rewrite marker: %v", err)
+	}
+	b, _ = os.ReadFile(svc.MarkerPath())
+	lines = strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) != 2 || lines[0] != "0.2.8" || lines[1] == firstMs {
+		t.Fatalf("rewritten marker = %q", b)
+	}
+	var firstMsInt int64
+	if _, err := fmt.Sscan(firstMs, &firstMsInt); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := svc.ClearReconnectMarkerIf("0.2.7", firstMsInt)
+	if err != nil || cleared {
+		t.Fatalf("stale identity clear: cleared=%v err=%v", cleared, err)
+	}
+	if _, err := os.Stat(svc.MarkerPath()); err != nil {
+		t.Fatal("newer marker deleted by stale identity clear")
+	}
+
+	// Concurrent writers + identity clears: the marker on
+	// disk is always a complete two-line record (never a
+	// torn half-write), whatever the interleaving.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 50; i++ {
+			_ = svc.writeReconnectMarker("0.2.9")
+			_, _ = svc.ClearReconnectMarkerIf("0.2.7", firstMsInt)
+		}
+	}()
+	for i := 0; i < 50; i++ {
+		if b, err := os.ReadFile(svc.MarkerPath()); err == nil {
+			ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+			if len(ls) != 2 || ls[0] == "" || ls[1] == "" {
+				t.Fatalf("torn marker read: %q", b)
+			}
+		}
+	}
+	<-done
+
+	// Same-generation terminal sticky in the file: a late
+	// installing or opposite terminal cannot flip done.
+	dir = t.TempDir()
+	_ = WriteStatusFile(dir, Status{State: "done",
+		Version: "0.2.7", Generation: 10})
+	for _, st := range []Status{
+		{State: "installing", Version: "0.2.7", Generation: 10},
+		{State: "failed", Version: "0.2.7", Generation: 10,
+			Error: "late"},
+	} {
+		wrote, err := WriteStatusFileGuarded(dir, st)
+		if err != nil || wrote {
+			t.Fatalf("terminal flip %s: wrote=%v err=%v",
+				st.State, wrote, err)
+		}
+	}
+	if file, _ := readStatusFile(dir); file.State != "done" {
+		t.Fatalf("terminal status flipped: %+v", file)
+	}
+	// A newer generation may still claim (Start's claim
+	// write itself bypasses the guard under the lock; the
+	// guard must at least not block a newer cycle).
+	wrote, err := WriteStatusFileGuarded(dir, Status{
+		State: "downloading", Version: "0.2.7", Generation: 11})
+	if err != nil || !wrote {
+		t.Fatalf("newer generation claim: wrote=%v err=%v", wrote, err)
+	}
+
+	// Memory: setGen cannot resurrect installing over a
+	// terminal verdict, and failGen adopts the file's done
+	// instead of flipping memory to failed.
+	dir = t.TempDir()
+	svc = New(Deps{CurrentVersion: "0.2.6", Dir: dir})
+	svc.gen = 10
+	svc.status = Status{State: "installing", Version: "0.2.7",
+		Generation: 10}
+	_ = WriteStatusFile(dir, Status{State: "done",
+		Version: "0.2.7", Generation: 10})
+	svc.failGen(10, "0.2.7", fmt.Errorf("spawn boom"))
+	if st := svc.Status(); st.State != "done" {
+		t.Fatalf("failGen flipped done cycle: %+v", st)
+	}
+	if svc.setGen(10, Status{State: "installing",
+		Version: "0.2.7"}) {
+		t.Fatal("setGen resurrected installing over done")
+	}
+	if st := svc.Status(); st.State != "done" {
+		t.Fatalf("status after resurrection attempt: %+v", st)
+	}
+}
