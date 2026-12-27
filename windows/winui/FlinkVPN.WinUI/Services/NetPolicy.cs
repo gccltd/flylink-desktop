@@ -120,7 +120,12 @@ public static class NetPolicy
     /// <summary>Offline single-flight check: concurrent callers
     /// share one execution; a later caller after completion
     /// starts a fresh one.</summary>
-    private static bool SingleFlightSelfTest()
+    private static bool SingleFlightSelfTest() =>
+        // Off the UI thread for the same sync-context reason as
+        // AccountSync.RestoreGateSelfTest.
+        Task.Run(SingleFlightSelfTestCore).GetAwaiter().GetResult();
+
+    private static bool SingleFlightSelfTestCore()
     {
         var flight = new SingleFlight();
         var runs = 0;

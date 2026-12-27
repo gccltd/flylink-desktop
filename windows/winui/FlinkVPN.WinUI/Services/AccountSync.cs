@@ -937,7 +937,13 @@ public static class AccountSync
     /// <summary>Offline restore-gate check: connect queues
     /// while the gate is armed and proceeds once it completes;
     /// an unarmed gate never blocks.</summary>
-    private static bool RestoreGateSelfTest()
+    private static bool RestoreGateSelfTest() =>
+        // Off the UI thread: FLINK_SELFTEST runs on it, and a
+        // synchronous Wait there starves the very continuations
+        // being waited on (CI selftest-exit=3).
+        Task.Run(RestoreGateSelfTestCore).GetAwaiter().GetResult();
+
+    private static bool RestoreGateSelfTestCore()
     {
         CompleteRestoreGate();
         if (RestorePending) return false;
