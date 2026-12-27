@@ -554,7 +554,9 @@ public sealed partial class HomePage : Page
         PowerButton.IsEnabled = false;
         StatusCapsuleText.Text = disconnecting
             ? Tr("断开中…", "Disconnecting…")
-            : Tr("连接中…", "Connecting…");
+            : AccountSync.RestorePending
+                ? Tr("正在恢复登录…", "Restoring sign-in…")
+                : Tr("连接中…", "Connecting…");
         StatusDot.Fill = new SolidColorBrush(
             Windows.UI.Color.FromArgb(255, 0xD9, 0x7A, 0x06));
         SetRingSpinning(true);

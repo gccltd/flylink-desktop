@@ -205,9 +205,12 @@ public sealed partial class SettingsPage : Page
     private bool _updateBusy;
 
     /// <summary>Check once and paint the capsule with the
-    /// three-state result. Failure shows 检查失败，点击重试
-    /// (with the reason in a toast), never 已是最新版本.</summary>
-    private async Task RefreshUpdateStateAsync()
+    /// three-state result. Failure shows 检查失败，点击重试,
+    /// never 已是最新版本. The automatic on-entry check is
+    /// throttled (cached result) and silent -- no global toast
+    /// for a check the user did not ask for; only a manual
+    /// click forces a fresh check and surfaces the reason.</summary>
+    private async Task RefreshUpdateStateAsync(bool manual = false)
     {
         if (_updateBusy) return;
         _updateBusy = true;
@@ -216,7 +219,7 @@ public sealed partial class SettingsPage : Page
         RefreshUpdateButtonText();
         try
         {
-            var result = await UpdateChecker.CheckAsync();
+            var result = await UpdateChecker.CheckAsync(force: manual);
             switch (result.State)
             {
                 case UpdateChecker.UpdateCheckState.Available
@@ -236,7 +239,7 @@ public sealed partial class SettingsPage : Page
                     _availableUpdate = null;
                     _updateState = UpdateCapsuleState.Failed;
                     RefreshUpdateButtonText();
-                    if (!string.IsNullOrEmpty(result.Error))
+                    if (manual && !string.IsNullOrEmpty(result.Error))
                         MainWindow.ShowToast(InfoBarSeverity.Warning, Tr(
                             $"检查更新失败（{result.Error}），请稍后重试。",
                             $"Update check failed ({result.Error}). "
@@ -259,7 +262,7 @@ public sealed partial class SettingsPage : Page
         // available update proceeds to install in this click.
         if (_availableUpdate == null)
         {
-            await RefreshUpdateStateAsync();
+            await RefreshUpdateStateAsync(manual: true);
             if (_availableUpdate == null) return;
         }
         var asset = _availableUpdate;

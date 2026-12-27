@@ -33,6 +33,10 @@ public static class GrantConnect
 
     private static async Task<string> ConnectLockedAsync(CancellationToken ct)
     {
+        // Cold start: queue behind session restore+sync instead
+        // of racing it with a half-restored identity (the GUI is
+        // clickable before restore settles).
+        await AccountSync.WaitForRestoreGateAsync(ct);
         var state = AppState.Current;
         var ipc = MainWindow.Ipc;
         if (!ipc.IsConnected)
@@ -83,14 +87,51 @@ public static class GrantConnect
 
     private static bool IsSwitchable(Exception ex)
     {
+        // Account-level refusals are not node problems: trying
+        // the next candidate repeats the same refusal (and, for
+        // entitlement errors, used to burn through every
+        // candidate before telling the user).
+        if (ex is GrantHttpException grant)
+            return grant.Code is not (
+                "ENTITLEMENT_EXPIRED" or "SUBSCRIPTION_EXPIRED" or
+                "PLAN_EXPIRED" or "GRANT_ENTITLEMENT_EXPIRED" or
+                "TRAFFIC_EXHAUSTED" or "QUOTA_EXHAUSTED" or
+                "ENTITLEMENT_EXHAUSTED" or "GRANT_TRAFFIC_EXHAUSTED" or
+                "NODE_NOT_ENTITLED" or "ACCOUNT_DISABLED" or
+                "ACCOUNT_SUSPENDED" or "DEVICE_LIMIT_EXCEEDED" or
+                "DEVICE_LIMIT" or "MAX_DEVICES_EXCEEDED" or
+                "unauthorized" or "desktop_login_invalid");
+        // Identity switched mid-connect: switching candidates
+        // would connect the new identity to a node chosen for
+        // the old one. Fail and let the user tap again.
+        if (AccountSync.IsStaleGeneration(ex)) return false;
         var m = ex.Message;
         return !(m.Contains("NOT_SIGNED_IN") || m.Contains("登录已过期")
             || m.Contains("sign-in has expired")
+            || m.Contains("SESSION_RESTORING")
             || m.Contains("SPLIT_MODE")
             || m.Contains("KILL_SWITCH") || m.Contains("OTHER_TUN")
             || m.Contains("ENGINE_BINARY") || m.Contains("NO_NODE")
             || m.Contains("LOCAL_NODE_VANISHED"));
     }
+
+    /// <summary>Codes where one fresh challenge + grant attempt
+    /// is the right retry (challenge claimed/expired, grant
+    /// replay window passed, config projection transiently
+    /// unavailable).</summary>
+    internal static bool IsFreshRetryCode(string code) => code is
+        "CHALLENGE_REPLAY" or "CHALLENGE_EXPIRED" or
+        "GRANT_EXPIRED" or "IDEMPOTENCY_CONFLICT" or
+        "GRANT_CONFIG_UNAVAILABLE";
+
+    /// <summary>Codes where local plan/node state may simply be
+    /// stale: sync once, then retry the same node once.</summary>
+    internal static bool IsSyncRetryCode(string code) => code is
+        "ENTITLEMENT_EXPIRED" or "SUBSCRIPTION_EXPIRED" or
+        "PLAN_EXPIRED" or "GRANT_ENTITLEMENT_EXPIRED" or
+        "TRAFFIC_EXHAUSTED" or "QUOTA_EXHAUSTED" or
+        "ENTITLEMENT_EXHAUSTED" or "GRANT_TRAFFIC_EXHAUSTED" or
+        "NODE_NOT_ENTITLED";
 
     private static int LatencyMs(AppState.NodeItem n) =>
         int.TryParse(n.Latency.Replace("ms", "").Trim(), out var ms)
@@ -139,6 +180,22 @@ public static class GrantConnect
             string.IsNullOrEmpty(state.AccessToken))
             throw new InvalidOperationException(
                 Tr("还不能连接：登录已过期，请重新登录。(unauthorized)", "Can't connect yet: your sign-in has expired. Please sign in again (unauthorized)."));
+        // Stale plan/node state syncs before granting, so a plan
+        // bought/renewed elsewhere (or a cold start) does not
+        // meet a stale ENTITLEMENT/NODE refusal. A sync network
+        // failure does not block connecting with known nodes.
+        if (AccountSync.SyncIsStale)
+        {
+            try { await AccountSync.SyncAsync(ct); }
+            catch (Exception ex) when (
+                state.Nodes.Any(n => !n.Info) &&
+                !AccountSync.IsStaleGeneration(ex) &&
+                !ex.Message.Contains("登录已过期") &&
+                !ex.Message.Contains("sign-in has expired"))
+            {
+                DiagLog.Write("connect.presync", "SYNC_FAILED_CONTINUE");
+            }
+        }
         var node = state.Nodes.FirstOrDefault(n => n.Id == state.SelectedNodeId)
             ?? state.Nodes.FirstOrDefault(n => !n.Info);
         if (node == null || node.Info)
@@ -169,6 +226,8 @@ public static class GrantConnect
         // "登录已过期" message.
         var deviceRetried = false;
         var authRetried = false;
+        var freshRetried = false;
+        var syncRetried = false;
         while (true)
         {
             try
@@ -211,11 +270,46 @@ public static class GrantConnect
                 deviceId = null;
             }
             catch (GrantHttpException ex) when (!authRetried &&
-                ex.Status == 401)
+                ex.Status == 401 && IsAuthCode(ex.Code))
             {
                 authRetried = true;
                 if (!await AccountSync.TryRefreshAccessTokenAsync(ct))
                     throw;
+            }
+            catch (GrantHttpException ex) when (!freshRetried &&
+                IsFreshRetryCode(ex.Code))
+            {
+                // Challenge/grant expired or already claimed:
+                // one retry with a fresh challenge (the loop
+                // re-challenges and mints a new idempotency key).
+                freshRetried = true;
+                DiagLog.Write("connect.grant", ex.Code);
+            }
+            catch (GrantHttpException ex) when (!syncRetried &&
+                IsSyncRetryCode(ex.Code))
+            {
+                // Plan/node refusal may be stale local state:
+                // sync once and retry the same node once instead
+                // of switching candidates or giving up.
+                syncRetried = true;
+                DiagLog.Write("connect.grant", ex.Code);
+                try { await AccountSync.SyncAsync(ct); }
+                catch (Exception syncEx) when (
+                    AccountSync.IsStaleGeneration(syncEx))
+                {
+                    // Identity changed during the sync: surface
+                    // that, not the old identity's entitlement
+                    // refusal.
+                    throw;
+                }
+                catch { throw ex; }
+                var refreshed = state.Nodes.FirstOrDefault(
+                    n => n.Id == node.Id);
+                if (refreshed == null || refreshed.Info)
+                    throw ex;
+                node = refreshed;
+                nodeId = string.IsNullOrEmpty(node.GrantNodeId)
+                    ? node.Id : node.GrantNodeId;
             }
         }
     }
@@ -434,7 +528,8 @@ public static class GrantConnect
     private static async Task<JsonElement> PostAsync(string path, string token,
         object body, string? idempotency, CancellationToken ct)
     {
-        async Task<HttpResponseMessage> Send(HttpClient client)
+        async Task<HttpResponseMessage> Send(HttpClient client,
+            TimeSpan budget)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, GrantOrigin + path);
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -444,16 +539,39 @@ public static class GrantConnect
             req.Content = new StringContent(JsonSerializer.Serialize(body),
                 Encoding.UTF8, "application/json");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            timeout.CancelAfter(budget);
             return await client.SendAsync(req, timeout.Token);
         }
+        // Proxy leg capped at 3s (was a 20s hang behind a dead
+        // proxy), then direct. Resubmission rules mirror
+        // AccountSync: with an idempotency key the exact replay
+        // is safe (backend returns the same grant); without one
+        // (device register) only a provably-undelivered proxy
+        // failure may fall back.
         HttpResponseMessage resp;
-        try { resp = await Send(HttpProxy); }
-        catch (HttpRequestException)
+        try { resp = await Send(HttpProxy, TimeSpan.FromSeconds(3)); }
+        catch (OperationCanceledException)
+            when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
         {
-            try { resp = await Send(HttpDirect); }
-            catch { throw new GrantHttpException("GRANT_SERVICE_UNREACHABLE",
-                Tr("连接失败：授权服务暂时无法连接。(GRANT_SERVICE_UNREACHABLE)", "Connection failed: the authorization service is temporarily unreachable (GRANT_SERVICE_UNREACHABLE).")); }
+            if (idempotency == null &&
+                !NetPolicy.ProvablyNotDelivered(ex))
+                throw new GrantHttpException(
+                    "GRANT_SERVICE_UNREACHABLE",
+                    NetPolicy.Describe(
+                        NetPolicy.Classify(ex, viaProxy: true)));
+            try { resp = await Send(HttpDirect, TimeSpan.FromSeconds(20)); }
+            catch (OperationCanceledException)
+                when (ct.IsCancellationRequested) { throw; }
+            catch (Exception directEx)
+            {
+                DiagLog.Write("connect.grant.http",
+                    NetPolicy.Classify(directEx, false).ToString());
+                throw new GrantHttpException(
+                    "GRANT_SERVICE_UNREACHABLE",
+                    NetPolicy.Describe(
+                        NetPolicy.Classify(directEx, viaProxy: false)));
+            }
         }
         using (resp)
         {
@@ -467,6 +585,7 @@ public static class GrantConnect
             {
                 var code = GetString(root, "error", "code") ?? GetString(root, "code")
                     ?? $"HTTP_{(int)resp.StatusCode}";
+                DiagLog.Write("connect.grant", code);
                 throw new GrantHttpException(code,
                     MapError((int)resp.StatusCode, code),
                     (int)resp.StatusCode);
@@ -475,22 +594,107 @@ public static class GrantConnect
         }
     }
 
-    private static string MapError(int status, string code)
+    /// <summary>Auth codes that mean the access token itself was
+    /// rejected (refresh-and-retry applies). A 401 carrying any
+    /// other code is mapped by that code, not as 登录已过期.</summary>
+    internal static bool IsAuthCode(string code) => code is
+        "unauthorized" or "desktop_login_invalid" or
+        "TOKEN_EXPIRED" or "SESSION_EXPIRED" or "HTTP_401";
+
+    /// <summary>Code first, status second. ENTITLEMENT_EXPIRED
+    /// covers no-plan / not-yet-active / expired / inactive on
+    /// the backend, so the copy must not assert 到期 alone. It
+    /// also must not claim 已同步确认: this message is built
+    /// before any sync-retry runs, and when that sync itself
+    /// fails the original refusal is what surfaces. Raw
+    /// English codes go to the local diag log, not the UI.</summary>
+    internal static string MapError(int status, string code)
     {
-        if (status == 401) return Tr($"还不能连接：登录已过期，请重新登录。({code})", $"Can't connect yet: your sign-in has expired. Please sign in again ({code}).");
+        if (IsAuthCode(code))
+            return Tr("还不能连接：登录已过期，请重新登录。",
+                "Can't connect yet: your sign-in has expired. Please sign in again.");
         return code switch
         {
             "ENTITLEMENT_EXPIRED" or "SUBSCRIPTION_EXPIRED" or "PLAN_EXPIRED"
-                or "GRANT_ENTITLEMENT_EXPIRED" => Tr($"还不能连接：套餐已到期。({code})", $"Can't connect yet: your plan has expired ({code})."),
+                or "GRANT_ENTITLEMENT_EXPIRED" => Tr(
+                    "还不能连接：套餐未生效或已到期，请到用户中心查看套餐状态。",
+                    "Can't connect yet: your plan is not active yet or has expired. Check your plan in the user center."),
             "TRAFFIC_EXHAUSTED" or "QUOTA_EXHAUSTED" or "ENTITLEMENT_EXHAUSTED"
-                or "GRANT_TRAFFIC_EXHAUSTED" => Tr($"还不能连接：流量已用完。({code})", $"Can't connect yet: your data allowance is used up ({code})."),
+                or "GRANT_TRAFFIC_EXHAUSTED" => Tr(
+                    "还不能连接：套餐流量已用完，请到用户中心确认。",
+                    "Can't connect yet: your plan data is used up. Check it in the user center."),
             "DEVICE_LIMIT_EXCEEDED" or "DEVICE_LIMIT" or "MAX_DEVICES_EXCEEDED"
-                => Tr($"还不能连接：设备数量已达上限。({code})", $"Can't connect yet: the device limit has been reached ({code})."),
-            "ACCOUNT_DISABLED" or "ACCOUNT_SUSPENDED" => Tr($"还不能连接：账户已被停用。({code})", $"Can't connect yet: this account has been disabled ({code})."),
-            "NODE_NOT_ENTITLED" => Tr($"还不能连接：当前套餐不包含这个节点。({code})", $"Can't connect yet: your current plan does not include this node ({code})."),
-            _ when status >= 500 => Tr($"连接失败：授权服务暂时不可用。({code})", $"Connection failed: the authorization service is temporarily unavailable ({code})."),
-            _ => Tr($"连接失败，请重试。({code})", $"Connection failed. Please try again ({code})."),
+                => Tr("还不能连接：设备数量已达上限。",
+                    "Can't connect yet: the device limit has been reached."),
+            "ACCOUNT_DISABLED" or "ACCOUNT_SUSPENDED" => Tr(
+                "还不能连接：账户已被停用，请联系客服确认。",
+                "Can't connect yet: this account has been disabled. Please contact support."),
+            "NODE_NOT_ENTITLED" => Tr(
+                "还不能连接：当前套餐不包含这个节点，请换一个节点或到用户中心查看套餐。",
+                "Can't connect yet: your current plan does not include this node. Choose another node or check your plan in the user center."),
+            "DEVICE_NOT_REGISTERED" or "DEVICE_UNKNOWN" or
+            "DEVICE_UNREGISTERED" => Tr(
+                "还不能连接：设备尚未注册，请重试。",
+                "Can't connect yet: this device is not registered yet. Please try again."),
+            "DEVICE_PROOF_INVALID" => Tr(
+                "连接失败：设备校验未通过，请重试。",
+                "Connection failed: device verification did not pass. Please try again."),
+            "CHALLENGE_REPLAY" or "CHALLENGE_EXPIRED" or
+            "GRANT_EXPIRED" or "IDEMPOTENCY_CONFLICT" => Tr(
+                "连接验证已过期，请重新点连接。",
+                "Connection verification has expired. Please tap Connect again."),
+            "GRANT_CONFIG_UNAVAILABLE" or
+            "GRANT_SERVICE_UNAVAILABLE" => Tr(
+                "连接失败：授权服务暂时不可用，请稍后重试。",
+                "Connection failed: the authorization service is temporarily unavailable. Please try again later."),
+            "GRANT_REQUEST_INVALID" or "CONFIG_HASH_MISMATCH" => Tr(
+                "连接失败：连接请求未通过校验，请重试。",
+                "Connection failed: the connection request did not pass validation. Please try again."),
+            _ when status == 401 => Tr(
+                "还不能连接：登录已过期，请重新登录。",
+                "Can't connect yet: your sign-in has expired. Please sign in again."),
+            _ when status >= 500 => Tr(
+                "连接失败：授权服务暂时不可用，请稍后重试。",
+                "Connection failed: the authorization service is temporarily unavailable. Please try again later."),
+            _ => Tr("连接失败，请重试。",
+                "Connection failed. Please try again."),
         };
+    }
+
+    /// <summary>Offline error-mapping checks (FLINK_SELFTEST):
+    /// code beats status, entitlement copy does not assert
+    /// expiry alone, raw codes never reach the message, and the
+    /// fresh/sync retry code sets stay disjoint.</summary>
+    public static bool SelfTest()
+    {
+        var entitlement = MapError(401, "ENTITLEMENT_EXPIRED");
+        var node = MapError(403, "NODE_NOT_ENTITLED");
+        var auth = MapError(401, "unauthorized");
+        var unknown = MapError(400, "SOME_NEW_CODE");
+        return entitlement.Contains("未生效或已到期") ||
+                entitlement.Contains("not active yet or has expired")
+            ? !entitlement.Contains("ENTITLEMENT")
+                && !entitlement.Contains("已同步确认")
+                && !entitlement.Contains("synced to confirm")
+                && !node.Contains("NODE_NOT_ENTITLED")
+                && !node.Contains("已同步确认")
+                && !node.Contains("synced to confirm")
+                && (auth.Contains("登录已过期") ||
+                    auth.Contains("sign-in has expired"))
+                && !unknown.Contains("SOME_NEW_CODE")
+                && IsAuthCode("unauthorized")
+                && !IsAuthCode("ENTITLEMENT_EXPIRED")
+                && IsFreshRetryCode("CHALLENGE_REPLAY")
+                && IsFreshRetryCode("GRANT_EXPIRED")
+                && IsSyncRetryCode("NODE_NOT_ENTITLED")
+                && IsSyncRetryCode("ENTITLEMENT_EXPIRED")
+                && !IsFreshRetryCode("NODE_NOT_ENTITLED")
+                && !IsSyncRetryCode("CHALLENGE_REPLAY")
+                && !IsSwitchable(new GrantHttpException(
+                    "NODE_NOT_ENTITLED", node))
+                && IsSwitchable(new GrantHttpException(
+                    "GRANT_CONFIG_UNAVAILABLE", "x"))
+            : false;
     }
 
     private static async Task<string> RegisterAsync(string token, DeviceKey key, CancellationToken ct)

@@ -33,7 +33,8 @@ public partial class App : Application
     {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLINK_SELFTEST")))
             Environment.Exit(AccountSync.SrpSelfTest() && SubLinkLocal.SelfTest()
-                && UpdateChecker.SelfTest() && AppState.SelfTest() ? 0 : 3);
+                && UpdateChecker.SelfTest() && AppState.SelfTest()
+                && GrantConnect.SelfTest() ? 0 : 3);
         if (string.IsNullOrEmpty(
                 Environment.GetEnvironmentVariable("FLINK_CAPTURE"))
             && !ClaimSingleInstance())
@@ -45,6 +46,14 @@ public partial class App : Application
         if (string.IsNullOrEmpty(
                 Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
             UpdateChecker.ApplyUpdateOutcomeSuppression();
+        // Arm the restore gate before the window is clickable:
+        // connect queues behind restore+sync (恢复中) instead of
+        // racing a half-restored identity.
+        if (string.IsNullOrEmpty(
+                Environment.GetEnvironmentVariable("FLINK_CAPTURE"))
+            && string.IsNullOrEmpty(
+                Environment.GetEnvironmentVariable("FLINK_KEEP_HOME")))
+            AccountSync.BeginRestoreGate();
         _window = new MainWindow();
         ApplyTheme(Environment.GetEnvironmentVariable("FLINK_CAPTURE_THEME")
             ?? SettingsStore.Current.Theme);
@@ -266,28 +275,71 @@ public partial class App : Application
         // it, previous GUI died, update relaunched us) must
         // paint as connected even when sign-in restore is
         // slow or fails.
-        await PollEngineStateAsync();
         bool restored;
-        try { restored = await AccountSync.RestoreAsync(); }
-        catch { restored = false; }
-        if (!restored)
-        {
-            // Keep any due reconnect marker: it is evaluated
-            // again (and expires) on the next launch instead
-            // of being silently dropped with the tunnel state.
-            _window?.ShowLogin();
-            return;
-        }
-        _window?.RefreshFooter();
         try
         {
-            await AccountSync.SyncAsync();
+            await PollEngineStateAsync();
+            try { restored = await AccountSync.RestoreAsync(); }
+            catch { restored = false; }
+            if (!restored)
+            {
+                // Network/service failure keeps the saved
+                // sign-in: say so plainly instead of implying
+                // expiry. True expiry and no-session stay quiet
+                // on the login page (restore button / fresh
+                // sign-in there).
+                if (AccountSync.LastRestoreFailure ==
+                        AccountSync.RestoreFailure.Network)
+                    MainWindow.ShowToast(
+                        Microsoft.UI.Xaml.Controls
+                            .InfoBarSeverity.Warning,
+                        SettingsStore.Tr(
+                            "网络连接失败，登录状态已保留，联网后点“恢复登录”重试。",
+                            "Network connection failed. Your sign-in is kept; tap Restore sign-in once you are back online."));
+                else if (AccountSync.LastRestoreFailure ==
+                        AccountSync.RestoreFailure.Service)
+                    MainWindow.ShowToast(
+                        Microsoft.UI.Xaml.Controls
+                            .InfoBarSeverity.Warning,
+                        SettingsStore.Tr(
+                            "服务暂时不可用或操作太频繁，登录状态已保留，请稍后点“恢复登录”重试。",
+                            "The service is temporarily unavailable or rate-limited. Your sign-in is kept; tap Restore sign-in again later."));
+                // Superseded: the user signed out or signed in
+                // as someone else while restore was in flight.
+                // Bouncing a now-signed-in user to the login
+                // page would be wrong; a signed-out user still
+                // lands there.
+                if (AccountSync.LastRestoreFailure ==
+                        AccountSync.RestoreFailure.Superseded &&
+                    AppState.Current.IsSignedIn)
+                {
+                    _window?.RefreshFooter();
+                    return;
+                }
+                // Keep any due reconnect marker: it is evaluated
+                // again (and expires) on the next launch instead
+                // of being silently dropped with the tunnel state.
+                _window?.ShowLogin();
+                return;
+            }
             _window?.RefreshFooter();
+            try
+            {
+                await AccountSync.SyncAsync();
+                _window?.RefreshFooter();
+            }
+            catch
+            {
+                // Sync failure must not strand a live-tunnel
+                // restore or bounce a signed-in user to login.
+            }
         }
-        catch
+        finally
         {
-            // Sync failure must not strand a live-tunnel
-            // restore or bounce a signed-in user to login.
+            // Gate covers restore+sync only: complete it before
+            // the auto-connect below so that path (and any user
+            // connect queued behind us) proceeds.
+            AccountSync.CompleteRestoreGate();
         }
         var marker = UpdateChecker.ReadDueReconnectMarker();
         // Failed-version suppression was already applied
