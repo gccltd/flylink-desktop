@@ -650,15 +650,15 @@ func (s *Service) failGen(gen int64, version string, err error) {
 		st.StartedAtMs = s.status.StartedAtMs
 	}
 	s.mu.Unlock()
-	if !s.setGen(gen, st) {
-		return
-	}
-	// Persist the outcome (generation-guarded): after a
-	// service restart the status file is the only record,
-	// and a stale "installing" file (spawn-watchdog
-	// failure) would otherwise read as an install that
-	// never finishes.
+	// Persist the outcome (generation-guarded) BEFORE the
+	// in-memory transition, so a poll that observes
+	// "failed" never races a status file that still says
+	// "installing": after a service restart the file is
+	// the only record, and a stale installing file
+	// (spawn-watchdog failure) would otherwise read as an
+	// install that never finishes.
 	_, _ = WriteStatusFileGuarded(s.deps.Dir, st)
+	s.setGen(gen, st)
 }
 
 // ReconnectMarkerContent is the marker format the GUI parses:
