@@ -40,12 +40,18 @@
 # ICE77; Execute="commit" still runs it only after the install
 # script succeeds) runs the helper's
 # launch-gui verb (SYSTEM -> console-session user token, never
-# elevated, never session 0). Suppression: silent installs never
-# launch (UILevel=2 for /quiet, so CI is covered by default) and
-# FLYLINK_LAUNCH_AFTER_INSTALL=0 suppresses any install
-# explicitly. Uninstall/major-upgrade removal never launches
-# (NOT REMOVE). Return="ignore": a launch failure can never roll
-# the install back.
+# elevated, never session 0). Suppression: the verb receives
+# [UILevel] and gates itself -- interactive installs launch,
+# silent installs (UILevel=2, /quiet) launch only when a fresh
+# "installing" update status proves this is the update
+# watchdog's msiexec (its own relaunch derived a nonexistent
+# Engine\FlyLink.exe path in v0.2.10, so the MSI commit action,
+# which knows [INSTALLFOLDER]FlyLink.exe, must not stay silent
+# for updates; CI /quiet installs have no such status and still
+# launch nothing). FLYLINK_LAUNCH_AFTER_INSTALL=0 suppresses
+# any install explicitly. Uninstall/major-upgrade removal never
+# launches (NOT REMOVE). Return="ignore": a launch failure can
+# never roll the install back.
 #
 # deferred, elevated custom action then runs the helper's
 # apply-grant-keys-url verb, which re-validates the URL and writes it
@@ -192,9 +198,10 @@ $wxs = @"
          elevated deferred phase. Empty = production grant-keys. -->
     <Property Id="FLYLINK_GRANT_KEYS_URL" Secure="yes" />
     <!-- Launch the main window after install (default on for
-         interactive installs; =0 suppresses, /quiet never
-         launches via the UILevel condition). Secure so the
-         value survives into the commit phase. -->
+         interactive installs and silent update installs; =0
+         suppresses; the launch-gui verb applies the UILevel
+         gate). Secure so the value survives into the commit
+         phase. -->
     <Property Id="FLYLINK_LAUNCH_AFTER_INSTALL" Secure="yes" Value="1" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
@@ -268,7 +275,7 @@ $($componentRefs.ToString())
          BinaryKey (embedded copy) so the action does not depend
          on installed-file state. -->
     <CustomAction Id="LaunchFlyLinkGui" BinaryKey="EngineBinary"
-        ExeCommand="service launch-gui &quot;[INSTALLFOLDER]FlyLink.exe&quot;"
+        ExeCommand="service launch-gui &quot;[INSTALLFOLDER]FlyLink.exe&quot; [UILevel]"
         Execute="commit" Impersonate="no" Return="ignore" />
     <CustomAction Id="ApplyGrantKeysUrl" FileKey="$engineFileId"
         ExeCommand="service apply-grant-keys-url &quot;[FLYLINK_GRANT_KEYS_URL]&quot;"
@@ -283,13 +290,17 @@ $($componentRefs.ToString())
       <Custom Action="CaptureInstallUserElevated" After="CaptureInstallUser">NOT REMOVE</Custom>
       <Custom Action="ApplyGrantKeysUrl" After="InstallServices">FLYLINK_GRANT_KEYS_URL AND NOT REMOVE</Custom>
       <Custom Action="EnsureEngineRunning" After="StartServices">NOT REMOVE</Custom>
-      <!-- UILevel: 2=/quiet (silent/CI, never launch),
-           3=/passive (capsule update, relaunch to foreground),
-           5=full UI (manual double-click, launch).
+      <!-- UILevel: 2=/quiet (silent; verb launches only for a
+           fresh installing update status, so CI launches
+           nothing but the watchdog's silent update relaunches
+           the GUI), 3=/passive (capsule update, relaunch to
+           foreground), 5=full UI (manual double-click, launch).
+           The verb receives [UILevel] and applies the gate;
+           FLYLINK_LAUNCH_AFTER_INSTALL=0 still suppresses here.
            Before InstallFinalize satisfies ICE77 for the commit
            action; commit execution still happens only after the
            install completes successfully. -->
-      <Custom Action="LaunchFlyLinkGui" Before="InstallFinalize">NOT REMOVE AND FLYLINK_LAUNCH_AFTER_INSTALL&lt;&gt;"0" AND UILevel&gt;2</Custom>
+      <Custom Action="LaunchFlyLinkGui" Before="InstallFinalize">NOT REMOVE AND FLYLINK_LAUNCH_AFTER_INSTALL&lt;&gt;"0"</Custom>
     </InstallExecuteSequence>
     <UIRef Id="WixUI_Minimal" />
   </Product>

@@ -446,6 +446,8 @@ public static class AccountSync
         s.Nodes.Clear();
         s.SelectedNodeId = "";
         s.SelectedNodeName = Tr("自动推荐", "Auto (recommended)");
+        SettingsStore.Current.SelectedNodeName = "";
+        SettingsStore.Save();
         s.SelectedProtocol = "";
     }
 
@@ -800,6 +802,8 @@ public static class AccountSync
             AppState.Current.Nodes.Clear();
             AppState.Current.SelectedNodeId = "";
             AppState.Current.SelectedNodeName = Tr("自动推荐", "Auto (recommended)");
+            SettingsStore.Current.SelectedNodeName = "";
+            SettingsStore.Save();
             AppState.Current.SelectedProtocol = "";
             if (previousKind == "web" &&
                 !string.IsNullOrEmpty(previousRefresh) &&
@@ -2195,12 +2199,22 @@ public static class AccountSync
             state.SelectedNodeId = selected.Id;
             state.SelectedNodeName = selected.Name;
             state.SelectedProtocol = selected.Protocol.ToLowerInvariant();
+            if (SettingsStore.Current.SelectedNodeName != selected.Name)
+            {
+                SettingsStore.Current.SelectedNodeName = selected.Name;
+                SettingsStore.Save();
+            }
         }
         else
         {
             state.SelectedNodeId = "";
             state.SelectedNodeName = Tr("自动推荐", "Auto (recommended)");
             state.SelectedProtocol = "";
+            if (SettingsStore.Current.SelectedNodeName != "")
+            {
+                SettingsStore.Current.SelectedNodeName = "";
+                SettingsStore.Save();
+            }
         }
     }
 
@@ -2417,6 +2431,7 @@ public static class AccountSync
         _accessTokenExpiresAt = null;
         s.Nodes.Clear(); s.SyncState = "未同步"; s.LastSync = null;
         s.SelectedNodeId = ""; s.SelectedNodeName = Tr("自动推荐", "Auto (recommended)");
+        SettingsStore.Current.SelectedNodeName = ""; SettingsStore.Save();
         s.SelectedProtocol = "";
         s.PlanName = Tr("暂无套餐", "No plan"); s.PlanState = "—";
         s.TotalGb = 0; s.RemainingGb = 0;

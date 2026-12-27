@@ -22,10 +22,12 @@ var version = "0.2.0"
 
 func buildUpdater(cfg config, rt *helperRuntime) *update.Service {
 	dir := filepath.Join(cfg.stateDir, "update")
-	gui := ""
-	if rt.paths.installDir != "" {
-		gui = filepath.Join(rt.paths.installDir, "FlyLink.exe")
-	}
+	// rt.paths.gui, not installDir\FlyLink.exe: production
+	// installDir is <install>\Engine (no FLYLINK_INSTALL_DIR),
+	// so the plain join pointed the watchdog at the
+	// nonexistent Engine\FlyLink.exe and the GUI never
+	// relaunched after a silent update (v0.2.10 acceptance).
+	gui := rt.paths.gui
 	return update.New(update.Deps{
 		CurrentVersion: version,
 		Dir:            dir,
@@ -215,6 +217,14 @@ func confirmGuiAlive(pid int, guiPath string) bool {
 // marker so the state stays recoverable (manual retry /
 // next launch reconnect) instead of half-cleaned.
 func runUpdateWatchdog(msiPath, guiPath string) error {
+	// Repair the pre-fix derivation (<install>\Engine\
+	// FlyLink.exe) if an older service handed it to us; the
+	// GUI it names does not exist, its parent sibling does.
+	if fixed := correctGuiPath(guiPath, nil); fixed != guiPath {
+		serviceLog("update-watch: gui path %q does not exist, "+
+			"using %q", guiPath, fixed)
+		guiPath = fixed
+	}
 	dir := filepath.Dir(msiPath)
 	version := versionFromMsiName(msiPath)
 	generation := generationFromMsiName(msiPath)

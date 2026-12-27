@@ -69,8 +69,31 @@ func parseArgs(args []string) (cliAction, error) {
 		args[2] != "" {
 		return cliAction{verb: args[1], arg: args[2]}, nil
 	}
-	return cliAction{}, fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user|kill-gui|ensure-running|capture-user-for <account>|apply-grant-keys-url <url|--clear>|launch-gui <FlyLink.exe path>] " +
+	// launch-gui with the MSI UILevel as second argument: the
+	// commit action passes [UILevel] so the verb itself can
+	// tell an interactive install (launch) from a silent one
+	// (launch only when this install is the update watchdog's
+	// msiexec -- see shouldLaunchGuiAfterInstall). Digits only;
+	// anything else is rejected like any other stray arg.
+	if len(args) == 4 && args[0] == "service" &&
+		args[1] == "launch-gui" && args[2] != "" &&
+		isAllDigits(args[3]) {
+		return cliAction{verb: args[1], arg: args[2], arg2: args[3]}, nil
+	}
+	return cliAction{}, fmt.Errorf("usage: flylink-engine [service install|uninstall|start|stop|status|capture-user|kill-gui|ensure-running|capture-user-for <account>|apply-grant-keys-url <url|--clear>|launch-gui <FlyLink.exe path> [UILevel]] " +
 		"(no other args; config is environment-only)")
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // grantKeysURLEnvKey is the service Environment entry the MSI

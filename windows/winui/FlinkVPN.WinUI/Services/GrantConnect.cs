@@ -256,6 +256,11 @@ public static class GrantConnect
                     }
                     state.SelectedNodeId = node.Id;
                     state.SelectedNodeName = node.Name;
+                    if (SettingsStore.Current.SelectedNodeName != node.Name)
+                    {
+                        SettingsStore.Current.SelectedNodeName = node.Name;
+                        SettingsStore.Save();
+                    }
                     state.SelectedProtocol = node.Protocol.ToLowerInvariant();
                     state.ObserveEngineState("CONNECTED");
                     return "CONNECTED";
@@ -364,6 +369,11 @@ public static class GrantConnect
             }
             state.SelectedNodeId = node.Id;
             state.SelectedNodeName = node.Name;
+            if (SettingsStore.Current.SelectedNodeName != node.Name)
+            {
+                SettingsStore.Current.SelectedNodeName = node.Name;
+                SettingsStore.Save();
+            }
             state.SelectedProtocol = node.Protocol.ToLowerInvariant();
             state.ObserveEngineState("CONNECTED");
             return "CONNECTED";
