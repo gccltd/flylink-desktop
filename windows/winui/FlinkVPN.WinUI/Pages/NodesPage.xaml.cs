@@ -111,7 +111,7 @@ public sealed partial class NodesPage : Page
             // Pre-Loaded default so an English UI never flashes
             // the XAML Chinese placeholder; Bind() overwrites
             // with the real selection on Loaded.
-            SelectedName.Text = Tr("自动推荐", "Auto (recommended)");
+            SelectedName.Text = AppState.Current.SelectedNodeName;
             return;
         }
         Bind();
@@ -145,7 +145,9 @@ public sealed partial class NodesPage : Page
             SelectedName.Text = sel.Name;
             NodeList.SelectedItem = items.FirstOrDefault(n => n.Id == sel.Id);
         }
-        else SelectedName.Text = Tr("自动推荐", "Auto (recommended)");
+        // Nodes not synced yet: keep the persisted/selected
+        // name instead of flashing 自动推荐 on cold start.
+        else SelectedName.Text = s.SelectedNodeName;
     }
     private static int ParseLatency(string v) =>
         int.TryParse(v.Replace("ms", "").Trim(), out var n) ? n : int.MaxValue;
@@ -273,6 +275,7 @@ public sealed partial class NodesPage : Page
         AppState.Current.SelectedNodeName = node.Name;
         AppState.Current.SelectedProtocol = node.Protocol.ToLowerInvariant();
         SettingsStore.Current.SelectedNodeId = node.Id;
+        SettingsStore.Current.SelectedNodeName = node.Name;
         SettingsStore.Save();
         if (wasConnected)
         {

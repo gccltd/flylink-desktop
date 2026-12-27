@@ -38,7 +38,13 @@ public sealed partial class HomePage : Page
     // IPv6 route while the TUN is IPv4. Now: all endpoints
     // race in parallel over two routes (direct, bypassing the
     // system proxy so the TUN captures it; and system-proxy),
-    // sockets forced to IPv4, 4s per probe, 3 rounds.
+    // sockets forced to IPv4, 6s per probe, 3 rounds. The
+    // failure reason shown comes from the direct leg: with a
+    // dead proxy configured, every system-leg probe fails
+    // "refused" instantly and used to win the majority vote,
+    // masking why the direct (tunnel) leg really failed
+    // (v0.2.10 lucky acceptance: 获取失败：连接被拒绝 under a
+    // dead proxy while the tunnel itself was healthy).
     private static readonly HttpClient _httpDirect = MakeHttp(false);
     private static readonly HttpClient _httpSystem = MakeHttp(true);
     private static HttpClient MakeHttp(bool useProxy)
@@ -46,11 +52,15 @@ public sealed partial class HomePage : Page
         var handler = new SocketsHttpHandler
         {
             UseProxy = useProxy,
-            ConnectTimeout = TimeSpan.FromSeconds(4),
+            ConnectTimeout = TimeSpan.FromSeconds(6),
             ConnectCallback = ConnectIPv4Async,
+            // A pooled connection opened before the tunnel came
+            // up (or on the previous node) must not poison
+            // probes after a reconnect.
+            PooledConnectionLifetime = TimeSpan.FromMinutes(1),
         };
         var http = new HttpClient(handler)
-            { Timeout = TimeSpan.FromSeconds(5) };
+            { Timeout = TimeSpan.FromSeconds(8) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FlinkVPN-WinUI");
         http.DefaultRequestHeaders.Accept.ParseAdd("text/plain");
@@ -174,7 +184,7 @@ public sealed partial class HomePage : Page
             // the XAML Chinese placeholders; Loaded re-renders
             // everything from live state.
             StatusCapsuleText.Text = StatusText(_engineState);
-            NodeText.Text = Tr("自动推荐", "Auto (recommended)");
+            NodeText.Text = AppState.Current.SelectedNodeName;
             NodeSub.Text = Tr("已选择", "Selected");
             DownTotal.Text = Tr($"总下载 {FmtBytes(0)}",
                 $"Total downloaded {FmtBytes(0)}");
@@ -730,30 +740,56 @@ public sealed partial class HomePage : Page
         RaceExitIpAsync()
     {
         using var cts = new CancellationTokenSource(
-            TimeSpan.FromSeconds(5));
+            TimeSpan.FromSeconds(7));
         var tasks = ExitIpEndpoints
             .SelectMany(ep => new[]
             {
-                ProbeExitIpAsync(_httpDirect, ep.Url, ep.Trace, cts.Token),
-                ProbeExitIpAsync(_httpSystem, ep.Url, ep.Trace, cts.Token),
+                ProbeLegAsync(_httpDirect, ep, direct: true, cts.Token),
+                ProbeLegAsync(_httpSystem, ep, direct: false, cts.Token),
             }).ToList();
-        var reasons = new List<string>();
+        var directReasons = new List<string>();
+        var systemReasons = new List<string>();
         while (tasks.Count > 0)
         {
             var done = await Task.WhenAny(tasks);
             tasks.Remove(done);
-            var (ip, why) = await done;
+            var (ip, why, direct) = await done;
             if (ip != null)
             {
                 cts.Cancel();
                 return (ip, "");
             }
-            if (why.Length > 0) reasons.Add(why);
+            if (why.Length > 0)
+                (direct ? directReasons : systemReasons).Add(why);
         }
-        // Most common failure category is the honest summary.
-        var top = reasons.GroupBy(r => r)
-            .OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
-        return (null, top ?? "no-response");
+        // Direct-leg reason first (see MakeHttp note): a dead
+        // configured proxy makes every system-leg probe fail
+        // "refused", which says nothing about the tunnel exit.
+        static string? Top(List<string> reasons) => reasons
+            .GroupBy(r => r).OrderByDescending(g => g.Count())
+            .FirstOrDefault()?.Key;
+        var reason = Top(directReasons) ?? Top(systemReasons)
+            ?? "no-response";
+        // Identifier-shaped code only (DiagLog drops anything
+        // else whole): d-<top direct reason>.<count>-s-<top
+        // system reason>.<count>.
+        static string LegCode(string tag, List<string> reasons)
+        {
+            var top = reasons.GroupBy(r => r)
+                .OrderByDescending(g => g.Count()).FirstOrDefault();
+            return top == null ? $"{tag}-none.0"
+                : $"{tag}-{top.Key}.{top.Count()}";
+        }
+        DiagLog.Write("exitip",
+            $"{LegCode("d", directReasons)}-{LegCode("s", systemReasons)}");
+        return (null, reason);
+    }
+    private static async Task<(string? Ip, string Reason, bool Direct)>
+        ProbeLegAsync(HttpClient http, (string Url, bool Trace) ep,
+            bool direct, CancellationToken ct)
+    {
+        var (ip, why) = await ProbeExitIpAsync(http, ep.Url, ep.Trace, ct);
+        return (ip, why, direct);
     }
     private static async Task<(string? Ip, string Reason)>
         ProbeExitIpAsync(HttpClient http, string url, bool trace,
@@ -763,7 +799,7 @@ public sealed partial class HomePage : Page
         {
             using var probeCts = CancellationTokenSource
                 .CreateLinkedTokenSource(ct);
-            probeCts.CancelAfter(TimeSpan.FromSeconds(4));
+            probeCts.CancelAfter(TimeSpan.FromSeconds(6));
             var body = await http.GetStringAsync(url, probeCts.Token);
             string? candidate = null;
             if (trace)

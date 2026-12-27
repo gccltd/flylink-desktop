@@ -62,6 +62,12 @@ type controlledPaths struct {
 	installDir string
 	mihomo     string
 	wintunDLL  string
+	// gui is the FlyLink.exe the update watchdog relaunches.
+	// It is NOT installDir\FlyLink.exe in production: with no
+	// FLYLINK_INSTALL_DIR, installDir is the Engine
+	// subdirectory and the GUI sits one level up (see
+	// deriveGuiPath).
+	gui string
 }
 
 func resolveControlledPaths(cfg config) (controlledPaths, error) {
@@ -85,6 +91,7 @@ func resolveControlledPaths(cfg config) (controlledPaths, error) {
 		installDir: absDir,
 		mihomo:     filepath.Join(absDir, mihomoName),
 		wintunDLL:  filepath.Join(absDir, "wintun.dll"),
+		gui:        deriveGuiPath(absDir, nil),
 	}
 	if cfg.mihomoPath != "" {
 		p, err := validateControlledOverride(cfg.mihomoPath, absDir,

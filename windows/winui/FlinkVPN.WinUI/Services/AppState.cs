@@ -115,8 +115,15 @@ public sealed class AppState
         ConnectedSince is { } since
             ? (DateTimeOffset.Now - since).ToString(@"hh\:mm\:ss")
             : "";
-    public string SelectedNodeId { get; set; } = "";
-    private string _selectedNodeName = "自动推荐";
+    // Seeded from persisted settings so the first paint after
+    // a cold start already names the selected node; the first
+    // sync re-resolves both against the live node list.
+    public string SelectedNodeId { get; set; } =
+        SettingsStore.Current.SelectedNodeId;
+    private string _selectedNodeName =
+        string.IsNullOrEmpty(SettingsStore.Current.SelectedNodeName)
+            ? "自动推荐"
+            : SettingsStore.Current.SelectedNodeName;
     public string SelectedNodeName
     {
         get => LocalizeKnown(_selectedNodeName);

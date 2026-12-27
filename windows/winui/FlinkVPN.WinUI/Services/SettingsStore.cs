@@ -18,6 +18,13 @@ public sealed class ShellSettings
     /// 30 minutes (default) / 6 hours / 24 hours.</summary>
     public int SyncIntervalMinutes { get; set; } = 30;
     public string SelectedNodeId { get; set; } = "";
+    /// <summary>Display name of the last selected/connected
+    /// node, persisted beside SelectedNodeId so a cold start
+    /// shows the real node name at once instead of flashing
+    /// 自动推荐 until the first subscription sync lands.
+    /// Empty = auto-recommend / no selection. Cleared on
+    /// identity switch and sign-out with the in-memory name.</summary>
+    public string SelectedNodeName { get; set; } = "";
     /// <summary>Editable split rules (rule drawer). Null in an old
     /// settings file reads as the Compose default list.</summary>
     public List<SplitRule>? Rules { get; set; }
@@ -132,6 +139,8 @@ public static class SettingsStore
                 loaded.Language = NormalizeLanguage(loaded.Language);
                 loaded.CloseBehavior = NormalizeCloseBehavior(loaded.CloseBehavior);
                 loaded.SyncIntervalMinutes = NormalizeSyncInterval(loaded.SyncIntervalMinutes);
+                loaded.SelectedNodeId ??= "";
+                loaded.SelectedNodeName ??= "";
                 loaded.ConsumedReconnectMarkers ??= new();
                 loaded.PendingReconnectMarkerClears ??= new();
                 return loaded;

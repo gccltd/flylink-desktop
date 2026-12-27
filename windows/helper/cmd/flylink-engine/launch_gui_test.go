@@ -6,6 +6,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"flylink/windows-helper/internal/update"
 )
 
 func TestParseArgsLaunchGui(t *testing.T) {
@@ -16,10 +19,19 @@ func TestParseArgsLaunchGui(t *testing.T) {
 		action.arg != `C:\Program Files\FlyLink\FlyLink.exe` {
 		t.Fatalf("launch-gui: action=%+v err=%v", action, err)
 	}
+	// With [UILevel] from the MSI commit action.
+	action, err = parseArgs([]string{
+		"service", "launch-gui", `C:\Program Files\FlyLink\FlyLink.exe`, "2",
+	})
+	if err != nil || action.arg2 != "2" {
+		t.Fatalf("launch-gui UILevel: action=%+v err=%v", action, err)
+	}
 	for _, bad := range [][]string{
 		{"service", "launch-gui"},
 		{"service", "launch-gui", ""},
 		{"service", "launch-gui", `C:\Program Files\FlyLink\FlyLink.exe`, "extra"},
+		{"service", "launch-gui", `C:\Program Files\FlyLink\FlyLink.exe`, "2x"},
+		{"service", "launch-gui", `C:\Program Files\FlyLink\FlyLink.exe`, "-2"},
 	} {
 		if _, err := parseArgs(bad); err == nil {
 			t.Fatalf("args %v must be rejected", bad)
@@ -97,5 +109,56 @@ func TestServiceLogRotationCap(t *testing.T) {
 	current, _ = os.ReadFile(path)
 	if !strings.Contains(string(current), "second line") {
 		t.Fatalf("append lost: %q", current)
+	}
+}
+
+// The MSI commit gate: interactive installs launch; silent
+// installs launch only for a fresh installing update status
+// (the watchdog's msiexec), never for plain CI /quiet.
+func TestShouldLaunchGuiAfterInstall(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	fresh := update.Status{State: "installing",
+		StartedAtMs: now.Add(-time.Minute).UnixMilli()}
+	stale := update.Status{State: "installing",
+		StartedAtMs: now.Add(-update.InstallingTimeout - time.Minute).UnixMilli()}
+	done := update.Status{State: "done",
+		StartedAtMs: now.Add(-time.Minute).UnixMilli()}
+	cases := []struct {
+		name       string
+		uiLevel    int
+		hasUILevel bool
+		st         update.Status
+		mtime      time.Time
+		statusOK   bool
+		want       bool
+	}{
+		{"legacyNoUILevel", 0, false, update.Status{}, time.Time{}, false, true},
+		{"passive", 3, true, update.Status{}, time.Time{}, false, true},
+		{"fullUI", 5, true, update.Status{}, time.Time{}, false, true},
+		{"quietCI", 2, true, update.Status{}, time.Time{}, false, false},
+		{"quietUpdate", 2, true, fresh, time.Time{}, true, true},
+		{"quietStaleUpdate", 2, true, stale, time.Time{}, true, false},
+		{"quietDoneStatus", 2, true, done, time.Time{}, true, false},
+		// Legacy status file without StartedAtMs: mtime is
+		// the fallback start.
+		{"quietLegacyFresh", 2, true,
+			update.Status{State: "installing"},
+			now.Add(-time.Minute), true, true},
+		{"quietLegacyStale", 2, true,
+			update.Status{State: "installing"},
+			now.Add(-update.InstallingTimeout - time.Minute), true, false},
+		{"quietNoTimestamps", 2, true,
+			update.Status{State: "installing"}, time.Time{}, true, false},
+		// Clock moved backwards: clamped, still fresh.
+		{"quietFutureStart", 2, true,
+			update.Status{State: "installing",
+				StartedAtMs: now.Add(time.Hour).UnixMilli()},
+			time.Time{}, true, true},
+	}
+	for _, c := range cases {
+		if got := shouldLaunchGuiAfterInstall(c.uiLevel,
+			c.hasUILevel, c.st, c.mtime, c.statusOK, now); got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
 	}
 }

@@ -461,15 +461,31 @@ func writeStatusLocked(dir string, st Status) error {
 }
 
 func readStatusFile(dir string) (Status, bool) {
-	b, err := os.ReadFile(filepath.Join(dir, "update-status.json"))
+	st, _, ok := ReadStatusFile(dir)
+	return st, ok
+}
+
+// ReadStatusFile reads update-status.json from dir, returning
+// the status and the file mtime (the fallback start time for
+// legacy files without StartedAtMs, same as normalizeStatus).
+// Exported for the MSI launch-gui gate: a silent install that
+// is really the update watchdog's msiexec must relaunch the
+// GUI even though UILevel=2 normally suppresses it.
+func ReadStatusFile(dir string) (Status, time.Time, bool) {
+	path := filepath.Join(dir, "update-status.json")
+	b, err := os.ReadFile(path)
 	if err != nil {
-		return Status{}, false
+		return Status{}, time.Time{}, false
 	}
 	var st Status
 	if json.Unmarshal(b, &st) != nil || st.State == "" {
-		return Status{}, false
+		return Status{}, time.Time{}, false
 	}
-	return st, true
+	var mtime time.Time
+	if fi, err := os.Stat(path); err == nil {
+		mtime = fi.ModTime()
+	}
+	return st, mtime, true
 }
 
 // WriteStatusFile atomically replaces the status file.
