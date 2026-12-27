@@ -41,10 +41,22 @@ public static class AccountSync
     private static bool ProxyRememberedDead =>
         DateTimeOffset.Now < _proxyDeadUntil;
 
+    /// <summary>Proxy leg (3s cap) then direct leg.
+    /// <paramref name="credential"/> requests carry a rotating
+    /// refresh token / one-time code / single-use challenge
+    /// response: they fall back ONLY when the proxy leg provably
+    /// never delivered the request (NetPolicy). A proxy-leg
+    /// timeout is ambiguous -- the server may already have
+    /// rotated the token -- so resubmitting on the direct leg
+    /// reads as refresh-token reuse and the backend revokes the
+    /// whole session; instead the failure surfaces as a network
+    /// error and the proxy is remembered dead so the NEXT attempt
+    /// goes direct first (one submission, no replay). Idempotent
+    /// reads keep the always-fallback behaviour.</summary>
     private static async Task<HttpResponseMessage> SendWithFallbackAsync(
         Func<HttpClient, TimeSpan, Task<HttpResponseMessage>> send,
-        CancellationToken ct, bool connectFailureOnly = false,
-        int directSeconds = 20)
+        CancellationToken ct, bool credential = false,
+        int directSeconds = 20, string stage = "account.http")
     {
         if (!ProxyRememberedDead)
         {
@@ -53,17 +65,82 @@ public static class AccountSync
                 when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
-                if (connectFailureOnly && !IsConnectFailure(ex)
-                    && ex is not OperationCanceledException
-                    && ex is not TimeoutException)
-                    throw NetworkFailure();
                 _proxyDeadUntil = DateTimeOffset.Now.AddMinutes(10);
+                if (credential && !NetPolicy.ProvablyNotDelivered(ex))
+                    throw NetPolicy.Failure(ex, viaProxy: true, stage);
             }
         }
         try { return await send(HttpDirect, TimeSpan.FromSeconds(directSeconds)); }
         catch (OperationCanceledException)
             when (ct.IsCancellationRequested) { throw; }
-        catch { throw NetworkFailure(); }
+        catch (Exception ex)
+        {
+            throw NetPolicy.Failure(ex, viaProxy: false, stage);
+        }
+    }
+
+    // ---------- identity generation + restore gate ----------
+    // Generation bumps on every identity switch (sign-in, sign-
+    // out, web-login start, sublink import, restore start). A
+    // refresh captures the generation + presented token; if
+    // either changed while it was in flight its result is
+    // discarded instead of overwriting the new identity or
+    // resurrecting a signed-out session on disk.
+    private static int _identityGeneration;
+    internal static int IdentityGeneration =>
+        Volatile.Read(ref _identityGeneration);
+    private static int BumpIdentityGeneration() =>
+        Interlocked.Increment(ref _identityGeneration);
+
+    // Cold-start restore gate: the GUI is clickable before the
+    // saved session finishes restoring/syncing. Connect queues
+    // behind this gate (showing 恢复中) instead of racing the
+    // restore with a half-empty identity. Completed by default;
+    // App arms it synchronously before the window activates and
+    // completes it once restore+sync settle (before any
+    // auto-connect, so that path never waits on itself).
+    private static readonly object RestoreGateLock = new();
+    private static TaskCompletionSource? _restoreGate;
+    public static bool RestorePending
+    {
+        get { lock (RestoreGateLock) return _restoreGate != null; }
+    }
+    public static void BeginRestoreGate()
+    {
+        lock (RestoreGateLock)
+            _restoreGate ??= new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+    public static void CompleteRestoreGate()
+    {
+        TaskCompletionSource? gate;
+        lock (RestoreGateLock)
+        {
+            gate = _restoreGate;
+            _restoreGate = null;
+        }
+        gate?.TrySetResult();
+    }
+    /// <summary>Queue behind an in-flight cold-start restore.
+    /// Throws a plain 恢复中 message if restore does not settle
+    /// within the budget, rather than connecting half-restored.</summary>
+    public static async Task WaitForRestoreGateAsync(
+        CancellationToken ct = default)
+    {
+        Task? gate;
+        lock (RestoreGateLock) gate = _restoreGate?.Task;
+        if (gate == null) return;
+        try
+        {
+            await gate.WaitAsync(TimeSpan.FromSeconds(45), ct);
+        }
+        catch (TimeoutException)
+        {
+            DiagLog.Write("restore.gate", "SESSION_RESTORING");
+            throw new InvalidOperationException(Tr(
+                "正在恢复登录状态，请稍候再点连接。(SESSION_RESTORING)",
+                "Your sign-in is still being restored. Please wait a moment, then tap Connect (SESSION_RESTORING)."));
+        }
     }
 
     public sealed record LoginResult(bool TotpRequired, string? Session, string? Username);
@@ -172,6 +249,7 @@ public static class AccountSync
             // failed or cancelled attempt can still restore.
             var previousKind = AppState.Current.AuthKind;
             var previousRefresh = AppState.Current.RefreshToken;
+            BumpIdentityGeneration();
             ClearMemoryIdentity();
             if (previousKind == "web" && !string.IsNullOrEmpty(previousRefresh))
                 _ = RevokeWebSessionQuietAsync(previousRefresh);
@@ -584,11 +662,11 @@ public static class AccountSync
             timeout.CancelAfter(budget);
             return await client.SendAsync(req, timeout.Token);
         }
-        // Connect-failure-only direct retry: a dead proxy never
-        // reached the server, so the one-time code / refresh
-        // token cannot double-submit.
+        // Credential request: direct fallback only when the
+        // proxy leg provably never delivered the one-time code /
+        // refresh token (see SendWithFallbackAsync).
         var resp = await SendWithFallbackAsync(Send, ct,
-            connectFailureOnly: true);
+            credential: true, stage: "desktop-login");
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
@@ -631,26 +709,6 @@ public static class AccountSync
         }
     }
 
-    private static InvalidOperationException NetworkFailure() =>
-        new(Tr("网络连接失败，请检查网络后重试。",
-            "Network connection failed. Check your connection and try again."));
-
-    private static bool IsConnectFailure(Exception ex)
-    {
-        for (var e = ex; e != null; e = e.InnerException)
-        {
-            if (e is SocketException socket &&
-                socket.SocketErrorCode is
-                    SocketError.ConnectionRefused or
-                    SocketError.HostNotFound or
-                    SocketError.HostUnreachable or
-                    SocketError.NetworkUnreachable or
-                    SocketError.TimedOut)
-                return true;
-        }
-        return false;
-    }
-
     private static async Task<LoginResult> OutcomeAsync(JsonElement response,
         string email, bool remember, CancellationToken ct)
     {
@@ -660,6 +718,7 @@ public static class AccountSync
             var refresh = GetStr(auth, "RefreshToken");
             var previousKind = AppState.Current.AuthKind;
             var previousRefresh = AppState.Current.RefreshToken;
+            BumpIdentityGeneration();
             AppState.Current.Email = email;
             AppState.Current.AccessToken = access;
             _accessTokenExpiresAt = JwtExpiry(access);
@@ -722,7 +781,11 @@ public static class AccountSync
             timeout.CancelAfter(budget);
             return await client.SendAsync(req, timeout.Token);
         }
-        var resp = await SendWithFallbackAsync(Send, ct);
+        // Credential request (SRP challenge response / refresh
+        // token): no direct-leg resubmission after an ambiguous
+        // proxy-leg failure.
+        var resp = await SendWithFallbackAsync(Send, ct,
+            credential: true, stage: "cognito");
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
@@ -759,9 +822,14 @@ public static class AccountSync
         if (type.Contains("NotAuthorized") || type.Contains("UserNotFound"))
             return new InvalidOperationException(Tr("邮箱或密码不正确，请核对后重试。",
                 "Email or password is not correct. Check them and try again."));
+        // Unknown Cognito type: log the code locally, show plain
+        // language only (raw English exception names used to
+        // reach the login page verbatim).
+        DiagLog.Write("cognito.login",
+            type.Split('#').LastOrDefault() ?? "unknown");
         return new InvalidOperationException(Tr(
-            $"登录失败（{type.Split('#').LastOrDefault() ?? "未知错误"}），请稍后重试。",
-            $"Sign-in failed ({type.Split('#').LastOrDefault() ?? "unknown error"}). Try again later."));
+            "登录失败，请稍后重试。",
+            "Sign-in failed. Please try again later."));
     }
 
     // ---------- SRP ----------
@@ -862,7 +930,26 @@ public static class AccountSync
         && PadHex("007f") == "007f"
         && PadHex("ff") == "00ff"
         && WebLoginSelfTest()
-        && TokenFreshnessSelfTest();
+        && TokenFreshnessSelfTest()
+        && RestoreGateSelfTest()
+        && NetPolicy.SelfTest();
+
+    /// <summary>Offline restore-gate check: connect queues
+    /// while the gate is armed and proceeds once it completes;
+    /// an unarmed gate never blocks.</summary>
+    private static bool RestoreGateSelfTest()
+    {
+        CompleteRestoreGate();
+        if (RestorePending) return false;
+        BeginRestoreGate();
+        if (!RestorePending) return false;
+        var waiter = WaitForRestoreGateAsync();
+        if (waiter.IsCompleted) return false;
+        CompleteRestoreGate();
+        if (!waiter.Wait(TimeSpan.FromSeconds(5))) return false;
+        return !RestorePending &&
+            WaitForRestoreGateAsync().IsCompleted;
+    }
 
     /// <summary>Offline check for connect-chain token freshness:
     /// JWT exp parsing and the refresh-early window. No network.</summary>
@@ -913,32 +1000,63 @@ public static class AccountSync
     // "同步中"/"同步失败") are internal logic keys, not display
     // text: AccountPage compares SyncState == "已同步". Keep
     // them Chinese here; the display layer localizes the badge.
-    public static async Task SyncAsync(CancellationToken ct = default)
+    // Global sync merge: timer, pages, restore and the connect
+    // chain all funnel into one in-flight sync instead of racing
+    // duplicate portal reads (and duplicate refreshes) against
+    // each other. Callers share the outcome; one caller's
+    // cancellation does not kill the shared run.
+    private static readonly SingleFlight SyncFlight = new();
+
+    public static async Task SyncAsync(CancellationToken ct = default) =>
+        await SyncFlight.Run(SyncCoreAsync).WaitAsync(ct);
+
+    private static async Task SyncCoreAsync()
     {
+        var ct = CancellationToken.None;
         var state = AppState.Current;
+        var generation = IdentityGeneration;
         if (state.AuthKind == "sublink")
         {
             var link = LoadSubLink() ?? throw new InvalidOperationException(Tr("订阅链接不存在，请重新登录。",
                 "No subscription link is saved. Please sign in again."));
             var artifact = await DownloadArtifactAsync(link, ct,
                 allowAnyOrigin: true);
+            if (generation != IdentityGeneration) return;
             ApplySubLinkArtifact(artifact);
             state.SyncState = "已同步";
             state.LastSync = DateTimeOffset.Now;
             return;
         }
-        if (string.IsNullOrEmpty(state.AccessToken))
+        if (string.IsNullOrEmpty(state.AccessToken) &&
+            string.IsNullOrEmpty(state.RefreshToken))
             throw new InvalidOperationException(Tr("请先登录。", "Please sign in first."));
+        // Freshness before sync: presenting a dead access token
+        // first and refreshing on the 401 doubled the round trips
+        // and raced the connect chain's own refresh. A dead
+        // refresh credential surfaces as 登录已过期 here.
+        if (!await EnsureAccessTokenFreshAsync(ct) ||
+            string.IsNullOrEmpty(state.AccessToken))
+            throw new SessionExpiredException();
         try { await SyncPortalAsync(ct); }
         catch (SessionExpiredException)
         {
             if (string.IsNullOrEmpty(state.RefreshToken)) throw;
-            await RefreshAsync(ct);
+            await RefreshAsync(ct, force: true);
             await SyncPortalAsync(ct);
         }
+        if (generation != IdentityGeneration) return;
         state.SyncState = "已同步";
         state.LastSync = DateTimeOffset.Now;
     }
+
+    /// <summary>True when the last successful sync is old enough
+    /// that the connect chain should sync before granting
+    /// (plan/node changes made elsewhere, cold start).</summary>
+    public static bool SyncIsStale =>
+        AppState.Current.LastSync == null ||
+        DateTimeOffset.Now - AppState.Current.LastSync.Value >
+            TimeSpan.FromMinutes(10) ||
+        AppState.Current.Nodes.All(n => n.Info);
 
     private sealed class SessionExpiredException : Exception
     { public SessionExpiredException() : base(Tr("登录已过期，请重新登录。",
@@ -986,49 +1104,83 @@ public static class AccountSync
         throw new SessionExpiredException();
     }
 
-    // Serializes refresh across sync, restore and the connect
-    // chain: refresh tokens rotate, and two concurrent refreshes
-    // presenting the same token look like reuse to the backend.
-    private static readonly SemaphoreSlim RefreshGate = new(1, 1);
+    // Refresh single-flight across sync, restore and the
+    // connect chain: refresh tokens rotate, and two concurrent
+    // refreshes presenting the same token look like reuse to
+    // the backend (which revokes the session). Concurrent
+    // callers coalesce onto one flight and share its outcome;
+    // the flight itself is not cancellable by any one caller
+    // (its legs are budget-bounded), so a caller going away
+    // cannot strand the others mid-rotation.
+    private static readonly SingleFlight RefreshFlight = new();
 
-    private static async Task RefreshAsync(CancellationToken ct)
-    {
-        await RefreshGate.WaitAsync(ct);
-        try { await RefreshLockedAsync(ct); }
-        finally { RefreshGate.Release(); }
-    }
+    private static async Task RefreshAsync(CancellationToken ct,
+        bool force = false) =>
+        await RefreshFlight.Run(() => RefreshCoreAsync(force))
+            .WaitAsync(ct);
 
-    private static async Task RefreshLockedAsync(CancellationToken ct)
+    private static async Task RefreshCoreAsync(bool force)
     {
+        var ct = CancellationToken.None;
         var state = AppState.Current;
+        var generation = IdentityGeneration;
+        var presented = state.RefreshToken;
+        if (string.IsNullOrEmpty(presented))
+            throw new SessionExpiredException();
+        // Freshness/generation recheck inside the flight: a
+        // non-forced caller that queued behind a just-finished
+        // rotation must not rotate again.
+        if (!force && !string.IsNullOrEmpty(state.AccessToken) &&
+            !AccessTokenNeedsRefresh(
+                _accessTokenExpiresAt ?? JwtExpiry(state.AccessToken),
+                DateTimeOffset.UtcNow))
+            return;
+        string newAccess, newRefresh;
+        var previousExpiry = _accessTokenExpiresAt;
         if (state.AuthKind == "web")
         {
             var root = await DesktopLoginPostAsync(
                 "/desktop-login/refresh",
-                new { refreshToken = state.RefreshToken! },
+                new { refreshToken = presented },
                 Tr("登录已过期，请重新登录。",
                     "Your sign-in has expired. Please sign in again."),
                 ct, invalidIsSessionExpired: true);
-            var (webAccess, webRefresh) = ParseWebTokens(root);
-            state.AccessToken = webAccess;
-            state.RefreshToken = webRefresh;
-            if (state.Email != null && state.AccountId != null)
-                SaveSession(state.Email, state.AccountId, webRefresh, "web");
+            (newAccess, newRefresh) = ParseWebTokens(root);
+        }
+        else
+        {
+            var response = await CognitoCallAsync("InitiateAuth", new
+            {
+                AuthFlow = "REFRESH_TOKEN_AUTH", ClientId = MainClientId,
+                AuthParameters = new Dictionary<string, string>
+                { ["REFRESH_TOKEN"] = presented },
+            }, ct, sessionContext: true);
+            if (!response.TryGetProperty("AuthenticationResult", out var auth))
+                throw LoginFailure(response, true);
+            newAccess = GetStr(auth, "AccessToken") ?? throw Protocol();
+            newRefresh = GetStr(auth, "RefreshToken") ?? presented;
+        }
+        // Identity moved on while rotating (sign-out / account
+        // switch): discard. Applying or persisting here would
+        // resurrect the old session over the new identity. The
+        // server-side rotation already happened; the discarded
+        // pair simply dies unused.
+        if (generation != IdentityGeneration ||
+            state.RefreshToken != presented)
+        {
+            // ParseWebTokens stamped the discarded token's
+            // expiry; restore the standing identity's.
+            _accessTokenExpiresAt = previousExpiry;
+            DiagLog.Write("refresh", "STALE_GENERATION_DISCARDED");
             return;
         }
-        var response = await CognitoCallAsync("InitiateAuth", new
-        {
-            AuthFlow = "REFRESH_TOKEN_AUTH", ClientId = MainClientId,
-            AuthParameters = new Dictionary<string, string>
-            { ["REFRESH_TOKEN"] = state.RefreshToken! },
-        }, ct, sessionContext: true);
-        if (!response.TryGetProperty("AuthenticationResult", out var auth))
-            throw LoginFailure(response, true);
-        state.AccessToken = GetStr(auth, "AccessToken") ?? throw Protocol();
-        _accessTokenExpiresAt = JwtExpiry(state.AccessToken);
-        state.RefreshToken = GetStr(auth, "RefreshToken") ?? state.RefreshToken;
+        state.AccessToken = newAccess;
+        _accessTokenExpiresAt = state.AuthKind == "web"
+            ? _accessTokenExpiresAt : JwtExpiry(newAccess);
+        state.RefreshToken = newRefresh;
         if (state.Email != null && state.AccountId != null)
-            SaveSession(state.Email, state.AccountId, state.RefreshToken, "cognito");
+            SaveSession(state.Email, state.AccountId, newRefresh,
+                state.AuthKind);
     }
 
     // When the in-memory access token dies (web: expiresInSeconds
@@ -1099,7 +1251,7 @@ public static class AccountSync
             return false;
         try
         {
-            await RefreshAsync(ct);
+            await RefreshAsync(ct, force: true);
             return true;
         }
         catch (SessionExpiredException) { return false; }
@@ -1133,14 +1285,59 @@ public static class AccountSync
         }
     }
 
+    /// <summary>Map a Portal response by its error code first,
+    /// status second: only an auth code (or a bare 401) means
+    /// the sign-in expired. Entitlement/account codes used to
+    /// collapse into 登录已过期 whenever they arrived with a
+    /// 401/403, sending users to re-login for a plan problem.</summary>
     private static string Checked(HttpResponseMessage resp, string text)
     {
-        if ((int)resp.StatusCode == 401) throw new SessionExpiredException();
-        if ((int)resp.StatusCode == 429)
+        if (resp.IsSuccessStatusCode) return text;
+        var status = (int)resp.StatusCode;
+        string? code = null;
+        try
+        {
+            var root = JsonDocument.Parse(text).RootElement;
+            code = GetStr(root, "code") ??
+                (root.TryGetProperty("error", out var err)
+                    ? GetStr(err, "code") : null);
+        }
+        catch { /* non-JSON error body: status decides */ }
+        DiagLog.Write("portal.http", code ?? $"HTTP_{status}");
+        switch (code)
+        {
+            case "unauthorized":
+            case "desktop_login_invalid":
+            case "TOKEN_EXPIRED":
+            case "SESSION_EXPIRED":
+                throw new SessionExpiredException();
+            case "ENTITLEMENT_EXPIRED":
+            case "SUBSCRIPTION_EXPIRED":
+            case "PLAN_EXPIRED":
+                throw new InvalidOperationException(Tr(
+                    "套餐未生效或已到期，请到用户中心确认套餐状态。",
+                    "Your plan is not active yet or has expired. Check it in the user center."));
+            case "TRAFFIC_EXHAUSTED":
+            case "QUOTA_EXHAUSTED":
+            case "ENTITLEMENT_EXHAUSTED":
+                throw new InvalidOperationException(Tr(
+                    "套餐流量已用完，请到用户中心确认。",
+                    "Your plan data is used up. Check it in the user center."));
+            case "ACCOUNT_DISABLED":
+            case "ACCOUNT_SUSPENDED":
+                throw new InvalidOperationException(Tr(
+                    "账户已被停用，请联系客服确认。",
+                    "This account has been disabled. Please contact support."));
+            case "NODE_NOT_ENTITLED":
+                throw new InvalidOperationException(Tr(
+                    "当前套餐不包含这个节点，请同步后重新选择节点。",
+                    "Your current plan does not include this node. Sync, then choose a node again."));
+        }
+        if (status == 401) throw new SessionExpiredException();
+        if (status == 429)
             throw new InvalidOperationException(Tr("操作太频繁，请稍后再试。",
                 "Too many attempts. Please try again later."));
-        if (resp.IsSuccessStatusCode) return text;
-        if ((int)resp.StatusCode >= 500)
+        if (status >= 500)
             throw new InvalidOperationException(Tr("服务暂时不可用，请稍后重试。",
                 "The service is temporarily unavailable. Try again later."));
         throw Protocol();
@@ -1149,6 +1346,10 @@ public static class AccountSync
     private static async Task<string?> GenerateSubscriptionUrlAsync(
         string token, string planId, CancellationToken ct)
     {
+        // One idempotency key for both legs: minting it inside
+        // Send gave the direct leg a fresh key, defeating the
+        // server-side dedupe the header exists for.
+        var idempotencyKey = $"desktop-{Guid.NewGuid():D}";
         async Task<HttpResponseMessage> Send(HttpClient client, TimeSpan budget)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post,
@@ -1156,7 +1357,7 @@ public static class AccountSync
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             req.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            req.Headers.Add("Idempotency-Key", $"desktop-{Guid.NewGuid():D}");
+            req.Headers.Add("Idempotency-Key", idempotencyKey);
             req.Content = new StringContent(
                 JsonSerializer.Serialize(new { planId, clientTarget = "clash" }),
                 Encoding.UTF8, "application/json");
@@ -1814,6 +2015,7 @@ public static class AccountSync
                 "That subscription link is not in a valid format."));
         var artifact = await DownloadArtifactAsync(url.Trim(), ct,
             allowAnyOrigin: true);
+        BumpIdentityGeneration();
         ApplySubLinkArtifact(artifact);
         SaveSubLink(url.Trim(), active: true);
         var state = AppState.Current;
@@ -1833,35 +2035,95 @@ public static class AccountSync
     }
 
     // ---------- session restore / sign out ----------
+    /// <summary>Why the last restore failed, so the UI can tell
+    /// "network is down, sign-in kept" apart from "sign-in truly
+    /// expired" instead of bouncing both to a bare login page.</summary>
+    public enum RestoreFailure { None, NoSavedSession, Expired, Network }
+    public static RestoreFailure LastRestoreFailure { get; private set; }
+    public static string? LastRestoreMessage { get; private set; }
+
     public static async Task<bool> RestoreAsync(CancellationToken ct = default)
     {
-        if (IsLoggedOut()) return false;
+        LastRestoreFailure = RestoreFailure.None;
+        LastRestoreMessage = null;
+        if (IsLoggedOut())
+        {
+            LastRestoreFailure = RestoreFailure.NoSavedSession;
+            return false;
+        }
         var sub = LoadSubLinkRecord();
         if (sub is { Active: true })
         {
+            BumpIdentityGeneration();
             AppState.Current.AuthKind = "sublink";
             AppState.Current.Email = Tr("订阅链接", "Subscription link");
             return true;
         }
         var session = LoadSession();
-        if (session == null) return false;
+        if (session == null)
+        {
+            LastRestoreFailure = RestoreFailure.NoSavedSession;
+            return false;
+        }
+        BumpIdentityGeneration();
         AppState.Current.Email = session.Email;
         AppState.Current.AccountId = session.AccountId;
         AppState.Current.RefreshToken = session.RefreshToken;
         AppState.Current.AuthKind = session.AuthKind;
+        AppState.Current.AccessToken = null;
+        _accessTokenExpiresAt = null;
         // Refresh dispatches by authKind: a web refresh token
         // goes only to the desktop-login endpoint, never Cognito.
-        try
+        // Network/service failures retry with backoff (cold start
+        // often beats Wi-Fi/proxy readiness); a rejected refresh
+        // credential is a true expiry and does not retry.
+        for (var attempt = 0; ; attempt++)
         {
-            await RefreshAsync(ct);
-            SubLinkLocal.Clear();
-            return true;
+            try
+            {
+                await RefreshAsync(ct, force: true);
+                SubLinkLocal.Clear();
+                return true;
+            }
+            catch (SessionExpiredException ex)
+            {
+                LastRestoreFailure = RestoreFailure.Expired;
+                LastRestoreMessage = ex.Message;
+                DiagLog.Write("restore", "EXPIRED");
+                return false;
+            }
+            catch (InvalidOperationException ex) when (
+                ex.Message.Contains("登录已过期") ||
+                ex.Message.Contains("sign-in has expired"))
+            {
+                LastRestoreFailure = RestoreFailure.Expired;
+                LastRestoreMessage = ex.Message;
+                DiagLog.Write("restore", "EXPIRED");
+                return false;
+            }
+            catch (OperationCanceledException)
+                when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LastRestoreFailure = RestoreFailure.Network;
+                LastRestoreMessage = ex.Message;
+                DiagLog.Write("restore", "NETWORK");
+                if (attempt >= 2) return false;
+                await Task.Delay(
+                    TimeSpan.FromSeconds(attempt == 0 ? 1 : 3), ct);
+            }
         }
-        catch { return false; }
     }
 
     public static void SignOut()
     {
+        // Bump first: any refresh/sync still in flight for the
+        // old identity discards its result instead of
+        // resurrecting this session after sign-out.
+        BumpIdentityGeneration();
         var kind = AppState.Current.AuthKind;
         var refresh = AppState.Current.RefreshToken;
         try { File.WriteAllText(MarkerFile, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString()); }

@@ -31,7 +31,24 @@ public static class UpdateChecker
     private static readonly string[] TrustedSignerThumbprints =
         { "DD8FF7A83D71D59C9BB393DF0596D550AF157BFB" };
 
-    private static readonly HttpClient Http = new()
+    // Dual clients: system-proxy leg capped short, direct leg
+    // as fallback. A dead system proxy used to intercept every
+    // update check/download (single default client, no direct
+    // path), so updates silently never arrived for those users.
+    private static readonly HttpClient HttpProxy = new(
+        new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(3),
+        })
+    {
+        Timeout = TimeSpan.FromMinutes(30),
+    };
+    private static readonly HttpClient HttpDirect = new(
+        new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+            UseProxy = false,
+        })
     {
         Timeout = TimeSpan.FromMinutes(30),
     };
@@ -62,12 +79,46 @@ public static class UpdateChecker
     private static readonly TimeSpan MetadataTimeout =
         TimeSpan.FromSeconds(10);
 
+    // Check throttle: entering Settings used to fire a fresh
+    // check (and a failure toast) every time. Non-forced checks
+    // reuse the last result for 10 minutes and coalesce onto
+    // one flight; only an explicit user click forces.
+    private static readonly SingleFlight CheckFlight = new();
+    private static UpdateCheckResult? _lastCheck;
+    private static DateTimeOffset _lastCheckAt;
+    internal static readonly TimeSpan CheckCacheWindow =
+        TimeSpan.FromMinutes(10);
+
+    internal static bool CheckCacheFresh(
+        DateTimeOffset lastAt, DateTimeOffset now) =>
+        lastAt != default && now - lastAt < CheckCacheWindow;
+
     /// <summary>Check for an update: official-site manifest
-    /// first, GitHub API second, 10s each; the first source that
-    /// answers decides. Both failing is Failed with both
-    /// reasons, so the UI can say 检查失败，点击重试.</summary>
+    /// first, GitHub API second; each source tries the proxy
+    /// leg (3s cap) then direct, so a dead system proxy cannot
+    /// intercept the check. The first source that answers
+    /// decides. Both failing is Failed with both reasons, so
+    /// the UI can say 检查失败，点击重试.</summary>
     public static async Task<UpdateCheckResult> CheckAsync(
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool force = false)
+    {
+        if (!force && _lastCheck != null &&
+            CheckCacheFresh(_lastCheckAt, DateTimeOffset.Now))
+            return _lastCheck;
+        await CheckFlight.Run(async () =>
+        {
+            if (!force && _lastCheck != null &&
+                CheckCacheFresh(_lastCheckAt, DateTimeOffset.Now))
+                return;
+            _lastCheck = await CheckCoreAsync(
+                CancellationToken.None);
+            _lastCheckAt = DateTimeOffset.Now;
+        }).WaitAsync(ct);
+        return _lastCheck!;
+    }
+
+    private static async Task<UpdateCheckResult> CheckCoreAsync(
+        CancellationToken ct)
     {
         string websiteError;
         try
@@ -94,6 +145,7 @@ public static class UpdateChecker
         }
         catch (Exception ex)
         {
+            DiagLog.Write("update.check", "FAILED");
             return UpdateCheckResult.Failed(
                 Tr($"官网：{websiteError}；GitHub：{Reason(ex)}",
                     $"Website: {websiteError}; GitHub: {Reason(ex)}"));
@@ -102,26 +154,49 @@ public static class UpdateChecker
 
     private static string Reason(Exception ex) => ex switch
     {
-        TimeoutException => Tr("连接超时", "Connection timed out"),
         HttpRequestException http when http.StatusCode != null =>
             Tr($"服务器返回 {(int)http.StatusCode.Value}",
                 $"Server returned {(int)http.StatusCode.Value}"),
-        HttpRequestException => Tr("无法连接", "Could not connect"),
         InvalidOperationException invalid => invalid.Message,
-        _ => Tr("返回内容无法解析", "Response could not be parsed"),
+        _ => NetPolicy.Describe(
+            NetPolicy.Classify(ex, viaProxy: false)),
     };
 
     private static async Task<string> FetchMetadataAsync(string url,
         CancellationToken ct)
     {
+        // Proxy leg capped at 3s, direct leg gets the full
+        // metadata budget. GET is idempotent: any proxy failure
+        // falls back.
+        try
+        {
+            return await FetchMetadataLegAsync(
+                HttpProxy, url, TimeSpan.FromSeconds(3), ct);
+        }
+        catch (OperationCanceledException)
+            when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return await FetchMetadataLegAsync(
+                HttpDirect, url, MetadataTimeout, ct);
+        }
+    }
+
+    private static async Task<string> FetchMetadataLegAsync(
+        HttpClient client, string url, TimeSpan budget,
+        CancellationToken ct)
+    {
         using var timeout = CancellationTokenSource
             .CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(MetadataTimeout);
+        timeout.CancelAfter(budget);
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.UserAgent.ParseAdd("FlinkVPN-WinUI");
         try
         {
-            using var resp = await Http.SendAsync(req, timeout.Token);
+            using var resp = await client.SendAsync(req, timeout.Token);
             if (!resp.IsSuccessStatusCode)
                 throw new HttpRequestException(
                     $"HTTP {(int)resp.StatusCode}", null, resp.StatusCode);
@@ -297,7 +372,12 @@ public static class UpdateChecker
                 manifest.Replace("https://", "http://"), "0.2.6"))
             && Throws(() => ParseGitHubRelease(
                 "{\"tag_name\":\"v0.2.7\",\"assets\":[]}", "0.2.6"))
-            && ReconnectMarkerSelfTest();
+            && ReconnectMarkerSelfTest()
+            && CheckCacheFresh(
+                DateTimeOffset.Now.AddMinutes(-5), DateTimeOffset.Now)
+            && !CheckCacheFresh(
+                DateTimeOffset.Now.AddMinutes(-11), DateTimeOffset.Now)
+            && !CheckCacheFresh(default, DateTimeOffset.Now);
     }
 
     // ---------- update reconnect marker ----------
@@ -1162,6 +1242,65 @@ public static class UpdateChecker
         return state == 0;
     }
 
+    /// <summary>Download the MSI: proxy leg first (headers
+    /// budget 15s so a dead proxy fails fast), direct leg on
+    /// any proxy failure -- including mid-stream, restarting
+    /// the file. The GUI download used to share the check's
+    /// single-client fault surface: dead proxy, no update.</summary>
+    private static async Task DownloadAssetAsync(UpdateAsset asset,
+        string target, Action<string, int> progress,
+        CancellationToken ct)
+    {
+        try
+        {
+            await DownloadLegAsync(HttpProxy, asset, target,
+                progress, ct, headersBudget: TimeSpan.FromSeconds(15));
+        }
+        catch (OperationCanceledException)
+            when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("update.download",
+                NetPolicy.Classify(ex, viaProxy: true).ToString());
+            try { File.Delete(target); } catch { }
+            progress(Tr("正在下载更新", "Downloading update"), 0);
+            await DownloadLegAsync(HttpDirect, asset, target,
+                progress, ct, headersBudget: TimeSpan.FromMinutes(2));
+        }
+    }
+
+    private static async Task DownloadLegAsync(HttpClient client,
+        UpdateAsset asset, string target,
+        Action<string, int> progress, CancellationToken ct,
+        TimeSpan headersBudget)
+    {
+        using var headersTimeout =
+            CancellationTokenSource.CreateLinkedTokenSource(ct);
+        headersTimeout.CancelAfter(headersBudget);
+        using var resp = await client.GetAsync(asset.Url,
+            HttpCompletionOption.ResponseHeadersRead,
+            headersTimeout.Token);
+        resp.EnsureSuccessStatusCode();
+        var total = resp.Content.Headers.ContentLength
+            ?? asset.SizeBytes;
+        await using var input = await resp.Content
+            .ReadAsStreamAsync(ct);
+        await using var output = File.Create(target);
+        var buffer = new byte[81920];
+        long done = 0;
+        int read;
+        while ((read = await input.ReadAsync(buffer, ct)) > 0)
+        {
+            await output.WriteAsync(buffer.AsMemory(0, read), ct);
+            done += read;
+            progress(Tr("正在下载更新", "Downloading update"),
+                total > 0 ? (int)(done * 100 / total) : -1);
+        }
+    }
+
     /// <summary>Download → verify → launch. Progress reports
     /// (stage text, percent or -1). Throws with a plain-language
     /// message on any failure; installs nothing then.</summary>
@@ -1185,26 +1324,7 @@ public static class UpdateChecker
         try
         {
             progress(Tr("正在下载更新", "Downloading update"), 0);
-            using (var resp = await Http.GetAsync(asset.Url,
-                       HttpCompletionOption.ResponseHeadersRead, ct))
-            {
-                resp.EnsureSuccessStatusCode();
-                var total = resp.Content.Headers.ContentLength
-                    ?? asset.SizeBytes;
-                await using var input = await resp.Content
-                    .ReadAsStreamAsync(ct);
-                await using var output = File.Create(target);
-                var buffer = new byte[81920];
-                long done = 0;
-                int read;
-                while ((read = await input.ReadAsync(buffer, ct)) > 0)
-                {
-                    await output.WriteAsync(buffer.AsMemory(0, read), ct);
-                    done += read;
-                    progress(Tr("正在下载更新", "Downloading update"),
-                        total > 0 ? (int)(done * 100 / total) : -1);
-                }
-            }
+            await DownloadAssetAsync(asset, target, progress, ct);
             progress(Tr("正在校验更新", "Verifying update"), -1);
             var actual = await Sha256HexAsync(target, ct);
             if (!actual.Equals(asset.Sha256,
