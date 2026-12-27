@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -138,11 +139,31 @@ func allowSetForegroundWindow(pid uint32) {
 	_, _, _ = procAllowSetForegroundWindow.Call(uintptr(pid))
 }
 
-// guiProcessAlive reports whether pid is a live process
-// (exit code still STILL_ACTIVE). The update watchdog uses
-// it to confirm the relaunched GUI survived startup.
-func guiProcessAlive(pid int) bool {
-	if pid <= 0 {
+// processImagePath returns the full image path of pid.
+func processImagePath(pid int) (string, bool) {
+	h, err := windows.OpenProcess(
+		windows.PROCESS_QUERY_LIMITED_INFORMATION, false,
+		uint32(pid))
+	if err != nil {
+		return "", false
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0,
+		&buf[0], &size); err != nil {
+		return "", false
+	}
+	return windows.UTF16ToString(buf[:size]), true
+}
+
+// guiProcessAliveAtPath reports whether pid is a live
+// process running the installed GUI image in the active
+// console session. Pid alone is not proof (pid reuse after
+// the relaunched copy exits), and neither is the process
+// name (any FlyLink.exe anywhere counted as success).
+func guiProcessAliveAtPath(pid int, path string) bool {
+	if pid <= 0 || path == "" {
 		return false
 	}
 	h, err := windows.OpenProcess(
@@ -151,20 +172,47 @@ func guiProcessAlive(pid int) bool {
 	if err != nil {
 		return false
 	}
-	defer windows.CloseHandle(h)
 	var code uint32
-	if err := windows.GetExitCodeProcess(h, &code); err != nil {
+	err = windows.GetExitCodeProcess(h, &code)
+	windows.CloseHandle(h)
+	if err != nil || code != 259 { // STILL_ACTIVE
 		return false
 	}
-	return code == 259 // STILL_ACTIVE
+	image, ok := processImagePath(pid)
+	if !ok || !equalWindowsPath(image, path) {
+		return false
+	}
+	return processInConsoleSession(pid)
 }
 
-// anyGuiProcessAlive reports whether any FlyLink.exe process
-// exists. The GUI is single-instance: a relaunched copy that
+func processInConsoleSession(pid int) bool {
+	console := windows.WTSGetActiveConsoleSessionId()
+	if console == 0xFFFFFFFF {
+		return false
+	}
+	var session uint32
+	if err := windows.ProcessIdToSessionId(uint32(pid),
+		&session); err != nil {
+		return false
+	}
+	return session == console
+}
+
+func equalWindowsPath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+// anyGuiProcessAliveAtPath reports whether the installed
+// GUI image is running in the console session under any
+// pid. The GUI is single-instance: a relaunched copy that
 // signals the resident instance and exits is a successful
-// relaunch even though its own pid is gone, so the watchdog
-// accepts either its pid alive or any GUI alive.
-func anyGuiProcessAlive() bool {
+// relaunch even though its own pid is gone -- but the
+// resident instance must be this install in this session,
+// not any process that happens to share the name.
+func anyGuiProcessAliveAtPath(path string) bool {
+	if path == "" {
+		return false
+	}
 	snap, err := windows.CreateToolhelp32Snapshot(
 		windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -178,7 +226,8 @@ func anyGuiProcessAlive() bool {
 	}
 	for {
 		name := windows.UTF16ToString(entry.ExeFile[:])
-		if name == "FlyLink.exe" {
+		if strings.EqualFold(name, "FlyLink.exe") &&
+			guiProcessAliveAtPath(int(entry.ProcessID), path) {
 			return true
 		}
 		if err := windows.Process32Next(snap, &entry); err != nil {

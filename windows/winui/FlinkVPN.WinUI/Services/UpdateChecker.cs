@@ -374,6 +374,85 @@ public static class UpdateChecker
         string consumedKey) =>
         consumedKey.Length > 0 && MarkerKey(marker) == consumedKey;
 
+    internal static bool IsConsumed(ReconnectMarker marker,
+        IEnumerable<string> consumedKeys) =>
+        consumedKeys.Contains(MarkerKey(marker));
+
+    /// <summary>Merge consumed-marker records from every
+    /// store (settings list, legacy single field, fallback
+    /// file, in-memory), de-duplicated, newest last, capped.
+    /// Both marker copies must be consumable at once: their
+    /// timestamps differ, and consuming only the freshest
+    /// left the older copy due when its clear failed.</summary>
+    internal static List<string> MergeConsumedKeys(
+        params IEnumerable<string>[] sources)
+    {
+        var merged = new List<string>();
+        foreach (var source in sources)
+            foreach (var key in source)
+                if (!string.IsNullOrEmpty(key) &&
+                    !merged.Contains(key))
+                    merged.Add(key);
+        return merged.TakeLast(16).ToList();
+    }
+
+    // In-memory consumed set: holds for this run even if
+    // every persistent store fails, so a deliberate
+    // disconnect can never misconnect within the session.
+    private static readonly HashSet<string> _consumedInMemory = new();
+
+    private static string ConsumedMarkerFilePath => Path.Combine(
+        Environment.GetFolderPath(
+            Environment.SpecialFolder.ApplicationData),
+        "FlyLink", "update-reconnect-consumed");
+
+    private static List<string> ReadConsumedFileKeys()
+    {
+        try
+        {
+            return File.Exists(ConsumedMarkerFilePath)
+                ? File.ReadAllLines(ConsumedMarkerFilePath).ToList()
+                : new List<string>();
+        }
+        catch { return new List<string>(); }
+    }
+
+    internal static List<string> ConsumedKeys() =>
+        MergeConsumedKeys(
+            SettingsStore.Current.ConsumedReconnectMarkers,
+            new[] { SettingsStore.Current.ConsumedReconnectMarker },
+            ReadConsumedFileKeys(),
+            _consumedInMemory);
+
+    /// <summary>Persist consumed keys to settings AND a
+    /// dedicated fallback file (both atomic writes). Returns
+    /// whether at least one store landed; the in-memory set
+    /// is updated regardless. The old flow ignored
+    /// SettingsStore.Save()'s result, so a failed/torn save
+    /// silently resurrected a due marker.</summary>
+    private static bool PersistConsumedKeys(
+        IEnumerable<string> keys)
+    {
+        var existing = ConsumedKeys();
+        var merged = MergeConsumedKeys(existing, keys);
+        var persistent = MergeConsumedKeys(
+            SettingsStore.Current.ConsumedReconnectMarkers,
+            new[] { SettingsStore.Current.ConsumedReconnectMarker },
+            ReadConsumedFileKeys());
+        if (merged.SequenceEqual(persistent))
+            return true; // already on disk; poll retry no-op
+        foreach (var key in merged) _consumedInMemory.Add(key);
+        SettingsStore.Current.ConsumedReconnectMarkers = merged;
+        if (merged.Count > 0)
+            SettingsStore.Current.ConsumedReconnectMarker =
+                merged[^1];
+        var settingsOk = SettingsStore.Save();
+        var fileOk = SettingsStore.AtomicWriteAllText(
+            ConsumedMarkerFilePath,
+            string.Join("\n", merged) + "\n");
+        return settingsOk || fileOk;
+    }
+
     private sealed record MarkerFile(string Path,
         ReconnectMarker? Marker, ReconnectDecision Decision);
 
@@ -421,9 +500,7 @@ public static class UpdateChecker
             }
             else if (file.Decision == ReconnectDecision.Due &&
                      file.Marker != null &&
-                     !IsConsumed(file.Marker,
-                         SettingsStore.Current
-                             .ConsumedReconnectMarker) &&
+                     !IsConsumed(file.Marker, ConsumedKeys()) &&
                      (due == null ||
                       file.Marker.WrittenAt > due.WrittenAt))
                 due = file.Marker;
@@ -431,67 +508,187 @@ public static class UpdateChecker
         return due;
     }
 
-    // Set when the IPC clear of the service marker failed;
-    // the state poll retries it once IPC is back. The
+    // Service-marker identities whose IPC clear failed.
+    // Persisted in settings (survives GUI restart) and
+    // retried by the state poll, always identity-checked so
+    // a retry can never delete a newer cycle's marker. The
     // consumed record already prevents any misconnect in
     // the meantime, so this is cleanup, not correctness.
-    private static bool _serviceMarkerClearPending;
+    private static readonly HashSet<string> _pendingInMemory = new();
+
+    private static List<string> PendingClearKeys() =>
+        MergeConsumedKeys(
+            SettingsStore.Current.PendingReconnectMarkerClears,
+            _pendingInMemory);
+
+    private static void PersistPendingClearKeys(
+        IEnumerable<string> keys)
+    {
+        var merged = MergeConsumedKeys(keys);
+        if (merged.SequenceEqual(SettingsStore.Current
+                .PendingReconnectMarkerClears) &&
+            merged.All(k => _pendingInMemory.Contains(k)))
+            return; // already persisted
+        _pendingInMemory.Clear();
+        foreach (var key in merged) _pendingInMemory.Add(key);
+        SettingsStore.Current.PendingReconnectMarkerClears = merged;
+        SettingsStore.Save();
+    }
+
+    internal enum PendingClearAction { Drop, Retry }
+
+    /// <summary>Pending-clear decision: retry only while the
+    /// service marker on disk is still the exact instance
+    /// that failed to clear. Absent or replaced by a newer
+    /// cycle: drop the pending record and leave the new
+    /// marker alone.</summary>
+    internal static PendingClearAction DecidePendingClear(
+        string pendingKey, string? currentServiceKey) =>
+        currentServiceKey == pendingKey
+            ? PendingClearAction.Retry
+            : PendingClearAction.Drop;
+
+    private static (string Version, long WrittenAtMs)
+        ParseMarkerKey(string key)
+    {
+        var parts = key.Split('|');
+        return parts.Length == 2 &&
+               long.TryParse(parts[1], out var ms)
+            ? (parts[0], ms) : ("", 0);
+    }
 
     /// <summary>Consume + clear every reconnect marker.
-    /// Order matters: the consumed record is persisted first
-    /// (it alone prevents misconnect), then the user copy is
-    /// deleted, then the service is asked over IPC to delete
-    /// its copy. Returns whether the service marker is
-    /// confirmed gone; false leaves a pending retry for the
+    /// Order matters: consumed records for BOTH copies are
+    /// persisted first (they alone prevent misconnect), then
+    /// the user copy is deleted, then the service is asked
+    /// over IPC to delete its copy by identity. Returns
+    /// whether the consumed service marker is confirmed
+    /// gone; false leaves a persisted pending retry for the
     /// state poll instead of silently swallowing the failure
-    /// (the old DeleteReconnectMarkers catch{}-deleted a
-    /// SYSTEM-owned file the GUI could never delete, so the
-    /// marker stayed due for 60 minutes).</summary>
+    /// (the old catch{}-delete of a SYSTEM-owned file left
+    /// the marker due for 60 minutes).</summary>
     public static async Task<bool> ClearReconnectMarkersAsync(
         CancellationToken ct = default)
     {
-        var due = ReadDueReconnectMarker();
-        if (due != null)
-        {
-            SettingsStore.Current.ConsumedReconnectMarker =
-                MarkerKey(due);
-            SettingsStore.Save();
-        }
+        var files = ReadMarkerFiles();
+        var dueKeys = files
+            .Where(f => f.Decision == ReconnectDecision.Due &&
+                        f.Marker != null)
+            .Select(f => MarkerKey(f.Marker!))
+            .ToList();
+        var persisted = dueKeys.Count == 0 ||
+            PersistConsumedKeys(dueKeys);
         try { File.Delete(UserReconnectMarkerPath); } catch { }
+        var serviceFile = files.FirstOrDefault(f =>
+            f.Path == ServiceReconnectMarkerPath &&
+            f.Marker != null);
+        if (serviceFile?.Marker == null)
+        {
+            if (!persisted)
+                // Queue a persist retry via the pending list;
+                // the poll re-persists consumed keys first.
+                PersistPendingClearKeys(
+                    PendingClearKeys().Concat(dueKeys));
+            return persisted;
+        }
+        var serviceKey = MarkerKey(serviceFile.Marker);
         if (!MainWindow.Ipc.IsConnected)
         {
             // Helper unreachable: do not block the caller on a
             // 12s pipe-open retry. The consumed record already
             // prevents misconnect; the poll retries the clear.
-            _serviceMarkerClearPending = true;
+            PersistPendingClearKeys(
+                PendingClearKeys().Append(serviceKey));
             return false;
         }
         try
         {
-            await MainWindow.Ipc.ClearReconnectMarkerAsync(ct);
-            _serviceMarkerClearPending = false;
-            return true;
+            // Identity clear: deletes only this instance; a
+            // newer cycle's marker (cleared=false) stays and
+            // this pending record is done either way.
+            await MainWindow.Ipc.ClearReconnectMarkerAsync(
+                serviceFile.Marker.Version,
+                serviceFile.Marker.WrittenAt
+                    .ToUnixTimeMilliseconds(), ct);
+            PersistPendingClearKeys(PendingClearKeys()
+                .Where(k => k != serviceKey)
+                .Concat(persisted
+                    ? Enumerable.Empty<string>() : dueKeys));
+            return persisted;
         }
         catch
         {
-            _serviceMarkerClearPending = true;
+            PersistPendingClearKeys(
+                PendingClearKeys().Append(serviceKey));
             return false;
         }
     }
 
-    /// <summary>Retry a failed service-marker clear. Called
+    /// <summary>Retry failed service-marker clears. Called
     /// from the state poll when IPC is connected; cheap
-    /// no-op otherwise.</summary>
+    /// no-op otherwise. Each pending identity is re-checked
+    /// against the marker currently on disk and cleared by
+    /// identity over IPC, so a newer cycle's marker is
+    /// never deleted by an old retry.</summary>
     public static async Task RetryPendingMarkerClearAsync(
         CancellationToken ct = default)
     {
-        if (!_serviceMarkerClearPending) return;
-        try
+        var pending = PendingClearKeys();
+        if (pending.Count == 0) return;
+        // Re-persist consumed records first: if the original
+        // persist failed, this is the second chance before
+        // any clear attempt.
+        var persisted = PersistConsumedKeys(pending);
+        var serviceFile = ReadMarkerFiles().FirstOrDefault(f =>
+            f.Path == ServiceReconnectMarkerPath &&
+            f.Marker != null);
+        var currentKey = serviceFile?.Marker != null
+            ? MarkerKey(serviceFile.Marker) : null;
+        var remaining = new List<string>();
+        foreach (var key in pending)
         {
-            await MainWindow.Ipc.ClearReconnectMarkerAsync(ct);
-            _serviceMarkerClearPending = false;
+            if (DecidePendingClear(key, currentKey) ==
+                PendingClearAction.Drop)
+                continue;
+            var (version, writtenAtMs) = ParseMarkerKey(key);
+            try
+            {
+                await MainWindow.Ipc.ClearReconnectMarkerAsync(
+                    version, writtenAtMs, ct);
+                // Cleared, or replaced by a newer marker:
+                // either way this pending record is done.
+            }
+            catch
+            {
+                remaining.Add(key);
+            }
         }
-        catch { /* next poll retries; consumed record holds */ }
+        if (!persisted)
+            remaining = remaining.Union(pending).ToList();
+        PersistPendingClearKeys(remaining);
+    }
+
+    /// <summary>Deliberate user disconnect (power button,
+    /// tray, logout): consume+clear every reconnect marker
+    /// FIRST (consumed records persisted, user copy deleted,
+    /// service copy identity-cleared over IPC, pending retry
+    /// recorded on failure), then stop the tunnel. The old
+    /// paths only set the engine.stop clear flag, which
+    /// deleted just the service copy server-side: the
+    /// per-user copy stayed due, and when the service clear
+    /// failed the tunnel still stopped and the error was
+    /// swallowed with no consumed/pending record, so
+    /// reopening the GUI within 60 minutes auto-connected a
+    /// user who had deliberately disconnected. Rollback and
+    /// node-switch stops do NOT come through here, so a
+    /// pending post-update reconnect survives those.</summary>
+    public static async Task<string> DeliberateDisconnectAsync(
+        CancellationToken ct = default)
+    {
+        try { await MainWindow.Ipc.EnsureConnectedAsync(ct); }
+        catch { /* clear still records consumed+pending */ }
+        await ClearReconnectMarkersAsync(ct);
+        return await MainWindow.Ipc.StopEngineAsync(ct);
     }
 
     /// <summary>Apply failed-version suppression from the
@@ -504,28 +701,42 @@ public static class UpdateChecker
     /// flow wrote this late in RestoreSessionAsync, after
     /// account sync, while AutoCheckUpdateAsync was already
     /// racing it from launch.</summary>
+    /// <summary>Failed-version value implied by a marker:
+    /// target still ahead of the running build means the
+    /// install did not land (suppress auto-offer); target
+    /// reached clears a previous failure record for it;
+    /// anything else leaves the record unchanged.</summary>
+    internal static string SuppressionFor(string? markerVersion,
+        string currentVersion, string currentFailed)
+    {
+        if (markerVersion == null ||
+            !Version.TryParse(markerVersion, out var target) ||
+            !Version.TryParse(currentVersion, out var current))
+            return currentFailed;
+        if (target > current) return markerVersion;
+        if (target == current && currentFailed == markerVersion)
+            return "";
+        return currentFailed;
+    }
+
     public static void ApplyUpdateOutcomeSuppression()
     {
-        var marker = ReadDueReconnectMarker();
-        if (marker == null) return;
-        if (!Version.TryParse(marker.Version, out var target) ||
-            !Version.TryParse(CurrentVersion, out var current))
-            return;
-        if (target > current)
+        // Any marker copy counts, due or stale, consumed or
+        // not: the old flow only looked at a due marker, so
+        // reopening after the 60-minute window (marker stale)
+        // lost the failure record and auto-offered the
+        // broken version again.
+        var marker = ReadMarkerFiles()
+            .Where(f => f.Marker != null)
+            .OrderByDescending(f => f.Marker!.WrittenAt)
+            .FirstOrDefault()?.Marker;
+        var next = SuppressionFor(marker?.Version,
+            CurrentVersion,
+            SettingsStore.Current.FailedUpdateVersion);
+        if (next != SettingsStore.Current.FailedUpdateVersion)
         {
-            if (SettingsStore.Current.FailedUpdateVersion !=
-                marker.Version)
-            {
-                SettingsStore.Current.FailedUpdateVersion =
-                    marker.Version;
-                SettingsStore.Save();
-            }
-        }
-        else if (SettingsStore.Current.FailedUpdateVersion ==
-                 marker.Version)
-        {
-            SettingsStore.Current.FailedUpdateVersion = "";
-            SettingsStore.Save();
+            SettingsStore.Current.FailedUpdateVersion = next;
+            if (!SettingsStore.Save()) SettingsStore.Save();
         }
     }
 
@@ -542,17 +753,25 @@ public static class UpdateChecker
         version + "\n" +
         now.ToUnixTimeMilliseconds().ToString() + "\n";
 
-    private static void WriteUserReconnectMarker(string version)
+    /// <summary>Write the per-user reconnect marker
+    /// atomically with retries; returns success. The old
+    /// silent catch{} lost auto-reconnect without a trace.
+    /// Failure is safe-direction (no marker, no misconnect;
+    /// the relaunched GUI is in front of the user to
+    /// reconnect manually), so callers proceed with the
+    /// install either way but must not claim the marker
+    /// exists.</summary>
+    private static bool WriteUserReconnectMarker(string version)
     {
-        try
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            Directory.CreateDirectory(
-                Path.GetDirectoryName(UserReconnectMarkerPath)!);
-            File.WriteAllText(UserReconnectMarkerPath,
-                ReconnectMarkerContent(
-                    version, DateTimeOffset.UtcNow));
+            if (SettingsStore.AtomicWriteAllText(
+                    UserReconnectMarkerPath,
+                    ReconnectMarkerContent(
+                        version, DateTimeOffset.UtcNow)))
+                return true;
         }
-        catch { /* best effort; AutoConnect still applies */ }
+        return false;
     }
 
     /// <summary>Detached relauncher for the /passive fallback:
@@ -565,44 +784,68 @@ public static class UpdateChecker
     /// single-instance mutex makes a double launch harmless
     /// when the MSI action also fires.</summary>
     internal static string BuildRelauncherScript(
-        int installerPid, string exePath)
+        int installerPid, string exePath,
+        long installerStartTicks = 0)
     {
         var exe = exePath.Replace("'", "''");
         var name = Path.GetFileNameWithoutExtension(exePath)
             .Replace("'", "''");
-        // Wait for the installer to actually exit (bounded
-        // at 2h so a wedged msiexec cannot strand the GUI
-        // forever; the old 30-minute Wait-Process timeout
-        // relaunched the GUI while msiexec was still
-        // replacing its files). Then start the GUI only if
-        // none is running, and confirm it stays alive --
-        // process creation alone is not a relaunch.
+        // Wait for THIS installer to exit (bounded at 2h so
+        // a wedged msiexec cannot strand the GUI forever):
+        // pid alone is not identity -- if msiexec exits and
+        // the pid is reused by an unrelated long-lived
+        // process, the old script waited on the stranger.
+        // Process name and start time must both match.
+        // Then start the GUI only if the installed image is
+        // not already running (path-checked, not name-only:
+        // any FlyLink.exe anywhere used to count), and
+        // confirm it stays alive -- process creation alone
+        // is not a relaunch. All literals are single-quoted
+        // with '' escaping, and the script is passed via
+        // -EncodedCommand, so a path containing $(...) or
+        // quotes can never be expanded/executed.
         return "$ProgressPreference='SilentlyContinue';" +
-            $"$deadline=(Get-Date).AddHours(2);" +
-            $"while((Get-Process -Id {installerPid} " +
-            "-ErrorAction SilentlyContinue) -and " +
-            "(Get-Date) -lt $deadline)" +
-            "{Start-Sleep -Seconds 2};" +
+            "$deadline=(Get-Date).AddHours(2);" +
+            "while((Get-Date) -lt $deadline){" +
+            $"$p=Get-Process -Id {installerPid} " +
+            "-ErrorAction SilentlyContinue;" +
+            "if(-not $p){break};" +
+            "if($p.ProcessName -ne 'msiexec'){break};" +
+            (installerStartTicks > 0
+                ? "if([Math]::Abs($p.StartTime.Ticks-" +
+                  installerStartTicks +
+                  ") -gt 50000000){break};"
+                : "") +
+            "Start-Sleep -Seconds 2};" +
             "Start-Sleep -Seconds 3;" +
             "for($i=0;$i -lt 3;$i++){" +
             $"if(Get-Process -Name '{name}' " +
-            "-ErrorAction SilentlyContinue){break};" +
+            "-ErrorAction SilentlyContinue | " +
+            $"Where-Object{{$_.Path -eq '{exe}'}}){{break}};" +
             $"try{{Start-Process -FilePath '{exe}'}}catch{{}};" +
             "Start-Sleep -Seconds 3}";
     }
 
+    /// <summary>PowerShell -EncodedCommand arguments: the
+    /// script travels base64-encoded, so no command-line
+    /// quoting or $(...) expansion can reinterpret paths
+    /// embedded in it.</summary>
+    internal static string PowerShellEncodedArgs(string script) =>
+        "-NoProfile -NonInteractive -WindowStyle Hidden " +
+        "-EncodedCommand " + Convert.ToBase64String(
+            System.Text.Encoding.Unicode.GetBytes(script));
+
     private static void SpawnRelauncher(
-        int installerPid, string? exePath)
+        int installerPid, string? exePath,
+        long installerStartTicks = 0)
     {
         if (string.IsNullOrEmpty(exePath)) return;
         try
         {
             var script = BuildRelauncherScript(
-                installerPid, exePath);
+                installerPid, exePath, installerStartTicks);
             Process.Start(new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -WindowStyle Hidden " +
-                "-Command \"" +
-                script.Replace("\"", "\\\"") + "\"")
+                PowerShellEncodedArgs(script))
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -621,7 +864,26 @@ public static class UpdateChecker
                 current, out _);
         var fresh = ReconnectMarkerContent("0.2.10", now);
         var script = BuildRelauncherScript(4242,
-            @"C:\Program Files\FlyLink\FlyLink.exe");
+            @"C:\Program Files\FlyLink\FlyLink.exe",
+            638_000_000_000_000_000);
+        var evilScript = BuildRelauncherScript(4242,
+            @"C:\$(Remove-Item C:\x)\FlyLink.exe");
+        var encoded = PowerShellEncodedArgs(evilScript);
+        var decoded = System.Text.Encoding.Unicode.GetString(
+            Convert.FromBase64String(
+                encoded.Split("-EncodedCommand ")[1]));
+        // Atomic settings write: overwrite lands, no temp left.
+        var atomicDir = Path.Combine(Path.GetTempPath(),
+            "flylink-selftest-" + Guid.NewGuid().ToString("N"));
+        var atomicPath = Path.Combine(atomicDir, "settings.json");
+        var atomicOk = SettingsStore.AtomicWriteAllText(
+                atomicPath, "{\"a\":1}")
+            && SettingsStore.AtomicWriteAllText(
+                atomicPath, "{\"a\":2}")
+            && File.ReadAllText(atomicPath) == "{\"a\":2}"
+            && Directory.GetFiles(atomicDir).Length == 1;
+        try { Directory.Delete(atomicDir, recursive: true); }
+        catch { }
         return
             // Installed build reached the target: reconnect.
             Eval(fresh, now, "0.2.10") ==
@@ -649,6 +911,14 @@ public static class UpdateChecker
             && script.Contains("Get-Process -Id 4242")
             && script.Contains("AddHours(2)")
             && !script.Contains("Wait-Process")
+            // Relauncher identity: msiexec name + start time,
+            // GUI alive by installed path, encoded command so
+            // $(...) in a path is never expanded.
+            && script.Contains("ProcessName -ne 'msiexec'")
+            && script.Contains("StartTime.Ticks-638000000000000000")
+            && script.Contains("$_.Path -eq 'C:\\Program Files")
+            && decoded == evilScript
+            && atomicOk
             && script.Contains(
                 @"'C:\Program Files\FlyLink\FlyLink.exe'")
             // Consumed marker: same instance suppressed, a
@@ -659,6 +929,44 @@ public static class UpdateChecker
                 MarkerKey(new ReconnectMarker("0.2.10",
                     now.AddMinutes(-30))))
             && !IsConsumed(new ReconnectMarker("0.2.10", now), "")
+            // Both marker copies consumed at once (different
+            // timestamps): neither stays due.
+            && IsConsumed(new ReconnectMarker("0.2.10", now),
+                MergeConsumedKeys(
+                    new[] { MarkerKey(new ReconnectMarker(
+                        "0.2.10", now.AddMinutes(-30))) },
+                    new[] { MarkerKey(new ReconnectMarker(
+                        "0.2.10", now)) }))
+            && IsConsumed(
+                new ReconnectMarker("0.2.10",
+                    now.AddMinutes(-30)),
+                MergeConsumedKeys(
+                    new[] { MarkerKey(new ReconnectMarker(
+                        "0.2.10", now.AddMinutes(-30))) },
+                    new[] { MarkerKey(new ReconnectMarker(
+                        "0.2.10", now)) }))
+            // Pending clear retries only the exact instance.
+            && DecidePendingClear("0.2.10|100", "0.2.10|100") ==
+                PendingClearAction.Retry
+            && DecidePendingClear("0.2.10|100", "0.2.10|200") ==
+                PendingClearAction.Drop
+            && DecidePendingClear("0.2.10|100", null) ==
+                PendingClearAction.Drop
+            // Suppression from any marker (stale included):
+            // target ahead suppresses, reached clears.
+            && SuppressionFor("0.2.10", "0.2.9", "") == "0.2.10"
+            && SuppressionFor("0.2.10", "0.2.10", "0.2.10") == ""
+            && SuppressionFor("0.2.10", "0.2.11", "0.2.10") ==
+                "0.2.10"
+            && SuppressionFor(null, "0.2.9", "0.2.10") == "0.2.10"
+            // Probe timeout keeps the pipe (busy helper);
+            // only hello tears down. Silent deadline exceeds
+            // the dual-source download worst case.
+            && !EngineIpcClient.DisconnectOnReadTimeout(
+                "engine.status")
+            && EngineIpcClient.DisconnectOnReadTimeout(
+                "ipc.hello")
+            && SilentUpdateDeadline > TimeSpan.FromMinutes(65)
             // Passive marker decision: connected writes,
             // silent-failure same-version preserves, every
             // other disconnected/unknown case clears.
@@ -715,10 +1023,15 @@ public static class UpdateChecker
             throw new InvalidOperationException(
                 Tr("发布资产缺少 SHA-256 摘要，更新未安装，请从官网手动下载安装",
                     "The release asset has no SHA-256 digest, so the update was not installed. Please download it manually from the official website."));
-        var dir = Path.Combine(Path.GetTempPath(), "flylink-update");
+        // Unique directory per attempt: a fixed-name MSI
+        // could be truncated by a later download while an
+        // earlier (timed-out) msiexec is still reading it.
+        var dir = Path.Combine(Path.GetTempPath(), "flylink-update",
+            Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var target = Path.Combine(dir, asset.Name);
         var installerStarted = false;
+        var markerTouched = false;
         try
         {
             progress(Tr("正在下载更新", "Downloading update"), 0);
@@ -756,36 +1069,58 @@ public static class UpdateChecker
             progress(Tr("正在启动安装", "Starting installation"), -1);
             // Preserve the pre-update connection state exactly
             // like the silent path: ask the helper (not the
-            // possibly stale UI copy). The marker is written
-            // only after msiexec has actually started, so a
-            // spawn failure/cancel-before-start can never leave
-            // a due marker that auto-connects a user whose
-            // tunnel was never dropped.
-            string? state = null;
-            try
+            // possibly stale UI copy), re-sampled immediately
+            // before the marker decision so the sample-to-
+            // install window is milliseconds. The marker is
+            // written BEFORE msiexec starts and consumed+
+            // cleared if the spawn fails: writing it after
+            // start raced a deliberate disconnect in between
+            // (clear ran, then the marker landed due), while
+            // write-before + clear-on-spawn-failure +
+            // deliberate-disconnect-consumes closes both
+            // directions.
+            async Task<string?> SampleStateAsync()
             {
-                state = (await MainWindow.Ipc
-                    .EnsureConnectedAsync(ct)).EngineState;
-                AppState.Current.ObserveEngineState(state);
+                try
+                {
+                    var sampled = (await MainWindow.Ipc
+                        .EnsureConnectedAsync(ct)).EngineState;
+                    AppState.Current.ObserveEngineState(sampled);
+                    return sampled;
+                }
+                catch
+                {
+                    // State unknown (helper unreachable):
+                    // explicit choice below -- no new marker,
+                    // and any old due marker is consumed+
+                    // cleared. Guessing "was connected" here
+                    // is how a disconnected user gets auto-
+                    // connected; losing auto-reconnect when
+                    // the helper was merely transiently
+                    // unreachable leaves the GUI relaunched
+                    // in front of the user to reconnect
+                    // manually, which is the safe failure.
+                    return null;
+                }
             }
-            catch
-            {
-                // State unknown (helper unreachable): explicit
-                // choice below -- no new marker, and any old
-                // due marker is consumed+cleared. Guessing
-                // "was connected" here is how a disconnected
-                // user gets auto-connected; losing auto-
-                // reconnect when the helper was merely
-                // transiently unreachable leaves the GUI
-                // relaunched in front of the user to reconnect
-                // manually, which is the safe failure.
-                state = null;
-            }
+            var state = await SampleStateAsync();
             var action = DecidePassiveMarker(state,
                 preserveReconnectMarker,
                 ReadDueReconnectMarker()?.Version, asset.Version);
+            markerTouched = true;
             if (action == PassiveMarkerAction.ClearExisting)
                 await ClearReconnectMarkersAsync(ct);
+            else
+                // WriteUserMarker, and PreserveExisting too:
+                // refreshing the per-user copy restarts the
+                // 60-minute freshness window at passive-
+                // install start (the preserved service marker
+                // was written before the silent attempt and
+                // could age out during a long passive install,
+                // losing the reconnect). A write failure is
+                // safe-direction; the preserved service copy
+                // may still be due.
+                WriteUserReconnectMarker(asset.Version);
             Process? installer;
             try
             {
@@ -813,13 +1148,20 @@ public static class UpdateChecker
                     "The installer could not be started, so the update was not installed. Please retry or download it manually from the official website."));
             }
             installerStarted = true;
-            if (action == PassiveMarkerAction.WriteUserMarker)
+            if (action == PassiveMarkerAction.ClearExisting &&
+                await SampleStateAsync() == "CONNECTED")
+                // A tunnel came up between the sample and the
+                // installer start; msiexec is about to drop
+                // it, so it needs the marker after all.
                 WriteUserReconnectMarker(asset.Version);
-            // PreserveExisting: the service marker from the
-            // just-failed silent attempt (same version) already
-            // records the pre-update connected state; leave it.
-            SpawnRelauncher(installer.Id, Environment.ProcessPath);
-        }
+            long installerStartTicks = 0;
+            try
+            {
+                installerStartTicks = installer.StartTime.Ticks;
+            }
+            catch { /* relauncher falls back to name check */ }
+            SpawnRelauncher(installer.Id,
+                Environment.ProcessPath, installerStartTicks);
         catch
         {
             // Passive attempt failed before the installer
@@ -827,7 +1169,7 @@ public static class UpdateChecker
             // stay due and auto-connect on an unrelated later
             // launch -- the update attempt is over and the
             // failure is in front of the user now.
-            if (preserveReconnectMarker && !installerStarted)
+            if (markerTouched && !installerStarted)
             {
                 try { await ClearReconnectMarkersAsync(ct); }
                 catch { }
@@ -888,6 +1230,13 @@ public static class UpdateChecker
     internal static readonly TimeSpan InstallingTimeout =
         TimeSpan.FromMinutes(30);
 
+    // Mirrors the helper: per-source download 30m x2 sources
+    // + metadata, downloading decay 65m. The GUI must not
+    // passive-fallback before the service run has either
+    // finished, failed, or decayed-and-cancelled.
+    internal static readonly TimeSpan SilentUpdateDeadline =
+        TimeSpan.FromMinutes(70);
+
     internal static SilentPollAction DecideSilentPoll(
         string? state, bool sawActive, long startedAtMs,
         DateTimeOffset now)
@@ -946,7 +1295,13 @@ public static class UpdateChecker
             await ipc.EnsureConnectedAsync(ct);
             await ipc.RequestAsync("helper.update",
                 new() { ["version"] = asset.Version }, ct);
-            var deadline = DateTimeOffset.UtcNow.AddMinutes(35);
+            // Deadline exceeds the service's worst legitimate
+            // dual-source download (2x30m + metadata) and its
+            // 65m downloading decay: falling back to passive
+            // earlier raced a still-running service install
+            // (msiexec collision on slow networks).
+            var deadline = DateTimeOffset.UtcNow
+                .Add(SilentUpdateDeadline);
             while (DateTimeOffset.UtcNow < deadline)
             {
                 await Task.Delay(1000, ct);
@@ -1071,8 +1426,7 @@ public static class UpdateChecker
                 $"$s=Get-AuthenticodeSignature -LiteralPath '{escaped}';" +
                 "\"FLINK-SIG:$($s.Status)|$($s.SignerCertificate.Thumbprint)\"";
             var psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -Command \"" +
-                script.Replace("\"", "\\\"") + "\"")
+                PowerShellEncodedArgs(script))
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,

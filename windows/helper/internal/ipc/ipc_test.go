@@ -303,8 +303,11 @@ func TestStartLocalChannelGuards(t *testing.T) {
 }
 
 type fakeUpdater struct {
-	clearErr error
-	clears   int
+	clearErr   error
+	clears     int
+	clearIfVer string
+	clearIfMs  int64
+	clearIfRet bool
 }
 
 func (f *fakeUpdater) Start(version string) (update.Status, error) {
@@ -316,6 +319,11 @@ func (f *fakeUpdater) Status() update.Status {
 func (f *fakeUpdater) ClearReconnectMarker() error {
 	f.clears++
 	return f.clearErr
+}
+func (f *fakeUpdater) ClearReconnectMarkerIf(version string,
+	writtenAtMs int64) (bool, error) {
+	f.clearIfVer, f.clearIfMs = version, writtenAtMs
+	return f.clearIfRet, f.clearErr
 }
 
 // P1 regression: helper.clearReconnectMarker reaches the
@@ -340,6 +348,21 @@ func TestClearReconnectMarkerDispatch(t *testing.T) {
 	if r.OK == nil || *r.OK ||
 		r.Error.Code != "UPDATE_MARKER_CLEAR_FAILED" {
 		t.Fatalf("clear failure must surface: %+v", r)
+	}
+}
+
+// Identity clear: version+writtenAtMs reach the updater so
+// a pending retry cannot delete a newer cycle's marker.
+func TestClearReconnectMarkerIdentityDispatch(t *testing.T) {
+	s := NewServer(1, Identity{SID: "S-1-5-21-1"}, 1)
+	sess := hello(t, s, "m-1")
+	fake := &fakeUpdater{clearIfRet: false}
+	s.SetUpdater(fake)
+	r, _ := s.Handle(frame("m-2", "helper.clearReconnectMarker", sess,
+		map[string]any{"version": "0.2.7", "writtenAtMs": 12345}))
+	if r.OK == nil || !*r.OK || fake.clearIfVer != "0.2.7" ||
+		fake.clearIfMs != 12345 || fake.clears != 0 {
+		t.Fatalf("identity clear: %+v fake=%+v", r, fake)
 	}
 }
 

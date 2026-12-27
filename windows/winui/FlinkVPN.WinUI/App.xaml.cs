@@ -178,6 +178,16 @@ public partial class App : Application
                         .RetryPendingMarkerClearAsync();
                     return;
                 }
+                catch (IpcException ex)
+                    when (ex.Code == "IPC_TIMEOUT")
+                {
+                    // Helper busy under the manager lock, pipe
+                    // kept: keep the last known state instead
+                    // of painting ENGINE_DOWN over a live
+                    // tunnel; the next poll drains the late
+                    // frame and converges.
+                    return;
+                }
                 catch
                 {
                     // Stale pipe after a service restart:
@@ -208,6 +218,10 @@ public partial class App : Application
             AppState.Current.ObserveEngineState(
                 hello.EngineState);
             await UpdateChecker.RetryPendingMarkerClearAsync();
+        }
+        catch (IpcException ex) when (ex.Code == "IPC_TIMEOUT")
+        {
+            // Busy helper: last known state stands (see above).
         }
         catch
         {

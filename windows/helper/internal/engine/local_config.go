@@ -628,8 +628,58 @@ var localDomainPattern = regexp.MustCompile(
 // may only carry the #DIRECT pin: any other #group suffix would
 // route node bootstrap resolution through a proxy group.
 func validateLocalDNSBlock(dns *yamlNode) error {
-	if err := checkBoolField(dns, "dns", "respect-rules"); err != nil {
-		return err
+	// Scalar boolean keys reject seq/map shapes like every
+	// other validated scalar (enable: [true] read as absent
+	// before and was waved through to Mihomo).
+	for _, key := range []string{
+		"enable", "ipv6", "use-hosts", "use-system-hosts",
+		"respect-rules",
+	} {
+		if err := checkBoolField(dns, "dns", key); err != nil {
+			return err
+		}
+	}
+	if node, ok := dns.fields["fake-ip-range"]; ok {
+		v, present, isScalar := scalarField(dns, "fake-ip-range")
+		_ = node
+		prefix, err := netip.ParsePrefix(v)
+		if !present || !isScalar || err != nil ||
+			!netip.MustParsePrefix("198.18.0.0/15").
+				Contains(prefix.Addr()) ||
+			prefix.Bits() < 15 {
+			return localFail(
+				"dns.fake-ip-range must be a prefix inside 198.18.0.0/15")
+		}
+	}
+	// nameserver / default-nameserver / fallback steer
+	// resolution exactly like the parity keys, so they get
+	// the same pinning: public IP literals or
+	// https://<public IP>/dns-query, at most a #DIRECT pin.
+	// A hostname would need bootstrap resolution and a
+	// private/loopback address would let a hostile
+	// subscription probe intranet DNS. The generated forms
+	// (default 1.1.1.1/8.8.8.8, nameserver DoH on those IPs)
+	// pass unchanged.
+	for _, key := range []string{
+		"default-nameserver", "nameserver", "fallback",
+	} {
+		node, ok := dns.fields[key]
+		if !ok {
+			continue
+		}
+		servers, ok := scalarList(node)
+		if !ok || len(servers) == 0 || len(servers) > 8 {
+			return localFail(
+				"dns.%s must be 1-8 public IP resolvers", key)
+		}
+		for _, server := range servers {
+			if !validBootstrapResolver(server) {
+				return localFail(
+					"dns.%s must be public IP literals "+
+						"(optionally https://IP/dns-query) "+
+						"with at most a #DIRECT pin", key)
+			}
+		}
 	}
 	if node, ok := dns.fields["proxy-server-nameserver"]; ok {
 		servers, ok := scalarList(node)
@@ -864,6 +914,9 @@ func ValidateLocalProjection(p Projection) error {
 	// GLOBAL selector whose default can be DIRECT.
 	if mode, _ := scalarOf(root, "mode"); mode != "rule" {
 		return localFail("mode must be rule")
+	}
+	if err := checkBoolField(root, "config", "ipv6"); err != nil {
+		return err
 	}
 	if err := checkEnumField(root, "config", "find-process-mode",
 		"always"); err != nil {

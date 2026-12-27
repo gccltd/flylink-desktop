@@ -22,21 +22,45 @@ func TestWatchdogStatusGuard(t *testing.T) {
 			t.Fatalf("versionFromMsiName(%q) = %q", bad, got)
 		}
 	}
+	if got := versionFromMsiName(
+		`C:\ProgramData\FlyLinkEngine\update\FlinkVPN-0.2.10-g12345.msi`); got != "0.2.10" {
+		t.Fatalf("versionFromMsiName gen name = %q", got)
+	}
+	if got := generationFromMsiName(
+		`FlinkVPN-0.2.10-g12345.msi`); got != 12345 {
+		t.Fatalf("generationFromMsiName = %d", got)
+	}
+	if got := generationFromMsiName(`FlinkVPN-0.2.10.msi`); got != 0 {
+		t.Fatalf("legacy generation = %d", got)
+	}
 	cases := []struct {
 		existing update.Status
 		mine     string
+		gen      int64
 		want     bool
 	}{
-		{update.Status{State: "installing", Version: "0.2.10"}, "0.2.10", true},
-		{update.Status{State: "installing", Version: "0.2.11"}, "0.2.10", false},
-		{update.Status{State: "done", Version: "0.2.11"}, "0.2.10", false},
-		{update.Status{State: "downloading", Version: "0.2.11"}, "0.2.10", false},
-		{update.Status{State: "failed", Version: "0.2.11"}, "0.2.10", true},
-		{update.Status{State: "idle"}, "0.2.10", true},
-		{update.Status{State: "installing", Version: "0.2.11"}, "", true},
+		{update.Status{State: "installing", Version: "0.2.10"}, "0.2.10", 0, true},
+		{update.Status{State: "installing", Version: "0.2.11"}, "0.2.10", 0, false},
+		{update.Status{State: "done", Version: "0.2.11"}, "0.2.10", 0, false},
+		{update.Status{State: "downloading", Version: "0.2.11"}, "0.2.10", 0, false},
+		{update.Status{State: "failed", Version: "0.2.11"}, "0.2.10", 0, true},
+		{update.Status{State: "idle"}, "0.2.10", 0, true},
+		{update.Status{State: "installing", Version: "0.2.11"}, "", 0, true},
+		// Same version, newer generation: never clobber.
+		{update.Status{State: "downloading", Version: "0.2.10",
+			Generation: 200}, "0.2.10", 100, false},
+		{update.Status{State: "done", Version: "0.2.10",
+			Generation: 200}, "0.2.10", 100, false},
+		// Legacy watchdog vs generation-stamped cycle.
+		{update.Status{State: "downloading", Version: "0.2.10",
+			Generation: 200}, "0.2.10", 0, false},
+		// Own generation may write its outcome.
+		{update.Status{State: "installing", Version: "0.2.10",
+			Generation: 100}, "0.2.10", 100, true},
 	}
 	for _, c := range cases {
-		if got := watchdogMayWriteStatus(c.existing, c.mine); got != c.want {
+		if got := watchdogMayWriteStatus(c.existing, c.mine,
+			c.gen); got != c.want {
 			t.Fatalf("watchdogMayWriteStatus(%+v, %q) = %v, want %v",
 				c.existing, c.mine, got, c.want)
 		}

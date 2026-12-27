@@ -1,6 +1,7 @@
 package update
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -76,22 +77,24 @@ func TestDownloadWebsiteFirstGitHubFallback(t *testing.T) {
 	defer down.Close()
 
 	newSvc := func(web, gh string) *Service {
-		return New(Deps{CurrentVersion: "0.2.6", Dir: t.TempDir(),
+		svc := New(Deps{CurrentVersion: "0.2.6", Dir: t.TempDir(),
 			WebsiteManifestURL: web, ReleaseAPIURL: gh})
+		svc.gen = 7 // as Start would claim
+		return svc
 	}
 
 	// Website manifest alone resolves and verifies.
 	web := manifest("0.2.7", digest)
 	defer web.Close()
-	path, err := newSvc(web.URL, down.URL).download("0.2.7")
-	if err != nil || !strings.HasSuffix(path, "FlinkVPN-0.2.7.msi") {
+	path, err := newSvc(web.URL, down.URL).download(context.Background(), 7, "0.2.7")
+	if err != nil || !strings.HasSuffix(path, "FlinkVPN-0.2.7-g7.msi") {
 		t.Fatalf("website path: %v %q", err, path)
 	}
 
 	// Website down -> GitHub fallback resolves and verifies.
 	gh := github("0.2.7")
 	defer gh.Close()
-	if _, err := newSvc(down.URL, gh.URL).download("0.2.7"); err != nil {
+	if _, err := newSvc(down.URL, gh.URL).download(context.Background(), 7, "0.2.7"); err != nil {
 		t.Fatalf("github fallback: %v", err)
 	}
 
@@ -99,12 +102,12 @@ func TestDownloadWebsiteFirstGitHubFallback(t *testing.T) {
 	// never the mismatched manifest asset.
 	stale := manifest("0.2.6", digest)
 	defer stale.Close()
-	if _, err := newSvc(stale.URL, gh.URL).download("0.2.7"); err != nil {
+	if _, err := newSvc(stale.URL, gh.URL).download(context.Background(), 7, "0.2.7"); err != nil {
 		t.Fatalf("stale manifest fallback: %v", err)
 	}
 
 	// Both sources down -> error, nothing downloaded.
-	if _, err := newSvc(down.URL, down.URL).download("0.2.7"); err == nil {
+	if _, err := newSvc(down.URL, down.URL).download(context.Background(), 7, "0.2.7"); err == nil {
 		t.Fatal("both down must fail")
 	}
 
@@ -112,19 +115,23 @@ func TestDownloadWebsiteFirstGitHubFallback(t *testing.T) {
 	// the update (both sources pass the same digest check).
 	bad := manifest("0.2.7", strings.Repeat("0", 64))
 	defer bad.Close()
-	if _, err := newSvc(bad.URL, gh.URL).download("0.2.7"); err != nil {
+	if _, err := newSvc(bad.URL, gh.URL).download(context.Background(), 7, "0.2.7"); err != nil {
 		t.Fatalf("digest mismatch fallback: %v", err)
 	}
 
 	// Digest mismatch with GitHub down -> rejected and removed.
 	svc := newSvc(bad.URL, down.URL)
-	if _, err := svc.download("0.2.7"); err == nil ||
+	if _, err := svc.download(context.Background(), 7, "0.2.7"); err == nil ||
 		!strings.Contains(err.Error(), "DIGEST_MISMATCH") {
 		t.Fatalf("digest mismatch: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(svc.deps.Dir,
-		"FlinkVPN-0.2.7.msi")); !os.IsNotExist(err) {
-		t.Fatal("mismatched download must be removed")
+	if matches, _ := filepath.Glob(filepath.Join(svc.deps.Dir,
+		"FlinkVPN-*.msi")); len(matches) != 0 {
+		t.Fatalf("mismatched download must be removed: %v", matches)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(svc.deps.Dir,
+		"*.part")); len(matches) != 0 {
+		t.Fatalf("partial download left behind: %v", matches)
 	}
 }
 
@@ -260,8 +267,9 @@ func TestStaleInstallingDecaysToFailed(t *testing.T) {
 	// Future start (clock moved back) is clamped, not stale.
 	future := Status{State: "installing", Version: "0.2.7",
 		StartedAtMs: now.Add(2 * time.Hour).UnixMilli()}
-	if got := normalizeStatus(future, time.Time{}, now); got.State != "installing" {
-		t.Fatalf("future installing decayed: %+v", got)
+	if got := normalizeStatus(future, time.Time{}, now); got.State != "installing" ||
+		got.StartedAtMs != now.UnixMilli() {
+		t.Fatalf("future installing not clamped to now: %+v", got)
 	}
 	// Legacy: no timestamp, mtime is the clock.
 	legacy := Status{State: "installing", Version: "0.2.7"}
@@ -400,5 +408,165 @@ func TestClearReconnectMarkerAndMarkerFailClosed(t *testing.T) {
 	}
 	if stopped {
 		t.Fatal("tunnel stopped despite marker write failure")
+	}
+}
+
+// P1 regression (round 2): the downloading decay must exceed
+// the worst legitimate dual-source download, and decaying a
+// run must cancel it and generation-guard every side effect
+// (status/marker/tunnel/MSI) so the old goroutine cannot
+// install over a passive fallback or a newer cycle.
+func TestDownloadTimeoutAlignmentAndGenerationCancel(t *testing.T) {
+	if DownloadingTimeout <= 2*(PerSourceDownloadTimeout+metadataTimeout) {
+		t.Fatalf("downloading decay %v does not exceed dual-source worst %v",
+			DownloadingTimeout,
+			2*(PerSourceDownloadTimeout+metadataTimeout))
+	}
+
+	// Blocking asset server: download hangs until cancelled.
+	msi := []byte("fake-msi-bytes")
+	sum := sha256.Sum256(msi)
+	digest := hex.EncodeToString(sum[:])
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, ".msi") {
+				<-release
+				_, _ = w.Write(msi)
+				return
+			}
+			fmt.Fprintf(w, `{"schemaVersion":1,`+
+				`"product":"flinkvpn-desktop","version":"0.2.7",`+
+				`"assets":{"windows":{"name":"FlinkVPN-0.2.7.msi",`+
+				`"url":%q,"sha256":%q,"size":%d}}}`,
+				"http://"+r.Host+"/FlinkVPN-0.2.7.msi",
+				digest, len(msi))
+		}))
+	defer srv.Close()
+	defer close(release)
+
+	dir := t.TempDir()
+	stopped, spawned := false, false
+	svc := New(Deps{
+		CurrentVersion: "0.2.6", Dir: dir,
+		WebsiteManifestURL: srv.URL, ReleaseAPIURL: srv.URL,
+		WasConnected: func() bool { return true },
+		StopTunnel:   func() { stopped = true },
+		SpawnWatchdog: func(string, string, string) error {
+			spawned = true
+			return nil
+		},
+	})
+	st, err := svc.Start("0.2.7")
+	if err != nil || st.Generation == 0 {
+		t.Fatalf("start: %+v %v", st, err)
+	}
+	oldGen := st.Generation
+	// Backdate past the decay timeout; the GUI poll (Status)
+	// must decay + cancel the run.
+	svc.mu.Lock()
+	svc.status.StartedAtMs = time.Now().
+		Add(-DownloadingTimeout - time.Minute).UnixMilli()
+	svc.mu.Unlock()
+	if st := svc.Status(); st.State != "failed" ||
+		st.Error != "UPDATE_DOWNLOAD_TIMEOUT" {
+		t.Fatalf("decayed status: %+v", st)
+	}
+	// The superseded run can no longer move status.
+	if svc.setGen(oldGen, Status{State: "installing",
+		Version: "0.2.7"}) {
+		t.Fatal("superseded generation set status")
+	}
+	svc.failGen(oldGen, "0.2.7", fmt.Errorf("late failure"))
+	if st := svc.Status(); st.Error != "UPDATE_DOWNLOAD_TIMEOUT" {
+		t.Fatalf("superseded generation overwrote status: %+v", st)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if stopped || spawned {
+		t.Fatal("cancelled run stopped tunnel or spawned watchdog")
+	}
+	if _, err := os.Stat(filepath.Join(dir,
+		"update-reconnect")); !os.IsNotExist(err) {
+		t.Fatal("cancelled run wrote reconnect marker")
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir,
+		"FlinkVPN-*.msi")); len(matches) != 0 {
+		t.Fatalf("cancelled run left MSI: %v", matches)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir,
+		"*.part")); len(matches) != 0 {
+		t.Fatalf("cancelled run left partial: %v", matches)
+	}
+}
+
+// P2 regression: identity-checked marker clear never deletes
+// a newer cycle's marker; generation-guarded status writes
+// never clobber a newer same-version cycle; a downloading
+// status file from a dead service process fails fast; a
+// future installing timestamp is clamped on disk.
+func TestMarkerIdentityGuardedWriteAndRestartStates(t *testing.T) {
+	dir := t.TempDir()
+	svc := New(Deps{CurrentVersion: "0.2.6", Dir: dir})
+	now := time.Now()
+	_ = os.WriteFile(svc.MarkerPath(),
+		[]byte(ReconnectMarkerContent("0.2.7", now)), 0o644)
+	cleared, err := svc.ClearReconnectMarkerIf("0.2.7",
+		now.Add(-time.Hour).UnixMilli())
+	if err != nil || cleared {
+		t.Fatalf("mismatched clear: %v %v", cleared, err)
+	}
+	if _, err := os.Stat(svc.MarkerPath()); err != nil {
+		t.Fatal("newer marker deleted by stale pending clear")
+	}
+	cleared, err = svc.ClearReconnectMarkerIf("0.2.7",
+		now.UnixMilli())
+	if err != nil || !cleared {
+		t.Fatalf("matching clear: %v %v", cleared, err)
+	}
+
+	// Same version, newer generation in file: old writer loses.
+	_ = WriteStatusFile(dir, Status{State: "downloading",
+		Version: "0.2.7", Generation: 10})
+	wrote, err := WriteStatusFileGuarded(dir, Status{
+		State: "failed", Version: "0.2.7", Generation: 9,
+		Error: "UPDATE_INSTALL_FAILED"})
+	if err != nil || wrote {
+		t.Fatalf("stale watchdog write: %v %v", wrote, err)
+	}
+	if file, _ := readStatusFile(dir); file.State != "downloading" ||
+		file.Generation != 10 {
+		t.Fatalf("newer cycle clobbered: %+v", file)
+	}
+	wrote, _ = WriteStatusFileGuarded(dir, Status{
+		State: "done", Version: "0.2.7", Generation: 10})
+	if !wrote {
+		t.Fatal("own-generation write refused")
+	}
+
+	// Fresh downloading file + fresh process = interrupted.
+	dir = t.TempDir()
+	_ = WriteStatusFile(dir, Status{State: "downloading",
+		Version: "0.2.7", Generation: 5,
+		StartedAtMs: now.UnixMilli()})
+	svc = New(Deps{CurrentVersion: "0.2.6", Dir: dir})
+	if st := svc.Status(); st.State != "failed" ||
+		st.Error != "UPDATE_DOWNLOAD_INTERRUPTED" {
+		t.Fatalf("interrupted download status: %+v", st)
+	}
+
+	// Future installing start: clamped and persisted.
+	dir = t.TempDir()
+	_ = WriteStatusFile(dir, Status{State: "installing",
+		Version: "0.2.7", Generation: 5,
+		StartedAtMs: now.Add(2 * time.Hour).UnixMilli()})
+	svc = New(Deps{CurrentVersion: "0.2.6", Dir: dir})
+	if st := svc.Status(); st.State != "installing" ||
+		st.StartedAtMs > time.Now().UnixMilli() {
+		t.Fatalf("future installing status: %+v", st)
+	}
+	file, _ := readStatusFile(dir)
+	if file.StartedAtMs > time.Now().UnixMilli() ||
+		file.StartedAtMs < now.Add(-time.Minute).UnixMilli() {
+		t.Fatalf("future clamp not persisted: %+v", file)
 	}
 }

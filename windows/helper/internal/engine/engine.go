@@ -645,6 +645,42 @@ func (m *Manager) Stop(ctx context.Context, reason string) error {
 	return err
 }
 
+// StopForUpdate atomically samples the tunnel state, runs
+// beforeStop with the verdict (the updater writes/clears
+// its reconnect marker there; an error aborts with the
+// tunnel untouched), then stops the tunnel -- all under
+// the manager lock, so no start/stop can interleave between
+// the sample and the stop. Separate Status()+Stop() calls
+// raced: a tunnel started in between was torn down with no
+// marker, and a deliberate disconnect in between left a
+// due marker that auto-connected the user afterwards.
+// beforeStop must not call back into the Manager.
+func (m *Manager) StopForUpdate(ctx context.Context,
+	beforeStop func(wasConnected bool) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	wasConnected := m.state == StateConnected ||
+		m.state == StateConnecting
+	if beforeStop != nil {
+		if err := beforeStop(wasConnected); err != nil {
+			return err
+		}
+	}
+	if m.state == StateDisconnected {
+		return nil
+	}
+	m.stopping = true
+	prev := m.state
+	m.state = StateDisconnecting
+	err := m.teardownLocked(ctx, "silent-update")
+	m.state = StateDisconnected
+	m.category = ""
+	m.source = ""
+	m.claims = grant.Claims{}
+	m.logf("engine stopped reason=silent-update from=%s", prev)
+	return err
+}
+
 func (m *Manager) statusLocked() Status {
 	st := Status{State: m.state, Category: m.category, Source: m.source, Restarts: m.restarts}
 	if m.state == StateConnected || m.state == StateConnecting {

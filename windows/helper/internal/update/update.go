@@ -80,6 +80,14 @@ type Status struct {
 	// GUI never fell back to the passive installer).
 	StartedAtMs int64 `json:"startedAtMs,omitempty"`
 	UpdatedAtMs int64 `json:"updatedAtMs,omitempty"`
+	// Generation identifies one update run (monotonic,
+	// time-seeded so it also orders across service
+	// restarts). It is the guard that stops a decayed /
+	// superseded run -- or a watchdog that outlived its
+	// installing window -- from writing status, deleting
+	// the MSI, or stopping the tunnel over a newer cycle,
+	// including a newer cycle for the same version.
+	Generation int64 `json:"generation,omitempty"`
 }
 
 // Active-state timeouts. Installing is the load-bearing one:
@@ -95,8 +103,25 @@ type Status struct {
 // Windows Installer mutex makes any concurrent install fail
 // fast (1618) rather than double-install, and the watchdog's
 // final write is version-guarded (see update_wire.go).
+// PerSourceDownloadTimeout bounds one source's asset
+// download. The run tries two sources sequentially
+// (website, then GitHub), each preceded by a metadata fetch
+// bounded by metadataTimeout, so the worst legitimate
+// downloading phase is 2*(metadata+download) ~= 60m20s.
+// DownloadingTimeout must exceed that or a slow-but-legal
+// dual-source download decays mid-flight: the GUI then
+// falls back to a passive install while the service run
+// later installs too (msiexec collision). Decay also
+// cancels the run context and invalidates its generation
+// (see Status), so even a decayed run can no longer touch
+// status, marker, tunnel or MSI files. The GUI silent
+// deadline (70m) exceeds DownloadingTimeout for the same
+// reason: it must never passive-fallback while a legal
+// service download may still be running.
+const PerSourceDownloadTimeout = 30 * time.Minute
+
 const (
-	DownloadingTimeout = 35 * time.Minute
+	DownloadingTimeout = 65 * time.Minute
 	VerifyingTimeout   = 5 * time.Minute
 	InstallingTimeout  = 30 * time.Minute
 )
@@ -136,7 +161,14 @@ func normalizeStatus(st Status, fallbackStart, now time.Time) Status {
 	}
 	start := time.UnixMilli(startMs)
 	if start.After(now) {
+		// Clamp in the returned status itself (callers
+		// persist it): a read-only clamp re-clamped on
+		// every read, so a future timestamp never aged
+		// and a wedged install could block updates for
+		// as long as the clock stayed behind.
 		start = now
+		st.StartedAtMs = now.UnixMilli()
+		startMs = st.StartedAtMs
 	}
 	if now.Sub(start) <= timeout {
 		return st
@@ -150,7 +182,8 @@ func normalizeStatus(st Status, fallbackStart, now time.Time) Status {
 	}
 	return Status{State: "failed", Version: st.Version,
 		Percent: -1, Error: code,
-		StartedAtMs: startMs, UpdatedAtMs: now.UnixMilli()}
+		StartedAtMs: startMs, UpdatedAtMs: now.UnixMilli(),
+		Generation: st.Generation}
 }
 
 type Deps struct {
@@ -162,6 +195,16 @@ type Deps struct {
 	// WasConnected / StopTunnel bracket the tunnel around install.
 	WasConnected func() bool
 	StopTunnel   func()
+	// StopTunnelForUpdate, when set, atomically (under the
+	// engine manager lock) samples whether the tunnel is
+	// connected, runs beforeStop with that verdict (marker
+	// write/clear; an error aborts with the tunnel
+	// untouched), then stops the tunnel. Sampling and
+	// stopping as separate calls raced: a tunnel started
+	// between the sample and the stop was torn down with
+	// no reconnect marker, and a deliberate disconnect in
+	// the same window left a due marker behind.
+	StopTunnelForUpdate func(beforeStop func(wasConnected bool) error) error
 	// VerifySignature checks Authenticode of the downloaded MSI.
 	VerifySignature func(path string) error
 	// SpawnWatchdog starts the detached installer copy.
@@ -176,11 +219,18 @@ type Service struct {
 	deps   Deps
 	mu     sync.Mutex
 	status Status
+	// gen is the current run generation; cancel aborts its
+	// download. Decaying a wedged downloading/verifying
+	// state cancels the run and bumps gen, so the old
+	// goroutine's every later side effect (status, marker,
+	// tunnel stop, MSI file) is generation-guarded off.
+	gen    int64
+	cancel context.CancelFunc
 }
 
 func New(d Deps) *Service {
 	if d.HTTP == nil {
-		d.HTTP = &http.Client{Timeout: 30 * time.Minute}
+		d.HTTP = &http.Client{Timeout: PerSourceDownloadTimeout}
 	}
 	if d.ReleaseAPIURL == "" {
 		d.ReleaseAPIURL = ReleaseAPI
@@ -217,15 +267,165 @@ func (s *Service) ClearReconnectMarker() error {
 	return fmt.Errorf("UPDATE_MARKER_CLEAR_FAILED: %w", err)
 }
 
-func (s *Service) writeStatusFile(st Status) error {
-	if err := os.MkdirAll(s.deps.Dir, 0o755); err != nil {
-		return err
+// ClearReconnectMarkerIf deletes the service marker only
+// when it is still the exact instance the GUI consumed
+// (version + written-at). A pending-clear retry must never
+// delete a newer update cycle's marker that appeared after
+// the failure being retried. Returns cleared=false (no
+// error) when the marker is a different instance: the
+// caller's pending record is done, the new marker stays.
+func (s *Service) ClearReconnectMarkerIf(version string,
+	writtenAtMs int64) (bool, error) {
+	b, err := os.ReadFile(s.MarkerPath())
+	if os.IsNotExist(err) {
+		return true, nil
 	}
+	if err != nil {
+		return false, fmt.Errorf("UPDATE_MARKER_CLEAR_FAILED: %w", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) < 2 ||
+		strings.TrimSpace(lines[0]) != version {
+		return false, nil
+	}
+	ms, perr := strconv.ParseInt(strings.TrimSpace(lines[1]), 10, 64)
+	if perr != nil || ms != writtenAtMs {
+		return false, nil
+	}
+	if err := s.ClearReconnectMarker(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// --- status file: atomic writes under a cross-process lock ---
+// The service and the detached watchdog both write
+// update-status.json, and the watchdog's read-check-write
+// guard was racy: a newer cycle could start between its
+// read and its write and be clobbered (same-version cycles
+// were not distinguished at all). All writers now take an
+// O_EXCL lock file and rename a temp file over the status,
+// so readers never see a torn file and guard+write is one
+// atomic step. A lock older than 5s is stolen (holder
+// died mid-write; the critical section is milliseconds).
+
+func lockStatusFile(dir string) (func(), error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	lockPath := filepath.Join(dir, "update-status.lock")
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		f, err := os.OpenFile(lockPath,
+			os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+			_ = f.Close()
+			return func() { _ = os.Remove(lockPath) }, nil
+		}
+		if !os.IsExist(err) {
+			return nil, err
+		}
+		if info, serr := os.Stat(lockPath); serr == nil &&
+			time.Since(info.ModTime()) > 5*time.Second {
+			_ = os.Remove(lockPath)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("UPDATE_STATUS_LOCK_TIMEOUT")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func writeStatusLocked(dir string, st Status) error {
 	b, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.statusFilePath(), b, 0o644)
+	tmp, err := os.CreateTemp(dir, "update-status-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, filepath.Join(dir, "update-status.json"))
+}
+
+func readStatusFile(dir string) (Status, bool) {
+	b, err := os.ReadFile(filepath.Join(dir, "update-status.json"))
+	if err != nil {
+		return Status{}, false
+	}
+	var st Status
+	if json.Unmarshal(b, &st) != nil || st.State == "" {
+		return Status{}, false
+	}
+	return st, true
+}
+
+// WriteStatusFile atomically replaces the status file.
+func WriteStatusFile(dir string, st Status) error {
+	unlock, err := lockStatusFile(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return writeStatusLocked(dir, st)
+}
+
+// MayWriteStatus is the generation+version guard for a
+// writer belonging to cycle (myVersion, myGeneration): a
+// status from a newer generation is never overwritten,
+// even for the same version; legacy unversioned writers
+// (generation 0) never overwrite a generation-stamped
+// cycle. Different-version active/done states keep the
+// older version guard for legacy files.
+func MayWriteStatus(existing Status, myVersion string,
+	myGeneration int64) bool {
+	if existing.Generation > myGeneration {
+		return false
+	}
+	if myVersion == "" || existing.Version == "" ||
+		existing.Version == myVersion {
+		return true
+	}
+	switch existing.State {
+	case "downloading", "verifying", "installing", "done":
+		return false
+	}
+	return true
+}
+
+// WriteStatusFileGuarded writes st only if MayWriteStatus
+// allows it for the cycle st belongs to, atomically under
+// the status lock. Returns whether the write happened.
+func WriteStatusFileGuarded(dir string, st Status) (bool, error) {
+	unlock, err := lockStatusFile(dir)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if existing, ok := readStatusFile(dir); ok &&
+		!MayWriteStatus(existing, st.Version, st.Generation) {
+		return false, nil
+	}
+	return true, writeStatusLocked(dir, st)
+}
+
+func (s *Service) writeStatusFile(st Status) error {
+	return WriteStatusFile(s.deps.Dir, st)
 }
 
 func (s *Service) Status() Status {
@@ -233,39 +433,74 @@ func (s *Service) Status() Status {
 	defer s.mu.Unlock()
 	now := time.Now()
 	st := normalizeStatus(s.status, time.Time{}, now)
-	if st.State != s.status.State {
+	if st.State != s.status.State ||
+		st.StartedAtMs != s.status.StartedAtMs {
 		// In-memory active state wedged past its timeout
-		// (e.g. installing whose watchdog never reported):
-		// decay it so Start can proceed, and persist so a
-		// restarted service reads the same verdict.
+		// (or a future start clamped): decay/clamp it so
+		// Start can proceed, and persist so a restarted
+		// service reads the same verdict. Decaying a
+		// downloading/verifying run also cancels it and
+		// invalidates its generation: the old goroutine
+		// must not later write status/marker, stop the
+		// tunnel, or truncate a newer cycle's MSI.
+		if s.status.State == "downloading" ||
+			s.status.State == "verifying" {
+			if s.cancel != nil {
+				s.cancel()
+			}
+			if s.gen <= st.Generation {
+				s.gen = st.Generation + 1
+			}
+		}
 		s.status = st
-		_ = s.writeStatusFile(st)
+		_, _ = WriteStatusFileGuarded(s.deps.Dir, st)
 	}
 	// The watchdog writes its outcome to a file because the
 	// service process is restarted by the MSI mid-install; a
 	// fresh service reads done/failed from there.
 	if st.State == "idle" || st.State == "installing" {
-		if b, err := os.ReadFile(s.statusFilePath()); err == nil {
-			var file Status
-			if json.Unmarshal(b, &file) == nil && file.State != "" {
-				var mtime time.Time
-				if info, err := os.Stat(s.statusFilePath()); err == nil {
-					mtime = info.ModTime()
+		if file, ok := readStatusFile(s.deps.Dir); ok {
+			var mtime time.Time
+			if info, err := os.Stat(s.statusFilePath()); err == nil {
+				mtime = info.ModTime()
+			}
+			raw := file
+			file = normalizeStatus(file, mtime, now)
+			if (file.State == "downloading" ||
+				file.State == "verifying") &&
+				st.State == "idle" {
+				// Downloading/verifying runs live in the
+				// service process; a fresh process reading
+				// one from disk means the previous process
+				// died mid-run (restart/power). It will
+				// never finish: fail it now instead of
+				// blocking updates until the decay timeout.
+				// Installing is different: the detached
+				// watchdog survives the restart.
+				file = Status{State: "failed",
+					Version: file.Version, Percent: -1,
+					Error:       "UPDATE_DOWNLOAD_INTERRUPTED",
+					StartedAtMs: file.StartedAtMs,
+					UpdatedAtMs: now.UnixMilli(),
+					Generation:  file.Generation}
+			}
+			if file != raw {
+				// Persist decay / clamp / interruption so
+				// the stale file cannot resurrect on the
+				// next read or restart. Guarded: a newer
+				// cycle's status is never overwritten.
+				if wrote, _ := WriteStatusFileGuarded(
+					s.deps.Dir, file); wrote &&
+					s.status.State == "installing" &&
+					file.State == "failed" {
+					s.status = file
 				}
-				file = normalizeStatus(file, mtime, now)
-				if file.State == "failed" &&
-					file.Error == "UPDATE_INSTALL_TIMEOUT" {
-					// Persist the decay: the stale
-					// "installing" file must not
-					// resurrect on the next read or
-					// restart, and the GUI poll must
-					// see failed (passive fallback),
-					// not installing forever.
-					_ = s.writeStatusFile(file)
-					if s.status.State == "installing" {
-						s.status = file
-					}
-				}
+			}
+			// A file state from an older generation than a
+			// run this process already finished must not
+			// resurrect over it.
+			if st.State == "idle" ||
+				file.Generation >= st.Generation {
 				return file
 			}
 		}
@@ -273,13 +508,31 @@ func (s *Service) Status() Status {
 	return st
 }
 
-func (s *Service) set(st Status) {
+// isCurrent reports whether gen is still the live run and
+// its context has not been cancelled by decay/supersede.
+func (s *Service) isCurrent(ctx context.Context, gen int64) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen == gen
+}
+
+// setGen applies a status transition only for the current
+// generation; a superseded run's transitions are dropped.
+func (s *Service) setGen(gen int64, st Status) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != gen {
+		return false
+	}
 	now := time.Now()
 	if st.StartedAtMs <= 0 {
 		if _, active := activeTimeout(st.State); active &&
 			s.status.State == st.State &&
 			s.status.Version == st.Version &&
+			s.status.Generation == gen &&
 			s.status.StartedAtMs > 0 {
 			// Progress updates within one active state
 			// keep the original start, or the timeout
@@ -289,9 +542,10 @@ func (s *Service) set(st Status) {
 			st.StartedAtMs = now.UnixMilli()
 		}
 	}
+	st.Generation = gen
 	st.UpdatedAtMs = now.UnixMilli()
 	s.status = st
-	s.mu.Unlock()
+	return true
 }
 
 // Start begins an async silent update to version. Only a strictly
@@ -324,30 +578,87 @@ func (s *Service) Start(version string) (Status, error) {
 			s.mu.Unlock()
 			return st, nil // already running: idempotent
 		}
+		if s.cancel != nil {
+			s.cancel()
+		}
 		s.status = st
 	}
-	now := time.Now().UnixMilli()
-	s.status = Status{State: "downloading", Version: version,
-		Percent: 0, StartedAtMs: now, UpdatedAtMs: now}
+	// Claim the new cycle in the status file under its lock,
+	// re-checking for a live watchdog install there: the
+	// claim (downloading + new generation) is what makes a
+	// late watchdog final-write from the previous cycle
+	// generation-guarded off, even for the same version.
+	unlock, err := lockStatusFile(s.deps.Dir)
+	if err != nil {
+		s.mu.Unlock()
+		return Status{}, err
+	}
+	now := time.Now()
+	gen := now.UnixMilli()
+	if gen <= s.gen {
+		gen = s.gen + 1
+	}
+	if file, ok := readStatusFile(s.deps.Dir); ok {
+		var mtime time.Time
+		if info, serr := os.Stat(s.statusFilePath()); serr == nil {
+			mtime = info.ModTime()
+		}
+		file = normalizeStatus(file, mtime, now)
+		if file.State == "installing" {
+			// A watchdog install appeared between the
+			// Status() check and the claim.
+			unlock()
+			s.mu.Unlock()
+			return file, nil
+		}
+		if gen <= file.Generation {
+			gen = file.Generation + 1
+		}
+	}
+	st := Status{State: "downloading", Version: version,
+		Percent: 0, StartedAtMs: now.UnixMilli(),
+		UpdatedAtMs: now.UnixMilli(), Generation: gen}
+	if err := writeStatusLocked(s.deps.Dir, st); err != nil {
+		unlock()
+		s.mu.Unlock()
+		return Status{}, err
+	}
+	unlock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.gen = gen
+	s.cancel = cancel
+	s.status = st
 	s.mu.Unlock()
-	go s.run(version)
-	return s.Status(), nil
+	go s.run(ctx, gen, version)
+	return st, nil
 }
 
-func (s *Service) fail(version string, err error) {
+func (s *Service) failGen(gen int64, version string, err error) {
 	st := Status{State: "failed", Version: version, Percent: -1,
-		Error: err.Error(), UpdatedAtMs: time.Now().UnixMilli()}
+		Error: err.Error(), UpdatedAtMs: time.Now().UnixMilli(),
+		Generation: gen}
 	s.mu.Lock()
-	if s.status.Version == version {
+	if s.gen != gen {
+		s.mu.Unlock()
+		return // superseded run: no side effects at all
+	}
+	if s.status.Version == version &&
+		s.status.Generation == gen {
 		st.StartedAtMs = s.status.StartedAtMs
 	}
 	s.mu.Unlock()
-	s.set(st)
-	// Persist the outcome: after a service restart the status
-	// file is the only record, and a stale "installing" file
-	// (spawn-watchdog failure) would otherwise read as an
-	// install that never finishes.
-	_ = s.writeStatusFile(st)
+	if !s.setGen(gen, st) {
+		return
+	}
+	// Persist the outcome (generation-guarded): after a
+	// service restart the status file is the only record,
+	// and a stale "installing" file (spawn-watchdog
+	// failure) would otherwise read as an install that
+	// never finishes.
+	_, _ = WriteStatusFileGuarded(s.deps.Dir, st)
 }
 
 // ReconnectMarkerContent is the marker format the GUI parses:
@@ -357,68 +668,120 @@ func ReconnectMarkerContent(version string, now time.Time) string {
 	return fmt.Sprintf("%s\n%d\n", version, now.UnixMilli())
 }
 
-func (s *Service) run(version string) {
-	msi, err := s.download(version)
+func (s *Service) run(ctx context.Context, gen int64, version string) {
+	msi, err := s.download(ctx, gen, version)
 	if err != nil {
-		s.fail(version, err)
+		if s.isCurrent(ctx, gen) {
+			s.failGen(gen, version, err)
+		}
 		return
 	}
-	s.set(Status{State: "verifying", Version: version, Percent: -1})
+	if !s.setGen(gen, Status{State: "verifying",
+		Version: version, Percent: -1}) {
+		_ = os.Remove(msi)
+		return
+	}
 	if s.deps.VerifySignature != nil {
 		if err := s.deps.VerifySignature(msi); err != nil {
 			_ = os.Remove(msi)
-			s.fail(version, err)
+			s.failGen(gen, version, err)
 			return
 		}
+	}
+	if !s.isCurrent(ctx, gen) {
+		_ = os.Remove(msi)
+		return
 	}
 	// Tunnel down before files move; marker first so the
 	// relaunched GUI reconnects (also on install failure).
 	// Not connected: clear any stale marker from an earlier
 	// cycle so this update can never misconnect a user who
-	// deliberately disconnected.
+	// deliberately disconnected. Marker handling is
+	// fail-closed and happens before the tunnel stops: if
+	// the reconnect marker cannot be written we must not
+	// drop a live tunnel with no restore record, and if a
+	// stale marker cannot be cleared we must not install
+	// over a user who deliberately disconnected and then
+	// auto-connect them afterwards.
 	if err := os.MkdirAll(s.deps.Dir, 0o755); err != nil {
-		s.fail(version, fmt.Errorf("UPDATE_MARKER_WRITE_FAILED"))
+		s.failGen(gen, version,
+			fmt.Errorf("UPDATE_MARKER_WRITE_FAILED"))
 		return
 	}
-	// Marker handling is fail-closed and happens before the
-	// tunnel stops: if the reconnect marker cannot be
-	// written we must not drop a live tunnel with no restore
-	// record, and if a stale marker cannot be cleared we
-	// must not install over a user who deliberately
-	// disconnected and then auto-connect them afterwards.
-	if s.deps.WasConnected != nil && s.deps.WasConnected() {
-		if err := os.WriteFile(s.MarkerPath(),
-			[]byte(ReconnectMarkerContent(version, time.Now())),
-			0o644); err != nil {
-			s.fail(version,
-				fmt.Errorf("UPDATE_MARKER_WRITE_FAILED"))
+	prepareMarker := func(wasConnected bool) error {
+		if !s.isCurrent(ctx, gen) {
+			return fmt.Errorf("UPDATE_SUPERSEDED")
+		}
+		if wasConnected {
+			if err := os.WriteFile(s.MarkerPath(),
+				[]byte(ReconnectMarkerContent(
+					version, time.Now())), 0o644); err != nil {
+				return fmt.Errorf(
+					"UPDATE_MARKER_WRITE_FAILED")
+			}
+			return nil
+		}
+		return s.ClearReconnectMarker()
+	}
+	if s.deps.StopTunnelForUpdate != nil {
+		// Atomic sample+marker+stop under the engine lock.
+		if err := s.deps.StopTunnelForUpdate(
+			prepareMarker); err != nil {
+			if s.isCurrent(ctx, gen) {
+				s.failGen(gen, version, err)
+			}
 			return
 		}
-	} else if err := s.ClearReconnectMarker(); err != nil {
-		s.fail(version, err)
-		return
+	} else {
+		// Fallback (tests / unwired): sample, marker, then
+		// re-sample immediately before stopping so a tunnel
+		// started/dropped in between is re-evaluated once;
+		// the residual window is milliseconds.
+		connected := s.deps.WasConnected != nil &&
+			s.deps.WasConnected()
+		if err := prepareMarker(connected); err != nil {
+			s.failGen(gen, version, err)
+			return
+		}
+		if nowConnected := s.deps.WasConnected != nil &&
+			s.deps.WasConnected(); nowConnected != connected {
+			connected = nowConnected
+			if err := prepareMarker(connected); err != nil {
+				s.failGen(gen, version, err)
+				return
+			}
+		}
+		if !s.isCurrent(ctx, gen) {
+			return
+		}
+		if connected && s.deps.StopTunnel != nil {
+			s.deps.StopTunnel()
+		}
 	}
-	if s.deps.StopTunnel != nil {
-		s.deps.StopTunnel()
+	if !s.isCurrent(ctx, gen) {
+		return
 	}
 	installing := Status{State: "installing", Version: version,
 		Percent: -1, StartedAtMs: time.Now().UnixMilli(),
-		UpdatedAtMs: time.Now().UnixMilli()}
+		UpdatedAtMs: time.Now().UnixMilli(), Generation: gen}
+	if !s.setGen(gen, installing) {
+		return
+	}
 	// Written before spawning the watchdog: the MSI restarts
 	// this service mid-install, and the restarted process
 	// must read "installing" (fresh, timestamped) rather
 	// than idle, or the GUI would fall back to a passive
 	// install racing the running msiexec. A spawn failure
-	// overwrites this with failed via fail(); a wedged
+	// overwrites this with failed via failGen(); a wedged
 	// install decays via InstallingTimeout.
-	_ = s.writeStatusFile(installing)
-	s.set(installing)
+	_, _ = WriteStatusFileGuarded(s.deps.Dir, installing)
 	if s.deps.SpawnWatchdog == nil {
-		s.fail(version, fmt.Errorf("UPDATE_NOT_CONFIGURED"))
+		s.failGen(gen, version, fmt.Errorf("UPDATE_NOT_CONFIGURED"))
 		return
 	}
-	if err := s.deps.SpawnWatchdog(msi, s.deps.GuiPath, s.deps.Dir); err != nil {
-		s.fail(version, err)
+	if err := s.deps.SpawnWatchdog(msi, s.deps.GuiPath,
+		s.deps.Dir); err != nil {
+		s.failGen(gen, version, err)
 	}
 }
 
@@ -439,9 +802,9 @@ var sha256Re = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 // GitHub); the asset download itself keeps the client timeout.
 const metadataTimeout = 10 * time.Second
 
-func (s *Service) fetchJSON(url string, out any) error {
-	ctx, cancel := context.WithTimeout(context.Background(),
-		metadataTimeout)
+func (s *Service) fetchJSON(parent context.Context, url string,
+	out any) error {
+	ctx, cancel := context.WithTimeout(parent, metadataTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -463,7 +826,7 @@ func (s *Service) fetchJSON(url string, out any) error {
 // manifest. Any schema/version/digest problem is an error so
 // the caller falls back to GitHub; a manifest for a different
 // version never installs.
-func (s *Service) websiteAsset(version string) (assetInfo, error) {
+func (s *Service) websiteAsset(ctx context.Context, version string) (assetInfo, error) {
 	var man struct {
 		SchemaVersion int    `json:"schemaVersion"`
 		Product       string `json:"product"`
@@ -477,7 +840,7 @@ func (s *Service) websiteAsset(version string) (assetInfo, error) {
 			} `json:"windows"`
 		} `json:"assets"`
 	}
-	if err := s.fetchJSON(s.deps.WebsiteManifestURL, &man); err != nil {
+	if err := s.fetchJSON(ctx, s.deps.WebsiteManifestURL, &man); err != nil {
 		return assetInfo{}, err
 	}
 	if man.SchemaVersion != 1 || man.Product != "flinkvpn-desktop" {
@@ -500,7 +863,7 @@ func (s *Service) websiteAsset(version string) (assetInfo, error) {
 
 // githubAsset is the original GitHub-latest resolution, kept as
 // the fallback when the website manifest cannot be used.
-func (s *Service) githubAsset(version string) (assetInfo, error) {
+func (s *Service) githubAsset(ctx context.Context, version string) (assetInfo, error) {
 	var rel struct {
 		TagName string `json:"tag_name"`
 		Assets  []struct {
@@ -510,7 +873,7 @@ func (s *Service) githubAsset(version string) (assetInfo, error) {
 			Size   int64  `json:"size"`
 		} `json:"assets"`
 	}
-	if err := s.fetchJSON(s.deps.ReleaseAPIURL, &rel); err != nil {
+	if err := s.fetchJSON(ctx, s.deps.ReleaseAPIURL, &rel); err != nil {
 		return assetInfo{}, err
 	}
 	if strings.TrimPrefix(rel.TagName, "v") != version {
@@ -537,19 +900,24 @@ func (s *Service) githubAsset(version string) (assetInfo, error) {
 // second, for resolution and for the download+digest check
 // alike: either source alone can carry the update, and both
 // pass the same SHA-256 + Authenticode verification, so the
-// fallback never weakens the chain.
-func (s *Service) download(version string) (string, error) {
-	asset, webErr := s.websiteAsset(version)
+// fallback never weakens the chain. The run context cancels
+// both attempts when the run decays or is superseded.
+func (s *Service) download(ctx context.Context, gen int64,
+	version string) (string, error) {
+	asset, webErr := s.websiteAsset(ctx, version)
 	if webErr == nil {
-		path, err := s.downloadAsset(version, asset)
+		path, err := s.downloadAsset(ctx, gen, version, asset)
 		if err == nil {
 			return path, nil
 		}
 		webErr = err
 	}
-	asset, ghErr := s.githubAsset(version)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	asset, ghErr := s.githubAsset(ctx, version)
 	if ghErr == nil {
-		path, err := s.downloadAsset(version, asset)
+		path, err := s.downloadAsset(ctx, gen, version, asset)
 		if err == nil {
 			return path, nil
 		}
@@ -559,13 +927,28 @@ func (s *Service) download(version string) (string, error) {
 		webErr, ghErr)
 }
 
-func (s *Service) downloadAsset(version string,
-	asset assetInfo) (string, error) {
+// MsiFileName is the per-generation installer name. Unique
+// per cycle so a later download can never truncate the MSI
+// a still-running (timed-out) msiexec is reading, and the
+// watchdog can recover version+generation from the name.
+func MsiFileName(version string, gen int64) string {
+	return fmt.Sprintf("FlinkVPN-%s-g%d.msi", version, gen)
+}
+
+func (s *Service) downloadAsset(ctx context.Context, gen int64,
+	version string, asset assetInfo) (string, error) {
 	if err := os.MkdirAll(s.deps.Dir, 0o755); err != nil {
 		return "", err
 	}
-	target := filepath.Join(s.deps.Dir, "FlinkVPN-"+version+".msi")
-	dl, err := s.deps.HTTP.Get(asset.URL)
+	dlCtx, cancel := context.WithTimeout(ctx,
+		PerSourceDownloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(dlCtx,
+		http.MethodGet, asset.URL, nil)
+	if err != nil {
+		return "", err
+	}
+	dl, err := s.deps.HTTP.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -573,14 +956,24 @@ func (s *Service) downloadAsset(version string,
 	if dl.StatusCode != 200 {
 		return "", fmt.Errorf("UPDATE_DOWNLOAD_HTTP_%d", dl.StatusCode)
 	}
-	f, err := os.Create(target)
+	// Download into a unique temp file, renamed to the
+	// per-generation MSI name only after the digest checks
+	// out: a cancelled/superseded run leaves no partial MSI
+	// behind and never truncates another cycle's file.
+	f, err := os.CreateTemp(s.deps.Dir, "FlinkVPN-*.part")
 	if err != nil {
 		return "", err
 	}
+	tmpName := f.Name()
+	defer os.Remove(tmpName)
 	h := sha256.New()
 	buf := make([]byte, 81920)
 	var done int64
 	for {
+		if err := dlCtx.Err(); err != nil {
+			f.Close()
+			return "", err
+		}
 		n, rerr := dl.Body.Read(buf)
 		if n > 0 {
 			if _, werr := f.Write(buf[:n]); werr != nil {
@@ -590,7 +983,8 @@ func (s *Service) downloadAsset(version string,
 			h.Write(buf[:n])
 			done += int64(n)
 			if asset.Size > 0 {
-				s.set(Status{State: "downloading", Version: version,
+				s.setGen(gen, Status{State: "downloading",
+					Version: version,
 					Percent: int(done * 100 / asset.Size)})
 			}
 		}
@@ -606,8 +1000,14 @@ func (s *Service) downloadAsset(version string,
 		return "", err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != asset.Sha256 {
-		_ = os.Remove(target)
 		return "", fmt.Errorf("UPDATE_DIGEST_MISMATCH")
+	}
+	if !s.isCurrent(ctx, gen) {
+		return "", fmt.Errorf("UPDATE_SUPERSEDED")
+	}
+	target := filepath.Join(s.deps.Dir, MsiFileName(version, gen))
+	if err := os.Rename(tmpName, target); err != nil {
+		return "", err
 	}
 	return target, nil
 }

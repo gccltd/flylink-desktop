@@ -331,3 +331,73 @@ func TestValidateLocalProjectionRejectsNonScalarAndNonPublic(t *testing.T) {
 		t.Fatalf("public resolvers refused: %v", err)
 	}
 }
+
+// P2 regression (round 2): nameserver / default-nameserver /
+// fallback values and dns.enable/ipv6/use-hosts scalar shapes
+// get the same pinning as the parity keys; generated forms
+// still validate.
+func TestValidateLocalProjectionRejectsUncoveredDNSKeys(t *testing.T) {
+	replace := func(old, new string) func(p *Projection) {
+		return func(p *Projection) {
+			p.EngineConfig = strings.Replace(p.EngineConfig,
+				old, new, 1)
+		}
+	}
+	dnsInject := func(snippet string) func(p *Projection) {
+		return func(p *Projection) {
+			p.EngineConfig = strings.Replace(p.EngineConfig,
+				"    - 'https://8.8.8.8/dns-query'\n",
+				"    - 'https://8.8.8.8/dns-query'\n"+snippet, 1)
+		}
+	}
+	cases := map[string]func(p *Projection){
+		"nameserver private": replace(
+			"'https://1.1.1.1/dns-query'", "'192.168.1.1'"),
+		"nameserver hostname doh": replace(
+			"'https://1.1.1.1/dns-query'",
+			"'https://dns.example.com/dns-query'"),
+		"nameserver proxy pin": replace(
+			"'https://1.1.1.1/dns-query'",
+			"'https://1.1.1.1/dns-query#PROXY'"),
+		"default-nameserver loopback": replace(
+			"    - '1.1.1.1'", "    - '127.0.0.1'"),
+		"default-nameserver hostname": replace(
+			"    - '8.8.8.8'", "    - 'dns.example.com'"),
+		"fallback private": dnsInject(
+			"  fallback: ['10.0.0.53']\n"),
+		"fallback hostname": dnsInject(
+			"  fallback: ['dns.example.com']\n"),
+		"dns enable seq": replace(
+			"dns:\n  enable: true", "dns:\n  enable: [true]"),
+		"dns ipv6 map": replace(
+			"  ipv6: false\n  enhanced-mode",
+			"  ipv6:\n    on: true\n  enhanced-mode"),
+		"use-hosts seq": dnsInject("  use-hosts: [true]\n"),
+		"use-system-hosts bogus": dnsInject(
+			"  use-system-hosts: yes-please\n"),
+		"fake-ip-range outside": replace(
+			"'198.18.0.1/16'", "'10.0.0.1/16'"),
+		"fake-ip-range seq": replace(
+			"fake-ip-range: '198.18.0.1/16'",
+			"fake-ip-range: ['198.18.0.1/16']"),
+		"top ipv6 seq": replace("ipv6: false\ntun:",
+			"ipv6: [false]\ntun:"),
+	}
+	for name, mutate := range cases {
+		p := validLocalProjection()
+		mutate(&p)
+		if err := ValidateLocalProjection(p); err == nil {
+			t.Fatalf("%s: accepted, want refusal", name)
+		}
+	}
+	// Public fallback + bool hosts keys still validate.
+	p := validLocalProjection()
+	p.EngineConfig = strings.Replace(p.EngineConfig,
+		"    - 'https://8.8.8.8/dns-query'\n",
+		"    - 'https://8.8.8.8/dns-query'\n"+
+			"  fallback: ['https://9.9.9.9/dns-query', '223.5.5.5#DIRECT']\n"+
+			"  use-hosts: false\n  use-system-hosts: false\n", 1)
+	if err := ValidateLocalProjection(p); err != nil {
+		t.Fatalf("public fallback refused: %v", err)
+	}
+}

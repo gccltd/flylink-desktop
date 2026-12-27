@@ -43,6 +43,20 @@ public sealed class ShellSettings
     /// clear failed can never auto-connect the user again
     /// after the tunnel was restored / deliberately dropped.</summary>
     public string ConsumedReconnectMarker { get; set; } = "";
+    /// <summary>All consumed reconnect markers ("version|unixMs"
+    /// each). Two marker copies (service + per-user) can carry
+    /// different timestamps; consuming only the freshest left
+    /// the older one due when its IPC clear failed. The legacy
+    /// single field above is kept as the most recent entry
+    /// for downgrade compatibility.</summary>
+    public List<string> ConsumedReconnectMarkers { get; set; } = new();
+    /// <summary>Service-marker identities whose IPC clear
+    /// failed and must be retried by the state poll. Stored
+    /// by identity so a retry can never delete a newer
+    /// update cycle's marker, and persisted so the retry
+    /// survives a GUI restart. The consumed record above is
+    /// what prevents misconnect meanwhile.</summary>
+    public List<string> PendingReconnectMarkerClears { get; set; } = new();
 
     [JsonIgnore]
     public List<SplitRule> EffectiveRules =>
@@ -118,6 +132,8 @@ public static class SettingsStore
                 loaded.Language = NormalizeLanguage(loaded.Language);
                 loaded.CloseBehavior = NormalizeCloseBehavior(loaded.CloseBehavior);
                 loaded.SyncIntervalMinutes = NormalizeSyncInterval(loaded.SyncIntervalMinutes);
+                loaded.ConsumedReconnectMarkers ??= new();
+                loaded.PendingReconnectMarkerClears ??= new();
                 return loaded;
             }
         }
@@ -125,19 +141,58 @@ public static class SettingsStore
         return new();
     }
 
+    /// <summary>Atomic file replace: write a unique temp file
+    /// in the same directory, flush it to disk, then rename
+    /// over the target. A crash/power cut mid-save can no
+    /// longer leave a torn settings.json -- which mattered
+    /// beyond preferences: the consumed-reconnect-marker
+    /// record lives in settings, and a torn file silently
+    /// reset it to defaults, resurrecting a due marker.
+    /// Returns false on failure; callers that persist
+    /// safety records must check it.</summary>
+    internal static bool AtomicWriteAllText(string path, string content)
+    {
+        string? temp = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(path)!;
+            Directory.CreateDirectory(dir);
+            temp = Path.Combine(dir,
+                "." + Path.GetFileName(path) + "." +
+                Guid.NewGuid().ToString("N") + ".tmp");
+            using (var stream = new FileStream(temp,
+                       FileMode.CreateNew, FileAccess.Write,
+                       FileShare.None))
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes(content);
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+            temp = null;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (temp != null)
+            {
+                try { File.Delete(temp); } catch { }
+            }
+        }
+    }
+
     public static bool Save()
     {
         Current.Language = NormalizeLanguage(Current.Language);
         Current.CloseBehavior = NormalizeCloseBehavior(Current.CloseBehavior);
         Current.SyncIntervalMinutes = NormalizeSyncInterval(Current.SyncIntervalMinutes);
-        var ok = true;
-        try
-        {
-            Directory.CreateDirectory(Dir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(Current));
-            ApplyAutoStart(Current.AutoStart);
-        }
-        catch { ok = false; }
+        var ok = AtomicWriteAllText(FilePath,
+            JsonSerializer.Serialize(Current));
+        if (ok) ApplyAutoStart(Current.AutoStart);
         if (_announcedLanguage != Current.Language)
         {
             _announcedLanguage = Current.Language;

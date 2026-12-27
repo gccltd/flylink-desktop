@@ -351,6 +351,16 @@ public sealed partial class HomePage : Page
                     : (await MainWindow.Ipc
                         .EnsureConnectedAsync()).EngineState;
             }
+            catch (IpcException ex)
+                when (ex.Code == "IPC_TIMEOUT")
+            {
+                // Helper busy (status queued behind start/stop
+                // under the manager lock), pipe kept: keep
+                // the last known state; do not hello over a
+                // live session or paint ENGINE_DOWN.
+                ApplyState(AppState.Current.EngineState);
+                return;
+            }
             catch
             {
                 // Stale pipe after a service restart: IsConnected
@@ -552,8 +562,12 @@ public sealed partial class HomePage : Page
         {
             if (disconnecting)
             {
-                ApplyState(await MainWindow.Ipc.StopEngineAsync(
-                    clearReconnectMarker: true));
+                // Deliberate disconnect: consume+clear both
+                // marker copies (pending retry on failure)
+                // before stopping, so reopening cannot
+                // auto-connect.
+                ApplyState(await UpdateChecker
+                    .DeliberateDisconnectAsync());
                 ShowInfo(InfoBarSeverity.Informational,
                     Tr("已断开连接。", "Disconnected."));
             }

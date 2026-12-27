@@ -71,6 +71,8 @@ type Updater interface {
 	Start(version string) (update.Status, error)
 	Status() update.Status
 	ClearReconnectMarker() error
+	ClearReconnectMarkerIf(version string,
+		writtenAtMs int64) (bool, error)
 }
 
 type Provisioner interface {
@@ -455,8 +457,16 @@ func (s *Server) dispatch(e Envelope) Envelope {
 		}
 		return ok(e.ID, e.Type, sess, s.updater.Status())
 	case "helper.clearReconnectMarker":
+		// Optional identity (version + writtenAtMs): the GUI
+		// names the exact marker instance it consumed, so a
+		// pending-clear retry can never delete a newer
+		// cycle's marker. No identity = legacy unconditional
+		// clear (older GUI).
+		var p struct {
+			Version     string `json:"version"`
+			WrittenAtMs int64  `json:"writtenAtMs"`
+		}
 		if len(e.Payload) > 0 {
-			var p struct{}
 			dec := json.NewDecoder(strings.NewReader(string(e.Payload)))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&p); err != nil {
@@ -467,6 +477,18 @@ func (s *Server) dispatch(e Envelope) Envelope {
 			// No updater wired means no service marker can
 			// exist; clearing is trivially done.
 			return ok(e.ID, e.Type, sess, map[string]any{"cleared": true})
+		}
+		if p.Version != "" {
+			cleared, err := s.updater.ClearReconnectMarkerIf(
+				p.Version, p.WrittenAtMs)
+			if err != nil {
+				return fail(e.ID, e.Type, sess,
+					"UPDATE_MARKER_CLEAR_FAILED")
+			}
+			// cleared=false: the marker on disk is a newer
+			// cycle's; it stays, the retry is done.
+			return ok(e.ID, e.Type, sess,
+				map[string]any{"cleared": cleared})
 		}
 		if err := s.updater.ClearReconnectMarker(); err != nil {
 			// Never report cleared when the marker may

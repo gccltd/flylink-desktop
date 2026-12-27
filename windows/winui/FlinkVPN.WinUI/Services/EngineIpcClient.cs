@@ -59,6 +59,11 @@ public sealed class EngineIpcClient : IDisposable
     private long _epoch;
     private long _seq;
     private readonly HashSet<string> _seenResponseIds = new();
+    // Requests whose read timed out (or whose caller
+    // cancelled) while the pipe stayed open: their late
+    // responses are drained and discarded by the next
+    // request instead of desyncing the channel.
+    private readonly HashSet<string> _abandonedResponseIds = new();
 
     public string? SessionId { get; private set; }
     public bool IsConnected => _pipe is { IsConnected: true } && SessionId != null;
@@ -130,6 +135,19 @@ public sealed class EngineIpcClient : IDisposable
                 {
                     throw;
                 }
+                catch (IpcException ex)
+                    when (ex.Code == "IPC_TIMEOUT")
+                {
+                    // The helper is busy, not dead: status
+                    // shares the manager lock with start/stop/
+                    // watch, so a probe can legitimately wait
+                    // past its timeout. Tearing the pipe down
+                    // here would make the helper stop the live
+                    // tunnel (client-disconnect). Keep the
+                    // session, surface the timeout, and let
+                    // the next request drain the late frame.
+                    throw;
+                }
                 catch
                 {
                     // Stale session: reconnect below.
@@ -149,6 +167,7 @@ public sealed class EngineIpcClient : IDisposable
             _epoch++;
             _seq = 0;
             _seenResponseIds.Clear();
+            _abandonedResponseIds.Clear();
             _pipe = new NamedPipeClientStream(".", _pipeName,
                 PipeDirection.InOut, PipeOptions.Asynchronous);
             // Bounded open retry mirrors NamedPipeTransport.kt (12s):
@@ -249,15 +268,42 @@ public sealed class EngineIpcClient : IDisposable
 
     /// <summary>Ask the service to delete its reconnect
     /// marker (the GUI cannot: the update directory is
-    /// SYSTEM-owned). Throws on failure so the caller keeps
+    /// SYSTEM-owned). With an identity (version + writtenAtMs)
+    /// the service deletes only that exact marker instance,
+    /// so a pending-clear retry can never delete a newer
+    /// cycle's marker; returns false when the marker on disk
+    /// is a different instance (the retry is done, the new
+    /// marker stays). Throws on failure so the caller keeps
     /// its consumed-marker record and retries; never reports
     /// cleared when the marker may still be due.</summary>
-    public async Task ClearReconnectMarkerAsync(
+    public async Task<bool> ClearReconnectMarkerAsync(
+        string? version = null, long writtenAtMs = 0,
         CancellationToken ct = default)
     {
         await EnsureConnectedAsync(ct);
-        await RequestAsync("helper.clearReconnectMarker", ct: ct);
+        var resp = await RequestAsync(
+            "helper.clearReconnectMarker",
+            string.IsNullOrEmpty(version)
+                ? null
+                : new Dictionary<string, object?>
+                {
+                    ["version"] = version,
+                    ["writtenAtMs"] = writtenAtMs,
+                }, ct);
+        return !resp.GetProperty("payload")
+            .TryGetProperty("cleared", out var cleared) ||
+            cleared.ValueKind != JsonValueKind.False;
     }
+
+    /// <summary>Whether a read timeout on this request type
+    /// must tear the pipe down. Only hello: no session is
+    /// established yet and the peer's identity is unproven.
+    /// Every other timeout keeps the pipe (the helper may
+    /// merely be busy under the manager lock, and a pipe
+    /// disconnect stops the live tunnel server-side); the
+    /// late response is drained by the next request.</summary>
+    internal static bool DisconnectOnReadTimeout(string type) =>
+        type == "ipc.hello";
 
     /// <summary>
     /// Subscription-link start (engine.startLocal). The payload is
@@ -302,32 +348,79 @@ public sealed class EngineIpcClient : IDisposable
         var timeoutMs = TimeoutsMs.GetValueOrDefault(type, 10_000);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(timeoutMs);
-        string? raw;
         try
         {
             var bytes = Encoding.UTF8.GetBytes(line + "\n");
             await _pipe!.WriteAsync(bytes, timeout.Token);
             await _pipe.FlushAsync(timeout.Token);
-            raw = await _reader!.ReadLineAsync(timeout.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            DisconnectLocked(); // late frame dies with the channel
+            // A timed-out/cancelled write may have sent a
+            // partial frame: the channel is desynced, tear
+            // it down (unlike a read timeout, where the
+            // frame was fully sent and the late response can
+            // be drained).
+            DisconnectLocked();
+            if (ct.IsCancellationRequested) throw;
             throw new IpcException("IPC_TIMEOUT", $"no helper receipt within {timeoutMs}ms");
         }
-        if (raw == null)
-            throw new IpcException("IPC_CLOSED", "helper closed the pipe");
-        if (Encoding.UTF8.GetByteCount(raw) > MaxMessageBytes)
-            throw new IpcException("IPC_MESSAGE_TOO_LARGE", "frame exceeds 64 KiB cap");
-
-        using var doc = JsonDocument.Parse(raw);
-        var root = doc.RootElement.Clone();
+        JsonElement root;
+        while (true)
+        {
+            string? raw;
+            try
+            {
+                raw = await _reader!.ReadLineAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                if (DisconnectOnReadTimeout(type) ||
+                    _abandonedResponseIds.Count > 8)
+                {
+                    DisconnectLocked();
+                }
+                else
+                {
+                    // Busy helper, live pipe: abandon this
+                    // request id and drain its late response
+                    // on the next request. Disconnecting here
+                    // stopped the tunnel server-side whenever
+                    // a status probe queued behind a long
+                    // start/stop under the manager lock.
+                    _abandonedResponseIds.Add(id);
+                }
+                if (ct.IsCancellationRequested) throw;
+                throw new IpcException("IPC_TIMEOUT",
+                    $"no helper receipt within {timeoutMs}ms");
+            }
+            if (raw == null)
+            {
+                DisconnectLocked();
+                throw new IpcException("IPC_CLOSED",
+                    "helper closed the pipe");
+            }
+            if (Encoding.UTF8.GetByteCount(raw) > MaxMessageBytes)
+                throw new IpcException("IPC_MESSAGE_TOO_LARGE",
+                    "frame exceeds 64 KiB cap");
+            using var doc = JsonDocument.Parse(raw);
+            root = doc.RootElement.Clone();
+            var frameId = root.TryGetProperty("id", out var idEl)
+                ? idEl.GetString() : null;
+            if (frameId != null &&
+                _abandonedResponseIds.Remove(frameId))
+                continue; // late frame of a timed-out request
+            break;
+        }
         if (root.GetProperty("v").GetInt32() != ProtocolVersion)
             throw new IpcException("IPC_VERSION_UNSUPPORTED", "response version mismatch");
         var respId = root.GetProperty("id").GetString();
         if (respId != id)
+        {
+            DisconnectLocked();
             throw new IpcException("IPC_BAD_REQUEST",
                 $"response id mismatch: sent {id}, got {respId}");
+        }
         if (!_seenResponseIds.Add(respId!))
             throw new IpcException("IPC_BAD_REQUEST", $"duplicate response id: {respId}");
         if (root.GetProperty("type").GetString() != $"{type}.result")
@@ -379,6 +472,7 @@ public sealed class EngineIpcClient : IDisposable
         _reader = null;
         _pipe = null;
         SessionId = null;
+        _abandonedResponseIds.Clear();
     }
 
     public void Dispose()

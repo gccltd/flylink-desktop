@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -10,10 +9,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
-	"flylink/windows-helper/internal/engine"
 	"flylink/windows-helper/internal/update"
 )
 
@@ -31,14 +30,13 @@ func buildUpdater(cfg config, rt *helperRuntime) *update.Service {
 		CurrentVersion: version,
 		Dir:            dir,
 		GuiPath:        gui,
-		WasConnected: func() bool {
-			return rt.manager != nil &&
-				rt.manager.Status().State == engine.StateConnected
-		},
-		StopTunnel: func() {
-			if rt.manager != nil {
-				_ = rt.manager.Stop(context.Background(), "silent-update")
+		StopTunnelForUpdate: func(
+			beforeStop func(wasConnected bool) error) error {
+			if rt.manager == nil {
+				return beforeStop(false)
 			}
+			return rt.manager.StopForUpdate(
+				context.Background(), beforeStop)
 		},
 		VerifySignature: verifyMsiSignature,
 		SpawnWatchdog:   spawnUpdateWatchdog,
@@ -93,7 +91,13 @@ func spawnUpdateWatchdog(msiPath, guiPath, dir string) error {
 	if err != nil {
 		return err
 	}
-	watchdog := filepath.Join(dir, "flylink-update-watch.exe")
+	// Per-generation copy name: truncating a fixed-name copy
+	// fails (sharing violation) while a previous cycle's
+	// watchdog is still running, and two watchdogs must
+	// never share one binary path.
+	watchdog := filepath.Join(dir, fmt.Sprintf(
+		"flylink-update-watch-g%d.exe",
+		generationFromMsiName(msiPath)))
 	src, err := os.Open(self)
 	if err != nil {
 		return err
@@ -124,56 +128,75 @@ func spawnUpdateWatchdog(msiPath, guiPath, dir string) error {
 }
 
 // versionFromMsiName extracts the target version from the
-// fixed download name FlinkVPN-<version>.msi so the watchdog
-// can stamp its status writes with the version they belong
-// to. Anything else yields "" (writes stay unversioned and
-// the guard below treats them conservatively).
+// per-generation download name FlinkVPN-<version>-g<gen>.msi
+// (legacy FlinkVPN-<version>.msi still parses, generation 0)
+// so the watchdog can stamp its status writes with the cycle
+// they belong to. Anything else yields "" (writes stay
+// unversioned and the guard treats them conservatively).
 func versionFromMsiName(msiPath string) string {
+	version, _ := parseMsiName(msiPath)
+	return version
+}
+
+func generationFromMsiName(msiPath string) int64 {
+	_, gen := parseMsiName(msiPath)
+	return gen
+}
+
+func parseMsiName(msiPath string) (string, int64) {
 	base := msiPath
 	if i := strings.LastIndexAny(base, `\/`); i >= 0 {
 		base = base[i+1:]
 	}
 	v := strings.TrimSuffix(strings.TrimPrefix(base, "FlinkVPN-"),
 		".msi")
-	if v == base || !update.ValidVersion(v) {
-		return ""
+	if v == base {
+		return "", 0
 	}
-	return v
+	gen := int64(0)
+	if i := strings.LastIndex(v, "-g"); i > 0 {
+		n, err := strconv.ParseInt(v[i+2:], 10, 64)
+		if err != nil || n < 0 {
+			return "", 0
+		}
+		gen, v = n, v[:i]
+	}
+	if !update.ValidVersion(v) {
+		return "", 0
+	}
+	return v, gen
 }
 
 // watchdogMayWriteStatus guards the watchdog's final status
 // write against clobbering a newer update cycle: a watchdog
 // that outlived the installing timeout (hung msiexec) must
 // not overwrite the status of a later update that has since
-// started or finished. Same-version and unversioned existing
-// states may be overwritten; a different version in an
-// active/done state may not.
+// started or finished -- including a later cycle for the
+// same version, distinguished by generation. The check and
+// the write happen atomically under the status lock
+// (update.WriteStatusFileGuarded); this is the pure guard.
 func watchdogMayWriteStatus(existing update.Status,
-	myVersion string) bool {
-	if myVersion == "" || existing.Version == "" ||
-		existing.Version == myVersion {
-		return true
-	}
-	switch existing.State {
-	case "downloading", "verifying", "installing", "done":
-		return false
-	}
-	return true
+	myVersion string, myGeneration int64) bool {
+	return update.MayWriteStatus(existing, myVersion, myGeneration)
 }
 
 // confirmGuiAlive waits until the relaunched GUI is provably
 // running: its own pid alive after a startup grace period,
-// or any FlyLink.exe alive (single-instance: the new copy
-// may signal the resident GUI and exit, which is success).
-// Process creation alone is not success -- a build that
-// crashes on launch used to read as a completed update.
-func confirmGuiAlive(pid int) bool {
+// or a FlyLink.exe from the installed path in the console
+// session alive (single-instance: the new copy may signal
+// the resident GUI and exit, which is success). Any process
+// merely named FlyLink.exe -- another copy, another session,
+// a reused pid -- is not success. Process creation alone is
+// not success either -- a build that crashes on launch used
+// to read as a completed update.
+func confirmGuiAlive(pid int, guiPath string) bool {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		// Grace first: a GUI that dies in its first seconds
 		// must not pass on an early alive sample.
 		time.Sleep(3 * time.Second)
-		if guiProcessAlive(pid) || anyGuiProcessAlive() {
+		if guiProcessAliveAtPath(pid, guiPath) ||
+			anyGuiProcessAliveAtPath(guiPath) {
 			return true
 		}
 		if time.Now().After(deadline) {
@@ -193,24 +216,22 @@ func confirmGuiAlive(pid int) bool {
 func runUpdateWatchdog(msiPath, guiPath string) error {
 	dir := filepath.Dir(msiPath)
 	version := versionFromMsiName(msiPath)
-	write := func(state, msg string) {
-		statusPath := filepath.Join(dir, "update-status.json")
-		if b, err := os.ReadFile(statusPath); err == nil {
-			var existing update.Status
-			if json.Unmarshal(b, &existing) == nil &&
-				!watchdogMayWriteStatus(existing, version) {
-				serviceLog("update-watch: keeping newer "+
-					"status %s/%s, not overwriting with %s/%s",
-					existing.State, existing.Version, state, version)
-				return
-			}
-		}
+	generation := generationFromMsiName(msiPath)
+	write := func(state, msg string) bool {
 		st := update.Status{State: state, Version: version,
-			Percent: -1, Error: msg,
+			Percent: -1, Error: msg, Generation: generation,
 			UpdatedAtMs: time.Now().UnixMilli()}
-		if b, err := json.Marshal(st); err == nil {
-			_ = os.WriteFile(statusPath, b, 0o644)
+		wrote, err := update.WriteStatusFileGuarded(dir, st)
+		if err != nil {
+			serviceLog("update-watch: status write failed: %v", err)
+			return false
 		}
+		if !wrote {
+			serviceLog("update-watch: keeping newer cycle "+
+				"status, not overwriting with %s/%s g%d",
+				state, version, generation)
+		}
+		return wrote
 	}
 	// No msiexec timeout kill: killing the installer
 	// mid-transaction can corrupt the install, and a hung
@@ -234,7 +255,7 @@ func runUpdateWatchdog(msiPath, guiPath string) error {
 		launchErr = fmt.Errorf("UPDATE_RELAUNCH_FAILED")
 		for attempt := 0; attempt < 5; attempt++ {
 			pid, lerr := launchGui(guiPath)
-			if lerr == nil && confirmGuiAlive(pid) {
+			if lerr == nil && confirmGuiAlive(pid, guiPath) {
 				launchErr = nil
 				break
 			}
@@ -257,7 +278,11 @@ func runUpdateWatchdog(msiPath, guiPath string) error {
 		write("failed", "UPDATE_RELAUNCH_FAILED")
 		return launchErr
 	}
-	write("done", "")
-	_ = os.Remove(msiPath)
+	if write("done", "") {
+		// Delete the MSI only when this cycle's done status
+		// actually landed; if a newer cycle owns the status
+		// now, its files are not ours to remove.
+		_ = os.Remove(msiPath)
+	}
 	return nil
 }

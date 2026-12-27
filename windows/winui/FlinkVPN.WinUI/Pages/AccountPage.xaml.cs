@@ -173,8 +173,12 @@ public sealed partial class AccountPage : Page
         {
             if (AppState.Current.EngineState == "CONNECTED")
                 AppState.Current.ObserveEngineState(
-                    await MainWindow.Ipc.StopEngineAsync(
-                        clearReconnectMarker: true));
+                    await UpdateChecker
+                        .DeliberateDisconnectAsync());
+            else
+                // Even disconnected, a due marker must not
+                // auto-connect the next sign-in.
+                await UpdateChecker.ClearReconnectMarkersAsync();
         }
         catch { /* sign-out proceeds; engine state rechecked on login */ }
         AccountSync.SignOut();

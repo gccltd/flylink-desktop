@@ -780,10 +780,9 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                await Ipc.EnsureConnectedAsync();
                 AppState.Current.ObserveEngineState(
-                    await Ipc.StopEngineAsync(
-                        clearReconnectMarker: true));
+                    await UpdateChecker
+                        .DeliberateDisconnectAsync());
             }
             catch { /* status refresh shows real state */ }
         }
