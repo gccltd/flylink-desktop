@@ -237,3 +237,168 @@ func TestReconnectMarkerAndWatchdogFailure(t *testing.T) {
 		t.Fatalf("installing idempotent: %+v %v", st, err)
 	}
 }
+
+// P1 regression: a wedged "installing" status (watchdog
+// killed / power cut / hung msiexec) must decay to failed
+// after InstallingTimeout instead of blocking every future
+// silent update forever. Legacy status files without a
+// timestamp are judged by file mtime.
+func TestStaleInstallingDecaysToFailed(t *testing.T) {
+	now := time.Now()
+	// normalizeStatus table (pure).
+	fresh := Status{State: "installing", Version: "0.2.7",
+		StartedAtMs: now.Add(-time.Minute).UnixMilli()}
+	if got := normalizeStatus(fresh, time.Time{}, now); got.State != "installing" {
+		t.Fatalf("fresh installing decayed: %+v", got)
+	}
+	stale := Status{State: "installing", Version: "0.2.7",
+		StartedAtMs: now.Add(-InstallingTimeout - time.Minute).UnixMilli()}
+	got := normalizeStatus(stale, time.Time{}, now)
+	if got.State != "failed" || got.Error != "UPDATE_INSTALL_TIMEOUT" {
+		t.Fatalf("stale installing not decayed: %+v", got)
+	}
+	// Future start (clock moved back) is clamped, not stale.
+	future := Status{State: "installing", Version: "0.2.7",
+		StartedAtMs: now.Add(2 * time.Hour).UnixMilli()}
+	if got := normalizeStatus(future, time.Time{}, now); got.State != "installing" {
+		t.Fatalf("future installing decayed: %+v", got)
+	}
+	// Legacy: no timestamp, mtime is the clock.
+	legacy := Status{State: "installing", Version: "0.2.7"}
+	if got := normalizeStatus(legacy,
+		now.Add(-InstallingTimeout-time.Minute), now); got.State != "failed" {
+		t.Fatalf("legacy stale installing not decayed: %+v", got)
+	}
+	if got := normalizeStatus(legacy, now, now); got.State != "installing" ||
+		got.StartedAtMs == 0 {
+		t.Fatalf("legacy fresh installing: %+v", got)
+	}
+
+	down := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "nope", http.StatusServiceUnavailable)
+		}))
+	defer down.Close()
+
+	// Stale installing file: Status reports failed, the decay
+	// is persisted, and Start proceeds with a new attempt
+	// (which then fails on download against the down server)
+	// instead of idempotently returning installing forever.
+	dir := t.TempDir()
+	staleJSON := fmt.Sprintf(
+		`{"state":"installing","version":"0.2.7","percent":-1,"startedAtMs":%d}`,
+		now.Add(-InstallingTimeout-time.Hour).UnixMilli())
+	_ = os.WriteFile(filepath.Join(dir, "update-status.json"),
+		[]byte(staleJSON), 0o644)
+	svc := New(Deps{CurrentVersion: "0.2.6", Dir: dir,
+		WebsiteManifestURL: down.URL, ReleaseAPIURL: down.URL})
+	if st := svc.Status(); st.State != "failed" ||
+		st.Error != "UPDATE_INSTALL_TIMEOUT" {
+		t.Fatalf("stale file status: %+v", st)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "update-status.json"))
+	if !strings.Contains(string(b), `"state":"failed"`) {
+		t.Fatalf("decay not persisted: %s", b)
+	}
+	if _, err := svc.Start("0.2.7"); err != nil {
+		t.Fatalf("start after stale installing: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for svc.Status().State != "failed" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st := svc.Status(); st.State != "failed" ||
+		!strings.Contains(st.Error, "UPDATE_FAILED") {
+		t.Fatalf("new attempt after stale installing: %+v", st)
+	}
+
+	// Legacy installing file with an old mtime decays too.
+	dir = t.TempDir()
+	path := filepath.Join(dir, "update-status.json")
+	_ = os.WriteFile(path,
+		[]byte(`{"state":"installing","version":"0.2.7","percent":-1}`),
+		0o644)
+	old := now.Add(-InstallingTimeout - time.Hour)
+	_ = os.Chtimes(path, old, old)
+	svc = New(Deps{CurrentVersion: "0.2.6", Dir: dir})
+	if st := svc.Status(); st.State != "failed" {
+		t.Fatalf("legacy stale file status: %+v", st)
+	}
+
+	// Fresh installing still blocks a second update.
+	dir = t.TempDir()
+	freshJSON := fmt.Sprintf(
+		`{"state":"installing","version":"0.2.7","percent":-1,"startedAtMs":%d}`,
+		now.UnixMilli())
+	_ = os.WriteFile(filepath.Join(dir, "update-status.json"),
+		[]byte(freshJSON), 0o644)
+	svc = New(Deps{CurrentVersion: "0.2.6", Dir: dir,
+		WebsiteManifestURL: down.URL, ReleaseAPIURL: down.URL})
+	st, err := svc.Start("0.2.7")
+	if err != nil || st.State != "installing" {
+		t.Fatalf("fresh installing must stay idempotent: %+v %v", st, err)
+	}
+}
+
+// P1 regression: the service marker clear (IPC path) removes
+// the marker and is idempotent; a marker that cannot be
+// written fails the update before the tunnel is stopped.
+func TestClearReconnectMarkerAndMarkerFailClosed(t *testing.T) {
+	dir := t.TempDir()
+	svc := New(Deps{CurrentVersion: "0.2.6", Dir: dir})
+	if err := svc.ClearReconnectMarker(); err != nil {
+		t.Fatalf("clear missing marker: %v", err)
+	}
+	_ = os.WriteFile(svc.MarkerPath(),
+		[]byte(ReconnectMarkerContent("0.2.7", time.Now())), 0o644)
+	if err := svc.ClearReconnectMarker(); err != nil {
+		t.Fatalf("clear marker: %v", err)
+	}
+	if _, err := os.Stat(svc.MarkerPath()); !os.IsNotExist(err) {
+		t.Fatal("marker still present after clear")
+	}
+
+	// Marker path occupied by a directory: write fails, the
+	// update must fail closed with the tunnel untouched.
+	msi := []byte("fake-msi-bytes")
+	sum := sha256.Sum256(msi)
+	digest := hex.EncodeToString(sum[:])
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, ".msi") {
+				_, _ = w.Write(msi)
+				return
+			}
+			fmt.Fprintf(w, `{"schemaVersion":1,`+
+				`"product":"flinkvpn-desktop","version":"0.2.7",`+
+				`"assets":{"windows":{"name":"FlinkVPN-0.2.7.msi",`+
+				`"url":%q,"sha256":%q,"size":%d}}}`,
+				"http://"+r.Host+"/FlinkVPN-0.2.7.msi",
+				digest, len(msi))
+		}))
+	defer srv.Close()
+	dir = t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "update-reconnect"), 0o755)
+	stopped := false
+	svc = New(Deps{
+		CurrentVersion: "0.2.6", Dir: dir,
+		WebsiteManifestURL: srv.URL, ReleaseAPIURL: srv.URL,
+		WasConnected:  func() bool { return true },
+		StopTunnel:    func() { stopped = true },
+		SpawnWatchdog: func(string, string, string) error { return nil },
+	})
+	if _, err := svc.Start("0.2.7"); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for svc.Status().State != "failed" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	st := svc.Status()
+	if st.State != "failed" || st.Error != "UPDATE_MARKER_WRITE_FAILED" {
+		t.Fatalf("marker write failure status: %+v", st)
+	}
+	if stopped {
+		t.Fatal("tunnel stopped despite marker write failure")
+	}
+}

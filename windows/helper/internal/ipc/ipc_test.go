@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"flylink/windows-helper/internal/update"
 )
 
 func frame(id, typ, sess string, payload any) []byte {
@@ -297,5 +299,76 @@ func TestStartLocalChannelGuards(t *testing.T) {
 	}))
 	if r.OK == nil || *r.OK || r.Error.Code != "GRANT_INVALID" {
 		t.Fatalf("start without grant = %+v", r)
+	}
+}
+
+type fakeUpdater struct {
+	clearErr error
+	clears   int
+}
+
+func (f *fakeUpdater) Start(version string) (update.Status, error) {
+	return update.Status{State: "downloading", Version: version}, nil
+}
+func (f *fakeUpdater) Status() update.Status {
+	return update.Status{State: "idle", Percent: -1}
+}
+func (f *fakeUpdater) ClearReconnectMarker() error {
+	f.clears++
+	return f.clearErr
+}
+
+// P1 regression: helper.clearReconnectMarker reaches the
+// updater, rejects smuggled payload fields, and reports
+// failure honestly instead of claiming cleared.
+func TestClearReconnectMarkerDispatch(t *testing.T) {
+	s := NewServer(1, Identity{SID: "S-1-5-21-1"}, 1)
+	sess := hello(t, s, "m-1")
+	fake := &fakeUpdater{}
+	s.SetUpdater(fake)
+	r, _ := s.Handle(frame("m-2", "helper.clearReconnectMarker", sess, nil))
+	if r.OK == nil || !*r.OK || fake.clears != 1 {
+		t.Fatalf("clear marker: %+v clears=%d", r, fake.clears)
+	}
+	r, _ = s.Handle(frame("m-3", "helper.clearReconnectMarker", sess,
+		map[string]any{"path": "C:\\evil"}))
+	if r.OK == nil || *r.OK || fake.clears != 1 {
+		t.Fatalf("smuggled payload must refuse: %+v clears=%d", r, fake.clears)
+	}
+	fake.clearErr = fmt.Errorf("boom")
+	r, _ = s.Handle(frame("m-4", "helper.clearReconnectMarker", sess, nil))
+	if r.OK == nil || *r.OK ||
+		r.Error.Code != "UPDATE_MARKER_CLEAR_FAILED" {
+		t.Fatalf("clear failure must surface: %+v", r)
+	}
+}
+
+// P1 regression: engine.stop clears the reconnect marker
+// only when the deliberate-disconnect flag is set; rollback /
+// node-switch stops (no flag) leave it for the pending
+// post-update reconnect.
+func TestEngineStopMarkerClearFlag(t *testing.T) {
+	s := NewServer(1, Identity{SID: "S-1-5-21-1"}, 1)
+	sess := hello(t, s, "m-1")
+	fake := &fakeUpdater{}
+	s.SetUpdater(fake)
+	r, _ := s.Handle(frame("m-2", "engine.stop", sess, nil))
+	if r.OK == nil || !*r.OK || fake.clears != 0 {
+		t.Fatalf("plain stop must not clear: %+v clears=%d", r, fake.clears)
+	}
+	r, _ = s.Handle(frame("m-3", "engine.stop", sess,
+		map[string]any{"clearReconnectMarker": true}))
+	if r.OK == nil || !*r.OK || fake.clears != 1 {
+		t.Fatalf("deliberate stop must clear: %+v clears=%d", r, fake.clears)
+	}
+	r, _ = s.Handle(frame("m-4", "engine.stop", sess,
+		map[string]any{"clearReconnectMarker": false}))
+	if r.OK == nil || !*r.OK || fake.clears != 1 {
+		t.Fatalf("explicit false must not clear: %+v clears=%d", r, fake.clears)
+	}
+	r, _ = s.Handle(frame("m-5", "engine.stop", sess,
+		map[string]any{"bogus": true}))
+	if r.OK == nil || *r.OK {
+		t.Fatalf("unknown stop field must refuse: %+v", r)
 	}
 }

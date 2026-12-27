@@ -32,7 +32,7 @@ dns:
 proxies:
   - name: 'FlyLinkSubNode'
     type: 'trojan'
-    server: '203.0.113.9'
+    server: '139.180.128.9'
     port: 443
     password: 'pw123'
     sni: 'tj.example.com'
@@ -51,7 +51,7 @@ rules:
 func validLocalProjection() Projection {
 	return Projection{
 		Version:      1,
-		Endpoint:     "203.0.113.9",
+		Endpoint:     "139.180.128.9",
 		DNS:          []string{"1.1.1.1", "8.8.8.8"},
 		Tun:          TunConfig{Name: "FlyLinkTun", Mode: "engine", Address4: "172.19.0.1/30", MTU: 1400},
 		EngineConfig: validLocalYAML,
@@ -91,15 +91,15 @@ func TestValidateLocalProjectionRejectsAbuseSurface(t *testing.T) {
 		},
 		"second proxy": func(p *Projection) {
 			p.EngineConfig = strings.Replace(p.EngineConfig, "proxy-groups:",
-				"  - name: 'Second'\n    type: 'ss'\n    server: '203.0.113.9'\n    port: 8388\nproxy-groups:", 1)
+				"  - name: 'Second'\n    type: 'ss'\n    server: '139.180.128.9'\n    port: 8388\nproxy-groups:", 1)
 		},
 		"server mismatch": func(p *Projection) {
 			p.EngineConfig = strings.Replace(p.EngineConfig,
-				"server: '203.0.113.9'", "server: '198.51.100.7'", 1)
+				"server: '139.180.128.9'", "server: '139.180.128.10'", 1)
 		},
 		"hostname server": func(p *Projection) {
 			p.EngineConfig = strings.Replace(p.EngineConfig,
-				"server: '203.0.113.9'", "server: 'tj.example.com'", 1)
+				"server: '139.180.128.9'", "server: 'tj.example.com'", 1)
 		},
 		"unknown type": func(p *Projection) {
 			p.EngineConfig = strings.Replace(p.EngineConfig,
@@ -132,7 +132,7 @@ func TestValidateLocalProjectionRejectsAbuseSurface(t *testing.T) {
 		"private endpoint": func(p *Projection) {
 			p.Endpoint = "192.168.1.1"
 			p.EngineConfig = strings.Replace(p.EngineConfig,
-				"server: '203.0.113.9'", "server: '192.168.1.1'", 1)
+				"server: '139.180.128.9'", "server: '192.168.1.1'", 1)
 		},
 		"allowLan projection": func(p *Projection) { p.AllowLAN = true },
 		"tab indentation": func(p *Projection) {
@@ -251,5 +251,83 @@ func TestValidateLocalProjectionRejectsHostileParityKeys(t *testing.T) {
 		if err := ValidateLocalProjection(p); err == nil {
 			t.Fatalf("%s: accepted, want refusal", name)
 		}
+	}
+}
+
+// P2 regression: present-but-non-scalar boolean/enum keys
+// (seq/map shapes) must be refused, not read as absent;
+// resolvers/endpoints must be genuinely public (no TEST-NET,
+// benchmarking/fake-ip, CGNAT, documentation, zone or
+// IPv4-mapped forms).
+func TestValidateLocalProjectionRejectsNonScalarAndNonPublic(t *testing.T) {
+	dnsInject := func(snippet string) func(p *Projection) {
+		return func(p *Projection) {
+			p.EngineConfig = strings.Replace(p.EngineConfig,
+				"    - 'https://8.8.8.8/dns-query'\n",
+				"    - 'https://8.8.8.8/dns-query'\n"+snippet, 1)
+		}
+	}
+	cases := map[string]func(p *Projection){
+		"respect-rules seq": dnsInject(
+			"  respect-rules: [true]\n"),
+		"respect-rules map": dnsInject(
+			"  respect-rules:\n    enabled: true\n"),
+		"follow-policy seq": dnsInject(
+			"  direct-nameserver-follow-policy: [true]\n"),
+		"filter mode seq": dnsInject(
+			"  fake-ip-filter-mode: [blacklist]\n"),
+		"enhanced-mode seq": func(p *Projection) {
+			p.EngineConfig = strings.Replace(p.EngineConfig,
+				"  enhanced-mode: fake-ip",
+				"  enhanced-mode: [fake-ip]", 1)
+		},
+		"log-level seq": func(p *Projection) {
+			p.EngineConfig = strings.Replace(p.EngineConfig,
+				"log-level: warning", "log-level: [warning]", 1)
+		},
+		"direct-nameserver test-net": dnsInject(
+			"  direct-nameserver: ['192.0.2.53']\n"),
+		"direct-nameserver benchmarking": dnsInject(
+			"  direct-nameserver: ['198.18.0.53']\n"),
+		"direct-nameserver cgnat": dnsInject(
+			"  direct-nameserver: ['100.64.0.53']\n"),
+		"direct-nameserver reserved": dnsInject(
+			"  direct-nameserver: ['240.0.0.53']\n"),
+		"direct-nameserver doc v6": dnsInject(
+			"  direct-nameserver: ['2001:db8::53']\n"),
+		"direct-nameserver zone v6": dnsInject(
+			"  direct-nameserver: ['fe80::53%eth0']\n"),
+		"direct-nameserver mapped v4": dnsInject(
+			"  direct-nameserver: ['::ffff:223.5.5.5']\n"),
+		"bootstrap test-net": dnsInject(
+			"  proxy-server-nameserver: ['203.0.113.53#DIRECT']\n"),
+		"policy benchmarking": dnsInject(
+			"  nameserver-policy:\n    '+.lan':\n      - 198.51.100.53\n"),
+		"endpoint test-net": func(p *Projection) {
+			p.Endpoint = "203.0.113.9"
+			p.EngineConfig = strings.Replace(p.EngineConfig,
+				"server: '139.180.128.9'",
+				"server: '203.0.113.9'", 1)
+		},
+		"dns list test-net": func(p *Projection) {
+			p.DNS = []string{"192.0.2.53"}
+		},
+	}
+	for name, mutate := range cases {
+		p := validLocalProjection()
+		mutate(&p)
+		if err := ValidateLocalProjection(p); err == nil {
+			t.Fatalf("%s: accepted, want refusal", name)
+		}
+	}
+	// Genuinely public resolvers, v4 and v6, still validate.
+	p := validLocalProjection()
+	p.EngineConfig = strings.Replace(p.EngineConfig,
+		"    - 'https://8.8.8.8/dns-query'\n",
+		"    - 'https://8.8.8.8/dns-query'\n"+
+			"  respect-rules: true\n"+
+			"  direct-nameserver: ['223.5.5.5', '2606:4700:4700::1111']\n", 1)
+	if err := ValidateLocalProjection(p); err != nil {
+		t.Fatalf("public resolvers refused: %v", err)
 	}
 }

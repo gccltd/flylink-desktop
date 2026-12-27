@@ -26,6 +26,23 @@ public sealed class ShellSettings
     /// <summary>Update version the user tapped 稍后 on; the
     /// auto-check dialog stays silent for that version.</summary>
     public string DismissedUpdateVersion { get; set; } = "";
+    /// <summary>Update version whose install demonstrably did
+    /// not land (reconnect marker target still ahead of the
+    /// running build, or the in-session update attempt
+    /// failed). Auto-check must not re-offer it -- neither
+    /// dialog nor card -- or a broken release loops forever;
+    /// manual check/install stays available. Distinct from
+    /// DismissedUpdateVersion (user tapped 稍后: dialog
+    /// silenced, card reminder kept).</summary>
+    public string FailedUpdateVersion { get; set; } = "";
+    /// <summary>Reconnect marker already consumed, as
+    /// "version|unixMs". The service marker lives in a
+    /// SYSTEM-owned directory the GUI cannot delete; clearing
+    /// goes through helper IPC, and this record is the
+    /// belt-and-braces guarantee that a marker whose IPC
+    /// clear failed can never auto-connect the user again
+    /// after the tunnel was restored / deliberately dropped.</summary>
+    public string ConsumedReconnectMarker { get; set; } = "";
 
     [JsonIgnore]
     public List<SplitRule> EffectiveRules =>

@@ -348,7 +348,8 @@ public sealed partial class HomePage : Page
             {
                 state = MainWindow.Ipc.IsConnected
                     ? await MainWindow.Ipc.StatusAsync()
-                    : (await MainWindow.Ipc.ConnectAsync()).EngineState;
+                    : (await MainWindow.Ipc
+                        .EnsureConnectedAsync()).EngineState;
             }
             catch
             {
@@ -356,8 +357,12 @@ public sealed partial class HomePage : Page
                 // can still read true on a dead session. One
                 // fresh hello distinguishes "service back, state
                 // X" from genuinely down.
-                state = (await MainWindow.Ipc.ConnectAsync())
-                    .EngineState;
+                // EnsureConnected, not a forced hello: a
+                // queued forced reconnect could tear down a
+                // session (and tunnel) another caller just
+                // established.
+                state = (await MainWindow.Ipc
+                    .EnsureConnectedAsync()).EngineState;
             }
             ApplyState(state);
         }
@@ -547,7 +552,8 @@ public sealed partial class HomePage : Page
         {
             if (disconnecting)
             {
-                ApplyState(await MainWindow.Ipc.StopEngineAsync());
+                ApplyState(await MainWindow.Ipc.StopEngineAsync(
+                    clearReconnectMarker: true));
                 ShowInfo(InfoBarSeverity.Informational,
                     Tr("已断开连接。", "Disconnected."));
             }

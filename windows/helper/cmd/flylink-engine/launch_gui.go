@@ -50,9 +50,14 @@ func isWindowsAbsPath(path string) bool {
 		path[1] == ':' && (path[2] == '\\' || path[2] == '/')
 }
 
-func launchGui(path string) error {
+// launchGui starts the GUI and returns its pid so callers
+// that must know the GUI actually survived startup (the
+// update watchdog) can confirm liveness instead of treating
+// process creation as success: a new build that crashes on
+// launch otherwise read as a completed update.
+func launchGui(path string) (int, error) {
 	if err := validateLaunchGuiPath(path); err != nil {
-		return err
+		return 0, err
 	}
 	return launchGuiAsInteractiveUser(path)
 }

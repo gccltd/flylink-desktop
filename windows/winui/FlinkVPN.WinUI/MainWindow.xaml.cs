@@ -780,9 +780,10 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                if (!Ipc.IsConnected) await Ipc.ConnectAsync();
+                await Ipc.EnsureConnectedAsync();
                 AppState.Current.ObserveEngineState(
-                    await Ipc.StopEngineAsync());
+                    await Ipc.StopEngineAsync(
+                        clearReconnectMarker: true));
             }
             catch { /* status refresh shows real state */ }
         }
@@ -884,6 +885,14 @@ public sealed partial class MainWindow : Window
     public async Task OfferUpdateAsync(UpdateChecker.UpdateAsset asset,
         bool manual)
     {
+        // Suppression before any card/dialog: a version whose
+        // install already failed is never auto-offered again
+        // (update loop); manual offers bypass. A dismissed
+        // (稍后) version keeps the card reminder, no dialog.
+        if (!manual && UpdateChecker.AutoOfferSuppressed(
+                asset.Version,
+                SettingsStore.Current.FailedUpdateVersion))
+            return;
         ShowUpdateCard(asset);
         if (_updateDialogOpen) return;
         if (!manual && SettingsStore.Current.DismissedUpdateVersion
@@ -951,7 +960,9 @@ public sealed partial class MainWindow : Window
                     percent >= 0
                         ? $"{LocalizeStage(stage)} {percent}%…"
                         : $"{LocalizeStage(stage)}…"));
-            if (await UpdateChecker.TrySilentUpdateAsync(asset, Progress))
+            var silent = await UpdateChecker
+                .TrySilentUpdateAsync(asset, Progress);
+            if (silent.Handled)
             {
                 ShowToast(InfoBarSeverity.Success, Tr(
                     $"新版本 {asset.Version} 正在静默安装，完成后自动重启。",
@@ -959,7 +970,10 @@ public sealed partial class MainWindow : Window
                     + "and will restart when done."));
                 return;
             }
-            await UpdateChecker.DownloadVerifyAndLaunchAsync(asset, Progress);
+            await UpdateChecker.DownloadVerifyAndLaunchAsync(
+                asset, Progress,
+                preserveReconnectMarker:
+                    silent.PreserveReconnectMarker);
             ShowToast(InfoBarSeverity.Success, Tr(
                 $"新版本 {asset.Version} 安装程序已启动，完成后应用将自动重启。",
                 $"The version {asset.Version} installer has started; "
@@ -971,6 +985,12 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            // In-session failure: suppress auto re-offer of
+            // this version (manual retry stays on the card /
+            // settings capsule).
+            SettingsStore.Current.FailedUpdateVersion =
+                asset.Version;
+            SettingsStore.Save();
             ShowToast(InfoBarSeverity.Error, ex.Message);
         }
     }

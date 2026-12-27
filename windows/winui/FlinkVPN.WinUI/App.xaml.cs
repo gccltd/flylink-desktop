@@ -38,6 +38,13 @@ public partial class App : Application
                 Environment.GetEnvironmentVariable("FLINK_CAPTURE"))
             && !ClaimSingleInstance())
             return;
+        // Failed-version suppression from any due reconnect
+        // marker, synchronously before RestoreSession and
+        // the auto-check race each other: an install that did
+        // not land must not be auto-offered again this launch.
+        if (string.IsNullOrEmpty(
+                Environment.GetEnvironmentVariable("FLINK_CAPTURE")))
+            UpdateChecker.ApplyUpdateOutcomeSuppression();
         _window = new MainWindow();
         ApplyTheme(Environment.GetEnvironmentVariable("FLINK_CAPTURE_THEME")
             ?? SettingsStore.Current.Theme);
@@ -85,14 +92,58 @@ public partial class App : Application
             if (!createdNew)
             {
                 _showWindowEvent.Set();
-                Environment.Exit(0);
-                return false;
+                // Resident may have died between our mutex
+                // check and the signal (update kill-gui race):
+                // exiting then would leave no GUI at all.
+                // Give it a moment, then try to take over;
+                // an abandoned mutex means we now own it.
+                Thread.Sleep(500);
+                bool tookOver;
+                try
+                {
+                    tookOver = _instanceMutex.WaitOne(0);
+                }
+                catch (AbandonedMutexException)
+                {
+                    tookOver = true;
+                }
+                if (!tookOver)
+                {
+                    Environment.Exit(0);
+                    return false;
+                }
             }
             ThreadPool.RegisterWaitForSingleObject(
                 _showWindowEvent,
                 (_, _) => _window?.DispatcherQueue.TryEnqueue(
                     () => _window?.ShowWindow()),
                 null, Timeout.Infinite, executeOnlyOnce: false);
+            return true;
+        }
+        catch (AbandonedMutexException)
+        {
+            // Previous GUI was killed holding the mutex; the
+            // constructor handed ownership to us. We are the
+            // resident instance.
+            try
+            {
+                if (_instanceMutex == null)
+                {
+                    _instanceMutex = new Mutex(false,
+                        @"Local\FlyLinkGuiSingleInstance");
+                    try { _instanceMutex.WaitOne(0); }
+                    catch (AbandonedMutexException) { }
+                }
+                _showWindowEvent ??= new EventWaitHandle(false,
+                    EventResetMode.AutoReset,
+                    @"Local\FlyLinkGuiShowWindow");
+                ThreadPool.RegisterWaitForSingleObject(
+                    _showWindowEvent,
+                    (_, _) => _window?.DispatcherQueue.TryEnqueue(
+                        () => _window?.ShowWindow()),
+                    null, Timeout.Infinite, executeOnlyOnce: false);
+            }
+            catch { /* show-window signal is best effort */ }
             return true;
         }
         catch
@@ -123,31 +174,50 @@ public partial class App : Application
                 {
                     AppState.Current.ObserveEngineState(
                         await ipc.StatusAsync());
+                    await UpdateChecker
+                        .RetryPendingMarkerClearAsync();
                     return;
                 }
                 catch
                 {
                     // Stale pipe after a service restart:
-                    // fall through to one fresh hello below
-                    // instead of reporting ENGINE_DOWN forever
-                    // on a dead session.
+                    // fall through to the throttled hello
+                    // below instead of reporting ENGINE_DOWN
+                    // forever on a dead session.
                 }
             }
-            if (DateTimeOffset.UtcNow - _lastHelloAttempt >
-                TimeSpan.FromSeconds(30))
+            if (!EngineIpcClient.HelloAttemptDue(
+                    _lastHelloAttempt, DateTimeOffset.UtcNow))
             {
-                _lastHelloAttempt = DateTimeOffset.UtcNow;
-                var hello = await ipc.ConnectAsync();
+                // Throttled: we only reach here when not
+                // connected or the status read just failed,
+                // so ENGINE_DOWN is the honest state; report
+                // it without holding the IPC gate on another
+                // 12s pipe-open retry.
                 AppState.Current.ObserveEngineState(
-                    hello.EngineState);
+                    "ENGINE_DOWN");
+                return;
             }
+            _lastHelloAttempt = DateTimeOffset.UtcNow;
+            // EnsureConnected rechecks inside the IPC gate:
+            // if a user action connected while this poll was
+            // queued, it only reads status instead of tearing
+            // down the live session (and tunnel) with a
+            // fresh hello.
+            var hello = await ipc.EnsureConnectedAsync();
+            AppState.Current.ObserveEngineState(
+                hello.EngineState);
+            await UpdateChecker.RetryPendingMarkerClearAsync();
         }
         catch
         {
             AppState.Current.ObserveEngineState("ENGINE_DOWN");
-            // Service may have just restarted: allow the next
-            // tick to hello again instead of waiting 30s.
-            _lastHelloAttempt = DateTimeOffset.MinValue;
+            // Deliberately do NOT reset _lastHelloAttempt:
+            // resetting on failure defeated the 30s throttle
+            // and let a down service hold the IPC gate with a
+            // 12s hello retry every 5s tick, starving user
+            // actions queued behind it. Recovery is at most
+            // one throttle interval late.
         }
         finally { _pollingState = false; }
     }
@@ -206,34 +276,19 @@ public partial class App : Application
             // restore or bounce a signed-in user to login.
         }
         var marker = UpdateChecker.ReadDueReconnectMarker();
-        if (marker != null &&
-            Version.TryParse(marker.Version, out var target) &&
-            Version.TryParse(UpdateChecker.CurrentVersion,
-                out var current))
-        {
-            if (target > current)
-            {
-                // Install did not land (still the old build):
-                // do not auto-offer the same failed version
-                // again on this launch (update loop); manual
-                // check in Settings remains available.
-                SettingsStore.Current.DismissedUpdateVersion =
-                    marker.Version;
-                SettingsStore.Save();
-            }
-            else if (SettingsStore.Current
-                         .DismissedUpdateVersion == marker.Version)
-            {
-                SettingsStore.Current.DismissedUpdateVersion = "";
-                SettingsStore.Save();
-            }
-        }
+        // Failed-version suppression was already applied
+        // synchronously in OnLaunched, before the auto-check
+        // could offer the failed version again.
         if (AppState.Current.EngineState == "CONNECTED")
         {
             // Tunnel survived / already restored: the marker
-            // has done its job.
+            // has done its job. Consume it locally and clear
+            // the service copy over IPC (the GUI cannot delete
+            // the SYSTEM-owned file; a failed clear is retried
+            // by the state poll and the consumed record blocks
+            // any misconnect meanwhile).
             if (marker != null)
-                UpdateChecker.DeleteReconnectMarkers();
+                await UpdateChecker.ClearReconnectMarkersAsync();
             _window?.RefreshFooter();
             return;
         }
@@ -244,7 +299,7 @@ public partial class App : Application
             var result = await GrantConnect.ConnectAsync();
             AppState.Current.ObserveEngineState(result);
             if (result == "CONNECTED" && marker != null)
-                UpdateChecker.DeleteReconnectMarkers();
+                await UpdateChecker.ClearReconnectMarkersAsync();
             // On failure the marker stays for the next launch
             // (bounded by its 60-minute freshness window)
             // instead of the pre-update state being lost.

@@ -51,23 +51,22 @@ final class Engine: ObservableObject {
     var engineInstalled: Bool { engineBinary != nil }
 
     func setMode(_ m: Int) {
+        let changed = m != mode
         mode = m
         UserDefaults.standard.set(m, forKey: "splitMode")
-        if connected {
-            Task { await applyModeToRunning() }
+        // The split mode is baked into the generated config's
+        // rules at connect time (buildConfig always emits
+        // mode: rule; global is a MATCH,PROXY rule), so it
+        // cannot change under a live tunnel: PATCHing the
+        // controller mode to "rule" -- the old code -- changed
+        // nothing while the UI claimed the new mode. Say so
+        // plainly instead of silently not applying. All three
+        // mode entries route through setMode, so they agree.
+        if changed && (connected || connecting) {
+            let name = m == 0 ? "全局" : m == 1 ? "规则" : "自动分流"
+            AppState.shared.notice =
+                "已保存为\(name)模式，断开重连后生效（当前连接保持原模式）。"
         }
-    }
-    private func applyModeToRunning() async {
-        // Keep the running engine in rule mode (see
-        // buildConfig): the baked rules already express the
-        // selected split mode; native global would bypass them.
-        let name = "rule"
-        var req = URLRequest(url: URL(string: controller + "/configs")!)
-        req.httpMethod = "PATCH"
-        req.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["mode": name])
-        _ = try? await URLSession.shared.data(for: req)
     }
 
     /// Build mihomo config: subscription proxies + TUN + DNS + rules.

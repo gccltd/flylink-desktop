@@ -362,13 +362,24 @@ public static class UpdateChecker
         return ReconnectDecision.Due;
     }
 
-    /// <summary>Freshest due marker across both locations.
-    /// Stale markers are deleted here so they can never
-    /// misconnect later; a due marker is left in place until
-    /// the caller confirms the tunnel is back.</summary>
-    public static ReconnectMarker? ReadDueReconnectMarker()
+    /// <summary>Identity of one marker instance for the
+    /// consumed record: version + written-at. A later update
+    /// cycle writes a different timestamp, so consuming one
+    /// marker never suppresses the next cycle's.</summary>
+    internal static string MarkerKey(ReconnectMarker marker) =>
+        marker.Version + "|" +
+        marker.WrittenAt.ToUnixTimeMilliseconds();
+
+    internal static bool IsConsumed(ReconnectMarker marker,
+        string consumedKey) =>
+        consumedKey.Length > 0 && MarkerKey(marker) == consumedKey;
+
+    private sealed record MarkerFile(string Path,
+        ReconnectMarker? Marker, ReconnectDecision Decision);
+
+    private static List<MarkerFile> ReadMarkerFiles()
     {
-        ReconnectMarker? due = null;
+        var files = new List<MarkerFile>();
         foreach (var path in new[]
                  {
                      ServiceReconnectMarkerPath,
@@ -383,30 +394,148 @@ public static class UpdateChecker
                     File.GetLastWriteTimeUtc(path),
                     DateTimeOffset.UtcNow, CurrentVersion,
                     out var marker);
-                if (decision == ReconnectDecision.Stale)
-                {
-                    try { File.Delete(path); } catch { }
-                }
-                else if (decision == ReconnectDecision.Due &&
-                         marker != null &&
-                         (due == null ||
-                          marker.WrittenAt > due.WrittenAt))
-                    due = marker;
+                files.Add(new MarkerFile(path, marker, decision));
             }
             catch { /* unreadable marker never blocks launch */ }
+        }
+        return files;
+    }
+
+    /// <summary>Freshest due marker across both locations.
+    /// Stale markers are deleted where deletable (the user
+    /// copy; the service copy may refuse -- a stale marker is
+    /// never due again regardless). A due marker already
+    /// consumed (tunnel restored / deliberately dropped, IPC
+    /// clear failed) is suppressed here: that record is what
+    /// stops an undeletable service marker from
+    /// auto-connecting the user within its 60-minute window
+    /// after they disconnect and reopen the GUI.</summary>
+    public static ReconnectMarker? ReadDueReconnectMarker()
+    {
+        ReconnectMarker? due = null;
+        foreach (var file in ReadMarkerFiles())
+        {
+            if (file.Decision == ReconnectDecision.Stale)
+            {
+                try { File.Delete(file.Path); } catch { }
+            }
+            else if (file.Decision == ReconnectDecision.Due &&
+                     file.Marker != null &&
+                     !IsConsumed(file.Marker,
+                         SettingsStore.Current
+                             .ConsumedReconnectMarker) &&
+                     (due == null ||
+                      file.Marker.WrittenAt > due.WrittenAt))
+                due = file.Marker;
         }
         return due;
     }
 
-    public static void DeleteReconnectMarkers()
+    // Set when the IPC clear of the service marker failed;
+    // the state poll retries it once IPC is back. The
+    // consumed record already prevents any misconnect in
+    // the meantime, so this is cleanup, not correctness.
+    private static bool _serviceMarkerClearPending;
+
+    /// <summary>Consume + clear every reconnect marker.
+    /// Order matters: the consumed record is persisted first
+    /// (it alone prevents misconnect), then the user copy is
+    /// deleted, then the service is asked over IPC to delete
+    /// its copy. Returns whether the service marker is
+    /// confirmed gone; false leaves a pending retry for the
+    /// state poll instead of silently swallowing the failure
+    /// (the old DeleteReconnectMarkers catch{}-deleted a
+    /// SYSTEM-owned file the GUI could never delete, so the
+    /// marker stayed due for 60 minutes).</summary>
+    public static async Task<bool> ClearReconnectMarkersAsync(
+        CancellationToken ct = default)
     {
-        foreach (var path in new[]
-                 {
-                     ServiceReconnectMarkerPath,
-                     UserReconnectMarkerPath,
-                 })
-            try { File.Delete(path); } catch { }
+        var due = ReadDueReconnectMarker();
+        if (due != null)
+        {
+            SettingsStore.Current.ConsumedReconnectMarker =
+                MarkerKey(due);
+            SettingsStore.Save();
+        }
+        try { File.Delete(UserReconnectMarkerPath); } catch { }
+        if (!MainWindow.Ipc.IsConnected)
+        {
+            // Helper unreachable: do not block the caller on a
+            // 12s pipe-open retry. The consumed record already
+            // prevents misconnect; the poll retries the clear.
+            _serviceMarkerClearPending = true;
+            return false;
+        }
+        try
+        {
+            await MainWindow.Ipc.ClearReconnectMarkerAsync(ct);
+            _serviceMarkerClearPending = false;
+            return true;
+        }
+        catch
+        {
+            _serviceMarkerClearPending = true;
+            return false;
+        }
     }
+
+    /// <summary>Retry a failed service-marker clear. Called
+    /// from the state poll when IPC is connected; cheap
+    /// no-op otherwise.</summary>
+    public static async Task RetryPendingMarkerClearAsync(
+        CancellationToken ct = default)
+    {
+        if (!_serviceMarkerClearPending) return;
+        try
+        {
+            await MainWindow.Ipc.ClearReconnectMarkerAsync(ct);
+            _serviceMarkerClearPending = false;
+        }
+        catch { /* next poll retries; consumed record holds */ }
+    }
+
+    /// <summary>Apply failed-version suppression from the
+    /// reconnect marker, synchronously at launch before the
+    /// auto-check can offer anything: marker target still
+    /// ahead of the running build means the install did not
+    /// land, so auto-offer of that version is suppressed
+    /// (dialog and card; manual check remains). Target
+    /// reached clears a previous failure record. The old
+    /// flow wrote this late in RestoreSessionAsync, after
+    /// account sync, while AutoCheckUpdateAsync was already
+    /// racing it from launch.</summary>
+    public static void ApplyUpdateOutcomeSuppression()
+    {
+        var marker = ReadDueReconnectMarker();
+        if (marker == null) return;
+        if (!Version.TryParse(marker.Version, out var target) ||
+            !Version.TryParse(CurrentVersion, out var current))
+            return;
+        if (target > current)
+        {
+            if (SettingsStore.Current.FailedUpdateVersion !=
+                marker.Version)
+            {
+                SettingsStore.Current.FailedUpdateVersion =
+                    marker.Version;
+                SettingsStore.Save();
+            }
+        }
+        else if (SettingsStore.Current.FailedUpdateVersion ==
+                 marker.Version)
+        {
+            SettingsStore.Current.FailedUpdateVersion = "";
+            SettingsStore.Save();
+        }
+    }
+
+    /// <summary>Auto-offer gate, checked before any card or
+    /// dialog: a failed version is never auto-offered again;
+    /// a dismissed (稍后) version keeps its card reminder but
+    /// no dialog. Manual offers bypass both.</summary>
+    internal static bool AutoOfferSuppressed(string version,
+        string failedVersion) =>
+        failedVersion.Length > 0 && version == failedVersion;
 
     internal static string ReconnectMarkerContent(
         string version, DateTimeOffset now) =>
@@ -441,15 +570,25 @@ public static class UpdateChecker
         var exe = exePath.Replace("'", "''");
         var name = Path.GetFileNameWithoutExtension(exePath)
             .Replace("'", "''");
+        // Wait for the installer to actually exit (bounded
+        // at 2h so a wedged msiexec cannot strand the GUI
+        // forever; the old 30-minute Wait-Process timeout
+        // relaunched the GUI while msiexec was still
+        // replacing its files). Then start the GUI only if
+        // none is running, and confirm it stays alive --
+        // process creation alone is not a relaunch.
         return "$ProgressPreference='SilentlyContinue';" +
-            $"$p=Get-Process -Id {installerPid} " +
-            "-ErrorAction SilentlyContinue;" +
-            "if($p){Wait-Process -Id $p.Id -Timeout 1800 " +
-            "-ErrorAction SilentlyContinue};" +
+            $"$deadline=(Get-Date).AddHours(2);" +
+            $"while((Get-Process -Id {installerPid} " +
+            "-ErrorAction SilentlyContinue) -and " +
+            "(Get-Date) -lt $deadline)" +
+            "{Start-Sleep -Seconds 2};" +
             "Start-Sleep -Seconds 3;" +
-            $"if(-not (Get-Process -Name '{name}' " +
-            "-ErrorAction SilentlyContinue))" +
-            $"{{Start-Process -FilePath '{exe}'}}";
+            "for($i=0;$i -lt 3;$i++){" +
+            $"if(Get-Process -Name '{name}' " +
+            "-ErrorAction SilentlyContinue){break};" +
+            $"try{{Start-Process -FilePath '{exe}'}}catch{{}};" +
+            "Start-Sleep -Seconds 3}";
     }
 
     private static void SpawnRelauncher(
@@ -507,17 +646,70 @@ public static class UpdateChecker
                 ReconnectDecision.Stale
             && Eval("", now, "0.2.10") ==
                 ReconnectDecision.None
-            && script.Contains("Wait-Process -Id $p.Id")
-            && script.Contains("4242")
+            && script.Contains("Get-Process -Id 4242")
+            && script.Contains("AddHours(2)")
+            && !script.Contains("Wait-Process")
             && script.Contains(
-                @"'C:\Program Files\FlyLink\FlyLink.exe'");
+                @"'C:\Program Files\FlyLink\FlyLink.exe'")
+            // Consumed marker: same instance suppressed, a
+            // later cycle (different timestamp) is not.
+            && IsConsumed(new ReconnectMarker("0.2.10", now),
+                MarkerKey(new ReconnectMarker("0.2.10", now)))
+            && !IsConsumed(new ReconnectMarker("0.2.10", now),
+                MarkerKey(new ReconnectMarker("0.2.10",
+                    now.AddMinutes(-30))))
+            && !IsConsumed(new ReconnectMarker("0.2.10", now), "")
+            // Passive marker decision: connected writes,
+            // silent-failure same-version preserves, every
+            // other disconnected/unknown case clears.
+            && DecidePassiveMarker("CONNECTED", false, null,
+                    "0.2.10") ==
+                PassiveMarkerAction.WriteUserMarker
+            && DecidePassiveMarker("DISCONNECTED", true,
+                    "0.2.10", "0.2.10") ==
+                PassiveMarkerAction.PreserveExisting
+            && DecidePassiveMarker("DISCONNECTED", true,
+                    "0.2.9", "0.2.10") ==
+                PassiveMarkerAction.ClearExisting
+            && DecidePassiveMarker("DISCONNECTED", false,
+                    "0.2.10", "0.2.10") ==
+                PassiveMarkerAction.ClearExisting
+            && DecidePassiveMarker(null, true, "0.2.10",
+                    "0.2.10") ==
+                PassiveMarkerAction.ClearExisting
+            // Silent poll: fresh installing confirms, stale
+            // installing falls back, idle-after-active
+            // confirms, idle-at-start continues.
+            && DecideSilentPoll("installing", true,
+                    now.ToUnixTimeMilliseconds(), now) ==
+                SilentPollAction.ConfirmInstalling
+            && DecideSilentPoll("installing", true,
+                    now.AddMinutes(-31).ToUnixTimeMilliseconds(),
+                    now) == SilentPollAction.Fallback
+            && DecideSilentPoll("idle", true, 0, now) ==
+                SilentPollAction.ConfirmInstalling
+            && DecideSilentPoll("idle", false, 0, now) ==
+                SilentPollAction.Continue
+            && DecideSilentPoll("failed", true, 0, now) ==
+                SilentPollAction.Fallback
+            // Failed-version auto-offer suppression.
+            && AutoOfferSuppressed("0.2.10", "0.2.10")
+            && !AutoOfferSuppressed("0.2.11", "0.2.10")
+            && !AutoOfferSuppressed("0.2.10", "")
+            // Hello throttle: failure does not reset it; only
+            // 30s since the attempt makes the next one due.
+            && !EngineIpcClient.HelloAttemptDue(now,
+                now.AddSeconds(5))
+            && EngineIpcClient.HelloAttemptDue(now,
+                now.AddSeconds(30));
     }
 
     /// <summary>Download → verify → launch. Progress reports
     /// (stage text, percent or -1). Throws with a plain-language
     /// message on any failure; installs nothing then.</summary>
     public static async Task DownloadVerifyAndLaunchAsync(UpdateAsset asset,
-        Action<string, int> progress, CancellationToken ct = default)
+        Action<string, int> progress, CancellationToken ct = default,
+        bool preserveReconnectMarker = false)
     {
         if (string.IsNullOrEmpty(asset.Sha256))
             throw new InvalidOperationException(
@@ -526,6 +718,7 @@ public static class UpdateChecker
         var dir = Path.Combine(Path.GetTempPath(), "flylink-update");
         Directory.CreateDirectory(dir);
         var target = Path.Combine(dir, asset.Name);
+        var installerStarted = false;
         try
         {
             progress(Tr("正在下载更新", "Downloading update"), 0);
@@ -563,65 +756,250 @@ public static class UpdateChecker
             progress(Tr("正在启动安装", "Starting installation"), -1);
             // Preserve the pre-update connection state exactly
             // like the silent path: ask the helper (not the
-            // possibly stale UI copy) and write the reconnect
-            // marker only when a tunnel is actually live, so a
-            // disconnected user is never auto-connected.
+            // possibly stale UI copy). The marker is written
+            // only after msiexec has actually started, so a
+            // spawn failure/cancel-before-start can never leave
+            // a due marker that auto-connects a user whose
+            // tunnel was never dropped.
+            string? state = null;
             try
             {
-                var ipc = MainWindow.Ipc;
-                var state = ipc.IsConnected
-                    ? await ipc.StatusAsync(ct)
-                    : (await ipc.ConnectAsync(ct)).EngineState;
+                state = (await MainWindow.Ipc
+                    .EnsureConnectedAsync(ct)).EngineState;
                 AppState.Current.ObserveEngineState(state);
-                if (state == "CONNECTED")
-                    WriteUserReconnectMarker(asset.Version);
-                else
-                    DeleteReconnectMarkers();
             }
-            catch { /* marker/AutoConnect best effort */ }
-            var installer = Process.Start(
-                new ProcessStartInfo("msiexec.exe",
-                    $"/i \"{target}\" /passive /norestart")
-                {
-                    UseShellExecute = true,
-                });
-            if (installer != null)
-                SpawnRelauncher(installer.Id,
-                    Environment.ProcessPath);
+            catch
+            {
+                // State unknown (helper unreachable): explicit
+                // choice below -- no new marker, and any old
+                // due marker is consumed+cleared. Guessing
+                // "was connected" here is how a disconnected
+                // user gets auto-connected; losing auto-
+                // reconnect when the helper was merely
+                // transiently unreachable leaves the GUI
+                // relaunched in front of the user to reconnect
+                // manually, which is the safe failure.
+                state = null;
+            }
+            var action = DecidePassiveMarker(state,
+                preserveReconnectMarker,
+                ReadDueReconnectMarker()?.Version, asset.Version);
+            if (action == PassiveMarkerAction.ClearExisting)
+                await ClearReconnectMarkersAsync(ct);
+            Process? installer;
+            try
+            {
+                installer = Process.Start(
+                    new ProcessStartInfo("msiexec.exe",
+                        $"/i \"{target}\" /passive /norestart")
+                    {
+                        UseShellExecute = true,
+                    });
+            }
+            catch
+            {
+                installer = null;
+            }
+            if (installer == null)
+            {
+                // Install never started: no marker may remain
+                // due from this attempt (including a preserved
+                // silent-path marker -- the update attempt is
+                // over, the tunnel state is whatever it is now
+                // in front of the user).
+                await ClearReconnectMarkersAsync(ct);
+                throw new InvalidOperationException(Tr(
+                    "安装程序未能启动，更新未安装，请重试或从官网手动下载安装",
+                    "The installer could not be started, so the update was not installed. Please retry or download it manually from the official website."));
+            }
+            installerStarted = true;
+            if (action == PassiveMarkerAction.WriteUserMarker)
+                WriteUserReconnectMarker(asset.Version);
+            // PreserveExisting: the service marker from the
+            // just-failed silent attempt (same version) already
+            // records the pre-update connected state; leave it.
+            SpawnRelauncher(installer.Id, Environment.ProcessPath);
         }
         catch
         {
+            // Passive attempt failed before the installer
+            // started: a preserved silent-path marker must not
+            // stay due and auto-connect on an unrelated later
+            // launch -- the update attempt is over and the
+            // failure is in front of the user now.
+            if (preserveReconnectMarker && !installerStarted)
+            {
+                try { await ClearReconnectMarkersAsync(ct); }
+                catch { }
+            }
             try { File.Delete(target); } catch { }
             throw;
         }
     }
 
+    internal enum PassiveMarkerAction
+    {
+        WriteUserMarker,
+        PreserveExisting,
+        ClearExisting,
+    }
+
+    /// <summary>Passive-install marker decision. Connected:
+    /// write (after msiexec starts). Disconnected but the
+    /// silent attempt just failed after dropping the tunnel
+    /// for this same version: preserve its marker. Anything
+    /// else -- disconnected, unknown state, or a marker for a
+    /// different version: clear, so no stale marker can
+    /// auto-connect a user who deliberately disconnected.</summary>
+    internal static PassiveMarkerAction DecidePassiveMarker(
+        string? engineState, bool preserveReconnectMarker,
+        string? existingDueVersion, string assetVersion)
+    {
+        if (engineState == "CONNECTED")
+            return PassiveMarkerAction.WriteUserMarker;
+        if (engineState != null && preserveReconnectMarker &&
+            existingDueVersion == assetVersion)
+            return PassiveMarkerAction.PreserveExisting;
+        return PassiveMarkerAction.ClearExisting;
+    }
+
+    /// <summary>Outcome of the silent attempt. Handled =
+    /// install is proceeding/done, no passive fallback.
+    /// PreserveReconnectMarker = the silent attempt failed
+    /// after the service had dropped the tunnel and written
+    /// its marker (installing observed, then failed), so the
+    /// passive fallback must preserve that marker instead of
+    /// clearing it as "disconnected".</summary>
+    public sealed record SilentUpdateResult(bool Handled,
+        bool PreserveReconnectMarker);
+
+    internal enum SilentPollAction
+    {
+        Continue,
+        ConfirmInstalling,
+        Handled,
+        Fallback,
+    }
+
+    // Mirrors the helper's InstallingTimeout: an installing
+    // state older than this is wedged, not live. The helper
+    // decays it to failed itself; this is the GUI-side guard
+    // for talking to an older helper.
+    internal static readonly TimeSpan InstallingTimeout =
+        TimeSpan.FromMinutes(30);
+
+    internal static SilentPollAction DecideSilentPoll(
+        string? state, bool sawActive, long startedAtMs,
+        DateTimeOffset now)
+    {
+        switch (state)
+        {
+            case "downloading":
+            case "verifying":
+                return SilentPollAction.Continue;
+            case "installing":
+                if (startedAtMs > 0 &&
+                    now - DateTimeOffset.FromUnixTimeMilliseconds(
+                        startedAtMs) > InstallingTimeout)
+                    return SilentPollAction.Fallback;
+                return SilentPollAction.ConfirmInstalling;
+            case "done":
+                return SilentPollAction.Handled;
+            case "failed":
+                return SilentPollAction.Fallback;
+            case "idle":
+                // Idle after active states: the service was
+                // restarted by the MSI and the installing
+                // status file is missing/unreadable. Treat
+                // like installing (confirm window), never as
+                // "fall back to passive" racing msiexec.
+                return sawActive
+                    ? SilentPollAction.ConfirmInstalling
+                    : SilentPollAction.Continue;
+            default:
+                return SilentPollAction.Continue;
+        }
+    }
+
     /// <summary>True silent update: the engine service (already
     /// privileged) downloads, verifies and installs /quiet, then
-    /// relaunches the GUI. Returns false when the service path is
-    /// unavailable/failed before installing, so the capsule can
-    /// fall back to the /passive installer. Progress mirrors the
-    /// service status poll.</summary>
-    public static async Task<bool> TrySilentUpdateAsync(UpdateAsset asset,
-        Action<string, int> progress, CancellationToken ct = default)
+    /// relaunches the GUI. Falls back to the /passive installer
+    /// only when the service path failed before a confirmed
+    /// install. "Installing" is confirmed over a short window
+    /// before being trusted: a watchdog spawn failure flips
+    /// installing -> failed within moments, and returning
+    /// handled on the first installing sample stranded the
+    /// user disconnected with no install and no fallback.
+    /// Progress mirrors the service status poll.</summary>
+    public static async Task<SilentUpdateResult>
+        TrySilentUpdateAsync(UpdateAsset asset,
+            Action<string, int> progress,
+            CancellationToken ct = default)
     {
+        var sawActive = false;
+        var sawInstalling = false;
+        DateTimeOffset? confirmUntil = null;
+        DateTimeOffset? unreachableSince = null;
         try
         {
             var ipc = MainWindow.Ipc;
-            if (!ipc.IsConnected) await ipc.ConnectAsync(ct);
+            await ipc.EnsureConnectedAsync(ct);
             await ipc.RequestAsync("helper.update",
                 new() { ["version"] = asset.Version }, ct);
-            var deadline = DateTime.UtcNow.AddMinutes(30);
-            while (DateTime.UtcNow < deadline)
+            var deadline = DateTimeOffset.UtcNow.AddMinutes(35);
+            while (DateTimeOffset.UtcNow < deadline)
             {
                 await Task.Delay(1000, ct);
-                if (!ipc.IsConnected) await ipc.ConnectAsync(ct);
-                var resp = await ipc.RequestAsync("helper.updateStatus", ct: ct);
-                var p = resp.GetProperty("payload");
-                var state = p.TryGetProperty("state", out var st)
-                    ? st.GetString() : null;
-                var percent = p.TryGetProperty("percent", out var pc)
-                    && pc.TryGetInt32(out var pv) ? pv : -1;
+                string? state;
+                int percent;
+                long startedAtMs;
+                try
+                {
+                    await ipc.EnsureConnectedAsync(ct);
+                    var resp = await ipc.RequestAsync(
+                        "helper.updateStatus", ct: ct);
+                    var p = resp.GetProperty("payload");
+                    state = p.TryGetProperty("state", out var st)
+                        ? st.GetString() : null;
+                    percent = p.TryGetProperty("percent", out var pc)
+                        && pc.TryGetInt32(out var pv) ? pv : -1;
+                    startedAtMs = p.TryGetProperty("startedAtMs",
+                            out var sa) && sa.TryGetInt64(out var sv)
+                        ? sv : 0;
+                    unreachableSince = null;
+                }
+                catch (OperationCanceledException)
+                    when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // IPC dropped: during a confirmed install
+                    // that is the MSI replacing the service --
+                    // handled. After active states but before
+                    // installing was observed, give the service
+                    // a bounded window to come back and report
+                    // failed/installing; still unreachable after
+                    // that means the install is proceeding
+                    // without us, and a passive fallback would
+                    // race msiexec. Before any active state,
+                    // the service path is simply unavailable.
+                    if (confirmUntil != null)
+                        return new SilentUpdateResult(true, false);
+                    if (!sawActive)
+                        return new SilentUpdateResult(false, false);
+                    unreachableSince ??= DateTimeOffset.UtcNow;
+                    if (DateTimeOffset.UtcNow - unreachableSince >
+                        TimeSpan.FromSeconds(60))
+                        return new SilentUpdateResult(true, false);
+                    continue;
+                }
+                if (state is "downloading" or "verifying" or
+                    "installing")
+                    sawActive = true;
+                if (state == "installing")
+                    sawInstalling = true;
                 switch (state)
                 {
                     case "downloading":
@@ -631,18 +1009,45 @@ public static class UpdateChecker
                     case "installing":
                         progress(Tr("正在静默安装，应用将自动重启",
                             "Installing silently; the app will restart automatically"), -1);
-                        return true; // MSI closes + watchdog relaunches us
-                    case "done":
-                        return true;
-                    case "failed":
-                        return false;
+                        break;
+                }
+                var action = DecideSilentPoll(state, sawActive,
+                    startedAtMs, DateTimeOffset.UtcNow);
+                switch (action)
+                {
+                    case SilentPollAction.Handled:
+                        return new SilentUpdateResult(true, false);
+                    case SilentPollAction.Fallback:
+                        // Preserve the marker only when the
+                        // tunnel was already dropped for this
+                        // install (installing observed); a
+                        // download/verify failure never touched
+                        // the tunnel or the marker.
+                        return new SilentUpdateResult(false,
+                            sawInstalling);
+                    case SilentPollAction.ConfirmInstalling:
+                        sawInstalling = true;
+                        confirmUntil ??= DateTimeOffset.UtcNow
+                            .AddSeconds(5);
+                        if (DateTimeOffset.UtcNow >= confirmUntil)
+                            return new SilentUpdateResult(true,
+                                false);
+                        break;
                 }
             }
-            return false;
+            // Deadline: if an install was confirmed in flight,
+            // do not race it with a passive install.
+            return new SilentUpdateResult(sawInstalling,
+                false);
+        }
+        catch (OperationCanceledException)
+            when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
-            return false;
+            return new SilentUpdateResult(false, sawInstalling);
         }
     }
 

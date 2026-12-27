@@ -28,6 +28,7 @@ public sealed class EngineIpcClient : IDisposable
         "engine.diagnostics", "engine.traffic", "helper.provisionChallenge",
         "helper.provision", "helper.provisionStatus",
         "helper.update", "helper.updateStatus",
+        "helper.clearReconnectMarker",
     };
 
     private static readonly Dictionary<string, int> TimeoutsMs = new()
@@ -42,6 +43,7 @@ public sealed class EngineIpcClient : IDisposable
         ["helper.provision"] = 30_000,
         ["helper.provisionStatus"] = 10_000,
         ["helper.update"] = 10_000, ["helper.updateStatus"] = 10_000,
+        ["helper.clearReconnectMarker"] = 10_000,
         ["config.chunk"] = 10_000,
     };
 
@@ -72,9 +74,75 @@ public sealed class EngineIpcClient : IDisposable
         string SessionId, string Service, long? ServicePid,
         IReadOnlyList<int> SupportedVersions, string EngineState);
 
+    /// <summary>Hello throttle for the background state poll:
+    /// while the service is down, hello attempts are at most
+    /// one per 30s. A failed attempt must NOT reset the
+    /// throttle (the old poll did, so a down service got a
+    /// fresh 12s pipe-open retry holding the IPC gate every
+    /// 5s tick, starving user actions queued behind it).</summary>
+    public static readonly TimeSpan HelloThrottle =
+        TimeSpan.FromSeconds(30);
+
+    public static bool HelloAttemptDue(DateTimeOffset lastAttempt,
+        DateTimeOffset now) => now - lastAttempt >= HelloThrottle;
+
+    /// <summary>Force a fresh hello, tearing down any existing
+    /// session. Callers that merely need a session must use
+    /// EnsureConnectedAsync instead: a queued ConnectAsync
+    /// running after another caller already connected (and
+    /// possibly brought the tunnel up) would DisconnectLocked
+    /// the live pipe, and the helper stops the tunnel when
+    /// its client disconnects.</summary>
     public async Task<HelloReceipt> ConnectAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);
+        try { return await ConnectLockedAsync(ct); }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>Return a usable session without disturbing a
+    /// live one. The connected check happens inside the gate,
+    /// so a caller queued behind a user connect observes the
+    /// established session and only reads status. A stale
+    /// pipe (service restarted under us) fails the status
+    /// probe and falls through to one fresh hello, still
+    /// inside the same gate hold.</summary>
+    public async Task<HelloReceipt> EnsureConnectedAsync(
+        CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (IsConnected)
+            {
+                try
+                {
+                    var resp = await RequestLockedAsync(
+                        "engine.status", new(), ct);
+                    var state = resp.GetProperty("payload")
+                        .TryGetProperty("state", out var st)
+                        ? st.GetString() ?? "UNKNOWN" : "UNKNOWN";
+                    return new HelloReceipt(SessionId!, ServiceName,
+                        null, new[] { ProtocolVersion }, state);
+                }
+                catch (OperationCanceledException)
+                    when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Stale session: reconnect below.
+                }
+            }
+            return await ConnectLockedAsync(ct);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<HelloReceipt> ConnectLockedAsync(
+        CancellationToken ct)
+    {
         try
         {
             DisconnectLocked();
@@ -132,7 +200,6 @@ public sealed class EngineIpcClient : IDisposable
             DisconnectLocked();
             throw;
         }
-        finally { _gate.Release(); }
     }
 
     public async Task<JsonElement> RequestAsync(string type,
@@ -163,11 +230,33 @@ public sealed class EngineIpcClient : IDisposable
                 p.TryGetProperty("txBytes", out var tx) ? tx.GetUInt64() : 0);
     }
 
-    public async Task<string> StopEngineAsync(CancellationToken ct = default)
+    /// <summary>Stop the tunnel. clearReconnectMarker is set
+    /// only by deliberate user disconnect paths (power
+    /// button, tray, logout) so a leftover update marker
+    /// cannot auto-connect the user on the next launch;
+    /// rollback/node-switch stops leave the marker alone.</summary>
+    public async Task<string> StopEngineAsync(CancellationToken ct = default,
+        bool clearReconnectMarker = false)
     {
-        var resp = await RequestAsync("engine.stop", ct: ct);
+        var resp = await RequestAsync("engine.stop",
+            clearReconnectMarker
+                ? new Dictionary<string, object?>
+                    { ["clearReconnectMarker"] = true }
+                : null, ct);
         return resp.GetProperty("payload").TryGetProperty("state", out var st)
             ? st.GetString() ?? "UNKNOWN" : "UNKNOWN";
+    }
+
+    /// <summary>Ask the service to delete its reconnect
+    /// marker (the GUI cannot: the update directory is
+    /// SYSTEM-owned). Throws on failure so the caller keeps
+    /// its consumed-marker record and retries; never reports
+    /// cleared when the marker may still be due.</summary>
+    public async Task ClearReconnectMarkerAsync(
+        CancellationToken ct = default)
+    {
+        await EnsureConnectedAsync(ct);
+        await RequestAsync("helper.clearReconnectMarker", ct: ct);
     }
 
     /// <summary>
