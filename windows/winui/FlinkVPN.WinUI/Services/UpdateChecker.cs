@@ -1162,6 +1162,7 @@ public static class UpdateChecker
             catch { /* relauncher falls back to name check */ }
             SpawnRelauncher(installer.Id,
                 Environment.ProcessPath, installerStartTicks);
+        }
         catch
         {
             // Passive attempt failed before the installer
