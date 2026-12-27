@@ -8,8 +8,11 @@ import kotlin.test.assertTrue
 /**
  * v0.1.13 launch + memory contract (Yi 2026-12-23):
  * manual MSI install and capsule update both end with the main
- * window open foreground as the ordinary user; silent/CI
- * installs never launch; heap capped, tray-hidden animation and
+ * window open foreground as the ordinary user; silent installs
+ * launch only for the update watchdog's msiexec (v0.2.11: the
+ * watchdog's own relaunch path was wrong, so the MSI commit
+ * action gates on [UILevel] + fresh installing status), CI
+ * /quiet never launches; heap capped, tray-hidden animation and
  * timers stop, page art released, font subset, sky slimmed.
  * Source-level pins, same style as the other *SourceTest files;
  * the Go helper behaviour is unit-tested in windows/helper.
@@ -37,7 +40,7 @@ class V0113LaunchMemorySourceTest {
     }
 
     @Test
-    fun msiLaunchesGuiAfterInteractiveInstallOnly() {
+    fun msiLaunchGuiGateInteractiveOrSilentUpdateOnly() {
         val msi = source("windows/ci/Build-Msi.ps1")
         // Default-on public property, =0 suppresses.
         assertTrue(
@@ -50,16 +53,25 @@ class V0113LaunchMemorySourceTest {
         // failure never rolls the install back.
         assertTrue("Id=\"LaunchFlyLinkGui\"" in msi)
         assertTrue("Execute=\"commit\"" in msi)
+        // [UILevel] is passed to the verb, which applies the
+        // gate itself (interactive, or silent with a fresh
+        // installing update status).
         assertTrue(
-            "service launch-gui &quot;[INSTALLFOLDER]FlyLink.exe&quot;" in msi,
+            "service launch-gui &quot;[INSTALLFOLDER]FlyLink.exe&quot; [UILevel]" in msi,
         )
-        // NOT REMOVE + property + UILevel>2: /quiet (CI) never
-        // launches, /passive (capsule) and full UI (manual) do.
+        // NOT REMOVE + property: =0 suppresses any install;
+        // the UILevel gate lives in the helper verb, not the
+        // MSI condition, so a silent update can relaunch.
         assertTrue(
             "Before=\"InstallFinalize\">NOT REMOVE AND " +
-                "FLYLINK_LAUNCH_AFTER_INSTALL&lt;&gt;\"0\" AND " +
-                "UILevel&gt;2</Custom>" in msi,
+                "FLYLINK_LAUNCH_AFTER_INSTALL&lt;&gt;\"0\"</Custom>" in msi,
         )
+        val gate = source(
+            "windows/helper/cmd/flylink-engine/launch_gui.go",
+        )
+        assertTrue("shouldLaunchGuiAfterInstall" in gate)
+        assertTrue("uiLevel > 2" in gate)
+        assertTrue("st.State != \"installing\"" in gate)
         // Helper verb targets the interactive ordinary user.
         val launch = source(
             "windows/helper/cmd/flylink-engine/launch_gui_windows.go",
