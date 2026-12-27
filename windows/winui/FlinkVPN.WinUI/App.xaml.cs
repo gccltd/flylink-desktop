@@ -283,10 +283,11 @@ public partial class App : Application
             catch { restored = false; }
             if (!restored)
             {
-                // Network failure keeps the saved sign-in: say
-                // so plainly instead of implying expiry. True
-                // expiry and no-session stay quiet on the login
-                // page (restore button / fresh sign-in there).
+                // Network/service failure keeps the saved
+                // sign-in: say so plainly instead of implying
+                // expiry. True expiry and no-session stay quiet
+                // on the login page (restore button / fresh
+                // sign-in there).
                 if (AccountSync.LastRestoreFailure ==
                         AccountSync.RestoreFailure.Network)
                     MainWindow.ShowToast(
@@ -295,6 +296,26 @@ public partial class App : Application
                         SettingsStore.Tr(
                             "网络连接失败，登录状态已保留，联网后点“恢复登录”重试。",
                             "Network connection failed. Your sign-in is kept; tap Restore sign-in once you are back online."));
+                else if (AccountSync.LastRestoreFailure ==
+                        AccountSync.RestoreFailure.Service)
+                    MainWindow.ShowToast(
+                        Microsoft.UI.Xaml.Controls
+                            .InfoBarSeverity.Warning,
+                        SettingsStore.Tr(
+                            "服务暂时不可用或操作太频繁，登录状态已保留，请稍后点“恢复登录”重试。",
+                            "The service is temporarily unavailable or rate-limited. Your sign-in is kept; tap Restore sign-in again later."));
+                // Superseded: the user signed out or signed in
+                // as someone else while restore was in flight.
+                // Bouncing a now-signed-in user to the login
+                // page would be wrong; a signed-out user still
+                // lands there.
+                if (AccountSync.LastRestoreFailure ==
+                        AccountSync.RestoreFailure.Superseded &&
+                    AppState.Current.IsSignedIn)
+                {
+                    _window?.RefreshFooter();
+                    return;
+                }
                 // Keep any due reconnect marker: it is evaluated
                 // again (and expires) on the next launch instead
                 // of being silently dropped with the tunnel state.

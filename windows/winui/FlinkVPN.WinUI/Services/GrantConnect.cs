@@ -101,6 +101,10 @@ public static class GrantConnect
                 "ACCOUNT_SUSPENDED" or "DEVICE_LIMIT_EXCEEDED" or
                 "DEVICE_LIMIT" or "MAX_DEVICES_EXCEEDED" or
                 "unauthorized" or "desktop_login_invalid");
+        // Identity switched mid-connect: switching candidates
+        // would connect the new identity to a node chosen for
+        // the old one. Fail and let the user tap again.
+        if (AccountSync.IsStaleGeneration(ex)) return false;
         var m = ex.Message;
         return !(m.Contains("NOT_SIGNED_IN") || m.Contains("登录已过期")
             || m.Contains("sign-in has expired")
@@ -185,6 +189,7 @@ public static class GrantConnect
             try { await AccountSync.SyncAsync(ct); }
             catch (Exception ex) when (
                 state.Nodes.Any(n => !n.Info) &&
+                !AccountSync.IsStaleGeneration(ex) &&
                 !ex.Message.Contains("登录已过期") &&
                 !ex.Message.Contains("sign-in has expired"))
             {
@@ -289,6 +294,14 @@ public static class GrantConnect
                 syncRetried = true;
                 DiagLog.Write("connect.grant", ex.Code);
                 try { await AccountSync.SyncAsync(ct); }
+                catch (Exception syncEx) when (
+                    AccountSync.IsStaleGeneration(syncEx))
+                {
+                    // Identity changed during the sync: surface
+                    // that, not the old identity's entitlement
+                    // refusal.
+                    throw;
+                }
                 catch { throw ex; }
                 var refreshed = state.Nodes.FirstOrDefault(
                     n => n.Id == node.Id);
@@ -590,7 +603,10 @@ public static class GrantConnect
 
     /// <summary>Code first, status second. ENTITLEMENT_EXPIRED
     /// covers no-plan / not-yet-active / expired / inactive on
-    /// the backend, so the copy must not assert 到期 alone. Raw
+    /// the backend, so the copy must not assert 到期 alone. It
+    /// also must not claim 已同步确认: this message is built
+    /// before any sync-retry runs, and when that sync itself
+    /// fails the original refusal is what surfaces. Raw
     /// English codes go to the local diag log, not the UI.</summary>
     internal static string MapError(int status, string code)
     {
@@ -601,8 +617,8 @@ public static class GrantConnect
         {
             "ENTITLEMENT_EXPIRED" or "SUBSCRIPTION_EXPIRED" or "PLAN_EXPIRED"
                 or "GRANT_ENTITLEMENT_EXPIRED" => Tr(
-                    "还不能连接：套餐未生效或已到期，已同步确认，请到用户中心查看套餐状态。",
-                    "Can't connect yet: your plan is not active yet or has expired. We synced to confirm; check your plan in the user center."),
+                    "还不能连接：套餐未生效或已到期，请到用户中心查看套餐状态。",
+                    "Can't connect yet: your plan is not active yet or has expired. Check your plan in the user center."),
             "TRAFFIC_EXHAUSTED" or "QUOTA_EXHAUSTED" or "ENTITLEMENT_EXHAUSTED"
                 or "GRANT_TRAFFIC_EXHAUSTED" => Tr(
                     "还不能连接：套餐流量已用完，请到用户中心确认。",
@@ -614,8 +630,8 @@ public static class GrantConnect
                 "还不能连接：账户已被停用，请联系客服确认。",
                 "Can't connect yet: this account has been disabled. Please contact support."),
             "NODE_NOT_ENTITLED" => Tr(
-                "还不能连接：当前套餐不包含这个节点，已同步确认，请换一个节点或到用户中心查看套餐。",
-                "Can't connect yet: your current plan does not include this node. We synced to confirm; choose another node or check your plan in the user center."),
+                "还不能连接：当前套餐不包含这个节点，请换一个节点或到用户中心查看套餐。",
+                "Can't connect yet: your current plan does not include this node. Choose another node or check your plan in the user center."),
             "DEVICE_NOT_REGISTERED" or "DEVICE_UNKNOWN" or
             "DEVICE_UNREGISTERED" => Tr(
                 "还不能连接：设备尚未注册，请重试。",
@@ -658,7 +674,11 @@ public static class GrantConnect
         return entitlement.Contains("未生效或已到期") ||
                 entitlement.Contains("not active yet or has expired")
             ? !entitlement.Contains("ENTITLEMENT")
+                && !entitlement.Contains("已同步确认")
+                && !entitlement.Contains("synced to confirm")
                 && !node.Contains("NODE_NOT_ENTITLED")
+                && !node.Contains("已同步确认")
+                && !node.Contains("synced to confirm")
                 && (auth.Contains("登录已过期") ||
                     auth.Contains("sign-in has expired"))
                 && !unknown.Contains("SOME_NEW_CODE")

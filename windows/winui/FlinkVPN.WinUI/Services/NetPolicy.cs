@@ -143,7 +143,37 @@ public static class NetPolicy
         Task.WaitAll(a, b);
         var c = flight.Run(Work);
         c.Wait(TimeSpan.FromSeconds(10));
-        return coalesced && runs == 2;
+        if (!coalesced || runs != 2) return false;
+        // Generation-tagged flight (B1): a caller from another
+        // identity generation must be told the in-flight run is
+        // not theirs (so it waits and re-runs) instead of
+        // sharing the old identity's result; a same-generation
+        // caller still coalesces.
+        var genFlight = new SingleFlight();
+        var genRuns = 0;
+        using var genRelease = new ManualResetEventSlim(false);
+        async Task GenWork()
+        {
+            Interlocked.Increment(ref genRuns);
+            await Task.Run(() => genRelease.Wait(
+                TimeSpan.FromSeconds(10)));
+        }
+        var (first, firstSame) = genFlight.Run(1, GenWork);
+        var (other, otherSame) = genFlight.Run(2, GenWork);
+        var (same, sameSame) = genFlight.Run(1, GenWork);
+        var tagged = firstSame && !otherSame && sameSame
+            && ReferenceEquals(first, other)
+            && ReferenceEquals(first, same) && genRuns == 1;
+        genRelease.Set();
+        Task.WaitAll(first, other, same);
+        var (next, nextSame) = genFlight.Run(2, GenWork);
+        next.Wait(TimeSpan.FromSeconds(10));
+        return tagged && nextSame && genRuns == 2
+            && DiagLog.Sanitize("STALE_GENERATION_DISCARDED")
+                == "STALE_GENERATION_DISCARDED"
+            && DiagLog.Sanitize(new string('a', 43)) == "-"
+            && DiagLog.Sanitize("fldtr_" + new string('b', 43))
+                == "-";
     }
 
     /// <summary>Offline policy checks (FLINK_SELFTEST): the
@@ -225,31 +255,78 @@ public static class DiagLog
         catch { /* diagnostics are best effort */ }
     }
 
-    private static string Sanitize(string value)
+    internal static string Sanitize(string value)
     {
-        var chars = value.Where(c =>
-            char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')
-            .Take(64).ToArray();
-        return chars.Length == 0 ? "-" : new string(chars);
+        // Stage/code values are short internal identifiers
+        // (longest in use: STALE_GENERATION_DISCARDED). Anything
+        // token-shaped -- over 32 chars, or carrying characters
+        // outside the identifier set -- is dropped whole rather
+        // than truncated into the log, so a credential mistakenly
+        // passed here cannot land even in part.
+        if (value.Length is 0 or > 32 ||
+            value.Any(c => !(char.IsAsciiLetterOrDigit(c)
+                || c is '_' or '-' or '.')))
+            return "-";
+        return value;
     }
 }
 
 /// <summary>Coalesces concurrent callers onto one in-flight
 /// task. The shared run is started by the first caller and is
 /// not cancellable through this handle; callers that need
-/// cancellation await with WaitAsync(ct) so only they detach.</summary>
+/// cancellation await with WaitAsync(ct) so only they detach.
+/// The generation-tagged overload reports whether the flight
+/// in progress belongs to the caller's identity generation:
+/// a caller from a newer generation must wait for the old
+/// flight to settle and then re-run for its own identity,
+/// never share the old identity's outcome (B1). The work's
+/// synchronous prefix runs outside the lock, so a caller that
+/// re-enters the same flight cannot deadlock on it.</summary>
 public sealed class SingleFlight
 {
     private readonly object _lock = new();
     private Task? _flight;
+    private int? _flightGeneration;
 
-    public Task Run(Func<Task> work)
+    public Task Run(Func<Task> work) => Run(null, work).Flight;
+
+    public (Task Flight, bool SameGeneration) Run(
+        int generation, Func<Task> work) =>
+        Run((int?)generation, work);
+
+    private (Task Flight, bool SameGeneration) Run(
+        int? generation, Func<Task> work)
     {
+        TaskCompletionSource completion;
         lock (_lock)
         {
             if (_flight is { IsCompleted: false })
-                return _flight;
-            return _flight = work();
+                return (_flight,
+                    _flightGeneration == generation);
+            completion = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            _flight = completion.Task;
+            _flightGeneration = generation;
+        }
+        _ = RunWorkAsync(completion, work);
+        return (completion.Task, true);
+    }
+
+    private static async Task RunWorkAsync(
+        TaskCompletionSource completion, Func<Task> work)
+    {
+        try
+        {
+            await work();
+            completion.TrySetResult();
+        }
+        catch (OperationCanceledException ex)
+        {
+            completion.TrySetCanceled(ex.CancellationToken);
+        }
+        catch (Exception ex)
+        {
+            completion.TrySetException(ex);
         }
     }
 }

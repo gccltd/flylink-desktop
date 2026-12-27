@@ -51,8 +51,14 @@ public static class AccountSync
     /// reads as refresh-token reuse and the backend revokes the
     /// whole session; instead the failure surfaces as a network
     /// error and the proxy is remembered dead so the NEXT attempt
-    /// goes direct first (one submission, no replay). Idempotent
-    /// reads keep the always-fallback behaviour.</summary>
+    /// goes direct first. That next attempt (restore backoff,
+    /// candidate switch, user retry) does re-present the same
+    /// refresh token: if the timed-out leg had in fact rotated
+    /// it, the session was already unusable client-side (the
+    /// new token never arrived), so the re-presentation adds
+    /// no practical loss; if it never arrived, the retry is
+    /// what rescues the sign-in. Idempotent reads keep the
+    /// always-fallback behaviour.</summary>
     private static async Task<HttpResponseMessage> SendWithFallbackAsync(
         Func<HttpClient, TimeSpan, Task<HttpResponseMessage>> send,
         CancellationToken ct, bool credential = false,
@@ -89,8 +95,56 @@ public static class AccountSync
     private static int _identityGeneration;
     internal static int IdentityGeneration =>
         Volatile.Read(ref _identityGeneration);
-    private static int BumpIdentityGeneration() =>
-        Interlocked.Increment(ref _identityGeneration);
+    // Serializes generation bumps against apply segments
+    // (ApplyIfCurrent): an in-flight sync/refresh either
+    // applies fully before the bump (the identity switch then
+    // overwrites/clears it) or sees the new generation inside
+    // the lock and discards -- never half-applies across a
+    // sign-out/switch running on another thread. No awaits
+    // happen inside this lock.
+    private static readonly object IdentityGate = new();
+    private static int BumpIdentityGeneration()
+    {
+        lock (IdentityGate)
+            return Interlocked.Increment(ref _identityGeneration);
+    }
+
+    /// <summary>The identity moved on (sign-out / account
+    /// switch / restore superseded) while work for the old
+    /// identity was in flight; its result was discarded. A
+    /// SessionExpiredException so existing dead-credential
+    /// handling (TryRefresh -> false) applies, but the message
+    /// says the sign-in changed, not that it expired, and
+    /// restore must not retry it as a network failure (B2).</summary>
+    internal sealed class StaleGenerationException
+        : SessionExpiredException
+    {
+        public StaleGenerationException() : base(Tr(
+            "登录状态已变更，请确认当前登录状态后重试。",
+            "Your sign-in changed. Check your current sign-in and try again."))
+        { }
+    }
+
+    internal static bool IsStaleGeneration(Exception ex) =>
+        ex is StaleGenerationException;
+
+    private static void ThrowIfStale(int generation)
+    {
+        if (generation != IdentityGeneration)
+            throw new StaleGenerationException();
+    }
+
+    /// <summary>Run a state-writing segment only if
+    /// <paramref name="generation"/> is still the standing
+    /// identity, atomically against generation bumps (B1).</summary>
+    private static void ApplyIfCurrent(int generation, Action apply)
+    {
+        lock (IdentityGate)
+        {
+            ThrowIfStale(generation);
+            apply();
+        }
+    }
 
     // Cold-start restore gate: the GUI is clickable before the
     // saved session finishes restoring/syncing. Connect queues
@@ -218,7 +272,7 @@ public static class AccountSync
         new("^fldtr_[A-Za-z0-9_-]{43}$");
 
     private sealed record WebSession(string AccessToken, string RefreshToken,
-        string AccountId, string Email);
+        string AccountId, string Email, DateTimeOffset AccessExpiresAt);
 
     /// <summary>Open the Portal confirm page via
     /// <paramref name="openUrl"/> and wait for the loopback
@@ -304,6 +358,7 @@ public static class AccountSync
                 var current = AppState.Current;
                 current.Email = session.Email;
                 current.AccessToken = session.AccessToken;
+                _accessTokenExpiresAt = session.AccessExpiresAt;
                 current.RefreshToken = session.RefreshToken;
                 current.AuthKind = "web";
                 string accountId;
@@ -600,11 +655,20 @@ public static class AccountSync
         var accountId = GetStr(root, "accountId") ?? throw Protocol();
         var email = GetStr(root, "email");
         if (email == null || !email.Contains('@')) throw Protocol();
-        var (access, refresh) = ParseWebTokens(root);
-        return new WebSession(access, refresh, accountId, email);
+        var (access, refresh, expiresAt) = ParseWebTokens(root);
+        return new WebSession(access, refresh, accountId, email,
+            expiresAt);
     }
 
-    private static (string, string) ParseWebTokens(JsonElement root)
+    /// <summary>Parse + validate a web token pair. Pure: the
+    /// expiry is returned, NOT stamped into
+    /// _accessTokenExpiresAt here -- a refresh/redeem result
+    /// that turns out to belong to a superseded identity must
+    /// not overwrite the standing identity's expiry (B2).
+    /// Callers stamp it only when applying under the identity
+    /// generation check.</summary>
+    private static (string, string, DateTimeOffset) ParseWebTokens(
+        JsonElement root)
     {
         var access = GetStr(root, "accessToken");
         var refresh = GetStr(root, "refreshToken");
@@ -619,9 +683,8 @@ public static class AccountSync
         // Opaque fldt_ token: remember when it dies so the
         // connect chain can refresh before presenting it
         // (Yi 2026-12-26 login-expired on connect).
-        _accessTokenExpiresAt =
-            DateTimeOffset.UtcNow.AddSeconds(expires);
-        return (access, refresh);
+        return (access, refresh,
+            DateTimeOffset.UtcNow.AddSeconds(expires));
     }
 
     /// <summary>Best-effort server revoke of a web session; never
@@ -932,6 +995,7 @@ public static class AccountSync
         && WebLoginSelfTest()
         && TokenFreshnessSelfTest()
         && RestoreGateSelfTest()
+        && GenerationSelfTest()
         && NetPolicy.SelfTest();
 
     /// <summary>Offline restore-gate check: connect queues
@@ -955,6 +1019,66 @@ public static class AccountSync
         if (!waiter.Wait(TimeSpan.FromSeconds(5))) return false;
         return !RestorePending &&
             WaitForRestoreGateAsync().IsCompleted;
+    }
+
+    /// <summary>Offline B1/B2 generation checks: a stale
+    /// generation's apply segment never runs and fails as a
+    /// stale-generation (session-expired family, so refresh
+    /// callers see failure, not fake success); the standing
+    /// generation applies; parsing web tokens does not stamp
+    /// the global expiry (a discarded rotation cannot
+    /// overwrite the standing identity's); restore failure
+    /// classification keeps stale/rate-limit/protocol out of
+    /// the network-retry bucket. Runs before any identity is
+    /// established (FLINK_SELFTEST exits before restore), so
+    /// bumping the generation here is inert.</summary>
+    private static bool GenerationSelfTest()
+    {
+        var stale = IdentityGeneration;
+        BumpIdentityGeneration();
+        var applied = false;
+        try
+        {
+            ApplyIfCurrent(stale, () => applied = true);
+            return false; // stale apply must throw, not succeed
+        }
+        catch (StaleGenerationException ex)
+        {
+            if (applied || ex is not SessionExpiredException ||
+                !IsStaleGeneration(ex) ||
+                ex.Message.Contains("登录已过期") ||
+                ex.Message.Contains("sign-in has expired"))
+                return false;
+        }
+        ApplyIfCurrent(IdentityGeneration, () => applied = true);
+        if (!applied) return false;
+        var sentinel = DateTimeOffset.UtcNow.AddHours(1);
+        _accessTokenExpiresAt = sentinel;
+        var root = JsonDocument.Parse(
+            "{\"accessToken\":\"fldt_" + new string('a', 43) +
+            "\",\"refreshToken\":\"fldtr_" + new string('b', 43) +
+            "\",\"expiresInSeconds\":900}").RootElement;
+        var (_, _, expiry) = ParseWebTokens(root);
+        if (_accessTokenExpiresAt != sentinel ||
+            expiry <= DateTimeOffset.UtcNow.AddMinutes(14))
+            return false;
+        _accessTokenExpiresAt = null;
+        return ClassifyRestoreFailure(
+                new StaleGenerationException())
+            == (RestoreFailure.Superseded, false)
+            && ClassifyRestoreFailure(new InvalidOperationException(
+                Tr("操作太频繁，请稍后再试。",
+                    "Too many attempts. Please try again later.")))
+            == (RestoreFailure.Service, false)
+            && ClassifyRestoreFailure(new InvalidOperationException(
+                Tr("服务暂时不可用，请稍后重试。",
+                    "The service is temporarily unavailable. Try again later.")))
+            == (RestoreFailure.Service, true)
+            && ClassifyRestoreFailure(Protocol())
+            == (RestoreFailure.Service, false)
+            && ClassifyRestoreFailure(new InvalidOperationException(
+                NetPolicy.Describe(NetPolicy.FailureKind.Timeout)))
+            == (RestoreFailure.Network, true);
     }
 
     /// <summary>Offline check for connect-chain token freshness:
@@ -1009,28 +1133,54 @@ public static class AccountSync
     // Global sync merge: timer, pages, restore and the connect
     // chain all funnel into one in-flight sync instead of racing
     // duplicate portal reads (and duplicate refreshes) against
-    // each other. Callers share the outcome; one caller's
-    // cancellation does not kill the shared run.
+    // each other. Same-generation callers share the outcome;
+    // one caller's cancellation does not kill the shared run.
+    // A caller arriving after an identity switch while the old
+    // identity's sync is still in flight does NOT share that
+    // result: it waits for the old flight to settle, then
+    // re-runs for the standing identity (B1).
     private static readonly SingleFlight SyncFlight = new();
 
-    public static async Task SyncAsync(CancellationToken ct = default) =>
-        await SyncFlight.Run(SyncCoreAsync).WaitAsync(ct);
+    public static async Task SyncAsync(CancellationToken ct = default)
+    {
+        for (var waits = 0; ; waits++)
+        {
+            var generation = IdentityGeneration;
+            var (flight, sameGeneration) = SyncFlight.Run(
+                generation, () => SyncCoreAsync(generation));
+            if (sameGeneration)
+            {
+                await flight.WaitAsync(ct);
+                return;
+            }
+            // Another identity's sync is in flight; its outcome
+            // (success or failure) is not ours. Wait it out,
+            // then loop to start/join the standing identity's.
+            try { await flight.WaitAsync(ct); }
+            catch (OperationCanceledException)
+                when (ct.IsCancellationRequested) { throw; }
+            catch { /* old identity's failure, not ours */ }
+            if (waits >= 4) throw new StaleGenerationException();
+        }
+    }
 
-    private static async Task SyncCoreAsync()
+    private static async Task SyncCoreAsync(int generation)
     {
         var ct = CancellationToken.None;
         var state = AppState.Current;
-        var generation = IdentityGeneration;
+        ThrowIfStale(generation);
         if (state.AuthKind == "sublink")
         {
             var link = LoadSubLink() ?? throw new InvalidOperationException(Tr("订阅链接不存在，请重新登录。",
                 "No subscription link is saved. Please sign in again."));
             var artifact = await DownloadArtifactAsync(link, ct,
                 allowAnyOrigin: true);
-            if (generation != IdentityGeneration) return;
-            ApplySubLinkArtifact(artifact);
-            state.SyncState = "已同步";
-            state.LastSync = DateTimeOffset.Now;
+            ApplyIfCurrent(generation, () =>
+            {
+                ApplySubLinkArtifact(artifact);
+                state.SyncState = "已同步";
+                state.LastSync = DateTimeOffset.Now;
+            });
             return;
         }
         if (string.IsNullOrEmpty(state.AccessToken) &&
@@ -1039,20 +1189,28 @@ public static class AccountSync
         // Freshness before sync: presenting a dead access token
         // first and refreshing on the 401 doubled the round trips
         // and raced the connect chain's own refresh. A dead
-        // refresh credential surfaces as 登录已过期 here.
+        // refresh credential surfaces as 登录已过期 here; a
+        // superseded identity surfaces as 登录状态已变更.
         if (!await EnsureAccessTokenFreshAsync(ct) ||
             string.IsNullOrEmpty(state.AccessToken))
+        {
+            ThrowIfStale(generation);
             throw new SessionExpiredException();
-        try { await SyncPortalAsync(ct); }
+        }
+        try { await SyncPortalAsync(ct, generation); }
+        catch (StaleGenerationException) { throw; }
         catch (SessionExpiredException)
         {
+            ThrowIfStale(generation);
             if (string.IsNullOrEmpty(state.RefreshToken)) throw;
             await RefreshAsync(ct, force: true);
-            await SyncPortalAsync(ct);
+            await SyncPortalAsync(ct, generation);
         }
-        if (generation != IdentityGeneration) return;
-        state.SyncState = "已同步";
-        state.LastSync = DateTimeOffset.Now;
+        ApplyIfCurrent(generation, () =>
+        {
+            state.SyncState = "已同步";
+            state.LastSync = DateTimeOffset.Now;
+        });
     }
 
     /// <summary>True when the last successful sync is old enough
@@ -1064,40 +1222,62 @@ public static class AccountSync
             TimeSpan.FromMinutes(10) ||
         AppState.Current.Nodes.All(n => n.Info);
 
-    private sealed class SessionExpiredException : Exception
-    { public SessionExpiredException() : base(Tr("登录已过期，请重新登录。",
-        "Your sign-in has expired. Please sign in again.")) { } }
+    internal class SessionExpiredException : Exception
+    {
+        public SessionExpiredException() : base(Tr("登录已过期，请重新登录。",
+            "Your sign-in has expired. Please sign in again.")) { }
+        protected SessionExpiredException(string message)
+            : base(message) { }
+    }
 
-    private static async Task SyncPortalAsync(CancellationToken ct)
+    /// <summary>Portal reads for one identity generation.
+    /// Every write to shared state goes through ApplyIfCurrent:
+    /// if the identity switched while reads were in flight,
+    /// the old account's id/plan/nodes are discarded with a
+    /// StaleGenerationException instead of landing on the
+    /// signed-out / new account's UI (B1).</summary>
+    private static async Task SyncPortalAsync(CancellationToken ct,
+        int generation)
     {
         var state = AppState.Current;
+        ThrowIfStale(generation);
         var token = state.AccessToken!;
+        var knownAccountId = state.AccountId;
         // Parallel first sync (Yi speedup): independent reads
         // race together instead of queueing behind each other.
-        var accountTask = state.AccountId == null
-            ? AccountIdAsync(token, ct) : Task.FromResult(state.AccountId);
+        var accountTask = knownAccountId == null
+            ? AccountIdAsync(token, ct)
+            : Task.FromResult(knownAccountId);
         var entitlementsTask = GetAsync("/api/read/v1/me/entitlements", token, ct);
         var usageTask = GetAsync("/api/read/v1/me/usage", token, ct);
         var requestsTask = GetAsync("/api/read/v1/me/subscription/requests", token, ct);
-        state.AccountId = await accountTask;
+        var accountId = await accountTask;
         var entitlements = await entitlementsTask;
         string? usage = null;
         try { usage = await usageTask; }
         catch (SessionExpiredException) { throw; }
         catch { /* plan still renders with honest usage */ }
-        ApplySubscription(entitlements, usage);
+        ApplyIfCurrent(generation, () =>
+        {
+            state.AccountId = accountId;
+            ApplySubscription(entitlements, usage);
+        });
 
         var requests = await requestsTask;
         var (url, planId) = ParseDelivery(requests);
         if (url == null)
         {
+            // The PlanId fallback must be this identity's, not
+            // a successor's.
+            ThrowIfStale(generation);
             planId ??= state.PlanId;
             if (planId == null) return;
             url = await GenerateSubscriptionUrlAsync(token, planId, ct);
             if (url == null) return;
         }
         var artifact = await DownloadArtifactAsync(url, ct);
-        ApplyNodes(ParseNodes(artifact));
+        var nodes = ParseNodes(artifact);
+        ApplyIfCurrent(generation, () => ApplyNodes(nodes));
     }
 
     private static async Task<string> AccountIdAsync(string token, CancellationToken ct)
@@ -1113,23 +1293,52 @@ public static class AccountSync
     // Refresh single-flight across sync, restore and the
     // connect chain: refresh tokens rotate, and two concurrent
     // refreshes presenting the same token look like reuse to
-    // the backend (which revokes the session). Concurrent
+    // the backend (which revokes the session). Same-generation
     // callers coalesce onto one flight and share its outcome;
     // the flight itself is not cancellable by any one caller
     // (its legs are budget-bounded), so a caller going away
-    // cannot strand the others mid-rotation.
+    // cannot strand the others mid-rotation. A caller from a
+    // newer identity waits out the old flight, then refreshes
+    // its own credential instead of inheriting the old
+    // identity's discard/failure (B1/B2).
     private static readonly SingleFlight RefreshFlight = new();
 
     private static async Task RefreshAsync(CancellationToken ct,
-        bool force = false) =>
-        await RefreshFlight.Run(() => RefreshCoreAsync(force))
-            .WaitAsync(ct);
+        bool force = false)
+    {
+        // The refresh is for the identity standing at call
+        // time. A waiter that arrived after a switch re-runs
+        // for its own (call-time) identity; if the identity
+        // switches again while waiting, fail stale instead of
+        // presenting the successor's credential unasked.
+        var callGeneration = IdentityGeneration;
+        for (var waits = 0; ; waits++)
+        {
+            var generation = IdentityGeneration;
+            if (generation != callGeneration)
+                throw new StaleGenerationException();
+            var (flight, sameGeneration) = RefreshFlight.Run(
+                generation,
+                () => RefreshCoreAsync(generation, force));
+            if (sameGeneration)
+            {
+                await flight.WaitAsync(ct);
+                return;
+            }
+            try { await flight.WaitAsync(ct); }
+            catch (OperationCanceledException)
+                when (ct.IsCancellationRequested) { throw; }
+            catch { /* old identity's outcome, not ours */ }
+            if (waits >= 4) throw new StaleGenerationException();
+        }
+    }
 
-    private static async Task RefreshCoreAsync(bool force)
+    private static async Task RefreshCoreAsync(int generation,
+        bool force)
     {
         var ct = CancellationToken.None;
         var state = AppState.Current;
-        var generation = IdentityGeneration;
+        ThrowIfStale(generation);
         var presented = state.RefreshToken;
         if (string.IsNullOrEmpty(presented))
             throw new SessionExpiredException();
@@ -1140,10 +1349,14 @@ public static class AccountSync
             !AccessTokenNeedsRefresh(
                 _accessTokenExpiresAt ?? JwtExpiry(state.AccessToken),
                 DateTimeOffset.UtcNow))
+        {
+            ThrowIfStale(generation);
             return;
+        }
         string newAccess, newRefresh;
-        var previousExpiry = _accessTokenExpiresAt;
-        if (state.AuthKind == "web")
+        DateTimeOffset? newExpiry = null;
+        var authKind = state.AuthKind;
+        if (authKind == "web")
         {
             var root = await DesktopLoginPostAsync(
                 "/desktop-login/refresh",
@@ -1151,7 +1364,8 @@ public static class AccountSync
                 Tr("登录已过期，请重新登录。",
                     "Your sign-in has expired. Please sign in again."),
                 ct, invalidIsSessionExpired: true);
-            (newAccess, newRefresh) = ParseWebTokens(root);
+            (newAccess, newRefresh, newExpiry) =
+                ParseWebTokens(root);
         }
         else
         {
@@ -1165,28 +1379,39 @@ public static class AccountSync
                 throw LoginFailure(response, true);
             newAccess = GetStr(auth, "AccessToken") ?? throw Protocol();
             newRefresh = GetStr(auth, "RefreshToken") ?? presented;
+            newExpiry = JwtExpiry(newAccess);
         }
         // Identity moved on while rotating (sign-out / account
-        // switch): discard. Applying or persisting here would
-        // resurrect the old session over the new identity. The
-        // server-side rotation already happened; the discarded
-        // pair simply dies unused.
-        if (generation != IdentityGeneration ||
-            state.RefreshToken != presented)
+        // switch): discard AND fail explicitly. Returning
+        // success here made TryRefreshAccessTokenAsync report
+        // a refresh that never landed (connect proceeded on a
+        // dead/empty access token) and RestoreAsync report a
+        // restore that never happened (B2). Applying or
+        // persisting would resurrect the old session over the
+        // new identity; the server-side rotation already
+        // happened and the discarded pair simply dies unused.
+        // The expiry is stamped only inside this apply segment,
+        // so a discard cannot overwrite the standing identity's
+        // expiry either.
+        try
         {
-            // ParseWebTokens stamped the discarded token's
-            // expiry; restore the standing identity's.
-            _accessTokenExpiresAt = previousExpiry;
-            DiagLog.Write("refresh", "STALE_GENERATION_DISCARDED");
-            return;
+            ApplyIfCurrent(generation, () =>
+            {
+                if (state.RefreshToken != presented)
+                    throw new StaleGenerationException();
+                state.AccessToken = newAccess;
+                _accessTokenExpiresAt = newExpiry;
+                state.RefreshToken = newRefresh;
+                if (state.Email != null && state.AccountId != null)
+                    SaveSession(state.Email, state.AccountId,
+                        newRefresh, authKind);
+            });
         }
-        state.AccessToken = newAccess;
-        _accessTokenExpiresAt = state.AuthKind == "web"
-            ? _accessTokenExpiresAt : JwtExpiry(newAccess);
-        state.RefreshToken = newRefresh;
-        if (state.Email != null && state.AccountId != null)
-            SaveSession(state.Email, state.AccountId, newRefresh,
-                state.AuthKind);
+        catch (StaleGenerationException)
+        {
+            DiagLog.Write("refresh", "STALE_GENERATION_DISCARDED");
+            throw;
+        }
     }
 
     // When the in-memory access token dies (web: expiresInSeconds
@@ -2044,9 +2269,38 @@ public static class AccountSync
     /// <summary>Why the last restore failed, so the UI can tell
     /// "network is down, sign-in kept" apart from "sign-in truly
     /// expired" instead of bouncing both to a bare login page.</summary>
-    public enum RestoreFailure { None, NoSavedSession, Expired, Network }
+    public enum RestoreFailure
+    { None, NoSavedSession, Expired, Network, Service, Superseded }
     public static RestoreFailure LastRestoreFailure { get; private set; }
     public static string? LastRestoreMessage { get; private set; }
+
+    /// <summary>Classify a restore refresh failure for retry +
+    /// UI copy. A superseded identity (B2 discard) and a
+    /// rate limit must not ride the network backoff: retrying
+    /// the former re-presents a dead identity's credential,
+    /// retrying the latter can extend the limit. A transient
+    /// service-unavailable keeps the backoff; protocol garbage
+    /// will not heal in 1s/3s. Everything else (DNS/refused/
+    /// TLS/proxy/timeout) is Network.</summary>
+    internal static (RestoreFailure Failure, bool Retryable)
+        ClassifyRestoreFailure(Exception ex)
+    {
+        if (ex is StaleGenerationException)
+            return (RestoreFailure.Superseded, false);
+        var m = ex.Message;
+        if (m.Contains("操作太频繁") ||
+            m.Contains("Too many attempts"))
+            return (RestoreFailure.Service, false);
+        if (m.Contains("无法识别的数据") ||
+            m.Contains("could not read"))
+            return (RestoreFailure.Service, false);
+        if (m.Contains("服务暂时不可用") ||
+            m.Contains("temporarily unavailable") ||
+            m.Contains("暂未开启") ||
+            m.Contains("not available yet"))
+            return (RestoreFailure.Service, true);
+        return (RestoreFailure.Network, true);
+    }
 
     public static async Task<bool> RestoreAsync(CancellationToken ct = default)
     {
@@ -2071,7 +2325,7 @@ public static class AccountSync
             LastRestoreFailure = RestoreFailure.NoSavedSession;
             return false;
         }
-        BumpIdentityGeneration();
+        var restoreGeneration = BumpIdentityGeneration();
         AppState.Current.Email = session.Email;
         AppState.Current.AccountId = session.AccountId;
         AppState.Current.RefreshToken = session.RefreshToken;
@@ -2080,16 +2334,34 @@ public static class AccountSync
         _accessTokenExpiresAt = null;
         // Refresh dispatches by authKind: a web refresh token
         // goes only to the desktop-login endpoint, never Cognito.
-        // Network/service failures retry with backoff (cold start
-        // often beats Wi-Fi/proxy readiness); a rejected refresh
-        // credential is a true expiry and does not retry.
+        // Network failures retry with backoff (cold start often
+        // beats Wi-Fi/proxy readiness); a rejected refresh
+        // credential is a true expiry and does not retry, and
+        // neither does a superseded identity (B2: the discard
+        // is an explicit failure, never a fake restore success
+        // and never a network-backoff retry).
         for (var attempt = 0; ; attempt++)
         {
             try
             {
                 await RefreshAsync(ct, force: true);
+                if (restoreGeneration != IdentityGeneration)
+                {
+                    LastRestoreFailure = RestoreFailure.Superseded;
+                    LastRestoreMessage =
+                        new StaleGenerationException().Message;
+                    DiagLog.Write("restore", "SUPERSEDED");
+                    return false;
+                }
                 SubLinkLocal.Clear();
                 return true;
+            }
+            catch (StaleGenerationException ex)
+            {
+                LastRestoreFailure = RestoreFailure.Superseded;
+                LastRestoreMessage = ex.Message;
+                DiagLog.Write("restore", "SUPERSEDED");
+                return false;
             }
             catch (SessionExpiredException ex)
             {
@@ -2114,10 +2386,13 @@ public static class AccountSync
             }
             catch (Exception ex)
             {
-                LastRestoreFailure = RestoreFailure.Network;
+                var (failure, retryable) =
+                    ClassifyRestoreFailure(ex);
+                LastRestoreFailure = failure;
                 LastRestoreMessage = ex.Message;
-                DiagLog.Write("restore", "NETWORK");
-                if (attempt >= 2) return false;
+                DiagLog.Write("restore",
+                    failure.ToString().ToUpperInvariant());
+                if (!retryable || attempt >= 2) return false;
                 await Task.Delay(
                     TimeSpan.FromSeconds(attempt == 0 ? 1 : 3), ct);
             }

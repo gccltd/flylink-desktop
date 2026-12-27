@@ -88,10 +88,18 @@ public static class UpdateChecker
     private static DateTimeOffset _lastCheckAt;
     internal static readonly TimeSpan CheckCacheWindow =
         TimeSpan.FromMinutes(10);
+    // A failed check is cached only briefly: caching it for
+    // the full window left Settings showing 检查失败 for
+    // 10 minutes after a transient outage, recoverable only
+    // by a manual click.
+    internal static readonly TimeSpan CheckFailureCacheWindow =
+        TimeSpan.FromMinutes(1);
 
     internal static bool CheckCacheFresh(
-        DateTimeOffset lastAt, DateTimeOffset now) =>
-        lastAt != default && now - lastAt < CheckCacheWindow;
+        DateTimeOffset lastAt, DateTimeOffset now,
+        bool failed = false) =>
+        lastAt != default && now - lastAt <
+            (failed ? CheckFailureCacheWindow : CheckCacheWindow);
 
     /// <summary>Check for an update: official-site manifest
     /// first, GitHub API second; each source tries the proxy
@@ -103,12 +111,14 @@ public static class UpdateChecker
         CancellationToken ct = default, bool force = false)
     {
         if (!force && _lastCheck != null &&
-            CheckCacheFresh(_lastCheckAt, DateTimeOffset.Now))
+            CheckCacheFresh(_lastCheckAt, DateTimeOffset.Now,
+                _lastCheck.State == UpdateCheckState.Failed))
             return _lastCheck;
         await CheckFlight.Run(async () =>
         {
             if (!force && _lastCheck != null &&
-                CheckCacheFresh(_lastCheckAt, DateTimeOffset.Now))
+                CheckCacheFresh(_lastCheckAt, DateTimeOffset.Now,
+                    _lastCheck.State == UpdateCheckState.Failed))
                 return;
             _lastCheck = await CheckCoreAsync(
                 CancellationToken.None);
@@ -123,8 +133,9 @@ public static class UpdateChecker
         string websiteError;
         try
         {
-            var json = await FetchMetadataAsync(WebsiteManifestUrl, ct);
-            return ParseWebsiteManifest(json, CurrentVersion);
+            return await FetchMetadataAsync(WebsiteManifestUrl,
+                json => ParseWebsiteManifest(json, CurrentVersion),
+                ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -136,8 +147,9 @@ public static class UpdateChecker
         }
         try
         {
-            var json = await FetchMetadataAsync(GitHubLatestUrl, ct);
-            return ParseGitHubRelease(json, CurrentVersion);
+            return await FetchMetadataAsync(GitHubLatestUrl,
+                json => ParseGitHubRelease(json, CurrentVersion),
+                ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -162,16 +174,19 @@ public static class UpdateChecker
             NetPolicy.Classify(ex, viaProxy: false)),
     };
 
-    private static async Task<string> FetchMetadataAsync(string url,
+    private static async Task<UpdateCheckResult> FetchMetadataAsync(
+        string url, Func<string, UpdateCheckResult> parse,
         CancellationToken ct)
     {
         // Proxy leg capped at 3s, direct leg gets the full
         // metadata budget. GET is idempotent: any proxy failure
-        // falls back.
+        // falls back -- including a 200 with garbage content
+        // (captive portal / broken proxy), which only the parse
+        // can detect, so the parse runs inside the leg attempt.
         try
         {
-            return await FetchMetadataLegAsync(
-                HttpProxy, url, TimeSpan.FromSeconds(3), ct);
+            return parse(await FetchMetadataLegAsync(
+                HttpProxy, url, TimeSpan.FromSeconds(3), ct));
         }
         catch (OperationCanceledException)
             when (ct.IsCancellationRequested)
@@ -180,8 +195,8 @@ public static class UpdateChecker
         }
         catch
         {
-            return await FetchMetadataLegAsync(
-                HttpDirect, url, MetadataTimeout, ct);
+            return parse(await FetchMetadataLegAsync(
+                HttpDirect, url, MetadataTimeout, ct));
         }
     }
 
@@ -377,6 +392,12 @@ public static class UpdateChecker
                 DateTimeOffset.Now.AddMinutes(-5), DateTimeOffset.Now)
             && !CheckCacheFresh(
                 DateTimeOffset.Now.AddMinutes(-11), DateTimeOffset.Now)
+            && CheckCacheFresh(
+                DateTimeOffset.Now.AddSeconds(-30),
+                DateTimeOffset.Now, failed: true)
+            && !CheckCacheFresh(
+                DateTimeOffset.Now.AddMinutes(-5),
+                DateTimeOffset.Now, failed: true)
             && !CheckCacheFresh(default, DateTimeOffset.Now);
     }
 
@@ -1245,31 +1266,42 @@ public static class UpdateChecker
     /// <summary>Download the MSI: proxy leg first (headers
     /// budget 15s so a dead proxy fails fast), direct leg on
     /// any proxy failure -- including mid-stream, restarting
-    /// the file. The GUI download used to share the check's
-    /// single-client fault surface: dead proxy, no update.</summary>
-    private static async Task DownloadAssetAsync(UpdateAsset asset,
-        string target, Action<string, int> progress,
-        CancellationToken ct)
+    /// the file. Returns true when the file came over the
+    /// proxy leg, so a SHA mismatch (proxy served garbage
+    /// with a 200) can retry direct once. The GUI download
+    /// used to share the check's single-client fault surface:
+    /// dead proxy, no update.</summary>
+    private static async Task<bool> DownloadAssetAsync(
+        UpdateAsset asset, string target,
+        Action<string, int> progress, CancellationToken ct,
+        bool directOnly = false)
     {
-        try
+        if (!directOnly)
         {
-            await DownloadLegAsync(HttpProxy, asset, target,
-                progress, ct, headersBudget: TimeSpan.FromSeconds(15));
+            try
+            {
+                await DownloadLegAsync(HttpProxy, asset, target,
+                    progress, ct,
+                    headersBudget: TimeSpan.FromSeconds(15));
+                return true;
+            }
+            catch (OperationCanceledException)
+                when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                DiagLog.Write("update.download",
+                    NetPolicy.Classify(ex, viaProxy: true)
+                        .ToString());
+                try { File.Delete(target); } catch { }
+                progress(Tr("正在下载更新", "Downloading update"), 0);
+            }
         }
-        catch (OperationCanceledException)
-            when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("update.download",
-                NetPolicy.Classify(ex, viaProxy: true).ToString());
-            try { File.Delete(target); } catch { }
-            progress(Tr("正在下载更新", "Downloading update"), 0);
-            await DownloadLegAsync(HttpDirect, asset, target,
-                progress, ct, headersBudget: TimeSpan.FromMinutes(2));
-        }
+        await DownloadLegAsync(HttpDirect, asset, target,
+            progress, ct, headersBudget: TimeSpan.FromMinutes(2));
+        return false;
     }
 
     private static async Task DownloadLegAsync(HttpClient client,
@@ -1291,9 +1323,27 @@ public static class UpdateChecker
         await using var output = File.Create(target);
         var buffer = new byte[81920];
         long done = 0;
-        int read;
-        while ((read = await input.ReadAsync(buffer, ct)) > 0)
+        while (true)
         {
+            int read;
+            // Idle-read budget: a proxy that sends headers then
+            // drip-feeds (or stalls) must fail over to direct
+            // instead of holding the download for the caller's
+            // whole timeout. 45s without a single byte is a
+            // stall, not a slow link.
+            using var idle = CancellationTokenSource
+                .CreateLinkedTokenSource(ct);
+            idle.CancelAfter(TimeSpan.FromSeconds(45));
+            try
+            {
+                read = await input.ReadAsync(buffer, idle.Token);
+            }
+            catch (OperationCanceledException)
+                when (!ct.IsCancellationRequested)
+            {
+                throw new TimeoutException();
+            }
+            if (read == 0) break;
             await output.WriteAsync(buffer.AsMemory(0, read), ct);
             done += read;
             progress(Tr("正在下载更新", "Downloading update"),
@@ -1324,9 +1374,24 @@ public static class UpdateChecker
         try
         {
             progress(Tr("正在下载更新", "Downloading update"), 0);
-            await DownloadAssetAsync(asset, target, progress, ct);
+            var viaProxy = await DownloadAssetAsync(
+                asset, target, progress, ct);
             progress(Tr("正在校验更新", "Verifying update"), -1);
             var actual = await Sha256HexAsync(target, ct);
+            if (!actual.Equals(asset.Sha256,
+                    StringComparison.OrdinalIgnoreCase) && viaProxy)
+            {
+                // Proxy answered 200 with the wrong bytes
+                // (captive portal / broken proxy): one direct
+                // re-download before giving up.
+                DiagLog.Write("update.download", "SHA_PROXY_RETRY");
+                try { File.Delete(target); } catch { }
+                progress(Tr("正在下载更新", "Downloading update"), 0);
+                await DownloadAssetAsync(asset, target, progress,
+                    ct, directOnly: true);
+                progress(Tr("正在校验更新", "Verifying update"), -1);
+                actual = await Sha256HexAsync(target, ct);
+            }
             if (!actual.Equals(asset.Sha256,
                     StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(

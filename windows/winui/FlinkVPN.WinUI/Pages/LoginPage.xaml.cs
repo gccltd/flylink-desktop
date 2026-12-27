@@ -239,6 +239,12 @@ public sealed partial class LoginPage : Page
                 AccountSync.RestoreFailure.Network => Tr(
                     "网络连接失败，登录状态已保留，请联网后重试恢复登录。",
                     "Network connection failed. Your sign-in is kept; reconnect and try Restore sign-in again."),
+                AccountSync.RestoreFailure.Service => Tr(
+                    "服务暂时不可用或操作太频繁，登录状态已保留，请稍后重试恢复登录。",
+                    "The service is temporarily unavailable or rate-limited. Your sign-in is kept; try Restore sign-in again later."),
+                AccountSync.RestoreFailure.Superseded => Tr(
+                    "登录状态已变更，请确认当前登录状态后重试。",
+                    "Your sign-in changed. Check your current sign-in and try again."),
                 AccountSync.RestoreFailure.Expired => Tr(
                     "登录已过期，请重新登录。",
                     "Your sign-in has expired. Please sign in again."),
