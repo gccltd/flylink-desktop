@@ -15,6 +15,13 @@ public sealed class AppState
     public string? RefreshToken { get; set; }
     public string AuthKind { get; set; } = "cognito";
     public string? AccountId { get; set; }
+    /// <summary>Unread message-notification count for the
+    /// F-mark red dot. Null = unknown (not signed in,
+    /// subscription-link sign-in, never queried, or the
+    /// credential truly expired): the dot stays hidden and
+    /// the tooltip names no number. Memory only, never
+    /// persisted; cleared on every identity switch.</summary>
+    public int? UnreadCount { get; set; }
     public DateTimeOffset? LastSync { get; set; }
     /// <summary>Chinese logic key ("未同步"/"已同步"/"同步中"/
     /// "同步失败", AccountSync contract): compared as a key, so
@@ -300,6 +307,7 @@ public sealed class AppState
         s.Nodes.Add(new() { Id = "mo1", GrantNodeId = "mo1", Region = "澳门", Name = "01", Protocol = "VLESS", Flag = "🇲🇴" });
         s.Nodes.Add(new() { Id = "info1", GrantNodeId = "info1", Region = "未知地区", Name = "渲染夹具通知", Protocol = "INFO", Flag = "🌐", Info = true });
         s.SelectedNodeId = "jp1";
+        s.UnreadCount = 1; // fixture only: verify red dot renders
         s.EngineState = "DISCONNECTED";
     }
 }

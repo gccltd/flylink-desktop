@@ -11,6 +11,9 @@ public partial class App : Application
     private readonly DispatcherTimer _syncTimer = new()
         { Interval = TimeSpan.FromMinutes(1) };
     private bool _syncing;
+    private bool _checkingUnread;
+    private DateTimeOffset _lastUnreadCheck =
+        DateTimeOffset.MinValue;
     // Single-instance guard: watchdog relaunch, MSI launch-gui,
     // the passive-install relauncher and a user double-click
     // can all fire around an update; exactly one GUI may own
@@ -68,6 +71,10 @@ public partial class App : Application
         // minute against LastSync, silent on failure.
         _syncTimer.Tick += async (_, _) =>
         {
+            // Unread-count poll rides the same 1-minute timer,
+            // throttled to 5 minutes inside CheckUnreadAsync;
+            // independent of the sync interval below.
+            _ = CheckUnreadAsync();
             if (_syncing || !AppState.Current.IsSignedIn) return;
             var last = AppState.Current.LastSync;
             if (last != null && DateTimeOffset.Now - last.Value <
@@ -268,6 +275,35 @@ public partial class App : Application
         }
     }
 
+    /// <summary>Unread-count check, throttled to once per
+    /// 5 minutes (attempts count, so a failing backend is not
+    /// hammered every minute). RefreshUnreadCountAsync itself
+    /// is silent and keeps the last count on failure; this
+    /// only repaints the footer dot/tooltip afterwards.</summary>
+    internal async Task CheckUnreadAsync(bool force = false)
+    {
+        // A forced check (login/restore just landed) waits out
+        // an in-flight poll for the previous identity instead
+        // of being dropped and delayed a full throttle window.
+        for (var waited = 0; _checkingUnread && force &&
+                waited < 300; waited++)
+            await Task.Delay(200);
+        if (_checkingUnread || !AppState.Current.IsSignedIn)
+            return;
+        if (!force && DateTimeOffset.Now - _lastUnreadCheck <
+                TimeSpan.FromMinutes(5))
+            return;
+        _checkingUnread = true;
+        _lastUnreadCheck = DateTimeOffset.Now;
+        try
+        {
+            await AccountSync.RefreshUnreadCountAsync();
+            _window?.RefreshFooter();
+        }
+        catch { /* RefreshUnreadCountAsync never throws */ }
+        finally { _checkingUnread = false; }
+    }
+
     private async Task RestoreSessionAsync()
     {
         // Real engine state first, before account restore: a
@@ -323,6 +359,9 @@ public partial class App : Application
                 return;
             }
             _window?.RefreshFooter();
+            // Cold-start restore landed: query unread at once
+            // instead of waiting for the first timer tick.
+            _ = CheckUnreadAsync(force: true);
             try
             {
                 await AccountSync.SyncAsync();

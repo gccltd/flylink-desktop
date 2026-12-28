@@ -45,7 +45,7 @@ struct FlinkVPNMacMain {
             exit(ok && ok2 ? 0 : 3)
         }
         if args.contains("--updater-selftest") {
-            let ok = AppUpdater.selfTest()
+            let ok = AppUpdater.selfTest() && AppState.unreadSelfTest()
             print("UPDATER_SELFTEST", ok ? "PASS" : "FAIL")
             exit(ok ? 0 : 3)
         }
@@ -585,14 +585,41 @@ struct ShellBackground: View {
 struct SocialLogos: View {
     enum Order { case home, login }
     var order: Order = .home
+    @ObservedObject private var state = AppState.shared
+    /// Home F mark = message notifications (Windows parity):
+    /// red dot when the real unread count is > 0, click
+    /// deep-links to the portal notifications page, hover
+    /// names the count only when one is known. Login-page F
+    /// stays the website entry: no dot, no count.
+    private var homeUnread: Int? {
+        order == .home && state.authKind != "sublink"
+            ? state.unreadCount : nil
+    }
     private var fButton: some View {
-        Button { openURL(order == .home ? "https://web.flinkvpn.com"
-                                        : "https://flinkvpn.com") } label: {
-            if let logo = logoImage() {
-                Image(nsImage: logo).resizable().frame(width: 24, height: 24)
+        Button { openURL(order == .home
+                            ? "https://web.flinkvpn.com/#portal=notifications"
+                            : "https://flinkvpn.com") } label: {
+            ZStack(alignment: .topTrailing) {
+                if let logo = logoImage() {
+                    Image(nsImage: logo).resizable()
+                        .frame(width: 24, height: 24)
+                }
+                if let unread = homeUnread, unread > 0 {
+                    Circle().fill(Color(red: 0.90, green: 0.28,
+                                        blue: 0.30))
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(.white,
+                                                 lineWidth: 1.5))
+                        .offset(x: 3, y: -3)
+                }
             }
         }.buttonStyle(PressStyle())
-            .help(order == .home ? tr("打开用户中心", "Open user center") : tr("官网", "Website"))
+            .help(order == .home
+                ? (homeUnread ?? 0) > 0
+                    ? tr("消息通知（\(homeUnread!) 条未读）",
+                         "Notifications (\(homeUnread!) unread)")
+                    : tr("消息通知", "Notifications")
+                : tr("官网", "Website"))
             .hoverHighlight(corner: 12)
     }
     private var telegramButton: some View {

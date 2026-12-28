@@ -28,6 +28,17 @@ final class AppState: ObservableObject {
     @Published var maxDevices: Int = 0
     @Published var usageUpdatedText: String = "—"
     @Published var lastSyncText: String = ""
+    /// Unread message-notification count for the F-mark red
+    /// dot. Nil = unknown (not signed in, subscription-link
+    /// sign-in, never queried, or credential truly expired):
+    /// no dot, and the tooltip names no number. Memory only,
+    /// never persisted; cleared on sign-out/identity switch.
+    @Published var unreadCount: Int? = nil
+    private var unreadPollTask: Task<Void, Never>? = nil
+    /// Token whose credential proved truly expired (401/403):
+    /// polling stops for it instead of re-presenting a dead
+    /// token every 5 minutes. A new sign-in re-arms the query.
+    private var unreadAuthDeadToken: String? = nil
     // Top capsule toast: auto-dismisses after 4s (Yi 12-24:
     // 首页顶部弹窗常驻不消失). Every assignment reschedules;
     // clearing cancels. Previously nothing ever cleared it.
@@ -101,6 +112,7 @@ final class AppState: ObservableObject {
     func restore() {
         if let link = keychainGet("sublink"), !link.isEmpty {
             authKind = "sublink"; email = "订阅链接"
+            stopUnreadPolling()
             Task { await syncSubLink(link) }
             return
         }
@@ -118,6 +130,7 @@ final class AppState: ObservableObject {
     }
 
     func signOut() {
+        stopUnreadPolling()
         if authKind == "web", let refreshToken {
             Task { _ = try? await desktopLoginPost("/desktop-login/revoke", ["refreshToken": refreshToken]) }
         }
@@ -284,6 +297,7 @@ final class AppState: ObservableObject {
                 keychainSet("email", nil); keychainSet("account-id", nil)
             }
             notice = nil // 同步静默,不弹胶囊(Yi)
+            resetUnreadForNewIdentity()
             await syncPortal()
             return
         }
@@ -314,11 +328,13 @@ final class AppState: ObservableObject {
                 self.refreshToken = newRefresh
                 keychainSet("cognito-refresh", newRefresh)
             }
+            resetUnreadForNewIdentity()
             await syncPortal()
         } catch {
             syncState = "登录已过期"
             notice = "登录已过期，请重新登录。"
             email = nil; authKind = ""
+            stopUnreadPolling()
         }
     }
 
@@ -409,6 +425,7 @@ final class AppState: ObservableObject {
             keychainSet("account-id", acct); keychainSet("sublink", nil)
             keychainSet("cognito-refresh", nil)
             notice = nil // 同步静默,不弹胶囊(Yi)
+            resetUnreadForNewIdentity()
             await syncPortal()
         } catch {
             notice = (error as? LocalizedError)?.errorDescription ?? "网页登录失败，请重试。"
@@ -424,12 +441,130 @@ final class AppState: ObservableObject {
             if let newRefresh = root["refreshToken"] as? String {
                 self.refreshToken = newRefresh; keychainSet("web-refresh", newRefresh)
             }
+            resetUnreadForNewIdentity()
             await syncPortal()
         } catch {
             syncState = "登录已过期"
             notice = "登录已过期，请重新登录。"
             email = nil; authKind = ""
+            stopUnreadPolling()
         }
+    }
+
+    // MARK: Message notifications (unread count)
+    // Contract (frozen 2026-12-28): GET
+    // /api/read/v1/me/notifications/unread-count
+    //   ?platform=macos&appVersion=<current version>
+    // -> { "unreadCount": <int> }. Bearer fldt_ (web login)
+    // and Cognito access tokens are both accepted.
+    // Best-effort only: a failed query keeps this session's
+    // last count and never surfaces UI; 401/403 alone clears
+    // the dot and stops polling (no 登录过期 popup from here).
+
+    nonisolated static func unreadCountPath(version: String) -> String {
+        let escaped = version.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed) ?? version
+        return "/api/read/v1/me/notifications/unread-count"
+            + "?platform=macos&appVersion=\(escaped)"
+    }
+
+    /// Parse {unreadCount}; nil on any other shape (missing,
+    /// non-integer, negative, bool) so a malformed reply
+    /// keeps the last known count instead of faking one.
+    nonisolated static func parseUnreadCount(_ obj: [String: Any]) -> Int? {
+        guard let value = obj["unreadCount"] as? NSNumber,
+              String(cString: value.objCType) != "c" else { return nil }
+        let d = value.doubleValue
+        guard d >= 0, d == d.rounded(), d <= Double(Int.max)
+        else { return nil }
+        return Int(d)
+    }
+
+    /// New identity committed (login / cold-start restore):
+    /// drop the previous identity's count and query at once,
+    /// then every 5 minutes.
+    private func resetUnreadForNewIdentity() {
+        unreadCount = nil
+        unreadAuthDeadToken = nil
+        startUnreadPolling()
+    }
+
+    private func stopUnreadPolling() {
+        unreadPollTask?.cancel()
+        unreadPollTask = nil
+        unreadCount = nil
+        unreadAuthDeadToken = nil
+    }
+
+    private func startUnreadPolling() {
+        unreadPollTask?.cancel()
+        unreadPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.refreshUnreadCount()
+                // Truly expired credential: stop polling
+                // instead of re-presenting the dead token.
+                if self.unreadAuthDeadToken != nil,
+                   self.unreadAuthDeadToken == self.accessToken {
+                    return
+                }
+                try? await Task.sleep(
+                    nanoseconds: 5 * 60 * 1_000_000_000)
+            }
+        }
+    }
+
+    /// One unread query. Never throws, never shows UI.
+    /// Not signed in / subscription-link: no query, dot dark.
+    /// Transient failure (network, 5xx, malformed body,
+    /// backend not deployed yet): last count stands.
+    /// 401/403 (jsonGet's 登录已过期): swallowed here alone —
+    /// dot off, polling stops, no popup.
+    func refreshUnreadCount() async {
+        guard authKind != "sublink", let token = accessToken,
+              !token.isEmpty else {
+            unreadCount = nil
+            return
+        }
+        if unreadAuthDeadToken == token { return }
+        do {
+            let obj = try await jsonGet(
+                Self.unreadCountPath(version: AppVersion.current),
+                token: token)
+            // Identity may have switched while in flight:
+            // only the standing token's count may land.
+            guard accessToken == token, authKind != "sublink"
+            else { return }
+            if let count = Self.parseUnreadCount(obj) {
+                unreadCount = count
+            }
+            // Malformed body: keep the last count.
+        } catch let e as Err
+            where e.errorDescription == "登录已过期，请重新登录。" {
+            guard accessToken == token else { return }
+            unreadCount = nil
+            unreadAuthDeadToken = token
+        } catch {
+            // Transient: last count stands, next tick retries.
+        }
+    }
+
+    /// Offline unread checks (rides --updater-selftest, the
+    /// CI-run entry): parsing accepts only a non-negative
+    /// integer count; the path carries platform + version.
+    nonisolated static func unreadSelfTest() -> Bool {
+        parseUnreadCount(["unreadCount": 3]) == 3
+            && parseUnreadCount(["unreadCount": 0]) == 0
+            && parseUnreadCount(["unreadCount": -1]) == nil
+            && parseUnreadCount(["unreadCount": 1.5]) == nil
+            && parseUnreadCount(["unreadCount": "3"]) == nil
+            && parseUnreadCount(["unreadCount": true]) == nil
+            && parseUnreadCount([:]) == nil
+            && unreadCountPath(version: "0.2.11")
+                == "/api/read/v1/me/notifications/unread-count"
+                    + "?platform=macos&appVersion=0.2.11"
+            && unreadCountPath(version: "0.2.11 beta")
+                .hasSuffix("appVersion=0.2.11%20beta")
     }
 
     // MARK: Portal sync (entitlements/usage/subscription -> nodes)
@@ -569,6 +704,7 @@ final class AppState: ObservableObject {
         defer { busy = nil }
         keychainSet("sublink", trimmed)
         authKind = "sublink"; email = "订阅链接"
+        stopUnreadPolling()
         await syncSubLink(trimmed)
         if nodes.isEmpty { notice = "订阅链接里没有可用节点，请核对链接。" }
         else { notice = "订阅链接登录成功，已同步 \(nodes.count) 个节点。" }
