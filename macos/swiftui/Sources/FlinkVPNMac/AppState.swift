@@ -462,8 +462,16 @@ final class AppState: ObservableObject {
     // the dot and stops polling (no 登录过期 popup from here).
 
     nonisolated static func unreadCountPath(version: String) -> String {
+        // Same escaping as Windows Uri.EscapeDataString:
+        // only RFC 3986 unreserved characters pass through,
+        // so a version containing & or = can never split
+        // into extra query parameters (.urlQueryAllowed
+        // would leave both unescaped).
+        let unreserved = CharacterSet(charactersIn:
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            + "abcdefghijklmnopqrstuvwxyz0123456789-_.~")
         let escaped = version.addingPercentEncoding(
-            withAllowedCharacters: .urlQueryAllowed) ?? version
+            withAllowedCharacters: unreserved) ?? version
         return "/api/read/v1/me/notifications/unread-count"
             + "?platform=macos&appVersion=\(escaped)"
     }
@@ -475,7 +483,10 @@ final class AppState: ObservableObject {
         guard let value = obj["unreadCount"] as? NSNumber,
               String(cString: value.objCType) != "c" else { return nil }
         let d = value.doubleValue
-        guard d >= 0, d == d.rounded(), d <= Double(Int.max)
+        // Int32 bound, matching Windows TryGetInt32: a
+        // Double(Int.max) bound would admit 9223372036854775808
+        // (Int.max rounded up) and Int(d) would trap.
+        guard d >= 0, d == d.rounded(), d <= Double(Int32.max)
         else { return nil }
         return Int(d)
     }
@@ -560,11 +571,22 @@ final class AppState: ObservableObject {
             && parseUnreadCount(["unreadCount": "3"]) == nil
             && parseUnreadCount(["unreadCount": true]) == nil
             && parseUnreadCount([:]) == nil
+            && parseUnreadCount(["unreadCount": 2_147_483_647])
+                == 2_147_483_647
+            && parseUnreadCount(["unreadCount": 2_147_483_648])
+                == nil
+            && parseUnreadCount(
+                ["unreadCount": 9_223_372_036_854_775_808.0])
+                == nil
             && unreadCountPath(version: "0.2.11")
                 == "/api/read/v1/me/notifications/unread-count"
                     + "?platform=macos&appVersion=0.2.11"
             && unreadCountPath(version: "0.2.11 beta")
                 .hasSuffix("appVersion=0.2.11%20beta")
+            && unreadCountPath(version: "0.2.11&x=1")
+                .hasSuffix("appVersion=0.2.11%26x%3D1")
+            && unreadCountPath(version: "0.2.11+build/1")
+                .hasSuffix("appVersion=0.2.11%2Bbuild%2F1")
     }
 
     // MARK: Portal sync (entitlements/usage/subscription -> nodes)
