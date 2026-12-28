@@ -106,7 +106,14 @@ public static class AccountSync
     private static int BumpIdentityGeneration()
     {
         lock (IdentityGate)
+        {
+            // The previous identity's unread count must never
+            // light the next identity's (or the signed-out)
+            // red dot; the new identity re-queries its own.
+            AppState.Current.UnreadCount = null;
+            _unreadAuthDead = null;
             return Interlocked.Increment(ref _identityGeneration);
+        }
     }
 
     /// <summary>The identity moved on (sign-out / account
@@ -1000,6 +1007,7 @@ public static class AccountSync
         && TokenFreshnessSelfTest()
         && RestoreGateSelfTest()
         && GenerationSelfTest()
+        && UnreadSelfTest()
         && NetPolicy.SelfTest();
 
     /// <summary>Offline restore-gate check: connect queues
@@ -1577,6 +1585,164 @@ public static class AccountSync
                 "The service is temporarily unavailable. Try again later."));
         throw Protocol();
     }
+
+    // ---------- message notifications (unread count) ----------
+    // Contract (frozen 2026-12-28): GET
+    // /api/read/v1/me/notifications/unread-count
+    //   ?platform=windows&appVersion=<current version>
+    // -> { "unreadCount": <int> }. Bearer fldt_ (web login) and
+    // Cognito access tokens are both accepted by the backend.
+    // Best-effort only: a failed query keeps this session's
+    // last count and never surfaces UI; only a truly dead
+    // credential clears the dot and stops polling (below).
+    // The count lives in memory only, never on disk.
+
+    /// <summary>(generation, token) whose credential proved
+    /// truly expired: polling stops for that pair instead of
+    /// re-presenting a dead token every 5 minutes. A new
+    /// identity (generation bump) or a rotated token (sync
+    /// refreshed it) re-arms the query.</summary>
+    private static (int Generation, string Token)? _unreadAuthDead;
+
+    internal static string UnreadCountPath(string version) =>
+        "/api/read/v1/me/notifications/unread-count" +
+        "?platform=windows&appVersion=" +
+        Uri.EscapeDataString(version);
+
+    /// <summary>Parse {unreadCount}; null on any other shape
+    /// (missing, non-integer, negative) so a malformed reply
+    /// keeps the last known count instead of faking one.</summary>
+    internal static int? ParseUnreadCount(string body)
+    {
+        try
+        {
+            var root = JsonDocument.Parse(body).RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("unreadCount", out var value) ||
+                value.ValueKind != JsonValueKind.Number ||
+                !value.TryGetInt32(out var count) || count < 0)
+                return null;
+            return count;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Refresh AppState.UnreadCount. Never throws and
+    /// never shows UI. Not signed in / subscription-link
+    /// sign-in: no query, dot stays dark. Transient failure
+    /// (network, 5xx, malformed body, backend not deployed
+    /// yet): last count stands. Truly expired credential
+    /// (refresh dead, or 401 again after one forced refresh):
+    /// count clears and polling stops for that token.</summary>
+    public static async Task RefreshUnreadCountAsync(
+        CancellationToken ct = default)
+    {
+        var generation = IdentityGeneration;
+        var state = AppState.Current;
+        try
+        {
+            if (state.AuthKind == "sublink" ||
+                string.IsNullOrEmpty(state.AccessToken) &&
+                string.IsNullOrEmpty(state.RefreshToken))
+            {
+                ApplyIfCurrent(generation,
+                    () => state.UnreadCount = null);
+                return;
+            }
+            if (_unreadAuthDead is { } dead &&
+                dead.Generation == generation &&
+                dead.Token == (state.AccessToken ?? ""))
+                return;
+            if (!await EnsureAccessTokenFreshAsync(ct) ||
+                string.IsNullOrEmpty(state.AccessToken))
+            {
+                MarkUnreadAuthDead(generation, state);
+                return;
+            }
+            var token = state.AccessToken;
+            string body;
+            try
+            {
+                body = await GetAsync(
+                    UnreadCountPath(UpdateChecker.CurrentVersion),
+                    token, ct);
+            }
+            catch (SessionExpiredException ex)
+                when (!IsStaleGeneration(ex))
+            {
+                // Access token died ahead of its known expiry:
+                // one forced refresh + one retry, like sync.
+                // A dead refresh credential is the true-expiry
+                // case: dot off, polling stops, no popup.
+                if (string.IsNullOrEmpty(state.RefreshToken) ||
+                    !await TryRefreshAccessTokenAsync(ct) ||
+                    string.IsNullOrEmpty(state.AccessToken))
+                {
+                    MarkUnreadAuthDead(generation, state);
+                    return;
+                }
+                token = state.AccessToken;
+                try
+                {
+                    body = await GetAsync(
+                        UnreadCountPath(
+                            UpdateChecker.CurrentVersion),
+                        token, ct);
+                }
+                catch (SessionExpiredException retryEx)
+                    when (!IsStaleGeneration(retryEx))
+                {
+                    MarkUnreadAuthDead(generation, state);
+                    return;
+                }
+            }
+            if (ParseUnreadCount(body) is { } count)
+                ApplyIfCurrent(generation,
+                    () => state.UnreadCount = count);
+            // Malformed body: keep the last count.
+        }
+        catch
+        {
+            // Stale generation, network, service, cancellation:
+            // the last count (or the new identity's cleared
+            // state) stands; the next 5-minute tick retries.
+        }
+    }
+
+    private static void MarkUnreadAuthDead(int generation,
+        AppState state)
+    {
+        try
+        {
+            ApplyIfCurrent(generation, () =>
+            {
+                state.UnreadCount = null;
+                _unreadAuthDead =
+                    (generation, state.AccessToken ?? "");
+            });
+        }
+        catch (StaleGenerationException)
+        {
+            // Identity already moved on; its own query decides.
+        }
+    }
+
+    /// <summary>Offline unread-count checks (FLINK_SELFTEST):
+    /// parsing accepts only a non-negative integer count, and
+    /// the request path carries platform + escaped version.</summary>
+    private static bool UnreadSelfTest() =>
+        ParseUnreadCount("{\"unreadCount\":3}") == 3
+        && ParseUnreadCount("{\"unreadCount\":0}") == 0
+        && ParseUnreadCount("{\"unreadCount\":-1}") == null
+        && ParseUnreadCount("{\"unreadCount\":1.5}") == null
+        && ParseUnreadCount("{\"unreadCount\":\"3\"}") == null
+        && ParseUnreadCount("{}") == null
+        && ParseUnreadCount("not json") == null
+        && UnreadCountPath("0.2.11") ==
+            "/api/read/v1/me/notifications/unread-count" +
+            "?platform=windows&appVersion=0.2.11"
+        && UnreadCountPath("0.2.11 beta").EndsWith(
+            "appVersion=0.2.11%20beta");
 
     private static async Task<string?> GenerateSubscriptionUrlAsync(
         string token, string planId, CancellationToken ct)
@@ -2428,6 +2594,7 @@ public static class AccountSync
         SubLinkLocal.Clear();
         var s = AppState.Current;
         s.Email = null; s.AccessToken = null; s.RefreshToken = null; s.AccountId = null;
+        s.UnreadCount = null;
         _accessTokenExpiresAt = null;
         s.Nodes.Clear(); s.SyncState = "未同步"; s.LastSync = null;
         s.SelectedNodeId = ""; s.SelectedNodeName = Tr("自动推荐", "Auto (recommended)");

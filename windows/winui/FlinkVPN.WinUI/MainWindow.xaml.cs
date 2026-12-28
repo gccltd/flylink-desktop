@@ -343,8 +343,7 @@ public sealed partial class MainWindow : Window
         var capturePage = Environment.GetEnvironmentVariable("FLINK_CAPTURE_PAGE") ?? "home";
         if (!string.IsNullOrEmpty(capture))
         {
-            AppState.ApplyCaptureFixture();
-            SetUnreadCount(1); // fixture only: verify red dot renders
+            AppState.ApplyCaptureFixture(); // incl. UnreadCount=1 fixture
         }
 
         ApplyLanguage();
@@ -812,7 +811,16 @@ public sealed partial class MainWindow : Window
         Nav.Visibility = Visibility.Collapsed;
         LoginFrame.Visibility = Visibility.Visible;
         var page = new LoginPage();
-        page.SignedIn += () => { RefreshFooter(); Navigate("home"); };
+        page.SignedIn += () =>
+        {
+            RefreshFooter();
+            Navigate("home");
+            // Login just landed: query unread at once (the
+            // query itself no-ops for subscription-link
+            // sign-in, so the dot stays dark there).
+            _ = (Application.Current as App)
+                ?.CheckUnreadAsync(force: true);
+        };
         LoginFrame.Content = page;
     }
 
@@ -843,6 +851,18 @@ public sealed partial class MainWindow : Window
             ? "F" : char.ToUpperInvariant(s.Email[0]).ToString();
         UpgradeButton.Visibility = s.IsSignedIn
             ? Visibility.Visible : Visibility.Collapsed;
+        // F-mark red dot + hover text from the real unread
+        // count. Unknown count (null: not queried yet, query
+        // failed before any success, signed out, sublink)
+        // shows no dot and names no number.
+        var unread = s.IsSignedIn && s.AuthKind != "sublink"
+            ? s.UnreadCount : null;
+        SetUnreadCount(unread ?? 0);
+        ToolTipService.SetToolTip(MessagesButton,
+            unread is > 0
+                ? Tr($"消息通知（{unread} 条未读）",
+                    $"Notifications ({unread} unread)")
+                : Tr("消息通知", "Notifications"));
     }
 
     private async void Upgrade_Click(object sender, RoutedEventArgs e) =>
@@ -1022,10 +1042,10 @@ public sealed partial class MainWindow : Window
         else ShowLogin();
     }
 
-    /// <summary>Unread message count for the F-mark red dot.
-    /// No backend notification source exists yet (portal has
-    /// no unread API), so this stays 0 and the dot hidden
-    /// until a real count is wired in - never faked.</summary>
+    /// <summary>Unread message count for the F-mark red dot,
+    /// fed by RefreshFooter from AppState.UnreadCount (real
+    /// backend count via AccountSync.RefreshUnreadCountAsync;
+    /// unknown counts arrive here as 0, dot hidden).</summary>
     public void SetUnreadCount(int count) =>
         UnreadDot.Visibility = count > 0
             ? Visibility.Visible : Visibility.Collapsed;
@@ -1036,12 +1056,11 @@ public sealed partial class MainWindow : Window
         {
             "telegram" => "https://t.me/flyline_vpn_bot",
             "github" => "https://github.com/gccltd/flylink-desktop",
-            // Yi round14: F mark = message notifications. The
-            // web portal has no message-list page yet
-            // (/messages, /web/messages, /notifications all
-            // 404, checked 2026-12-23), so land on the portal
-            // itself instead of a dead link.
-            "messages" => "https://portal.flinkvpn.com",
+            // Yi round14: F mark = message notifications;
+            // deep-links to the portal notifications page
+            // (same target as Mac/Android).
+            "messages" =>
+                "https://web.flinkvpn.com/#portal=notifications",
             _ => "https://flinkvpn.com",
         };
         await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
