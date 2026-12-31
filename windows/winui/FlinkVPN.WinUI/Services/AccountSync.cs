@@ -112,6 +112,10 @@ public static class AccountSync
             // red dot; the new identity re-queries its own.
             AppState.Current.UnreadCount = null;
             _unreadAuthDead = null;
+            // A pending-unsaved rotation belongs to the old
+            // identity; never let it steer the next one's
+            // refresh (PR #132 review P1).
+            _pendingUnsaved = null;
             return Interlocked.Increment(ref _identityGeneration);
         }
     }
@@ -1008,7 +1012,141 @@ public static class AccountSync
         && RestoreGateSelfTest()
         && GenerationSelfTest()
         && UnreadSelfTest()
+        && RefreshLockSelfTest()
+        && PendingUnsavedSelfTest()
         && NetPolicy.SelfTest();
+
+    /// <summary>Offline cross-process refresh-lock check: a
+    /// second holder times out while the first holds the
+    /// named mutex, and succeeds after release. Unique name
+    /// so it never contends with a running app instance.</summary>
+    private static bool RefreshLockSelfTest() =>
+        Task.Run(RefreshLockSelfTestCore)
+            .GetAwaiter().GetResult();
+
+    private static bool RefreshLockSelfTestCore()
+    {
+        var name = "Local\\FlyLinkDesktop.RefreshSelfTest." +
+            Guid.NewGuid().ToString("N");
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var first = WithRefreshProcessLockAsync(
+            name, TimeSpan.FromSeconds(10), async () =>
+            {
+                entered.Set();
+                await Task.Run(() => release.Wait(
+                    TimeSpan.FromSeconds(10)));
+            });
+        if (!entered.Wait(TimeSpan.FromSeconds(10)))
+            return false;
+        var timedOut = false;
+        try
+        {
+            WithRefreshProcessLockAsync(
+                name, TimeSpan.FromMilliseconds(300),
+                () => Task.CompletedTask)
+                .GetAwaiter().GetResult();
+        }
+        catch (InvalidOperationException) { timedOut = true; }
+        release.Set();
+        first.GetAwaiter().GetResult();
+        var reacquired = false;
+        WithRefreshProcessLockAsync(
+            name, TimeSpan.FromSeconds(10), () =>
+            {
+                reacquired = true;
+                return Task.CompletedTask;
+            }).GetAwaiter().GetResult();
+        return timedOut && reacquired;
+    }
+
+    /// <summary>Offline check for the pending-unsaved retry
+    /// decision (PR #132 review P1): after a rotation whose
+    /// save failed, the file still holds the OLD token; the
+    /// retry must present the in-memory new token, never
+    /// adopt the stored old one back (past the backend's
+    /// 120s prev-grace that re-presentation revokes the
+    /// session). Also pins: identity fields missing in
+    /// memory must not stale-fail the pending retry, email
+    /// identity compare is case-insensitive, and a third
+    /// token appearing in the file (another process wrote
+    /// since the failure) hands control back to the normal
+    /// adopt / identity-changed rules.</summary>
+    private static bool PendingUnsavedSelfTest()
+    {
+        var oldStored = new StoredSession(
+            "User@Example.com", "acct-1", "old-token", "web");
+        // Save failed: file = old, memory = new (pending).
+        if (DecideStoredRefresh("new-token", oldStored,
+                "user@example.com", "acct-1", "web",
+                pendingToken: "new-token",
+                pendingPreviousStoredToken: "old-token")
+            != StoredRefreshDecision.PendingUnsavedRetry)
+            return false;
+        // Identity missing in memory: still the pending
+        // retry, not a stale-generation dead end.
+        if (DecideStoredRefresh("new-token", oldStored,
+                null, null, "web",
+                pendingToken: "new-token",
+                pendingPreviousStoredToken: "old-token")
+            != StoredRefreshDecision.PendingUnsavedRetry)
+            return false;
+        // No pending marker: stored rotation is adopted,
+        // email case difference is the same identity.
+        if (DecideStoredRefresh("old-token",
+                oldStored with { RefreshToken = "rotated" },
+                "USER@example.com", "acct-1", "web",
+                pendingToken: null,
+                pendingPreviousStoredToken: null)
+            != StoredRefreshDecision.AdoptStored)
+            return false;
+        // No pending marker, different account: stale.
+        if (DecideStoredRefresh("old-token",
+                oldStored with
+                {
+                    RefreshToken = "rotated",
+                    AccountId = "acct-2",
+                },
+                "user@example.com", "acct-1", "web",
+                pendingToken: null,
+                pendingPreviousStoredToken: null)
+            != StoredRefreshDecision.IdentityChanged)
+            return false;
+        // Pending, but a third token landed in the file
+        // since the failure (another process wrote): do
+        // not steamroll it with the pending save.
+        if (DecideStoredRefresh("new-token",
+                oldStored with { RefreshToken = "third" },
+                "user@example.com", "acct-1", "web",
+                pendingToken: "new-token",
+                pendingPreviousStoredToken: "old-token")
+            != StoredRefreshDecision.AdoptStored)
+            return false;
+        if (DecideStoredRefresh("new-token",
+                oldStored with
+                {
+                    RefreshToken = "third",
+                    AccountId = "acct-2",
+                },
+                "user@example.com", "acct-1", "web",
+                pendingToken: "new-token",
+                pendingPreviousStoredToken: "old-token")
+            != StoredRefreshDecision.IdentityChanged)
+            return false;
+        // File already holds the presented token: normal.
+        return DecideStoredRefresh("new-token",
+                oldStored with { RefreshToken = "new-token" },
+                "user@example.com", "acct-1", "web",
+                pendingToken: "new-token",
+                pendingPreviousStoredToken: "old-token")
+            == StoredRefreshDecision.PendingUnsavedRetry
+            && DecideStoredRefresh("same",
+                oldStored with { RefreshToken = "same" },
+                "user@example.com", "acct-1", "web",
+                pendingToken: null,
+                pendingPreviousStoredToken: null)
+            == StoredRefreshDecision.PresentMemory;
+    }
 
     /// <summary>Offline restore-gate check: connect queues
     /// while the gate is armed and proceeds once it completes;
@@ -1345,8 +1483,142 @@ public static class AccountSync
         }
     }
 
-    private static async Task RefreshCoreAsync(int generation,
-        bool force)
+    // Cross-process refresh mutex (Yi 2026-12-30 recurrence):
+    // the single-flight above only serializes ONE process.
+    // A self-update relaunch / watchdog can leave two desktop
+    // processes sharing the same DPAPI session file; each
+    // presenting the same rotating refresh token reads as
+    // reuse to the backend, which revokes the whole session
+    // ("登录已过期" on connect while cached account state
+    // still looks fine). The named mutex serializes refresh
+    // across processes, and inside it the session file is
+    // re-read so a rotation the other process already landed
+    // is adopted instead of re-presenting the dead token.
+    // A Mutex is thread-affine and async continuations hop
+    // threads, so a dedicated thread owns it for the whole
+    // refresh and blocks until the work finishes.
+    private const string RefreshMutexName =
+        "Local\\FlyLinkDesktop.Refresh";
+
+    // Pending-unsaved rotation (PR #132 review P1): the
+    // rotation landed server-side and in memory, but saving
+    // it to the DPAPI file failed, so the file still holds
+    // the OLD token. Without this marker the retry's
+    // session re-read sees stored != presented, adopts the
+    // old token back over the new one and re-presents it:
+    // inside the backend's 120s prev-grace that survives,
+    // past it the re-presentation is reuse and revokes the
+    // whole session -- the exact incident this PR fixes.
+    // While the marker stands, a retry presenting the
+    // marked token skips adoption and first re-saves the
+    // in-memory token. PreviousStoredToken pins what the
+    // file held at failure time: if a third token has
+    // landed since (another process wrote), the marker no
+    // longer steers and the normal adopt / identity rules
+    // decide. Cleared on a verified save and on every
+    // identity-generation bump.
+    private sealed record PendingUnsavedRefresh(
+        int Generation, string RefreshToken,
+        string? PreviousStoredToken,
+        string? Email, string? AccountId, string AuthKind);
+    private static PendingUnsavedRefresh? _pendingUnsaved;
+
+    internal enum StoredRefreshDecision
+    {
+        PresentMemory,
+        AdoptStored,
+        IdentityChanged,
+        PendingUnsavedRetry,
+    }
+
+    /// <summary>Decide what the session-file re-read means
+    /// for this refresh. Pure logic (self-tested offline);
+    /// the caller performs the adopt / save / throw.</summary>
+    private static StoredRefreshDecision DecideStoredRefresh(
+        string presented, StoredSession? stored,
+        string? stateEmail, string? stateAccountId,
+        string stateAuthKind,
+        string? pendingToken,
+        string? pendingPreviousStoredToken)
+    {
+        if (pendingToken != null && pendingToken == presented &&
+            (stored == null ||
+             stored.RefreshToken == presented ||
+             stored.RefreshToken == pendingPreviousStoredToken))
+            return StoredRefreshDecision.PendingUnsavedRetry;
+        if (stored == null ||
+            stored.RefreshToken == presented)
+            return StoredRefreshDecision.PresentMemory;
+        // Email identity is case-insensitive; account id and
+        // auth kind are exact. Missing in-memory identity
+        // cannot prove sameness, so it reads as changed
+        // (the pending-retry branch above is the escape for
+        // the save-failed case, where identity is recovered
+        // from the marker / stored record instead).
+        if (!string.Equals(stored.Email, stateEmail,
+                StringComparison.OrdinalIgnoreCase) ||
+            stored.AccountId != stateAccountId ||
+            stored.AuthKind != stateAuthKind)
+            return StoredRefreshDecision.IdentityChanged;
+        return StoredRefreshDecision.AdoptStored;
+    }
+
+    private static Task RefreshCoreAsync(int generation,
+        bool force) =>
+        WithRefreshProcessLockAsync(
+            RefreshMutexName, TimeSpan.FromSeconds(60),
+            () => RefreshCoreLockedAsync(generation, force));
+
+    internal static async Task WithRefreshProcessLockAsync(
+        string name, TimeSpan wait, Func<Task> work)
+    {
+        var done = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var owner = new Thread(() =>
+        {
+            Mutex? mutex = null;
+            var acquired = false;
+            try
+            {
+                mutex = new Mutex(false, name);
+                try { acquired = mutex.WaitOne(wait); }
+                catch (AbandonedMutexException)
+                {
+                    // Previous owner died mid-refresh (crash /
+                    // killed old process): we own it now. The
+                    // session re-read inside decides whether
+                    // its rotation landed.
+                    acquired = true;
+                    DiagLog.Write("refresh",
+                        "REFRESH_LOCK_ABANDONED");
+                }
+                if (!acquired)
+                {
+                    DiagLog.Write("refresh",
+                        "REFRESH_LOCK_TIMEOUT");
+                    done.TrySetException(
+                        new InvalidOperationException(Tr(
+                            "登录状态正在同步，请稍后重试。",
+                            "Sign-in is syncing; please retry shortly.")));
+                    return;
+                }
+                work().GetAwaiter().GetResult();
+                done.TrySetResult();
+            }
+            catch (Exception ex) { done.TrySetException(ex); }
+            finally
+            {
+                if (acquired) mutex?.ReleaseMutex();
+                mutex?.Dispose();
+            }
+        })
+        { IsBackground = true, Name = "FlinkRefreshLock" };
+        owner.Start();
+        await done.Task;
+    }
+
+    private static async Task RefreshCoreLockedAsync(
+        int generation, bool force)
     {
         var ct = CancellationToken.None;
         var state = AppState.Current;
@@ -1354,6 +1626,130 @@ public static class AccountSync
         var presented = state.RefreshToken;
         if (string.IsNullOrEmpty(presented))
             throw new SessionExpiredException();
+        // Re-read the DPAPI session file under the process
+        // lock: another process may have rotated (or signed
+        // out / switched account) since this process loaded
+        // its in-memory token. Presenting our stale copy
+        // would be reuse; adopt the stored rotation instead.
+        // Exception: our own pending-unsaved rotation (save
+        // failed last time, file still holds the old token)
+        // must NOT be adopted back over the in-memory new
+        // token -- see _pendingUnsaved (PR #132 review P1).
+        var stored = LoadSession();
+        var pending = _pendingUnsaved;
+        if (pending != null &&
+            pending.Generation != generation)
+        {
+            _pendingUnsaved = null;
+            pending = null;
+        }
+        var decision = DecideStoredRefresh(
+            presented, stored, state.Email, state.AccountId,
+            state.AuthKind,
+            pending?.RefreshToken,
+            pending?.PreviousStoredToken);
+        if (decision !=
+            StoredRefreshDecision.PendingUnsavedRetry &&
+            pending != null &&
+            pending.RefreshToken != presented)
+            // Superseded marker (identity moved within the
+            // generation, or another process wrote a third
+            // token): it no longer steers this refresh.
+            _pendingUnsaved = null;
+        if (stored == null && IsLoggedOut())
+        {
+            // Signed out elsewhere (or never persisted):
+            // never resurrect the session file from memory,
+            // pending-unsaved or not.
+            _pendingUnsaved = null;
+            DiagLog.Write("refresh",
+                "REFRESH_SIGNED_OUT_ELSEWHERE");
+            throw new StaleGenerationException();
+        }
+        if (decision ==
+            StoredRefreshDecision.PendingUnsavedRetry)
+        {
+            // Land the in-memory token first; only then may
+            // freshness / rotation proceed. A repeated save
+            // failure keeps the marker and fails loudly
+            // WITHOUT rotating again (each extra rotation
+            // widens the file/memory gap).
+            DiagLog.Write("refresh",
+                "REFRESH_PENDING_UNSAVED_RETRY");
+            var saveEmail = state.Email ?? pending!.Email ??
+                stored?.Email;
+            var saveAccountId = state.AccountId ??
+                pending!.AccountId ?? stored?.AccountId;
+            if (saveEmail == null || saveAccountId == null)
+            {
+                DiagLog.Write("refresh",
+                    "REFRESH_SAVE_SKIPPED_NO_IDENTITY");
+                throw new InvalidOperationException(Tr(
+                    "登录凭据保存失败，请重新登录。",
+                    "Could not save sign-in credentials; please sign in again."));
+            }
+            try
+            {
+                SaveSession(saveEmail, saveAccountId,
+                    presented, state.AuthKind);
+            }
+            catch (Exception ex)
+            {
+                DiagLog.Write("refresh",
+                    "REFRESH_SAVE_FAILED_" +
+                    ex.GetType().Name);
+                throw new InvalidOperationException(Tr(
+                    "登录凭据保存失败，请重试。",
+                    "Could not save sign-in credentials; please retry."),
+                    ex);
+            }
+            if (LoadSession()?.RefreshToken != presented)
+            {
+                DiagLog.Write("refresh",
+                    "REFRESH_SAVE_NOT_LANDED");
+                throw new InvalidOperationException(Tr(
+                    "登录凭据保存失败，请重试。",
+                    "Could not save sign-in credentials; please retry."));
+            }
+            _pendingUnsaved = null;
+            DiagLog.Write("refresh",
+                "REFRESH_PENDING_UNSAVED_SAVED");
+            // File and memory agree again; the freshness
+            // check below decides whether a rotation is
+            // still needed at all.
+        }
+        else if (decision ==
+            StoredRefreshDecision.IdentityChanged)
+        {
+            _pendingUnsaved = null;
+            DiagLog.Write("refresh",
+                "REFRESH_IDENTITY_CHANGED_ELSEWHERE");
+            throw new StaleGenerationException();
+        }
+        else if (decision ==
+            StoredRefreshDecision.AdoptStored)
+        {
+            _pendingUnsaved = null;
+            var adopted = stored!.RefreshToken;
+            ApplyIfCurrent(generation, () =>
+            {
+                if (state.RefreshToken != presented)
+                    throw new StaleGenerationException();
+                state.RefreshToken = adopted;
+                // The access token paired with the old refresh
+                // token is not stored; force the rotation
+                // below to mint a fresh pair from the adopted
+                // credential instead of trusting freshness.
+                _accessTokenExpiresAt = null;
+            });
+            presented = adopted;
+            force = true;
+            DiagLog.Write("refresh",
+                "REFRESH_ADOPTED_STORED_ROTATION");
+        }
+        // PresentMemory: stored matches (or no stored
+        // session, e.g. in-memory-only sign-in -- the save
+        // below re-creates the file and verifies it).
         // Freshness/generation recheck inside the flight: a
         // non-forced caller that queued behind a just-finished
         // rotation must not rotate again.
@@ -1414,9 +1810,68 @@ public static class AccountSync
                 state.AccessToken = newAccess;
                 _accessTokenExpiresAt = newExpiry;
                 state.RefreshToken = newRefresh;
-                if (state.Email != null && state.AccountId != null)
-                    SaveSession(state.Email, state.AccountId,
+                // Persisting the rotated pair is part of the
+                // refresh, not best-effort: if the save fails
+                // or silently does not land, the next process
+                // (or next launch) re-presents the dead token
+                // and the backend revokes the session. Fail
+                // loudly instead, and mark the rotation
+                // pending-unsaved so the retry re-saves the
+                // in-memory token instead of adopting the
+                // file's old token back (PR #132 review P1).
+                // Identity fields missing in memory fall back
+                // to the stored record read at refresh start:
+                // it was already proven same-identity (or the
+                // source of the adopted token) before rotating,
+                // so saving under it cannot cross accounts --
+                // and without the fallback this path could
+                // never recover.
+                var saveEmail = state.Email ??
+                    (stored?.AuthKind == authKind
+                        ? stored.Email : null);
+                var saveAccountId = state.AccountId ??
+                    (stored?.AuthKind == authKind
+                        ? stored.AccountId : null);
+                void MarkPendingUnsaved() =>
+                    _pendingUnsaved = new PendingUnsavedRefresh(
+                        generation, newRefresh,
+                        stored?.RefreshToken,
+                        saveEmail, saveAccountId, authKind);
+                if (saveEmail == null || saveAccountId == null)
+                {
+                    MarkPendingUnsaved();
+                    DiagLog.Write("refresh",
+                        "REFRESH_SAVE_SKIPPED_NO_IDENTITY");
+                    throw new InvalidOperationException(Tr(
+                        "登录凭据保存失败，请重新登录。",
+                        "Could not save sign-in credentials; please sign in again."));
+                }
+                try
+                {
+                    SaveSession(saveEmail, saveAccountId,
                         newRefresh, authKind);
+                }
+                catch (Exception ex)
+                {
+                    MarkPendingUnsaved();
+                    DiagLog.Write("refresh",
+                        "REFRESH_SAVE_FAILED_" +
+                        ex.GetType().Name);
+                    throw new InvalidOperationException(Tr(
+                        "登录凭据保存失败，请重试。",
+                        "Could not save sign-in credentials; please retry."),
+                        ex);
+                }
+                if (LoadSession()?.RefreshToken != newRefresh)
+                {
+                    MarkPendingUnsaved();
+                    DiagLog.Write("refresh",
+                        "REFRESH_SAVE_NOT_LANDED");
+                    throw new InvalidOperationException(Tr(
+                        "登录凭据保存失败，请重试。",
+                        "Could not save sign-in credentials; please retry."));
+                }
+                _pendingUnsaved = null;
             });
         }
         catch (StaleGenerationException)
