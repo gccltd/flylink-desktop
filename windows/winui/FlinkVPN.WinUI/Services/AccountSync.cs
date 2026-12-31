@@ -1008,7 +1008,52 @@ public static class AccountSync
         && RestoreGateSelfTest()
         && GenerationSelfTest()
         && UnreadSelfTest()
+        && RefreshLockSelfTest()
         && NetPolicy.SelfTest();
+
+    /// <summary>Offline cross-process refresh-lock check: a
+    /// second holder times out while the first holds the
+    /// named mutex, and succeeds after release. Unique name
+    /// so it never contends with a running app instance.</summary>
+    private static bool RefreshLockSelfTest() =>
+        Task.Run(RefreshLockSelfTestCore)
+            .GetAwaiter().GetResult();
+
+    private static bool RefreshLockSelfTestCore()
+    {
+        var name = "Local\\FlyLinkDesktop.RefreshSelfTest." +
+            Guid.NewGuid().ToString("N");
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var first = WithRefreshProcessLockAsync(
+            name, TimeSpan.FromSeconds(10), async () =>
+            {
+                entered.Set();
+                await Task.Run(() => release.Wait(
+                    TimeSpan.FromSeconds(10)));
+            });
+        if (!entered.Wait(TimeSpan.FromSeconds(10)))
+            return false;
+        var timedOut = false;
+        try
+        {
+            WithRefreshProcessLockAsync(
+                name, TimeSpan.FromMilliseconds(300),
+                () => Task.CompletedTask)
+                .GetAwaiter().GetResult();
+        }
+        catch (InvalidOperationException) { timedOut = true; }
+        release.Set();
+        first.GetAwaiter().GetResult();
+        var reacquired = false;
+        WithRefreshProcessLockAsync(
+            name, TimeSpan.FromSeconds(10), () =>
+            {
+                reacquired = true;
+                return Task.CompletedTask;
+            }).GetAwaiter().GetResult();
+        return timedOut && reacquired;
+    }
 
     /// <summary>Offline restore-gate check: connect queues
     /// while the gate is armed and proceeds once it completes;
@@ -1345,8 +1390,79 @@ public static class AccountSync
         }
     }
 
-    private static async Task RefreshCoreAsync(int generation,
-        bool force)
+    // Cross-process refresh mutex (Yi 2026-12-30 recurrence):
+    // the single-flight above only serializes ONE process.
+    // A self-update relaunch / watchdog can leave two desktop
+    // processes sharing the same DPAPI session file; each
+    // presenting the same rotating refresh token reads as
+    // reuse to the backend, which revokes the whole session
+    // ("登录已过期" on connect while cached account state
+    // still looks fine). The named mutex serializes refresh
+    // across processes, and inside it the session file is
+    // re-read so a rotation the other process already landed
+    // is adopted instead of re-presenting the dead token.
+    // A Mutex is thread-affine and async continuations hop
+    // threads, so a dedicated thread owns it for the whole
+    // refresh and blocks until the work finishes.
+    private const string RefreshMutexName =
+        "Local\\FlyLinkDesktop.Refresh";
+
+    private static Task RefreshCoreAsync(int generation,
+        bool force) =>
+        WithRefreshProcessLockAsync(
+            RefreshMutexName, TimeSpan.FromSeconds(60),
+            () => RefreshCoreLockedAsync(generation, force));
+
+    internal static async Task WithRefreshProcessLockAsync(
+        string name, TimeSpan wait, Func<Task> work)
+    {
+        var done = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var owner = new Thread(() =>
+        {
+            Mutex? mutex = null;
+            var acquired = false;
+            try
+            {
+                mutex = new Mutex(false, name);
+                try { acquired = mutex.WaitOne(wait); }
+                catch (AbandonedMutexException)
+                {
+                    // Previous owner died mid-refresh (crash /
+                    // killed old process): we own it now. The
+                    // session re-read inside decides whether
+                    // its rotation landed.
+                    acquired = true;
+                    DiagLog.Write("refresh",
+                        "REFRESH_LOCK_ABANDONED");
+                }
+                if (!acquired)
+                {
+                    DiagLog.Write("refresh",
+                        "REFRESH_LOCK_TIMEOUT");
+                    done.TrySetException(
+                        new InvalidOperationException(Tr(
+                            "登录状态正在同步，请稍后重试。",
+                            "Sign-in is syncing; please retry shortly.")));
+                    return;
+                }
+                work().GetAwaiter().GetResult();
+                done.TrySetResult();
+            }
+            catch (Exception ex) { done.TrySetException(ex); }
+            finally
+            {
+                if (acquired) mutex?.ReleaseMutex();
+                mutex?.Dispose();
+            }
+        })
+        { IsBackground = true, Name = "FlinkRefreshLock" };
+        owner.Start();
+        await done.Task;
+    }
+
+    private static async Task RefreshCoreLockedAsync(
+        int generation, bool force)
     {
         var ct = CancellationToken.None;
         var state = AppState.Current;
@@ -1354,6 +1470,51 @@ public static class AccountSync
         var presented = state.RefreshToken;
         if (string.IsNullOrEmpty(presented))
             throw new SessionExpiredException();
+        // Re-read the DPAPI session file under the process
+        // lock: another process may have rotated (or signed
+        // out / switched account) since this process loaded
+        // its in-memory token. Presenting our stale copy
+        // would be reuse; adopt the stored rotation instead.
+        var stored = LoadSession();
+        if (stored == null)
+        {
+            if (IsLoggedOut())
+            {
+                DiagLog.Write("refresh",
+                    "REFRESH_SIGNED_OUT_ELSEWHERE");
+                throw new StaleGenerationException();
+            }
+            // No stored session (e.g. in-memory-only sign-in):
+            // fall through with the in-memory token; the save
+            // below re-creates the file and verifies it.
+        }
+        else if (stored.RefreshToken != presented)
+        {
+            if (stored.Email != state.Email ||
+                stored.AccountId != state.AccountId ||
+                stored.AuthKind != state.AuthKind)
+            {
+                DiagLog.Write("refresh",
+                    "REFRESH_IDENTITY_CHANGED_ELSEWHERE");
+                throw new StaleGenerationException();
+            }
+            var adopted = stored.RefreshToken;
+            ApplyIfCurrent(generation, () =>
+            {
+                if (state.RefreshToken != presented)
+                    throw new StaleGenerationException();
+                state.RefreshToken = adopted;
+                // The access token paired with the old refresh
+                // token is not stored; force the rotation
+                // below to mint a fresh pair from the adopted
+                // credential instead of trusting freshness.
+                _accessTokenExpiresAt = null;
+            });
+            presented = adopted;
+            force = true;
+            DiagLog.Write("refresh",
+                "REFRESH_ADOPTED_STORED_ROTATION");
+        }
         // Freshness/generation recheck inside the flight: a
         // non-forced caller that queued behind a just-finished
         // rotation must not rotate again.
@@ -1414,9 +1575,45 @@ public static class AccountSync
                 state.AccessToken = newAccess;
                 _accessTokenExpiresAt = newExpiry;
                 state.RefreshToken = newRefresh;
-                if (state.Email != null && state.AccountId != null)
+                // Persisting the rotated pair is part of the
+                // refresh, not best-effort: if the save fails
+                // or silently does not land, the next process
+                // (or next launch) re-presents the dead token
+                // and the backend revokes the session. Fail
+                // loudly instead -- in-memory state already
+                // holds the new pair, so a retry refreshes
+                // from it and re-saves.
+                if (state.Email == null || state.AccountId == null)
+                {
+                    DiagLog.Write("refresh",
+                        "REFRESH_SAVE_SKIPPED_NO_IDENTITY");
+                    throw new InvalidOperationException(Tr(
+                        "登录凭据保存失败，请重新登录。",
+                        "Could not save sign-in credentials; please sign in again."));
+                }
+                try
+                {
                     SaveSession(state.Email, state.AccountId,
                         newRefresh, authKind);
+                }
+                catch (Exception ex)
+                {
+                    DiagLog.Write("refresh",
+                        "REFRESH_SAVE_FAILED_" +
+                        ex.GetType().Name);
+                    throw new InvalidOperationException(Tr(
+                        "登录凭据保存失败，请重试。",
+                        "Could not save sign-in credentials; please retry."),
+                        ex);
+                }
+                if (LoadSession()?.RefreshToken != newRefresh)
+                {
+                    DiagLog.Write("refresh",
+                        "REFRESH_SAVE_NOT_LANDED");
+                    throw new InvalidOperationException(Tr(
+                        "登录凭据保存失败，请重试。",
+                        "Could not save sign-in credentials; please retry."));
+                }
             });
         }
         catch (StaleGenerationException)
