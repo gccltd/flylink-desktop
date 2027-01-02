@@ -93,7 +93,7 @@ def banner(version, tagline, logo_path, w=1200, h=630):
 
     d = ImageDraw.Draw(img, "RGBA")
     d.text((120 + lw + 36, 138), "FlinkVPN", font=font(76, True), fill=INK)
-    d.text((120 + lw + 38, 228), "飞连 VPN", font=font(40), fill=GREY)
+    d.text((120 + lw + 38, 228), "FlinkVPN", font=font(40), fill=GREY)
 
     pill = "Windows / Mac"
     pf = font(38, True)
@@ -109,7 +109,7 @@ def banner(version, tagline, logo_path, w=1200, h=630):
 
 
 def caption(tag, highlights):
-    lines = [f"<b>【飞连 VPN Windows/Mac {html.escape(tag)}】新版本已发布</b>"]
+    lines = [f"<b>【FlinkVPN Windows/Mac {html.escape(tag)}】新版本已发布</b>"]
     if highlights:
         lines += ["", "<b>本次更新</b>"]
         lines += [f"• {html.escape(h)}" for h in highlights]
@@ -118,7 +118,7 @@ def caption(tag, highlights):
 
 
 def plain_text(tag, highlights, release_url):
-    lines = [f"【飞连 VPN Windows/Mac {tag}】新版本已发布"]
+    lines = [f"【FlinkVPN Windows/Mac {tag}】新版本已发布"]
     if highlights:
         lines += ["", "本次更新"]
         lines += [f"• {h}" for h in highlights]
