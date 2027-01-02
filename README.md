@@ -6,7 +6,7 @@
 
 **Connect. Secure. Simplify.**
 
-飞连 VPN 桌面客户端 · Windows / macOS 已发布
+FlinkVPN 桌面客户端 · Windows / macOS 已发布
 
 ### [⬇ 下载 Windows 版 v0.2.11](https://github.com/gccltd/flylink-desktop/releases/download/v0.2.11/FlinkVPN-0.2.11.msi)
 
